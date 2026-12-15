@@ -1,5 +1,9 @@
 # Actual8080 current snapshot
 
+## Artifact currency recheck · 2026-12-15
+
+The root evidence-only snapshot passed its pinned manifest check and matches the upstream current evidence index at run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd`; `Update-Actual8080.ps1 -VerifyOnly` returned “Already current”. The default `Actual8080.cwsolution` and `.cwproject` now point to the separately verified b107 GetLow candidate (`20261210T221615475Z-5692af86d0554ea5a906c0834368103f`); both exact container pins are updated in `candidate-projects/index.json`. GetHigh/GetValue remain historical. This one-method candidate does not replace the complete root evidence snapshot. Core R107 and HardwareBridge R43 produced no new Actual8080 capture; `CscInputConsumption=NotEstablished`, actual ADC `NotEstablished`, RTL `NotRun`, Source→RTL `Unmapped`. Exact measured pins and check results are in the [currency recheck record](artifact-currency-recheck-2026-12-15.json). The container loader was not launched; project trust remains `CandidateOnly/StructuralOnly`.
+
 ## Separate synthetic ALU experiment · 2026-12-13
 
 The six-output 8080-style ALU experiment is documented in [samples/ALU8080](../ALU8080/README.md). It is a separate `SyntheticOnly` / `CandidateOnly` experiment; Source→RTL remains `Unmapped`. It does not represent an `emu8080` capture and does not refresh or replace any actual 8080 evidence or status in this directory.
@@ -172,3 +176,7 @@ The exercised `StudioWorkspaceLoader.OpenAsync` path [creates a `cwstudio-readon
 A later read-only invocation of `Verify-And-RepairRuntimeTools.ps1` (without `-Repair`) exited 2 with `BlockedOrEvidenceUnavailable`; `repairApplied=false`. The hash-pinned [audit report](../../TempEnv/runtime-tools-audit-20261211-r1/report.json) is 145,666 B / SHA-256 `e6a8d6958e41fa90524eacba77a64a95de51c9702da5f17dc3f3b4025d7cc5b9`; the [combined log](../../TempEnv/runtime-tools-audit-20261211-r1/combined-output.txt) is 5,042 B / SHA-256 `499cabb2ca36ddc9f59c0a6d5a1b73c281ca938380c24adf143288dc1111de03`.
 
 Windows runtime/tool pins matched. The nextpnr Python tree had 1 SHA mismatch among 10,535 files. WSL Yosys had 26/300 exact files, 15 missing and 259 SHA mismatches; its lock had 27/304 exact, 18 missing and 259 length-and-SHA mismatches. WSL bubblewrap was missing; OpenROAD/OpenSTA remained `EvidenceUnavailable`; nextpnr WSL was `LockPinMismatch`. No repair, download, system-binary substitution or lock change occurred. Keep affected runtime availability `EvidenceUnavailable`/`Blocked`; retry only after the external-toolchain custodian supplies exact verified archives and complete per-file length/SHA maps, then rerun the audit before any repair.
+
+## Launcher evidence paths · 2026-12-15
+
+The root containers and candidate index were refreshed after the b45 evidence manifest was recorded. The three historical byte sequences are preserved under `snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/root-refresh-preimage/`; their sizes and hashes match the unchanged b45 manifest. The Candidate and UIv2 launchers resolve those three evidence entries there and continue checking every manifest pin. Candidate separately validates the b107 index and containers. Both PowerShell `-VerifyOnly` checks exited 0. A subsequent Candidate launch reached the UIv2 host command, but Windows refused to start it with insufficient memory resources; native GUI acceptance remains `NotRun`. The Publication launcher still requires an admitted compatible publication and does not promote the evidence-only snapshot.

@@ -1,0 +1,15 @@
+{
+  "schema": "cwstudio.solution/v1",
+  "publication": "candidate-projects/GetLow/studio.project.json",
+  "cSharpInputs": [
+    "../../../8080-emulator-net-master/emu8080.Core/emu8080.Core.csproj"
+  ],
+  "tabs": [
+    "Overview",
+    "Sources",
+    "Hwir",
+    "Rtl",
+    "Verification"
+  ],
+  "activeTab": "Hwir"
+}

@@ -2,6 +2,10 @@
 
 This standalone sample exposes the current synthetic U4 ALU artifact through the ordinary `cwstudio.project/v1` reader. It is an 8-bit ALU experiment with `result`, carry (`cy`), auxiliary carry (`ac`), zero (`z`), sign (`s`) and parity (`p`) outputs, plus a selectable carry-in.
 
+## Artifact currency recheck · 2026-12-15
+
+All 12 synthetic experiment artifacts and the 13 ordinary project artifact pins match their measured lengths and SHA-256 values. The payload remains run `u4-alu-cbba266305ef4a7d947582ad263517b7`; the latest Core R107 helper-fault diagnostic and HardwareBridge R43 capture-contract recheck produced no replacement ALU request, HWIR or RTL bytes. Status remains `SyntheticOnly/CandidateOnly/NotAdmitted`, `actualOpsAdc=NotEstablished`, and Source→RTL `Unmapped`. See the [currency recheck record](artifact-currency-recheck-2026-12-15.json); it is audit metadata and is not included in the loader project.
+
 ## Import in Studio UIv2
 
 Open `studio.project.json` with the ordinary UIv2 project import. The default graph is the pinned canonical HWIR; the project also includes the pinned SystemVerilog candidate. Both are byte-pinned in the project manifest. `experiment-manifest.json` pins the wider experiment bundle.
@@ -50,3 +54,7 @@ python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py --self-test
 ```
 
 Run the positive check from a clean checkout. It refuses when any sample file differs from its committed Git blob; the self-test confirms the raw-byte mutation is refused. The `ui-v2-windows` workflow runs both checks independently of the UIv2 build. This gate establishes repository byte integrity only; it does not change `SyntheticOnly`, `CandidateOnly`, `NotAdmitted`, or Actual8080 status.
+
+## SKY130 HD sample inputs · 2026-12-15
+
+`physical/sky130hd/geometry-manifest.json` and `sample-virtual-clock.sdc` describe a diagnostic setup for `synthetic_selected_carry_alu`: 100 µm die, 5 µm core inset, 25% placement density and a 10 ns virtual clock. These are sample assumptions, not product timing or signoff constraints. Liberty, technology LEF, merged LEF and license bytes were reconstructed from local CRLF copies and match the original HybridCPU SKY130 HD lock lengths and SHA-256 exactly. Yosys and OpenROAD execution is `NotRun` until their complete pinned runtimes and execution prerequisites are available; no physical evidence or target qualification is claimed.

@@ -55,3 +55,14 @@ function Get-ContainedFullPath {
 
     return $fullPath
 }
+
+function Get-Actual8080EvidencePath {
+    param([string]$Base, [string]$RelativePath)
+    # These three root files were refreshed after the b45 snapshot. Preserve the
+    # original bytes separately and still verify them against the b45 manifest.
+    $historical = @('candidate-projects/index.json', 'Actual8080.cwsolution', 'Actual8080.cwproject')
+    $path = if ($historical -ccontains $RelativePath) {
+        Join-Path $Base (Join-Path 'snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/root-refresh-preimage' $RelativePath)
+    } else { Join-Path $Base $RelativePath }
+    Get-ContainedFullPath -Path $path -Root $Base -Description "Evidence artifact $RelativePath"
+}

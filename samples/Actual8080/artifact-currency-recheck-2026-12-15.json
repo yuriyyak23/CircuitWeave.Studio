@@ -1,0 +1,727 @@
+{
+  "schema": "circuitweave.studio.sample-artifact-currency-recheck/v1",
+  "checkedDate": "2026-12-15",
+  "sample": "Actual8080",
+  "disposition": "ExistingSnapshotsVerified_NoSafeMultiMethodReplacementAvailable",
+  "currentSnapshot": {
+    "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+    "status": "EvidenceOnly",
+    "studioLoadable": false,
+    "manifest": "manifest.json",
+    "manifestSha256": "5f96a9e1f0d8abf941e02f047c0398cc71e3a3dd8d69b76833ed7eb8895c2a23",
+    "manifestFiles": 98
+  },
+  "candidateIndex": {
+    "schema": "circuitweave.studio.actual8080-candidate-project-index/v2",
+    "defaultMethod": "GetLow",
+    "entries": [
+      {
+        "method": "GetLow",
+        "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+        "evidenceScope": "FreshCurrentRun",
+        "project": "candidate-projects/GetLowPostB107/studio.project.json",
+        "projectByteLength": 9709,
+        "projectSha256": "506202721162862f046acfba6a6711fc5b8fad5b6d6e3ad944706c06ed4c2d5f",
+        "artifactCount": 31,
+        "qualification": "CandidateOnly",
+        "loaderTrust": "StructuralOnly",
+        "canonicalHwir": "NotRun:Refused(HWI0301)"
+      },
+      {
+        "method": "GetHigh",
+        "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+        "evidenceScope": "HistoricalSnapshot",
+        "project": "candidate-projects/GetHigh/studio.project.json",
+        "projectByteLength": 6274,
+        "projectSha256": "9411c30afc147e9d999edcedfa87fb8b1b193b4dea4ce90fd9a04fd76b4fa2d9",
+        "artifactCount": 20,
+        "qualification": "CandidateOnly",
+        "loaderTrust": "StructuralOnly",
+        "canonicalHwir": "NotRun"
+      },
+      {
+        "method": "GetValue",
+        "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+        "evidenceScope": "HistoricalSnapshot",
+        "project": "candidate-projects/GetValue/studio.project.json",
+        "projectByteLength": 6280,
+        "projectSha256": "7924b933bedfc5fb982562f744ea64f8626185d5e7f99f2d7ba7d9eade1ac645",
+        "artifactCount": 20,
+        "qualification": "CandidateOnly",
+        "loaderTrust": "StructuralOnly",
+        "canonicalHwir": "NotRun"
+      }
+    ],
+    "indexByteLength": 2798,
+    "indexSha256": "10daa67e10460b27a34208350007499cef392b0e1e2afb0939d0e9de0cb3f5d8"
+  },
+  "checks": [
+    {
+      "id": "root-current-snapshot",
+      "outcome": "Passed",
+      "command": "pwsh -NoProfile -File samples/Actual8080/Update-Actual8080.ps1 -VerifyOnly",
+      "result": "Already current; evidence index and pinned snapshot share current runId; no files changed."
+    },
+    {
+      "id": "b107-candidate-set",
+      "outcome": "Passed",
+      "command": "pwsh -NoProfile -File samples/Actual8080/Open-Actual8080-Candidate.ps1 -VerifyOnly",
+      "result": "GetLow fresh CandidateOnly default and all candidate project/container pins validated; no UI launched."
+    },
+    {
+      "id": "new-multi-method-snapshot",
+      "outcome": "Blocked",
+      "reason": "Available evidence contains one fresh GetLow candidate and historical GetHigh/GetValue; it lacks a complete same-run multi-method source/run inventory. Updater refuses replacing the immutable root snapshot."
+    }
+  ],
+  "upstream": {
+    "coreR107": "Non-8080 diagnostic helper-fault slice; no Actual8080 payload",
+    "hardwareBridgeR43": "Capture/request fixture recheck; CscInputConsumption=NotEstablished; no new Actual8080 capture",
+    "actualAdc": "NotEstablished",
+    "canonicalHwir": "NotRun:Refused(HWI0301)",
+    "sourceToRtl": "Unmapped",
+    "rtlRefresh": "NotRun"
+  },
+  "pins": [
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetHigh/GetHigh-candidate-payload.bin",
+      "byteLength": 11023,
+      "sha256": "d94ed70964f2d7aacd5a82c8d2932560465e922aff22724f1868b6e0c44a6a1d",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetHigh/GetHigh.mlir",
+      "byteLength": 796,
+      "sha256": "910755929b0a0653c9a10046aab9b03dc03a15606a15478dbc51291b443032ad",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetHigh/GetHigh.sv",
+      "byteLength": 266,
+      "sha256": "633f62deb04373bcde707de7929debf83157fef080fa39a66f87783660c934a8",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetHigh/rtl-verification-receipt.json",
+      "byteLength": 3578,
+      "sha256": "3c74a1efa54fd63749de28c261c10d6e9fb7b45d9fbb28f44f0c5528193e33fc",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetHigh/toolbridge-candidate-receipt.json",
+      "byteLength": 2519,
+      "sha256": "ecfafb5e872581c4faf03dd1585b4f695c93486e7413976477cf16acfaf7271c",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetLow/candidateonly-run-evidence.json",
+      "byteLength": 6323,
+      "sha256": "937dd62aa4e42587967bd21791020a9300cd85f140ffd4e446256ae71bf469a4",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetLow/GetLow-candidate-payload.bin",
+      "byteLength": 5010,
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetLow/GetLow.mlir",
+      "byteLength": 517,
+      "sha256": "da2f1f92e79855f96f194a711fcae869c16e034762d3e24fb6ec62a9d5ae27f0",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetLow/GetLow.sv",
+      "byteLength": 263,
+      "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetLow/toolbridge-candidate-receipt.json",
+      "byteLength": 2518,
+      "sha256": "c92c4b197ca8c73e0c1cf0c4be9088c714c001a1bb48d3519307886d6a78e7ad",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetLow/verification-receipt.json",
+      "byteLength": 1778,
+      "sha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetValue/bounded-verification-receipt.json",
+      "byteLength": 5070,
+      "sha256": "02dd919290477a13c34066d9fa5165452a862a66462f14af2c1eb9642072d62a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetValue/GetValue-candidate-payload.bin",
+      "byteLength": 12179,
+      "sha256": "7a38ba0a9ea0f72e9c8135bd0c32863b913a501d5812b1321d412c95a7ab4c0f",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetValue/GetValue.mlir",
+      "byteLength": 870,
+      "sha256": "a353ae612ffaf501fabbfadf9dadbbcac7ebb61a5ef1ab7276ad94c06256aa87",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetValue/GetValue.sv",
+      "byteLength": 349,
+      "sha256": "75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/methods/GetValue/toolbridge-candidate-receipt.json",
+      "byteLength": 2523,
+      "sha256": "bdef848521f3e67bef46c1c36fb69506d16f4ef63e4dda77b01da9545a0e9098",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/run/8080-build-receipt.json",
+      "byteLength": 3191,
+      "sha256": "0dee5b0d4d34d7f6359c62225a050a55ce913d2f54dfa758917604b8b4f46ca5",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/run/candidate-handoff.json",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/run/csc-generated-output-capture.receipt.json",
+      "byteLength": 1337,
+      "sha256": "0e455ea207d94348b1726253353dd1257d928b8ab7d6ec95a18c67642e689255",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/run/csc-inputs_csc-input-capture.json",
+      "byteLength": 38883,
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/run/run-manifest.json",
+      "byteLength": 6379,
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/run/sdk-project-capture.json",
+      "byteLength": 23120285,
+      "sha256": "c9b83990d5e8b2738fe3fe64d0075d0784865a0acd36e8f80be635d2b94a79a0",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Bus.cs",
+      "byteLength": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Cpu.cs",
+      "byteLength": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Flags.cs",
+      "byteLength": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Memory.cs",
+      "byteLength": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Ops.cs",
+      "byteLength": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Registers.cs",
+      "byteLength": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/Utils.cs",
+      "byteLength": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "byteLength": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/source/captured-sources/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "byteLength": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/studio.project.json",
+      "byteLength": 6274,
+      "sha256": "9411c30afc147e9d999edcedfa87fb8b1b193b4dea4ce90fd9a04fd76b4fa2d9",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/method/candidate-graph.json",
+      "byteLength": 8001,
+      "sha256": "c28d7e9652627985f6eb0a310d4b5c2cf821085199fbf507f434b205d5fc956d",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/method/GetHigh.mlir",
+      "byteLength": 796,
+      "sha256": "910755929b0a0653c9a10046aab9b03dc03a15606a15478dbc51291b443032ad",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/method/GetHigh.sv",
+      "byteLength": 266,
+      "sha256": "633f62deb04373bcde707de7929debf83157fef080fa39a66f87783660c934a8",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/method/payload-envelope.bin",
+      "byteLength": 11023,
+      "sha256": "d94ed70964f2d7aacd5a82c8d2932560465e922aff22724f1868b6e0c44a6a1d",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/method/toolbridge-receipt.json",
+      "byteLength": 2519,
+      "sha256": "ecfafb5e872581c4faf03dd1585b4f695c93486e7413976477cf16acfaf7271c",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/method/verification-receipt.json",
+      "byteLength": 3578,
+      "sha256": "3c74a1efa54fd63749de28c261c10d6e9fb7b45d9fbb28f44f0c5528193e33fc",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/run/candidate-handoff.json",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/run/captured-sources.json",
+      "byteLength": 84310,
+      "sha256": "05a34c76cfae7570292cdecbe2a38e11b6d4361069fa418a3c776632d4514734",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/run/csc-input-capture.json",
+      "byteLength": 38883,
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/run/run-manifest.json",
+      "byteLength": 6379,
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/run/source-inventory.json",
+      "byteLength": 4260,
+      "sha256": "628383e4a175027990210d0dd2193dbd9cb0d605942d2b7067d7b75e3451643a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Bus.cs",
+      "byteLength": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Cpu.cs",
+      "byteLength": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Flags.cs",
+      "byteLength": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Memory.cs",
+      "byteLength": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Ops.cs",
+      "byteLength": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Registers.cs",
+      "byteLength": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/Utils.cs",
+      "byteLength": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "byteLength": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetHigh/artifacts/source/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "byteLength": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/studio.project.json",
+      "byteLength": 6596,
+      "sha256": "4de97a0a98448cd5d4b78611f287dd96c4e9f3d4e2f8994355327199d15efdaa",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/candidate-graph.json",
+      "byteLength": 5010,
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/candidateonly-run-evidence.json",
+      "byteLength": 6323,
+      "sha256": "937dd62aa4e42587967bd21791020a9300cd85f140ffd4e446256ae71bf469a4",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/GetLow.mlir",
+      "byteLength": 517,
+      "sha256": "da2f1f92e79855f96f194a711fcae869c16e034762d3e24fb6ec62a9d5ae27f0",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/GetLow.sv",
+      "byteLength": 263,
+      "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/payload-envelope.bin",
+      "byteLength": 5010,
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/toolbridge-receipt.json",
+      "byteLength": 2518,
+      "sha256": "c92c4b197ca8c73e0c1cf0c4be9088c714c001a1bb48d3519307886d6a78e7ad",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/method/verification-receipt.json",
+      "byteLength": 1778,
+      "sha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/run/candidate-handoff.json",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/run/captured-sources.json",
+      "byteLength": 84310,
+      "sha256": "05a34c76cfae7570292cdecbe2a38e11b6d4361069fa418a3c776632d4514734",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/run/csc-input-capture.json",
+      "byteLength": 38883,
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/run/run-manifest.json",
+      "byteLength": 6379,
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/run/source-inventory.json",
+      "byteLength": 4260,
+      "sha256": "628383e4a175027990210d0dd2193dbd9cb0d605942d2b7067d7b75e3451643a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Bus.cs",
+      "byteLength": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Cpu.cs",
+      "byteLength": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Flags.cs",
+      "byteLength": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Memory.cs",
+      "byteLength": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Ops.cs",
+      "byteLength": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Registers.cs",
+      "byteLength": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/Utils.cs",
+      "byteLength": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "byteLength": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetLow/artifacts/source/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "byteLength": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/studio.project.json",
+      "byteLength": 6280,
+      "sha256": "7924b933bedfc5fb982562f744ea64f8626185d5e7f99f2d7ba7d9eade1ac645",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/method/candidate-graph.json",
+      "byteLength": 8868,
+      "sha256": "e2c18a613c8a4055d90052fd5bac2e9b3b277a6aca820318b8af5acfc852fe40",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/method/GetValue.mlir",
+      "byteLength": 870,
+      "sha256": "a353ae612ffaf501fabbfadf9dadbbcac7ebb61a5ef1ab7276ad94c06256aa87",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/method/GetValue.sv",
+      "byteLength": 349,
+      "sha256": "75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/method/payload-envelope.bin",
+      "byteLength": 12179,
+      "sha256": "7a38ba0a9ea0f72e9c8135bd0c32863b913a501d5812b1321d412c95a7ab4c0f",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/method/toolbridge-receipt.json",
+      "byteLength": 2523,
+      "sha256": "bdef848521f3e67bef46c1c36fb69506d16f4ef63e4dda77b01da9545a0e9098",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/method/verification-receipt.json",
+      "byteLength": 5070,
+      "sha256": "02dd919290477a13c34066d9fa5165452a862a66462f14af2c1eb9642072d62a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/run/candidate-handoff.json",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/run/captured-sources.json",
+      "byteLength": 84310,
+      "sha256": "05a34c76cfae7570292cdecbe2a38e11b6d4361069fa418a3c776632d4514734",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/run/csc-input-capture.json",
+      "byteLength": 38883,
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/run/run-manifest.json",
+      "byteLength": 6379,
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/run/source-inventory.json",
+      "byteLength": 4260,
+      "sha256": "628383e4a175027990210d0dd2193dbd9cb0d605942d2b7067d7b75e3451643a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Bus.cs",
+      "byteLength": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Cpu.cs",
+      "byteLength": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Flags.cs",
+      "byteLength": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Memory.cs",
+      "byteLength": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Ops.cs",
+      "byteLength": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Registers.cs",
+      "byteLength": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/Utils.cs",
+      "byteLength": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "byteLength": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "candidate-projects/GetValue/artifacts/source/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "byteLength": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "manifestPinPassed": true
+    },
+    {
+      "path": "current.json",
+      "byteLength": 309,
+      "sha256": "fc9bc91183125e10d5dffc42999502d47e6befadd6fc871d7bf01f1557bbd0cd"
+    },
+    {
+      "path": "manifest.json",
+      "byteLength": 23178,
+      "sha256": "5f96a9e1f0d8abf941e02f047c0398cc71e3a3dd8d69b76833ed7eb8895c2a23"
+    },
+    {
+      "path": "candidate-projects/index-b107.json",
+      "byteLength": 2798,
+      "sha256": "10daa67e10460b27a34208350007499cef392b0e1e2afb0939d0e9de0cb3f5d8"
+    },
+    {
+      "path": "candidate-projects/GetLowPostB107/studio.project.json",
+      "byteLength": 9709,
+      "sha256": "506202721162862f046acfba6a6711fc5b8fad5b6d6e3ad944706c06ed4c2d5f"
+    },
+    {
+      "path": "candidate-projects/GetHigh/studio.project.json",
+      "byteLength": 6274,
+      "sha256": "9411c30afc147e9d999edcedfa87fb8b1b193b4dea4ce90fd9a04fd76b4fa2d9"
+    },
+    {
+      "path": "candidate-projects/GetValue/studio.project.json",
+      "byteLength": 6280,
+      "sha256": "7924b933bedfc5fb982562f744ea64f8626185d5e7f99f2d7ba7d9eade1ac645"
+    },
+    {
+      "path": "Actual8080.cwsolution",
+      "byteLength": 337,
+      "sha256": "8ffbd1676c082bd3cb549b406561b4713a90886cbea3164f33994ddb993cc435"
+    },
+    {
+      "path": "Actual8080.cwproject",
+      "byteLength": 243,
+      "sha256": "905cb4513f2ede76a7a02d17c451364e69033d2a1e6fb4145e56cef05203fe37"
+    },
+    {
+      "path": "candidate-projects/index.json",
+      "byteLength": 2319,
+      "sha256": "97570039dfb12885eb664370ed11f724fe62a757f4d10af35da5752374b5f92a"
+    }
+  ],
+  "automaticRootPointerUpdate": "NotPerformed",
+  "upstreamReceipts": [
+    {
+      "route": "Core R107 typed-helper fault boundary",
+      "path": "../../../CircuitWeave-main/docs/current/STATUS-recheck-2026-12-15-r107-typed-helper-fault-boundary.md",
+      "byteLength": 3820,
+      "sha256": "7d8cd954471ea182670bb2ce03fe2c87ccd4f216c5d9d0077b4f68e3ecbae362"
+    },
+    {
+      "route": "HardwareBridge R43 locked fresh-run contract",
+      "path": "../../../HybridCPU Compilers/Compilers/HybridCPU_Compiler/HardwareBridge/Docs/current/STATUS-recheck-2026-12-15-r43-corehls-request-locked.md",
+      "byteLength": 1985,
+      "sha256": "8b971ffc4470aab66a83fa80b59f2c340dc54a63c0945900e633c0e632aa94b7"
+    }
+  ],
+  "containerRefresh": {
+    "source": "Actual8080-b107.cwproject and Actual8080-b107.cwsolution",
+    "destination": [
+      "Actual8080.cwproject",
+      "Actual8080.cwsolution"
+    ],
+    "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+    "status": "CandidateOnly/StructuralOnly",
+    "loader": "NotRun"
+  }
+}

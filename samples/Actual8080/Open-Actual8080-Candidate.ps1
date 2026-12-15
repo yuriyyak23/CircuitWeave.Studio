@@ -28,7 +28,7 @@ if ($rootManifest.schema -cne 'circuitweave.studio.actual8080-evidence-snapshot/
     throw 'Root evidence manifest run/qualification status mismatch.'
 }
 foreach ($pinned in $rootManifest.files) {
-    $filePath = Get-ContainedFullPath -Path (Join-Path $base $pinned.path) -Root $base -Description "Root evidence file $($pinned.path)"
+    $filePath = Get-Actual8080EvidencePath -Base $base -RelativePath $pinned.path
     if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { throw "Root evidence file missing: $($pinned.path)" }
     $file = Get-Item -LiteralPath $filePath
     $sha = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256).Hash.ToLowerInvariant()

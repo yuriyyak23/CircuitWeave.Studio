@@ -1,0 +1,58 @@
+{
+  "schema": "circuitweave.studio.actual8080-candidate-project-index/v1",
+  "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+  "defaultMethod": "GetLow",
+  "entries": [
+    {
+      "method": "GetLow",
+      "project": "candidate-projects/GetLow/studio.project.json",
+      "projectByteLength": 6596,
+      "projectSha256": "4de97a0a98448cd5d4b78611f287dd96c4e9f3d4e2f8994355327199d15efdaa",
+      "projectId": "actual8080-getlow-candidateonly",
+      "selectedGraphArtifactId": "a00-candidate-graph",
+      "selectedGraphSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "artifactCount": 21,
+      "qualification": "CandidateOnly",
+      "loaderTrust": "StructuralOnly",
+      "canonicalHwir": "NotRun"
+    },
+    {
+      "method": "GetHigh",
+      "project": "candidate-projects/GetHigh/studio.project.json",
+      "projectByteLength": 6274,
+      "projectSha256": "9411c30afc147e9d999edcedfa87fb8b1b193b4dea4ce90fd9a04fd76b4fa2d9",
+      "projectId": "actual8080-gethigh-candidateonly",
+      "selectedGraphArtifactId": "a00-candidate-graph",
+      "selectedGraphSha256": "c28d7e9652627985f6eb0a310d4b5c2cf821085199fbf507f434b205d5fc956d",
+      "artifactCount": 20,
+      "qualification": "CandidateOnly",
+      "loaderTrust": "StructuralOnly",
+      "canonicalHwir": "NotRun"
+    },
+    {
+      "method": "GetValue",
+      "project": "candidate-projects/GetValue/studio.project.json",
+      "projectByteLength": 6280,
+      "projectSha256": "7924b933bedfc5fb982562f744ea64f8626185d5e7f99f2d7ba7d9eade1ac645",
+      "projectId": "actual8080-getvalue-candidateonly",
+      "selectedGraphArtifactId": "a00-candidate-graph",
+      "selectedGraphSha256": "e2c18a613c8a4055d90052fd5bac2e9b3b277a6aca820318b8af5acfc852fe40",
+      "artifactCount": 20,
+      "qualification": "CandidateOnly",
+      "loaderTrust": "StructuralOnly",
+      "canonicalHwir": "NotRun"
+    }
+  ],
+  "containers": [
+    {
+      "path": "Actual8080.cwsolution",
+      "byteLength": 331,
+      "sha256": "d9e538f2004d8a46cb4112a0dc0186952283714ba1319ed78d1f5d0d6acb4a71"
+    },
+    {
+      "path": "Actual8080.cwproject",
+      "byteLength": 237,
+      "sha256": "30832d11afa4e75c323e5673a70eeaba3148b6fed4c9d8c16f518607c889480c"
+    }
+  ]
+}
