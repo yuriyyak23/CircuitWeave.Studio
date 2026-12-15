@@ -87,6 +87,17 @@ internal sealed class ProjectLoadGate : IDisposable
         }
     }
 
+    /// <summary>Terminal owner stop for the existing bounded shutdown drain.
+    /// Retires admission before cancellation callbacks run and reports any
+    /// retained callback failure, including failures from an earlier ticket.
+    /// A successful return is not a provider/process cleanup receipt.</summary>
+    internal void StopForShutdown()
+    {
+        Dispose();
+        if (LastCancellationCallbackFailure is { } failure)
+            throw failure.Error;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
