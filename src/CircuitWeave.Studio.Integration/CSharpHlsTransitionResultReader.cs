@@ -165,7 +165,7 @@ public static class CSharpHlsTransitionResultReader
             "enablePort", "selection", "outputPorts"], optionalField: "registerControls", secondOptional: "returnPort");
         string schema = Text(descriptor, "schema", 96);
         if (descriptor.TryGetProperty("returnPort", out _) &&
-            (schema != "circuitweave.packed-transition/v3" || string.IsNullOrWhiteSpace(Text(descriptor, "returnPort", 128))))
+            (schema != "circuitweave.packed-transition/v3" || !PortName(Text(descriptor, "returnPort", 128))))
             throw new InvalidDataException("Unexpected packed method result port.");
         bool mixedWidth = schema switch
         {
@@ -204,11 +204,27 @@ public static class CSharpHlsTransitionResultReader
             controls.EnumerateObject().Count() != fields.GetArrayLength()))
             throw new InvalidDataException("Invalid packed register controls.");
         var names = new HashSet<string>(StringComparer.Ordinal);
+        var ports = new HashSet<string>(StringComparer.Ordinal);
+        void ReservePort(string port)
+        {
+            if (!PortName(port) || !ports.Add(port))
+                throw new InvalidDataException("Invalid or colliding packed port.");
+        }
+        ReservePort(Text(descriptor, "clockPort", 128));
+        ReservePort(Text(descriptor, "resetPort", 128));
+        string sharedEnable = Text(descriptor, "enablePort", 128);
+        ReservePort(sharedEnable);
+        var enables = new HashSet<string>(StringComparer.Ordinal) { sharedEnable };
+        if (descriptor.TryGetProperty("returnPort", out _))
+            ReservePort(Text(descriptor, "returnPort", 128));
         var occupied = new bool[width];
         foreach (JsonElement field in fields.EnumerateArray())
         {
             Fields(field, ["fieldName", "leastSignificantBit", "width"]);
             string name = Text(field, "fieldName", 128);
+            if (!name.Split('.').All(PortName))
+                throw new InvalidDataException("Invalid packed storage path.");
+            ReservePort(name.Replace(".", "__", StringComparison.Ordinal));
             int start = field.GetProperty("leastSignificantBit").GetInt32();
             int size = field.GetProperty("width").GetInt32();
             if (!names.Add(name) || start < 0 || size < 1 || size > 64 || start > width - size ||
@@ -219,7 +235,7 @@ public static class CSharpHlsTransitionResultReader
                 if (occupied[bit]) throw new InvalidDataException("Overlapping packed fields.");
                 occupied[bit] = true;
             }
-            _ = Text(outputs, name, 128);
+            ReservePort(Text(outputs, name, 128));
             string? reset = sharedReset;
             if (hasControls)
             {
@@ -227,12 +243,17 @@ public static class CSharpHlsTransitionResultReader
                     throw new InvalidDataException("Missing packed register control.");
                 Fields(control, ["resetBits", "enablePort"]);
                 reset = Text(control, "resetBits", 64);
-                _ = NullableText(control, "enablePort", 128);
+                string? enable = NullableText(control, "enablePort", 128);
+                if (enable is not null && enables.Add(enable)) ReservePort(enable);
             }
             if (reset is null || reset.Length != size || reset.Any(bit => bit is not ('0' or '1')))
                 throw new InvalidDataException("Invalid packed register reset.");
         }
     }
+
+    private static bool PortName(string? value) => value is { Length: > 0 and <= 128 } &&
+        (char.IsAsciiLetter(value[0]) || value[0] == '_') &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     private static byte[] Freeze(ReadOnlySpan<byte> bytes, int limit)
     {
