@@ -1,5 +1,9 @@
 # Current Studio status
 
+## UIv2 ordinary-loader last-good replay · 2026-12-15 · 19 checks
+
+Replayed the fresh GetHigh r3 refusal/cancellation harness through `ReadOnlyProjectGateway` and the ordinary `StudioWorkspaceLoader`; the exact last-good session, documents, bindings, accepted revision, and freshness survived both changed-artifact refusal and cancellation at the binding barrier. Source project, graph, Core candidate receipt, and loader receipt pins matched before/after. This is in-memory UIv2 retention for a prior CandidateOnly publication; it does not establish a durable Studio pointer transaction or semantic/RTL acceptance. Native GUI remains `NotRun`. See [r5 receipt](STATUS-recheck-2026-12-15-ui-v2-last-good-r5.md).
+
 ## UIv2 GetValue r3 retention replay · 2026-12-13
 
 The ordinary consumer passed 18/18 and workspace retention passed 48/48 on the historical CandidateOnly project at manifest SHA-256 `5d44ecfd3724f1f95c29bb6293581c1c5a82a2e8114281ad1dad0fcaf9c97697`. Graph mutation and cancellation preserved the accepted workspace. HWIR StructuralOnly. [Commands and evidence](../../../CircuitWeave-main/docs/current/U4-20261213-mlir.md). Fresh emu8080 import and native GUI remain NotRun.
