@@ -304,7 +304,10 @@ public static class CSharpHlsDesignIndexReader
                 (role == "Primary" && (path != root.SourcePath || !EqualDigest(sourceSha, root.SourceSha256) ||
                     !EqualDigest(identity, root.SymbolIdentitySha256))) ||
                 !hasSourceText || sourceText is null || sourceMembers.Length != 1 || !originMatches || !spanMatches)
-                throw new InvalidDataException("Source-to-HWIR mapping row does not match captured source bytes, span, coordinates or origin.");
+                throw new InvalidDataException($"Source-to-HWIR mapping row does not match captured source bytes, span, coordinates or origin " +
+                    $"(capture={capturedIdentityMatches}, typeCount={sourceTypes.Length}, sourceText={hasSourceText}, " +
+                    $"memberCount={sourceMembers.Length}, originMatch={originMatches}, spanMatch={spanMatches}; " +
+                    $"endpoint={kind}:{id}, source={path}:{line}:{column}, symbol={symbol}, origin={originSymbol}).");
         }
 
         void AddEndpoint(string kind, string id, JsonElement endpoint)
