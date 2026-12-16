@@ -856,12 +856,10 @@ internal static class HardwareSourceExportDialog
             projectPicker.FileTypeFilter.Add(".csproj");
             string? selectedProject = (await projectPicker.PickSingleFileAsync())?.Path;
             if (selectedProject is null || Retired()) return;
-            string fullProject = Path.GetFullPath(selectedProject);
-            string relativeProject = Path.GetRelativePath(workspaceRoot, fullProject).Replace('\\', '/');
-            if (relativeProject == ".." || relativeProject.StartsWith("../", StringComparison.Ordinal) ||
-                Path.IsPathRooted(relativeProject))
+            try { _ = CSharpHlsProjectCaptureDraft.ResolveRelativeProject(workspaceRoot, selectedProject); }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException)
             {
-                ShowError(new InvalidDataException("Choose a .csproj inside the import's approved read root: " + workspaceRoot));
+                ShowError(ex);
                 return;
             }
 
@@ -869,35 +867,20 @@ internal static class HardwareSourceExportDialog
             contextPicker.FileTypeFilter.Add(".json");
             string? contextPath = (await contextPicker.PickSingleFileAsync())?.Path;
             if (contextPath is null || Retired()) return;
-            FileInfo contextInfo = new(contextPath);
-            if (contextInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
-            {
-                ShowError(new InvalidDataException("Semantic context must be a non-empty JSON file no larger than 12 MiB."));
-                return;
-            }
-            byte[] contextBytes = await File.ReadAllBytesAsync(contextPath, token);
-            string configuration;
+            CSharpHlsProjectCaptureDraft draft;
             try
             {
-                using JsonDocument contextDocument = JsonDocument.Parse(contextBytes,
-                    new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
-                JsonElement contextRoot = contextDocument.RootElement;
-                if (contextRoot.ValueKind != JsonValueKind.Object ||
-                    !contextRoot.TryGetProperty("schemaVersion", out JsonElement schema) ||
-                    schema.ValueKind != JsonValueKind.String ||
-                    schema.GetString() != "circuitweave.csharp-hls-semantic-context/v1" ||
-                    !contextRoot.TryGetProperty("configuration", out JsonElement config) ||
-                    config.ValueKind != JsonValueKind.String || config.GetString() is not ("Debug" or "Release"))
-                    throw new InvalidDataException("Semantic context must be v1 and explicitly select Debug or Release.");
-                configuration = config.GetString()!;
+                byte[] contextBytes = await CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextPath, token);
+                draft = CSharpHlsProjectCaptureDraft.Create(workspaceRoot, selectedProject, contextBytes);
             }
-            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             {
-                ShowError(new InvalidDataException("Semantic context refused: " + ex.Message));
+                if (!Retired()) ShowError(ex);
                 return;
             }
+            if (Retired()) return;
 
-            ComboBox targetFrameworkPicker = new() { SelectedIndex = 1, MinWidth = 180 };
+            ComboBox targetFrameworkPicker = new() { MinWidth = 180, PlaceholderText = "Choose target framework" };
             targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = "net10.0" });
             targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = "net11.0" });
             ContentDialog targetDialog = new()
@@ -909,19 +892,23 @@ internal static class HardwareSourceExportDialog
                     Spacing = 8,
                     Children =
                     {
-                        new TextBlock { Text = "Project: " + fullProject, TextWrapping = TextWrapping.Wrap },
-                        new TextBlock { Text = "Approved read root: " + workspaceRoot, TextWrapping = TextWrapping.Wrap },
-                        new TextBlock { Text = "Configuration comes from semantic-context v1: " + configuration, TextWrapping = TextWrapping.Wrap },
-                        new TextBlock { Text = "Choose the TFM for the pinned SDK/reference-pack capture." },
+                        new TextBlock { Text = "Project: " + draft.ProjectPath, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Approved read root: " + draft.ReadRoot, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Configuration comes from semantic-context v1: " + draft.Configuration, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Choose a manual TFM hint supported by the pinned capture host. Project evaluation is not established yet.", TextWrapping = TextWrapping.Wrap },
                         targetFrameworkPicker
                     }
                 },
                 PrimaryButtonText = "Review capture",
+                IsPrimaryButtonEnabled = false,
                 CloseButtonText = "Cancel"
             };
-            if (!await ConfirmAsync(targetDialog, token)) return;
-            string targetFramework = (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString() ??
-                throw new InvalidDataException("Select a supported Core capture target framework.");
+            targetFrameworkPicker.SelectionChanged += (_, _) =>
+                targetDialog.IsPrimaryButtonEnabled = CSharpHlsProjectCaptureDraft.IsSupportedTargetHint(
+                    (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString());
+            if (!await ConfirmAsync(targetDialog, token) || Retired()) return;
+            string targetFramework = draft.RequireTargetHint(
+                (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString());
 
             producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             CancellationToken actionToken = producerCancellation.Token;
@@ -957,8 +944,8 @@ internal static class HardwareSourceExportDialog
                 status.Text = replay ? "Reusing frozen project " + projectSnapshot.CaptureSha256 :
                     "Preparing the bounded project snapshot and pinned evaluator preview…";
                 CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedProjectCaptureAndProduceAsync(
-                    producerProfile, hostProfile, local.ToCaptureRuntimeProfile(), workspaceRoot,
-                    relativeProject, targetFramework, configuration, contextBytes,
+                    producerProfile, hostProfile, local.ToCaptureRuntimeProfile(), draft.ReadRoot,
+                    draft.RelativeProject, targetFramework, draft.Configuration, draft.CopySemanticContext(),
                     capturePreview => OnUiAsync<CSharpHlsProjectCaptureApproval?>(async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return null;
@@ -969,8 +956,8 @@ internal static class HardwareSourceExportDialog
                             Content = new TextBlock
                             {
                                 TextWrapping = TextWrapping.Wrap,
-                                Text = "Project: " + fullProject +
-                                    "\nApproved read root: " + workspaceRoot +
+                                Text = "Project: " + draft.ProjectPath +
+                                    "\nApproved read root: " + draft.ReadRoot +
                                     "\nProject input SHA-256: " + capturePreview.ProjectTreeSha256 +
                                     "\nInput files/bytes: " + capturePreview.ProjectInputFileCount + " / " + capturePreview.ProjectInputBytes +
                                     "\nTFM/configuration: " + capturePreview.TargetFramework + " / " + capturePreview.Configuration +
