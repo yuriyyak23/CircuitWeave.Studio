@@ -289,7 +289,7 @@ public static class CSharpHlsDesignIndexReader
             string originSymbol = originType + "." + originMember;
             StudioSourceInventoryMember[] sourceMembers = sourceTypes.Length == 1
                 ? (sourceTypes[0].Members ?? []).Where(member =>
-                    member.Id.StartsWith("M:" + originSymbol + "(", StringComparison.Ordinal) &&
+                    IsMappedMemberId(member.Id, originSymbol) &&
                     hasSourceText && MemberDeclarationMatches(sourceText!, originMember, member.Id, member.Locations,
                         identities[0].Path, spanStart!.Value, spanLength!.Value, originAssembly, originType,
                         sourceInventory.Symbols))
@@ -305,10 +305,9 @@ public static class CSharpHlsDesignIndexReader
                 (role == "Primary" && (path != root.SourcePath || !EqualDigest(sourceSha, root.SourceSha256) ||
                     !EqualDigest(identity, root.SymbolIdentitySha256))) ||
                 !hasSourceText || sourceText is null || sourceMembers.Length != 1 || !originMatches || !spanMatches)
-                throw new InvalidDataException($"Source-to-HWIR mapping row does not match captured source bytes, span, coordinates or origin " +
-                    $"(capture={capturedIdentityMatches}, typeCount={sourceTypes.Length}, sourceText={hasSourceText}, " +
-                    $"memberCount={sourceMembers.Length}, originMatch={originMatches}, spanMatch={spanMatches}; " +
-                    $"endpoint={kind}:{id}, source={path}:{line}:{column}, symbol={symbol}, origin={originSymbol}).");
+                throw new InvalidDataException($"Source-to-HWIR mapping rejected: cap={capturedIdentityMatches}, " +
+                    $"types={sourceTypes.Length}, text={hasSourceText}, members={sourceMembers.Length}, " +
+                    $"origin={originMatches}, span={spanMatches}, {originMember} at {line}:{column}.");
         }
 
         void AddEndpoint(string kind, string id, JsonElement endpoint)
@@ -342,6 +341,11 @@ public static class CSharpHlsDesignIndexReader
         int spanStart, int spanLength, string originAssembly, string originType,
         IReadOnlyList<StudioSourceInventorySymbol> sourceSymbols)
     {
+        if (TryParseAccessorId(memberId, out string? accessorKind, out string? propertyName,
+                out string? setterMetadataType))
+            return AccessorDeclarationMatches(sourceText, accessorKind!, propertyName!, inventoryLocations,
+                sourcePath, spanStart, spanLength, setterMetadataType, originAssembly, originType, sourceSymbols);
+
         // Kept intentionally narrow: ambiguous or unsupported signatures remain unmapped.
         int openId = memberId.IndexOf('('), closeId = memberId.IndexOf(')', openId + 1);
         if (openId < 0 || closeId < 0) return false;
@@ -380,6 +384,136 @@ public static class CSharpHlsDesignIndexReader
             matchingDeclarations++;
         }
         return matchingDeclarations == 1;
+    }
+
+    private static bool IsMappedMemberId(string memberId, string originSymbol) =>
+        memberId.StartsWith("M:" + originSymbol + "(", StringComparison.Ordinal) ||
+        memberId.Equals("M:" + originSymbol, StringComparison.Ordinal);
+
+    private static bool TryParseAccessorId(string memberId, out string? accessorKind, out string? propertyName,
+        out string? setterMetadataType)
+    {
+        accessorKind = null;
+        propertyName = null;
+        setterMetadataType = null;
+        if (!memberId.StartsWith("M:", StringComparison.Ordinal)) return false;
+        int parameterStart = memberId.IndexOf('(');
+        int memberEnd = parameterStart < 0 ? memberId.Length : parameterStart;
+        int memberSeparator = memberId.LastIndexOf('.', memberEnd - 1);
+        if (memberSeparator < 2) return false;
+        string accessorName = memberId[(memberSeparator + 1)..memberEnd];
+        string signature = parameterStart < 0 ? string.Empty : memberId[(parameterStart + 1)..].TrimEnd(')');
+        if (accessorName.StartsWith("get_", StringComparison.Ordinal) && signature.Length == 0)
+            accessorKind = "get";
+        else if (accessorName.StartsWith("set_", StringComparison.Ordinal) &&
+            TryParseMetadataParameterTypes(signature, out string[] setterTypes) && setterTypes.Length == 1)
+        {
+            accessorKind = "set";
+            setterMetadataType = NormalizeTypeName(setterTypes[0]);
+        }
+        else return false;
+        propertyName = accessorName[4..];
+        return IsSimpleTypeName(propertyName);
+    }
+
+    private static bool AccessorDeclarationMatches(string sourceText, string accessorKind, string propertyName,
+        IReadOnlyList<StudioSourceInventoryMemberLocation> inventoryLocations, string sourcePath,
+        int spanStart, int spanLength, string? setterMetadataType, string originAssembly, string originType,
+        IReadOnlyList<StudioSourceInventorySymbol> sourceSymbols)
+    {
+        if (spanLength < 1) return false;
+        int matches = 0;
+        foreach (Match property in Regex.Matches(sourceText,
+            @"(?<type>(?:global::)?[A-Za-z_][A-Za-z0-9_.]*)\s+" + Regex.Escape(propertyName) + @"\b\s*\{",
+            RegexOptions.CultureInvariant))
+        {
+            string propertyType = property.Groups["type"].Value;
+            if (!TryResolveScalarPropertyType(propertyType, sourceText, originAssembly, originType, sourceSymbols,
+                    out string? metadataPropertyType) ||
+                (accessorKind == "set" && !string.Equals(metadataPropertyType, setterMetadataType,
+                    StringComparison.Ordinal))) continue;
+            int open = sourceText.IndexOf('{', property.Index + property.Length - 1);
+            int close = MatchingDelimiter(sourceText, open, '{', '}');
+            if (close <= open) continue;
+            string propertyBody = sourceText[(open + 1)..close];
+            foreach (Match accessor in Regex.Matches(propertyBody,
+                @"\b(?<kind>get|set|init)\b\s*(?<body>=>|\{)", RegexOptions.CultureInvariant))
+            {
+                if (!string.Equals(accessor.Groups["kind"].Value, accessorKind, StringComparison.Ordinal)) continue;
+                int accessorStart = open + 1 + accessor.Index;
+                int bodyStart = open + 1 + accessor.Index + accessor.Length;
+                int bodyEnd;
+                if (accessor.Groups["body"].Value == "=>")
+                    bodyEnd = sourceText.IndexOf(';', bodyStart);
+                else
+                {
+                    int bodyOpen = bodyStart - 1;
+                    bodyEnd = MatchingDelimiter(sourceText, bodyOpen, '{', '}');
+                }
+                if (bodyEnd < bodyStart || spanStart < bodyStart || spanStart > bodyEnd ||
+                    spanLength > bodyEnd - spanStart + (accessor.Groups["body"].Value == "{" ? 1 : 0)) continue;
+                bool inventoriedAccessor = inventoryLocations.Any(location =>
+                    string.Equals(location.File, sourcePath,
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                    InventoryLocationInsideDeclaration(sourceText, location, accessorStart, bodyEnd + 1));
+                if (inventoriedAccessor) matches++;
+            }
+        }
+        return matches == 1;
+    }
+
+    private static bool TryResolveScalarPropertyType(string sourceType, string sourceText, string originAssembly,
+        string originType, IReadOnlyList<StudioSourceInventorySymbol> sourceSymbols, out string? metadataType)
+    {
+        metadataType = null;
+        string normalized = NormalizeTypeName(sourceType);
+        string keywordType = MetadataType(normalized);
+        string[] scalarMetadataTypes =
+        [
+            "System.Boolean", "System.Byte", "System.SByte", "System.Int16", "System.UInt16",
+            "System.Int32", "System.UInt32", "System.Int64", "System.UInt64", "System.Char",
+            "System.Single", "System.Double", "System.Decimal"
+        ];
+        if (scalarMetadataTypes.Contains(keywordType, StringComparer.Ordinal))
+        {
+            bool clrTypeShadowed = sourceSymbols.Any(symbol => symbol.Assembly == originAssembly &&
+                string.Equals(NormalizeTypeName(symbol.Symbol), keywordType, StringComparison.Ordinal));
+            bool isCSharpKeyword = normalized is "bool" or "byte" or "sbyte" or "short" or "ushort" or
+                "int" or "uint" or "long" or "ulong" or "char" or "float" or "double" or "decimal";
+            if (isCSharpKeyword || (!clrTypeShadowed && SourceParameterTypesMatch([normalized], [keywordType],
+                    sourceText, originAssembly, originType, sourceSymbols)))
+            {
+                metadataType = keywordType;
+                return true;
+            }
+            return false;
+        }
+
+        if (normalized.Contains('.', StringComparison.Ordinal))
+        {
+            string[] exactEnums = sourceSymbols.Where(symbol => symbol.Assembly == originAssembly && symbol.Kind == "enum")
+                .Select(symbol => NormalizeTypeName(symbol.Symbol)).Where(name => name == normalized)
+                .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            if (exactEnums.Length == 1)
+            {
+                metadataType = exactEnums[0];
+                return true;
+            }
+            return false;
+        }
+
+        if (!IsSimpleTypeName(normalized) || HasTypeAlias(sourceText, normalized)) return false;
+        string containingType = NormalizeTypeName(originType);
+        int separator = containingType.LastIndexOf('.');
+        string declaringNamespace = separator < 0 ? string.Empty : containingType[..separator];
+        string qualifiedName = declaringNamespace.Length == 0 ? normalized : declaringNamespace + "." + normalized;
+        string nestedName = containingType + "." + normalized;
+        string[] enums = sourceSymbols.Where(symbol => symbol.Assembly == originAssembly && symbol.Kind == "enum")
+            .Select(symbol => NormalizeTypeName(symbol.Symbol)).Where(name => name == qualifiedName || name == nestedName)
+            .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+        if (enums.Length != 1) return false;
+        metadataType = enums[0];
+        return true;
     }
 
     private static bool SourceParameterTypesMatch(string[] sourceTypes, string[] metadataTypes, string sourceText,
