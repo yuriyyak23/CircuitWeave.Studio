@@ -990,7 +990,7 @@ public static partial class CSharpHlsProducerHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        if (preview.StopAfter is not null && preview.ResumeCheckpoint is null)
+        if (preview.StopAfter is not null)
             throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Publication!;
     }
@@ -1307,6 +1307,17 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
+                    using var checkpointDocument = JsonDocument.Parse(memoryBytes,
+                        new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                    var entry = checkpointDocument.RootElement;
+                    if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
+                        throw new InvalidDataException("Unsupported memory BIR checkpoint manifest.");
+                    var storedKeys = ReadMemoryBirStageKeys(entry.GetProperty("Graph").GetProperty("Keys"),
+                        "Step", "Digest", "Dependencies");
+                    if (!storedKeys.Select(key => key.Sha256).SequenceEqual(memoryKeys.Select(key => key.Sha256),
+                            StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Memory BIR report differs from the retained checkpoint DAG.");
+
                     return (null, new CSharpHlsStageObservation(CSharpHlsStopStage.Bir,
                         row.GetProperty("invocation").GetGuid(), preview.RequestSha256, memorySnapshot,
                         memoryKeys[0].Sha256, memoryKeys[1].Sha256, null, null, null,
@@ -1761,7 +1772,8 @@ public static partial class CSharpHlsProducerHost
         return actual;
     }
 
-    private static IReadOnlyList<CSharpHlsStageKey> ReadMemoryBirStageKeys(JsonElement rows)
+    private static IReadOnlyList<CSharpHlsStageKey> ReadMemoryBirStageKeys(JsonElement rows,
+        string stepField = "step", string digestField = "digest", string dependenciesField = "dependencies")
     {
         string[] names = ["Semantic", "BIR"];
         if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != names.Length)
@@ -1770,11 +1782,11 @@ public static partial class CSharpHlsProducerHost
         for (int index = 0; index < names.Length; index++)
         {
             JsonElement row = rows[index];
-            if (row.GetProperty("step").GetInt32() != index ||
-                row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
+            if (row.GetProperty(stepField).GetInt32() != index ||
+                row.GetProperty(digestField).GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Memory BIR stage key is malformed.");
             string[] expected = index == 0 ? [] : [keys[0].Sha256];
-            if (!row.GetProperty("dependencies").EnumerateArray().Select(value => value.GetString())
+            if (!row.GetProperty(dependenciesField).EnumerateArray().Select(value => value.GetString())
                 .SequenceEqual(expected, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("Memory BIR DAG dependencies differ from Semantic → BIR.");
             keys[index] = new(names[index], digest, Array.AsReadOnly(expected));

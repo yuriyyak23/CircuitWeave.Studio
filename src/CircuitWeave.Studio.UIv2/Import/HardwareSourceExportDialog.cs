@@ -207,12 +207,17 @@ internal static class HardwareSourceExportDialog
             coreTarget.IsEnabled = !busy && coreHlsProfileFilesPresent;
             CSharpHlsStopStage? stage = coreTarget.SelectedItem as CSharpHlsStopStage?;
             resumeCoreStage.IsEnabled = !busy && coreHlsProfileFilesPresent &&
-                stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl;
+                (stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl ||
+                 stage is null && openScheduled is not null);
+            resumeCoreStage.Content = stage is null
+                ? "Publish from a saved stage checkpoint"
+                : "Resume from saved Schedule or checkpoint";
             compareForwarding.IsEnabled = !busy && coreHlsProfileFilesPresent &&
                 resumeCoreStage.IsChecked != true && stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl;
             saveCoreCheckpoint.IsEnabled = !busy && lastCoreStage is { CheckpointBytes: not null, CheckpointSha256: not null };
             saveCoreSchedule.IsEnabled = !busy && lastCoreStage?.StoredSchedule is not null;
-            useSchedule.IsEnabled = stage is null && !busy && openScheduled is not null && coreHlsProfileFilesPresent;
+            useSchedule.IsEnabled = stage is null && resumeCoreStage.IsChecked != true &&
+                !busy && openScheduled is not null && coreHlsProfileFilesPresent;
             coreHlsAvailability.Text = !producerRouteAvailable ? producerRouteReason : coreHlsProfileFilesPresent
                 ? "Core HLS host profiles found. Runtime pins and isolation are validated before one-use approval."
                 : "Core producer unavailable: machine-local Core host profile or external-tool sandbox profile is missing.";
@@ -401,16 +406,18 @@ internal static class HardwareSourceExportDialog
             if (stream.ReadByte() != -1) throw new InvalidDataException("Schedule input changed while reading.");
             var scheduled = new CSharpHlsScheduledInput(bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)),
                 stage is null or CSharpHlsStopStage.Rtl) { StopAfter = stage };
-            if (stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl &&
+            if (stage is null or CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl &&
                 resumeCoreStage.IsChecked == true)
             {
                 FileOpenPicker checkpointPicker = new(window.AppWindow.Id);
                 checkpointPicker.FileTypeFilter.Add(".cw-stage");
-                checkpointPicker.FileTypeFilter.Add(".cw-schedule");
+                if (stage is not null) checkpointPicker.FileTypeFilter.Add(".cw-schedule");
                 string? path = (await checkpointPicker.PickSingleFileAsync())?.Path;
                 if (path is null || Retired()) return null;
                 string digest = Path.GetFileNameWithoutExtension(path);
                 bool scheduleEntry = Path.GetExtension(path).Equals(".cw-schedule", StringComparison.OrdinalIgnoreCase);
+                if (stage is null && !Path.GetExtension(path).Equals(".cw-stage", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Publication resume requires a Core .cw-stage checkpoint.");
                 int maximum = scheduleEntry ? CSharpHlsProducerHost.MaximumStoredScheduleBytes : 64 * 1024 * 1024;
                 await using var checkpoint = File.OpenRead(path);
                 if (digest.Length != 64 || !digest.All(Uri.IsHexDigit) ||
@@ -603,7 +610,9 @@ internal static class HardwareSourceExportDialog
                 return;
             }
             resultPath = run.PublicationPath;
-            resultText.Text = "Scheduled HWIR and RTL candidate · " + scheduled.Sha256;
+            resultText.Text = scheduled.ResumeCheckpoint is null
+                ? "Scheduled HWIR and RTL candidate · " + scheduled.Sha256
+                : "Scheduled HWIR and RTL candidate · resumed checkpoint " + scheduled.ResumeCheckpoint.Sha256;
             try
             {
                 await ScheduledPublicationReopenStore.SaveAsync(run.PublicationPath, (stream, token) =>
@@ -972,11 +981,15 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsScheduledInput? scheduled = null;
                 byte[]? approvedRequest = null;
                 bool directPacked = false;
-                if (stage is not null || useSchedule.IsChecked == true)
+                if (stage is not null || useSchedule.IsChecked == true ||
+                    openScheduled is not null && resumeCoreStage.IsChecked == true)
                 {
                     scheduled = await PickScheduleAsync(actionToken, stage);
                     if (scheduled is null) return;
                 }
+                if (scheduled is { ResumeCheckpoint: not null } ||
+                    stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
+                    producerProfile = producerProfile with { EnableStageCheckpoints = true };
                 status.Text = "Core is creating and validating a canonical request from this pinned capture…";
                 Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
                     {
@@ -1204,11 +1217,15 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsScheduledInput? scheduled = null;
                 byte[]? approvedRequest = null;
                 bool directPacked = false;
-                if (stage is not null || useSchedule.IsChecked == true)
+                if (stage is not null || useSchedule.IsChecked == true ||
+                    openScheduled is not null && resumeCoreStage.IsChecked == true)
                 {
                     scheduled = await PickScheduleAsync(actionToken, stage);
                     if (scheduled is null) return;
                 }
+                if (scheduled is { ResumeCheckpoint: not null } ||
+                    stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
+                    producerProfile = producerProfile with { EnableStageCheckpoints = true };
                 bool replay = reuseCapture.IsChecked == true;
                 status.Text = replay ? "Reusing frozen project " + projectSnapshot.CaptureSha256 :
                     "Preparing the bounded project snapshot and pinned evaluator preview…";
@@ -1513,7 +1530,7 @@ internal static class HardwareSourceExportDialog
         });
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft coverage: ExplicitFilesOnly. Full project evaluation is unavailable on this passive route; compile items, conditions, ProjectReference closure, defines, generated sources and package references are not admitted.", TextWrapping = TextWrapping.Wrap });
-        header.Children.Add(new TextBlock { Text = "Core uses the root, intent, target and toolchain from the selected semantic context. Stage targets use the fixed pipeline route and require a pinned schedule input. To resume, select the original inputs and the saved Schedule or checkpoint. The resume uses the selected constraints and the saved certificate. Project capture requires the pinned Linux SDK runtime.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "Core uses the root, intent, target and toolchain from the selected semantic context. Stage targets require a pinned fixed-pipeline schedule input. To publish from a checkpoint, select Publication, the original inputs and the saved .cw-stage file. Project capture requires the pinned Linux SDK runtime.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = RunPolicyPresentation.LegacyRoute(language) + "\n" +
             RunPolicyPresentation.ReaderOnly(language), TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));

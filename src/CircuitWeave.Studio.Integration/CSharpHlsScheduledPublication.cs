@@ -13,6 +13,8 @@ public sealed class CSharpHlsScheduledPublication
     private readonly byte[] stdout;
     private readonly string manifest;
     private readonly string requestToolchain;
+    private readonly byte[]? approvedConstraints;
+    private readonly string? approvedConstraintsSha256;
     private readonly Dictionary<string,int> additionalPorts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ((int Width, string Signedness)[] Inputs,
         (int Width, string Signedness) Output)> rootInterfaces = new(StringComparer.Ordinal);
@@ -53,7 +55,16 @@ public sealed class CSharpHlsScheduledPublication
         primaryWidth = primary.GetProperty("resultWidth").GetInt32();
         byte[] frozen = schedule.ToArray();
         using var retained = JsonDocument.Parse(frozen, new JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
-        if (retained.RootElement.TryGetProperty("additionalResults", out var results))
+        if (!Same(Convert.ToHexString(SHA256.HashData(frozen)), scheduleSha256) ||
+            !Same(retained.RootElement.GetProperty("requestSha256").GetString(), pin))
+            throw new InvalidDataException("Approved schedule input differs from its digest or request.");
+        bool constraintsOnly = retained.RootElement.TryGetProperty("schema", out JsonElement inputSchema) &&
+            inputSchema.ValueKind == JsonValueKind.String &&
+            inputSchema.GetString() == "circuitweave.schedule-constraints/v1" &&
+            (!retained.RootElement.TryGetProperty("certificate", out JsonElement inputCertificate) ||
+             inputCertificate.ValueKind == JsonValueKind.Null);
+        if (retained.RootElement.TryGetProperty("additionalResults", out var results) &&
+            results.ValueKind != JsonValueKind.Null)
         {
             var selected = new HashSet<string>(StringComparer.Ordinal) { rootId };
             if (results.GetArrayLength() is < 1 or > 15) throw new InvalidDataException("Invalid result count.");
@@ -72,8 +83,11 @@ public sealed class CSharpHlsScheduledPublication
             imageSha256.ToLowerInvariant(), sourceSha256.ToLowerInvariant(), captureSha256.ToLowerInvariant(),
             null, null, emitRtl)
         {
-            RetainedSchedule = frozen, ScheduleSha256 = scheduleSha256.ToLowerInvariant()
+            RetainedSchedule = constraintsOnly ? null : frozen,
+            ScheduleSha256 = constraintsOnly ? null : scheduleSha256.ToLowerInvariant()
         };
+        approvedConstraints = constraintsOnly ? frozen : null;
+        approvedConstraintsSha256 = constraintsOnly ? scheduleSha256.ToLowerInvariant() : null;
     }
 
     public StudioWorkspaceSession Bind(StudioWorkspaceSession session)
@@ -95,10 +109,29 @@ public sealed class CSharpHlsScheduledPublication
         var provenance = Find("transition-provenance", StudioArtifactKind.CandidateRunProvenance);
         var bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
             CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
+        using var response = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        string? returnedScheduleSha = response.RootElement.TryGetProperty("scheduleSha256", out JsonElement responseSchedule) &&
+            responseSchedule.ValueKind == JsonValueKind.String ? responseSchedule.GetString() : null;
+        string? returnedConstraintsSha = response.RootElement.TryGetProperty("constraintsSha256", out JsonElement responseConstraints) &&
+            responseConstraints.ValueKind == JsonValueKind.String ? responseConstraints.GetString() : null;
+        string scheduleArtifactSha = approvedConstraints is null
+            ? expected.ScheduleSha256 ?? throw new InvalidDataException("The approved retained schedule pin is missing.")
+            : Digest(returnedScheduleSha)
+                ? returnedScheduleSha! : throw new InvalidDataException("Resumed result omits the produced retained schedule pin.");
+        if (approvedConstraints is not null &&
+            (!Same(returnedConstraintsSha, approvedConstraintsSha256) ||
+             !IsCompilationResultV1(stdout)))
+            throw new InvalidDataException("Resumed result does not bind the approved constraints separately from its returned schedule.");
+        StudioCSharpHlsTransitionExpectedV1 verifiedExpected = approvedConstraints is null ? expected : expected with
+        {
+            RetainedSchedule = CSharpHlsVerifiedPublicationArtifact.Read(session,
+                Find("retained-schedule", StudioArtifactKind.CandidateRunProvenance), 1024 * 1024, scheduleArtifactSha),
+            ScheduleSha256 = scheduleArtifactSha
+        };
         var result = IsCompilationResultV1(stdout)
-            ? CSharpHlsTransitionResultReader.ReadCore(0, stdout, bytes, expected,
-                ValidateCompilationResultV1(session, catalog, stdout, provenance))
-            : CSharpHlsTransitionResultReader.Read(0, stdout, bytes, expected);
+            ? CSharpHlsTransitionResultReader.ReadCore(0, stdout, bytes, verifiedExpected,
+                ValidateCompilationResultV1(session, catalog, stdout, provenance, scheduleArtifactSha))
+            : CSharpHlsTransitionResultReader.Read(0, stdout, bytes, verifiedExpected);
         if (result.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
             result.EvidenceStatus != StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched ||
             design.Hwir?.ArtifactId != "transition-design" || !Same(design.Hwir.RawSha256, result.HwirSha256) ||
@@ -115,7 +148,14 @@ public sealed class CSharpHlsScheduledPublication
                 throw new InvalidDataException("Scheduled artifact belongs to another snapshot.");
             return CSharpHlsVerifiedPublicationArtifact.Read(session, row, limit, sha);
         }
-        byte[] retainedSchedule = Read("retained-schedule", StudioArtifactKind.CandidateRunProvenance, expected.ScheduleSha256!, 1024 * 1024);
+        byte[] retainedSchedule = Read("retained-schedule", StudioArtifactKind.CandidateRunProvenance,
+            scheduleArtifactSha, 1024 * 1024);
+        if (approvedConstraints is not null)
+        {
+            byte[] constraints = Read("schedule-constraints", StudioArtifactKind.CandidateRunProvenance,
+                approvedConstraintsSha256!, 1024 * 1024);
+            ValidateResumedConstraints(approvedConstraints, constraints, retainedSchedule);
+        }
         var hardware = Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
         if (IsCompilationResultV1(stdout))
             ValidateScheduledArchitecture(stdout, hardware, retainedSchedule);
@@ -167,7 +207,7 @@ public sealed class CSharpHlsScheduledPublication
                 ? value : throw new InvalidDataException("Invalid lineage identity.");
             if (row.GetProperty("schema").GetString() != "circuitweave.scheduled-lineage/v1" ||
                 !Same(Pin("requestSha256"), expected.RequestSha256) || !Same(Pin("hwirSha256"), result.HwirSha256) ||
-                !Same(Pin("evidenceSha256"), result.ProvenanceSha256) || !Same(Pin("scheduleSha256"), expected.ScheduleSha256) ||
+                !Same(Pin("evidenceSha256"), result.ProvenanceSha256) || !Same(Pin("scheduleSha256"), scheduleArtifactSha) ||
                 !string.Equals(row.GetProperty("rtlSha256").GetString(),result.RtlSha256,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Scheduled lineage differs from pinned artifacts.");
             using var ir = JsonDocument.Parse(hardware, new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -264,6 +304,61 @@ public sealed class CSharpHlsScheduledPublication
     private static bool Same(string? left, string? right) => left is { Length: 64 } &&
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    private static void ValidateResumedConstraints(byte[] approvedBytes, byte[] publishedBytes, byte[] retainedBytes)
+    {
+        using JsonDocument approved = JsonDocument.Parse(approvedBytes, new JsonDocumentOptions
+            { MaxDepth = 16, AllowDuplicateProperties = false });
+        using JsonDocument published = JsonDocument.Parse(publishedBytes, new JsonDocumentOptions
+            { MaxDepth = 16, AllowDuplicateProperties = false });
+        using JsonDocument retained = JsonDocument.Parse(retainedBytes, new JsonDocumentOptions
+            { MaxDepth = 16, AllowDuplicateProperties = false });
+        JsonElement approvedRoot = approved.RootElement;
+        JsonElement publishedRoot = published.RootElement;
+        JsonElement retainedRoot = retained.RootElement;
+        if (approvedRoot.ValueKind != JsonValueKind.Object || publishedRoot.ValueKind != JsonValueKind.Object ||
+            retainedRoot.ValueKind != JsonValueKind.Object ||
+            approvedRoot.GetProperty("schema").GetString() != "circuitweave.schedule-constraints/v1" ||
+            publishedRoot.GetProperty("schema").GetString() != "circuitweave.schedule-constraints/v1" ||
+            retainedRoot.GetProperty("schema").GetString() != "circuitweave.retained-schedule/v1" ||
+            !retainedRoot.TryGetProperty("certificate", out JsonElement certificate) ||
+            certificate.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Resumed schedule or constraints artifact schema is invalid.");
+        Dictionary<string, JsonElement> approvedFields = approvedRoot.EnumerateObject()
+            .Where(property => property.Name is not ("schema" or "certificate"))
+            .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+        Dictionary<string, JsonElement> publishedFields = publishedRoot.EnumerateObject()
+            .Where(property => property.Name is not ("schema" or "certificate"))
+            .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+        Dictionary<string, JsonElement> retainedFields = retainedRoot.EnumerateObject()
+            .Where(property => property.Name is not ("schema" or "certificate"))
+            .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+        foreach (string key in approvedFields.Keys.Union(publishedFields.Keys, StringComparer.Ordinal)
+                     .Union(retainedFields.Keys, StringComparer.Ordinal))
+        {
+            bool hasApproved = approvedFields.TryGetValue(key, out JsonElement approvedValue);
+            bool hasPublished = publishedFields.TryGetValue(key, out JsonElement publishedValue);
+            bool hasRetained = retainedFields.TryGetValue(key, out JsonElement retainedValue);
+            if (hasApproved && hasPublished && hasRetained)
+            {
+                if (!JsonElement.DeepEquals(approvedValue, publishedValue) ||
+                    !JsonElement.DeepEquals(approvedValue, retainedValue))
+                    throw new InvalidDataException("Resumed retained schedule does not match its approved constraints.");
+            }
+            else if (key == "dedicatedForwarding" &&
+                     (!hasApproved || !approvedValue.GetBoolean()) &&
+                     (!hasPublished || !publishedValue.GetBoolean()) &&
+                     (!hasRetained || !retainedValue.GetBoolean()))
+                continue;
+            else if (key == "additionalResults" &&
+                     (!hasApproved || approvedValue.ValueKind == JsonValueKind.Null) &&
+                     (!hasPublished || publishedValue.ValueKind == JsonValueKind.Null) &&
+                     (!hasRetained || retainedValue.ValueKind == JsonValueKind.Null))
+                continue;
+            else
+                throw new InvalidDataException("Resumed publication omitted or changed an approved schedule constraint.");
+        }
+    }
 
     private static string? ArtifactSha(JsonElement artifacts, string id)
     {
@@ -415,7 +510,7 @@ public sealed class CSharpHlsScheduledPublication
     }
 
     private (string Provenance, string? Rtl) ValidateCompilationResultV1(StudioWorkspaceSession session,
-        CompiledDesignCatalog catalog, byte[] response, StudioArtifactInspection provenance)
+        CompiledDesignCatalog catalog, byte[] response, StudioArtifactInspection provenance, string scheduleArtifactSha)
     {
         using JsonDocument document = JsonDocument.Parse(response, new JsonDocumentOptions
         {
@@ -434,7 +529,8 @@ public sealed class CSharpHlsScheduledPublication
             !Same(Text(root, "manifestSha256"), manifest) ||
             !Same(Text(root, "producerImageSha256"), expected.ProducerImageSha256) ||
             !Same(Text(root, "producerSourceSnapshotSha256"), expected.ProducerSourceSnapshotSha256) ||
-            !Same(Text(root, "scheduleSha256"), expected.ScheduleSha256) ||
+            !Same(Text(root, "scheduleSha256"), scheduleArtifactSha) ||
+            approvedConstraints is not null && !Same(Text(root, "constraintsSha256"), approvedConstraintsSha256) ||
             Text(root, "defaultRootId") != rootId ||
             Text(root, "publicationStatus") != "CandidateOnly" ||
             !root.TryGetProperty("toolchain", out JsonElement toolchain) || toolchain.ValueKind != JsonValueKind.Object ||

@@ -1,6 +1,6 @@
 # Studio current status · Strategy 4.0
 
-Updated 2026-12-16 from permitted Studio production sources at local revision `244a832ef90dc56524cea6db3eb94d3a808c9148` (local `master`). Full prior receipts and dated audit details remain in [status history](STATUS-HISTORY-2026-12-16.md). Historical evidence applies only to its recorded revisions and inputs.
+Updated 2026-12-17 from permitted Studio production sources at local revision `244a832ef90dc56524cea6db3eb94d3a808c9148` (local `master`). Full prior receipts and dated audit details remain in [status history](STATUS-HISTORY-2026-12-16.md). Historical evidence applies only to its recorded revisions and inputs.
 
 ## Confirmed production mechanisms
 
@@ -11,7 +11,7 @@ Updated 2026-12-16 from permitted Studio production sources at local revision `2
 - Scalar `--result-format compilation-v1` support is separate from the scheduled binding above. Its full live consumer run and accepted Catalog admission have not been demonstrated by this status.
 - Workspace handoff retains the last accepted publication when candidate opening fails or is cancelled.
 - UIv2 capture and project routes use HardwareSourceExportDialog → CSharpHlsBuildCoordinator → CSharpHlsProducerHost. The dialog can stop after BIR, Architecture, Schedule, HWIR, or RTL. The Host approves pinned inputs and calls Core --stop-after. Successful stage observations expose the returned stage DAG and physical IDs. Forwarding comparison is available for supported scheduled stages.
-- Schedule checkpoints use Core --schedule-store and --resume-schedule. UIv2 saves a .cw-schedule checkpoint after Schedule and can reopen it with the exact request and null-certificate constraints to continue Schedule, HWIR, or RTL. Stage checkpoints remain a separate --stage-store / --resume-stage path. Approval pins schedule entry bytes and stage key, which Core verifies on resume. These flows do not populate saved variants in Catalog or connect project pin replacement lifecycle.
+- Schedule checkpoints use Core --schedule-store and --resume-schedule. UIv2 saves a .cw-schedule checkpoint after Schedule and can reopen it with the exact request and null-certificate constraints to continue Schedule, HWIR, or RTL. Stage checkpoints remain a separate --stage-store / --resume-stage path. Approval pins schedule entry bytes and stage key, which Core verifies on resume. Saved scheduled variants can now be discovered in ProjectOverviewPage from user-local recovery records plus Recent path hints and opened through ordinary workspace loading after revalidation. Project pin replacement lifecycle remains unconnected.
 
 ## Open Strategy 4 work
 
@@ -20,7 +20,7 @@ Updated 2026-12-16 from permitted Studio production sources at local revision `2
 - ARCH-01/02 and DEV-10/11/23. Carry per-root input/output bindings and certificate-backed effective latency, II, and resource assignments through UIv2.
 - AD-04/05. Consume typed Architecture Model data for storage, memory, resources, interfaces, and hierarchy.
 - DEV-12/21. Complete Host-constraint integration into cyclic scheduling and verify fail-closed behavior across profiles. The scheduled publication reader currently validates retained schedule identity, timing, ordered root interfaces and HWIR ports; broader profile coverage and runtime evidence remain open.
-- AD-06/07. Reuse content-addressed workspace artifacts with stage dependency invalidation. UIv2 can save and reopen Schedule and stage checkpoints through the Host, but persisted workspace DAG/catalog variant discovery and project retention pin replacement are not connected.
+- AD-06/07. Reuse content-addressed workspace artifacts with stage dependency invalidation. UIv2 exposes saved scheduled variants from per-user recovery records and Recent hints, reopens and revalidates them, then applies a pre-commit design/schedule/HWIR guard. This remains a bounded path-addressed recovery index, not a unified immutable variant DAG; project retention pin replacement remains unconnected.
 - DEV-14–18/22. Expose hierarchy and semantic-to-hardware navigation from accepted metadata.
 - Complete the unchanged Actual8080 ADC route through signed generator observation, common compilation, RTL, and accepted UIv2 publication.
 - Complete RAM admission, explicit Prototype isolation receipt handling, and remaining operation cancellation/cleanup. Scheduled CompilationResult/v1 source admission is implemented as described above; a live run and runtime acceptance remain unverified.
@@ -80,3 +80,14 @@ Source integration only. Atomic replacement, recovery validation and accepted-st
 ProjectOverviewPage exposes current and saved scheduled designs. Discovery combines user-local locator files for persisted recovery records with existing Recent publication hints. Each candidate is reopened through the ordinary workspace gateway, then its recovery context is rebound to the admitted manifest, design and artifact inventory. The comparison group shares Core snapshot, root, execution profile, semantic ID and BIR ID. A Core publication project ID is request-specific, so each variant retains its own project and manifest identity. The UI reports latency and II relative to the active variant, forwarding mode, schedule digest, assigned resource instances, capacity, assignment counts and resource issue interval. Opening a saved variant uses the ordinary workspace open path with the requested design key, architecture, schedule digest and HWIR pin as a pre-commit guard. Changed candidates require a refresh.
 
 This is source integration only. Windows refused to start the production build because process resources were exhausted. Discovery, switching and comparison have not been exercised at runtime. Discovery validates up to 24 candidate paths. A Recent hint still requires the local recovery record for scheduled admission. Full operation/FU provenance depends on the Core lineage contract.
+
+
+## Auditor update ChatGPT_arh4.0_upd5 · 2026-12-17
+
+Studio source adds saved scheduled variant discovery and switching in ProjectOverviewPage. Discovery reopens candidate paths through the ordinary gateway, reads trusted per-user recovery context, rebinds the scheduled result to its publication and Catalog, and groups same Core snapshot/root/profile/SemanticId/BirId while keeping ArchitectureId, schedule and HWIR digest distinct. ProjectId is request-derived and differs across requests, so it is not the compatibility key. The UI shows schedule, latency, II, resource assignments and capacity/issue interval, and opens a selected variant through ordinary workspace admission with pre-commit architecture/schedule/HWIR pin checks. Legacy Recent hints provide paths only; without trusted request recovery context the scheduled publication is refused for reopen.
+
+The current grouping requires the same profile. Fixed, temporal and FSM variants therefore do not yet share one comparison group. The list reports latency and II deltas against the current variant. Pareto analysis and related-assembly grouping remain open.
+
+Host RunAsync rejects a stage-only preview and RunStageAsync rejects a publication preview, including when a resume checkpoint is present. Both import routes offer .cw-stage under the Publication target with one-use approval. The dialog enables checkpoint export for Schedule/HWIR/RTL actions and checkpoint input for explicit resume. .cw-schedule remains a stage-resume input. Windows refused to start the production build due to exhausted process resources. Runtime and tests were not run.
+
+Integration checks the pinned input constraints separately from the emitted retained schedule on checkpoint publication. The scheduled binding rereads both artifacts, validates the retained certificate and constraint fields, and uses the retained schedule identity for lineage and Catalog. Local recovery stores the original constraints and producer response and follows the same admission path on reopen.
