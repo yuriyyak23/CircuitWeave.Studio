@@ -1089,8 +1089,8 @@ public static partial class CSharpHlsProducerHost
             if (preview.Schedule is null && !preview.IsDirectPacked)
             {
                 (receiptBytes, guestPublication, atomicReceiptSha256) = ReadCompilationResultResponse(process.StandardOutput,
-                    preview.RequestSha256, preview.Profile.SourceSnapshotSha256, preview.ProducerImageSha256,
-                    preview.ProducerSourceSnapshotSha256);
+                    preview.RequestSha256, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256,
+                    preview.Profile.SourceSnapshotSha256);
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                     preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
             }
@@ -1303,8 +1303,8 @@ public static partial class CSharpHlsProducerHost
     }
 
     internal static (byte[] Receipt, string Publication, string? AtomicReceiptSha256) ReadCompilationResultResponse(
-        byte[] stdout, string expectedRequestSha256, string expectedSnapshotSha256,
-        string expectedProducerImageSha256, string expectedProducerSourceSnapshotSha256)
+        byte[] stdout, string expectedRequestSha256, string expectedProducerImageSha256,
+        string expectedProducerSourceSnapshotSha256, string expectedProfileSourceSnapshotSha256)
     {
         if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Core compilation result exceeds its byte bound.");
@@ -1323,11 +1323,23 @@ public static partial class CSharpHlsProducerHost
             Text(root, "verification") != "NotRun" || !root.TryGetProperty("independentlyVerified", out JsonElement verified) ||
             verified.ValueKind != JsonValueKind.False || Text(root, "requestSha256") is not { } requestSha ||
             !EqualDigest(requestSha, expectedRequestSha256) || Text(root, "snapshotSha256") is not { } snapshotSha ||
-            !EqualDigest(snapshotSha, expectedSnapshotSha256) || Text(root, "publication") != "/output/workspace/studio.project.json" ||
+            !Regex.IsMatch(snapshotSha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+            Text(root, "publication") != "/output/workspace/studio.project.json" ||
             Text(root, "producerImageSha256") is not { } imageSha || !EqualDigest(imageSha, expectedProducerImageSha256) ||
             Text(root, "producerSourceSnapshotSha256") is not { } sourceSha || !EqualDigest(sourceSha, expectedProducerSourceSnapshotSha256) ||
             !root.TryGetProperty("producerReceipt", out JsonElement receipt) || receipt.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Core CompilationResult/v1 does not match the approved scalar run.");
+        if (Text(receipt, "snapshotSha256") is not { } receiptSnapshotSha || !EqualDigest(receiptSnapshotSha, snapshotSha) ||
+            Text(receipt, "requestSha256") is not { } receiptRequestSha || !EqualDigest(receiptRequestSha, expectedRequestSha256))
+            throw new InvalidDataException("CompilationResult/v1 identity differs from its embedded producer receipt.");
+        if (Text(receipt, "producerSourceSnapshotSha256") is not { } receiptSourceSha ||
+            !EqualDigest(receiptSourceSha, expectedProfileSourceSnapshotSha256))
+            throw new InvalidDataException("CompilationResult/v1 producer source snapshot differs from the pinned runtime profile.");
+        if (Text(root, "manifestSha256") is not { } manifestSha || !Regex.IsMatch(manifestSha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+            Text(root, "studioSnapshot") is not { } studioSnapshot || !Regex.IsMatch(studioSnapshot, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+            !string.Equals(Text(receipt, "manifestSha256"), manifestSha, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Text(receipt, "studioSnapshotSha256"), studioSnapshot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("CompilationResult/v1 publication identity differs from its embedded receipt.");
         string? atomicSha = null;
         if (!root.TryGetProperty("atomicReceipt", out JsonElement atomicReceipt) || atomicReceipt.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Core CompilationResult/v1 is missing its atomic receipt pointer.");
@@ -1339,6 +1351,16 @@ public static partial class CSharpHlsProducerHost
             Text(atomicReceipt, "artifactId") != "csharp-hls-atomic-receipt" || Text(atomicReceipt, "sha256") is not { } atomicDigest ||
             !Regex.IsMatch(atomicDigest, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant))
             throw new InvalidDataException("Compilation result atomic receipt pointer is invalid.");
+        if (!root.TryGetProperty("publicationEvidence", out JsonElement evidence) || evidence.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core CompilationResult/v1 is missing its publication evidence pointer.");
+        HashSet<string> evidenceFields = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in evidence.EnumerateObject())
+            if (!evidenceFields.Add(property.Name) || property.Name is not ("schema" or "artifactId" or "sha256"))
+                throw new InvalidDataException("Compilation result publication evidence pointer has duplicate or unsupported fields.");
+        if (evidenceFields.Count != 3 || Text(evidence, "schema") != "circuitweave.csharp-hls-publication-evidence/v3" ||
+            Text(evidence, "artifactId") != "csharp-hls-publication-evidence" || Text(evidence, "sha256") is not { } evidenceDigest ||
+            !Regex.IsMatch(evidenceDigest, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Compilation result publication evidence pointer is invalid.");
         atomicSha = atomicDigest;
         byte[] receiptBytes = Encoding.UTF8.GetBytes(receipt.GetRawText());
         if (receiptBytes.Length is < 1 or > 512 * 1024)
