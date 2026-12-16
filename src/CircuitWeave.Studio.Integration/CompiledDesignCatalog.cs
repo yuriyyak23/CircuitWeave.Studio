@@ -19,7 +19,11 @@ public sealed record StudioCompiledDesign(
     StudioCompiledDesignKey Key, string? RootId, string? ModuleName, string? TopModuleId,
     string? ProfileId, StudioCompiledDesignStatus Status,
     StudioCatalogArtifact? Hwir, string? CanonicalHwirSha256,
-    StudioCatalogArtifact? Rtl, string? RtlStatus, string? RtlMapping);
+    StudioCatalogArtifact? Rtl, string? RtlStatus, string? RtlMapping)
+{
+    public string? ScheduleSha256 { get; internal init; }
+    public int? LatencyCycles { get; internal init; }
+}
 
 // Immutable metadata projection of one already-loaded workspace. Nothing here
 // reopens files, grants execution, upgrades evidence or replaces read-at-use.
@@ -136,8 +140,15 @@ public sealed class CompiledDesignCatalog
                 // are not inferred from filenames, a preview, or naming conventions.
                 string? top = root.HwirArtifactId is not null && root.HwirArtifactId == manifest.DefaultGraphArtifactId
                     ? session.Graph.TopModuleId : null;
-                designs.Add(new(Key(root.RootId), root.RootId, root.ModuleName, top, null, status,
-                    hwir, NormalizeOptionalDigest(root.CanonicalHwirSha256), rtl, root.RtlStatus, root.RtlMapping));
+                var scheduled = session.ScheduledCandidate;
+                if (scheduled is not null && (index.Roots.Count != 1 || hwir?.RawSha256 != scheduled.HwirSha256 ||
+                    rtl?.RawSha256 != scheduled.RtlSha256 || !artifacts.TryGetValue("retained-schedule", out var retained) ||
+                    retained.RawSha256 != scheduled.ScheduleSha256))
+                    throw new InvalidDataException("Scheduled catalog pins no longer match the loaded candidate.");
+                designs.Add(new(Key(root.RootId), root.RootId, root.ModuleName, top,
+                    scheduled is null ? null : "hwp-clocked-fixed-pipeline-v1", status,
+                    hwir, NormalizeOptionalDigest(root.CanonicalHwirSha256), rtl, root.RtlStatus, root.RtlMapping)
+                    { ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles });
             }
             var selected = designs.SingleOrDefault(d => d.Key.DesignId == index.DefaultRootId);
             if (selected is null || selected.Status != StudioCompiledDesignStatus.CandidateHwirPublished)

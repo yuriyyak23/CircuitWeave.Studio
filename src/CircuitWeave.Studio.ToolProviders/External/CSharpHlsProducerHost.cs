@@ -8,6 +8,8 @@ using CircuitWeave.Studio.ToolProviders;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
+public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl);
+
 /// <summary>Machine-local pins for one self-contained Linux Core producer and its RTL tool.</summary>
 public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string RuntimeDirectory,
     string LockFilePath, string LockFileSha256, string SourceHead, string FirtoolWslPath,
@@ -261,6 +263,9 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
 
     internal string StageRoot { get; }
     internal byte[] RequestBytes { get; }
+    internal CSharpHlsScheduledInput? Schedule { get; init; }
+    public string? ScheduleSha256 => Schedule?.Sha256;
+    public byte[] CopyRequestBytes() => RequestBytes.ToArray();
     internal CSharpHlsProducerRuntimeProfile Profile { get; }
     internal YosysWslRuntimeProfile SystemProfile { get; }
     internal string PreviewDigest { get; }
@@ -444,7 +449,7 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile,
         ReadOnlyMemory<byte> requestBytes, CancellationToken cancellationToken = default,
         CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null,
-        CSharpHlsGeneratorRouteRun? generatorRouteRun = null)
+        CSharpHlsGeneratorRouteRun? generatorRouteRun = null, CSharpHlsScheduledInput? scheduled = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(systemProfile);
@@ -456,6 +461,20 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
 
         byte[] frozenRequest = requestBytes.ToArray();
+        if (scheduled is not null)
+        {
+            if (scheduled.Bytes.Length is < 1 or > 1024 * 1024)
+                throw new InvalidDataException("Retained schedule exceeds the Core byte limit.");
+            byte[] frozenSchedule = scheduled.Bytes.ToArray();
+            string pin = Convert.ToHexString(SHA256.HashData(frozenSchedule)).ToLowerInvariant();
+            if (!string.Equals(pin, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Retained schedule differs from the selected input.");
+            using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16 });
+            if (!string.Equals(scheduleDocument.RootElement.GetProperty("requestSha256").GetString(),
+                    Convert.ToHexString(SHA256.HashData(frozenRequest)), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Retained schedule belongs to another request.");
+            scheduled = new(frozenSchedule, pin, scheduled.EmitRtl);
+        }
         ValidateLegacyRequestVersion(frozenRequest);
 
         if (projectCaptureReceipt is not null)
@@ -491,13 +510,15 @@ public static partial class CSharpHlsProducerHost
             generatorRouteReceiptSha ?? "",
             WslCgroupProcessRunner.BoundaryDescription,
             "closed-fs-v1", "output-v1"));
+        if (scheduled is not null)
+            previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
         DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
             systemProfile, system.IdentitySha256,
             firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
-            generatorRouteRun?.ReceiptBytes.ToArray());
+            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled };
     }
 
     /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
@@ -505,7 +526,7 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile,
         ReadOnlyMemory<byte> captureBytes, string expectedCaptureSha256,
         ReadOnlyMemory<byte> semanticContextBytes, CancellationToken cancellationToken = default,
-        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null)
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(systemProfile);
@@ -693,7 +714,7 @@ public static partial class CSharpHlsProducerHost
                 !EqualDigest(firtoolRuntime.IdentitySha256, firtoolAfter.IdentitySha256))
                 throw new InvalidDataException("STALE: Core, host, or firtool runtime changed while creating the semantic request.");
             return await PrepareAsync(profile, systemProfile, requestBytes, cancellationToken,
-                projectCaptureReceipt).ConfigureAwait(false);
+                projectCaptureReceipt, scheduled: scheduled).ConfigureAwait(false);
         }
         finally
         {
@@ -934,6 +955,13 @@ public static partial class CSharpHlsProducerHost
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot,
                 runtimePins, cancellationToken).ConfigureAwait(false));
             await using FileStream requestLease = OpenReadLease(requestPath);
+            string schedulePath = Path.Combine(inputRoot, "schedule.json");
+            if (preview.Schedule is { } staged)
+                await File.WriteAllBytesAsync(schedulePath, staged.Bytes.ToArray(), cancellationToken).ConfigureAwait(false);
+            await using FileStream? scheduleLease = preview.Schedule is null ? null : OpenReadLease(schedulePath);
+            if (scheduleLease is not null && !EqualDigest(Convert.ToHexString(
+                    await SHA256.HashDataAsync(scheduleLease, cancellationToken).ConfigureAwait(false)), preview.ScheduleSha256!))
+                throw new InvalidDataException("Staged schedule differs from the approved bytes.");
             if (!EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(requestLease, cancellationToken)
                     .ConfigureAwait(false)), preview.RequestSha256))
                 throw new InvalidDataException("STALE: staged Core request differs from the approved request digest.");
@@ -984,6 +1012,11 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
+            if (preview.Schedule is { } schedule)
+            {
+                guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
+                if (schedule.EmitRtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
+            }
             if (preview.ProjectCaptureReceipt is { } captureReceipt)
                 guestArgs.AddRange(["--source-display-root", captureReceipt.ProjectSourceRoot]);
             if (requiresGeneratorAttestation)
@@ -1037,10 +1070,27 @@ public static partial class CSharpHlsProducerHost
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
             }
 
-            (byte[] receiptBytes, string guestPublication, string? atomicReceiptSha256) =
-                ReadProducerResponse(process.StandardOutput);
-            ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
-                preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+            byte[] receiptBytes = [];
+            string? atomicReceiptSha256 = null;
+            string? guestPublication;
+            if (preview.Schedule is null)
+            {
+                (receiptBytes, guestPublication, atomicReceiptSha256) = ReadProducerResponse(process.StandardOutput);
+                ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
+                    preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+            }
+            else
+            {
+                using var response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
+                var result = response.RootElement;
+                if (result.GetProperty("status").GetString() != "CandidateOnly" ||
+                    result.GetProperty("code").GetString() != "CWHLS0000" ||
+                    result.GetProperty("scheduleSha256").GetString() != preview.ScheduleSha256 ||
+                    !string.Equals(result.GetProperty("requestSha256").GetString(), preview.RequestSha256,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Scheduled producer response differs from the approved run.");
+                guestPublication = result.GetProperty("publication").GetString();
+            }
             if (guestPublication != "/output/workspace/studio.project.json")
                 throw new InvalidDataException("Core producer response identifies a different publication path.");
             string manifestPath = Path.Combine(publicationRoot, "workspace", "studio.project.json");
@@ -1064,6 +1114,7 @@ public static partial class CSharpHlsProducerHost
                 preview.GeneratorRouteReceiptBytes?.ToArray());
 
             await requestLease.DisposeAsync().ConfigureAwait(false);
+            if (scheduleLease is not null) await scheduleLease.DisposeAsync().ConfigureAwait(false);
             foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false);
             leases.Clear();
             Directory.Delete(runtimeRoot, recursive: true);

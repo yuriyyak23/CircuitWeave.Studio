@@ -27,7 +27,8 @@ internal static class HardwareSourceExportDialog
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
-        StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English)
+        StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
+        Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -36,7 +37,7 @@ internal static class HardwareSourceExportDialog
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language, openScheduled);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -73,7 +74,8 @@ internal static class HardwareSourceExportDialog
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
-        StudioCSharpHlsValidationMode? requestedMode, UiLanguage language)
+        StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
+        Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         var dispatcher = window.DispatcherQueue;
@@ -137,6 +139,8 @@ internal static class HardwareSourceExportDialog
             File.Exists(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json")) &&
             File.Exists(Path.Combine(sampleDirectory, "external-tools.local.json"));
         Button runCoreHls = new Button { Content = "Build from Core request…", IsEnabled = coreHlsProfileFilesPresent };
+        CheckBox useSchedule = new() { Content = "Use retained schedule and emit clocked RTL for this capture",
+            IsEnabled = openScheduled is not null && coreHlsProfileFilesPresent };
         Button runCoreProjectHls = new Button { Content = "Capture project and build Core C# HLS…", IsEnabled = false };
         Button cancelCoreHls = new Button { Content = "Cancel Core run", IsEnabled = false };
         TextBlock coreHlsAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -297,6 +301,91 @@ internal static class HardwareSourceExportDialog
                 65536, FileOptions.Asynchronous | FileOptions.WriteThrough);
             await stream.WriteAsync(bytes, cancellationToken);
             await stream.FlushAsync(cancellationToken);
+        }
+        static (CSharpHlsProjectCaptureHostReceipt Receipt, string Sha) VerifyProjectLineage(
+            CSharpHlsProducerRun run, string? captureSha, string requestSha)
+        {
+            CSharpHlsProjectCaptureHostReceipt captureHostReceipt = run.HostReceipt.ProjectCaptureReceipt ??
+                throw new InvalidDataException("Producer host receipt did not retain the approved project capture receipt.");
+            string captureHostReceiptSha = Convert.ToHexString(SHA256.HashData(
+                JsonSerializer.SerializeToUtf8Bytes(captureHostReceipt,
+                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false })))
+                .ToLowerInvariant();
+            if (!string.Equals(captureHostReceiptSha, run.HostReceipt.ProjectCaptureReceiptSha256,
+                    StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Producer host receipt is not bound to the exact Core project capture receipt.");
+            if (run.HostReceipt.GeneratorRouteReceipt is { } routeReceipt)
+            {
+                byte[] routeReceiptBytes = run.HostReceipt.GeneratorRouteReceiptBytes ??
+                    throw new InvalidDataException("Producer host receipt omitted the raw Core generator-route receipt bytes.");
+                string routeReceiptSha = Convert.ToHexString(SHA256.HashData(routeReceiptBytes));
+                if (routeReceiptBytes.Length is < 1 or > CSharpHlsGeneratorRouteHost.MaximumReceiptBytes ||
+                    !string.Equals(routeReceiptSha, run.HostReceipt.GeneratorRouteReceiptSha256,
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !GeneratorRouteReceiptBytesAgree(routeReceiptBytes, routeReceipt) ||
+                    routeReceipt.Schema != CSharpHlsGeneratorRouteHost.ReceiptSchema || routeReceipt.Status != "Ready" ||
+                    routeReceipt.Evidence != "StructuralOnly" || routeReceipt.Execution != "NotEstablished" ||
+                    !string.Equals(routeReceipt.CaptureSha256, captureHostReceipt.CaptureSha256,
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(routeReceipt.AttachedCaptureSha256, captureSha,
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(routeReceipt.FinalHlsRequestSha256, requestSha,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Core generator route receipt SHA or capture/request lineage does not match this project publication.");
+            }
+            else if (run.HostReceipt.GeneratorRouteReceiptBytes is not null ||
+                     run.HostReceipt.GeneratorRouteReceiptSha256 is not null ||
+                     !string.Equals(captureHostReceipt.CaptureSha256, captureSha,
+                         StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Producer receipt has inconsistent generator-route state or does not bind the exact project capture.");
+            return (captureHostReceipt, captureHostReceiptSha);
+        }
+
+        async Task<CSharpHlsScheduledInput?> PickScheduleAsync(CancellationToken actionToken)
+        {
+            FileOpenPicker picker = new(window.AppWindow.Id);
+            picker.FileTypeFilter.Add(".json");
+            string? schedulePath = (await picker.PickSingleFileAsync())?.Path;
+            if (schedulePath is null || Retired()) return null;
+            await using var stream = File.OpenRead(schedulePath);
+            if (stream.Length is < 1 or > 1024 * 1024)
+                throw new InvalidDataException("A retained schedule must be at most 1 MiB.");
+            byte[] bytes = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(bytes, actionToken);
+            return new(bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)), true);
+        }
+
+        async Task OpenScheduledAsync(CSharpHlsProducerRun run, byte[]? approvedRequest,
+            CSharpHlsScheduledInput scheduled, string captureSha256, CancellationToken actionToken)
+        {
+            if (openScheduled is null || approvedRequest is null)
+                throw new InvalidDataException("Missing scheduled workspace context.");
+            var host = run.HostReceipt;
+            var binding = new CSharpHlsScheduledPublication(approvedRequest, host.RequestSha256,
+                captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
+                scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
+                run.ProducerResponse, host.StandardOutputSha256, host.ManifestSha256);
+            string directory = Directory.GetParent(Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
+            await WriteReceiptAsync(Path.Combine(directory, "scheduled-host-receipt.json"),
+                JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    schema = "circuitweave.studio.scheduled-host-receipt/v1",
+                    producerHostReceipt = host, scheduleSha256 = scheduled.Sha256, captureSha256,
+                    producerResponse = run.ProducerResponse, qualification = "CandidateOnly"
+                }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), actionToken);
+            bool accepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
+                ct => openScheduled(run.PublicationPath, binding, ct), actionToken, run.KeepPublication);
+            if (!accepted)
+            {
+                status.Text = "Scheduled publication was not accepted. The current workspace is unchanged.";
+                return;
+            }
+            resultPath = run.PublicationPath;
+            resultText.Text = "Scheduled HWIR and RTL candidate · " + scheduled.Sha256;
+            status.Text = "Scheduled candidate opened in the design catalog.";
+            operationHistory.Add(status.Text + " " + resultPath);
+            if (!Retired()) closeAfterAction = true;
+
         }
         void RefreshPlannedOutput()
         {
@@ -610,12 +699,24 @@ internal static class HardwareSourceExportDialog
                 byte[] captureBytes = await File.ReadAllBytesAsync(capturePath, actionToken);
                 byte[] contextBytes = await File.ReadAllBytesAsync(contextPath, actionToken);
                 string captureSha256 = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
+                CSharpHlsScheduledInput? scheduled = null;
+                byte[]? approvedRequest = null;
+                if (useSchedule.IsChecked == true)
+                {
+                    scheduled = await PickScheduleAsync(actionToken);
+                    if (scheduled is null) return;
+                }
                 status.Text = "Core is creating and validating a canonical request from this pinned capture…";
                 CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedFromCaptureAsync(
                     producerProfile, hostProfile, captureBytes, captureSha256, contextBytes, preview => OnUiAsync<bool>(async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
                         string requestSummary = SummarizeCaptureAndContext(captureBytes, contextBytes);
+                        if (scheduled is not null)
+                        {
+                            approvedRequest = preview.CopyRequestBytes();
+                            requestSummary += "\nScheduled clocked RTL candidate · schedule SHA-256 " + preview.ScheduleSha256;
+                        }
                         ContentDialog approval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -637,7 +738,7 @@ internal static class HardwareSourceExportDialog
                             CloseButtonText = "Cancel"
                         };
                         return await ConfirmAsync(approval, actionToken);
-                    }), actionToken, requestedMode: requestedMode);
+                    }), actionToken, requestedMode: requestedMode, scheduled: scheduled);
                 if (run is null)
                 {
                     if (!Retired()) status.Text = "Core C# HLS run cancelled before execution; current publication is unchanged.";
@@ -646,6 +747,11 @@ internal static class HardwareSourceExportDialog
                 await using (run)
                 {
                     actionToken.ThrowIfCancellationRequested();
+                    if (scheduled is not null)
+                    {
+                        await OpenScheduledAsync(run, approvedRequest, scheduled, captureSha256, actionToken);
+                        return;
+                    }
                     status.Text = "Validating the bounded receipt and one loader snapshot…";
                     StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
                         .OpenAsync(run.PublicationPath, actionToken);
@@ -807,6 +913,13 @@ internal static class HardwareSourceExportDialog
                 if (!string.Equals(hostProfile.Distribution, producerProfile.Distribution, StringComparison.Ordinal))
                     throw new InvalidDataException("Core producer and WSL host profile distributions differ.");
 
+                CSharpHlsScheduledInput? scheduled = null;
+                byte[]? approvedRequest = null;
+                if (useSchedule.IsChecked == true)
+                {
+                    scheduled = await PickScheduleAsync(actionToken);
+                    if (scheduled is null) return;
+                }
                 status.Text = "Preparing the bounded project snapshot and pinned evaluator preview…";
                 CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedProjectCaptureAndProduceAsync(
                     producerProfile, hostProfile, local.ToCaptureRuntimeProfile(), workspaceRoot,
@@ -847,6 +960,11 @@ internal static class HardwareSourceExportDialog
                                 " · " + projectCaptureReceipt.TargetFramework + " / " + projectCaptureReceipt.Configuration +
                                 " · ProjectEvaluated · " + projectCaptureReceipt.CapturedSourceCount + " source(s)"
                             : "Frozen Core capture · semantic context v1";
+                        if (scheduled is not null)
+                        {
+                            approvedRequest = preview.CopyRequestBytes();
+                            requestSummary += "\nScheduled clocked RTL candidate · schedule SHA-256 " + preview.ScheduleSha256;
+                        }
                         string generatorSummary = preview.GeneratorRouteReceipt is { } generatorReceipt
                             ? "\nGenerator observation: " + generatorReceipt.GeneratedSourceCount +
                                 (generatorReceipt.ZeroOutputObserved ? " generated sources (zero-output result)" : " generated source(s)") +
@@ -903,7 +1021,7 @@ internal static class HardwareSourceExportDialog
                         };
                         return await ConfirmAsync(routeApproval, actionToken)
                             ? routePreview.ApproveOnce() : null;
-                    }), requestedMode: requestedMode);
+                    }), requestedMode: requestedMode, scheduled: scheduled);
                 if (run is null)
                 {
                     if (!Retired()) status.Text = "Core project capture, generator route or producer cancelled; current publication is unchanged.";
@@ -912,6 +1030,16 @@ internal static class HardwareSourceExportDialog
                 await using (run)
                 {
                     actionToken.ThrowIfCancellationRequested();
+                    if (scheduled is not null)
+                    {
+                        var host = run.HostReceipt;
+                        string capturePin = host.GeneratorRouteReceipt?.AttachedCaptureSha256 ??
+                            host.ProjectCaptureReceipt?.CaptureSha256 ??
+                            throw new InvalidDataException("Missing scheduled project capture.");
+                        VerifyProjectLineage(run, capturePin, host.RequestSha256);
+                        await OpenScheduledAsync(run, approvedRequest, scheduled, capturePin, actionToken);
+                        return;
+                    }
                     status.Text = "Validating the Core receipt and one loader snapshot…";
                     StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
                         .OpenAsync(run.PublicationPath, actionToken);
@@ -925,39 +1053,8 @@ internal static class HardwareSourceExportDialog
                     StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
                         run.ProducerReceipt, run.HostReceipt.RequestSha256, session,
                         run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
-                    CSharpHlsProjectCaptureHostReceipt captureHostReceipt = run.HostReceipt.ProjectCaptureReceipt ??
-                        throw new InvalidDataException("Producer host receipt did not retain the approved project capture receipt.");
-                    string captureHostReceiptSha = Convert.ToHexString(SHA256.HashData(
-                        JsonSerializer.SerializeToUtf8Bytes(captureHostReceipt,
-                            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false })))
-                        .ToLowerInvariant();
-                    if (!string.Equals(captureHostReceiptSha, run.HostReceipt.ProjectCaptureReceiptSha256,
-                            StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Producer host receipt is not bound to the exact Core project capture receipt.");
-                    if (run.HostReceipt.GeneratorRouteReceipt is { } routeReceipt)
-                    {
-                        byte[] routeReceiptBytes = run.HostReceipt.GeneratorRouteReceiptBytes ??
-                            throw new InvalidDataException("Producer host receipt omitted the raw Core generator-route receipt bytes.");
-                        string routeReceiptSha = Convert.ToHexString(SHA256.HashData(routeReceiptBytes));
-                        if (routeReceiptBytes.Length is < 1 or > CSharpHlsGeneratorRouteHost.MaximumReceiptBytes ||
-                            !string.Equals(routeReceiptSha, run.HostReceipt.GeneratorRouteReceiptSha256,
-                                StringComparison.OrdinalIgnoreCase) ||
-                            !GeneratorRouteReceiptBytesAgree(routeReceiptBytes, routeReceipt) ||
-                            routeReceipt.Schema != CSharpHlsGeneratorRouteHost.ReceiptSchema || routeReceipt.Status != "Ready" ||
-                            routeReceipt.Evidence != "StructuralOnly" || routeReceipt.Execution != "NotEstablished" ||
-                            !string.Equals(routeReceipt.CaptureSha256, captureHostReceipt.CaptureSha256,
-                                StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(routeReceipt.AttachedCaptureSha256, receipt.CaptureSha256,
-                                StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(routeReceipt.FinalHlsRequestSha256, receipt.RequestSha256,
-                                StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("Core generator route receipt SHA or capture/request lineage does not match this project publication.");
-                    }
-                    else if (run.HostReceipt.GeneratorRouteReceiptBytes is not null ||
-                             run.HostReceipt.GeneratorRouteReceiptSha256 is not null ||
-                             !string.Equals(captureHostReceipt.CaptureSha256, receipt.CaptureSha256,
-                                 StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Producer receipt has inconsistent generator-route state or does not bind the exact project capture.");
+                    var (captureHostReceipt, captureHostReceiptSha) = VerifyProjectLineage(
+                        run, receipt.CaptureSha256, receipt.RequestSha256);
                     string publicationDirectory = Directory.GetParent(
                         Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
                     await WriteReceiptAsync(Path.Combine(publicationDirectory, "producer-receipt.json"),
@@ -1094,6 +1191,7 @@ internal static class HardwareSourceExportDialog
         StackPanel controls = new StackPanel { Spacing = 6 };
         controls.Children.Add(prepare); controls.Children.Add(TwoButtons(chooseDestination, export));
         controls.Children.Add(TwoButtons(exportAndRun, cancelBridge));
+        controls.Children.Add(useSchedule);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
         controls.Children.Add(coreHlsAvailability);
         controls.Children.Add(runCoreProjectHls);

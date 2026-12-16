@@ -78,6 +78,13 @@ The exercised `StudioWorkspaceLoader.OpenAsync` route [creates a temporary `cwst
 
 Текущие strict probes r3 завершились отказом: `request-from-capture` против capture SHA-256 `5bf0611945e290d12cb63179ba2be313f896f38e1166d5d3397b71718e2a19ae` — exit 2 `CWHLS1017`, request не записан (analyzer inputs требуют generated sources или signed zero-output attestation); [receipt](../../../../../CircuitWeave-main/artifacts/csharp-hls/capture-verifications/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/getvalue-verification-r3/strict-request-r1/observation.json), SHA-256 `57407008dbda0c247a01c1a72abdf9255b0c241ebb419f403df7d768ba85e70f`. Отдельный `bind-companion` завершился exit 2 `CWHLS1017`, output не записан, normalized companion digest `NotEstablished`; [receipt](../../../../../CircuitWeave-main/artifacts/csharp-hls/capture-verifications/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/getvalue-verification-r3/bind-companion-r1/observation.json), 1,521 B / SHA-256 `25d5cd727febe0e2d4804f8a6619594e337c3a021d07a81fea320b793120d43b`. Оба текущих strict probe — `Refused(CWHLS1017)`, а не `NotRun`; typed-intent/companions acceptance остаётся `NotEstablished`. Canonical HWIR, RTL, publication и fresh loader остаются `NotRun`; Source→RTL — `Unmapped`.
 
+
+## CW-AUD-49 packed reset contract · 2026-12-16
+
+The ToolProviders smoke fixture uses a 16-bit shared v1 `resetBits` value for its two 16-bit fields (`packedWidth` is 32): the shared reset length must equal each field width. `registerControls` is optional for v1, so absent/null is valid. `resetBits` remains a required constructor argument despite its nullable CLR type; omission rejects under `RespectRequiredConstructorParameters`. Explicit null is accepted only for v2/v3 with complete per-register controls; v2/v3 refuse missing/null controls. The smoke source includes v1 missing/null/wrong-length reset refusals and v2/v3 missing/null controls and per-register width refusals.
+
+This source correction is not a test result. Current Studio ref `a1a2fca45357f18506cbb8feb1722dfb3092d21d` build/runtime verification remains `NotRun` because Git/.NET cannot start under system resource pressure. Earlier cross-project receipts use historical refs and do not verify this local HEAD. `Studio.WinUI` remains outside scope.
+
 ## Проверка 2026-12-16
 
 UIv2 smoke на 40fed7c подтвердил loader (19), handoff accept/refusal/cancel, run-policy compatibility (60) и workspace load coordinator (54), exit 0. Подробности и ссылки на логи находятся в [STATUS](../../../../docs/current/STATUS.md). Проверка отдельной копии GetHigh не устанавливает новую квалификацию Actual8080 или Source→RTL.

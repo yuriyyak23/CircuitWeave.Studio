@@ -125,6 +125,24 @@ internal static class ContractRequestEnvelopeSmoke
             packedResult.ScalarRequestSha256 is null && packedResult.Transition?.PackedMethodDocumentationId == "M:A.T.Step(A.State@)" &&
             packedResult.Transition.PackedStateOrdinal == 0 && packedResult.Transition.PackedFields.Count == 2 &&
             !packedResult.CanAuthorizeExecution, "direct packed exact ref selector and fields");
+        JsonObject explicitNullV1 = Packed();
+        explicitNullV1["registerControls"] = null;
+        byte[] explicitNullPayload = Bytes(explicitNullV1);
+        byte[] explicitNullRequest = Bytes(Request(explicitNullPayload, true));
+        var explicitNullProjection = CSharpHlsRequestEnvelopeReader.Read(explicitNullRequest,
+            Expected(explicitNullRequest, explicitNullPayload, StudioCSharpHlsCaptureRequestForm.DirectPacked));
+        Check(explicitNullProjection.Transition?.PackedSchema == "circuitweave.packed-transition/v1" &&
+            explicitNullProjection.Transition.PackedFields.Count == 2, "v1 explicit null registerControls");
+        void RefuseV1PackedMutation(Action<JsonObject> mutate)
+        {
+            JsonObject invalid = Packed();
+            mutate(invalid);
+            byte[] bad = Bytes(invalid), badRequest = Bytes(Request(bad, true));
+            Refuse(badRequest, Expected(badRequest, bad, StudioCSharpHlsCaptureRequestForm.DirectPacked));
+        }
+        RefuseV1PackedMutation(x => x.Remove("resetBits"));
+        RefuseV1PackedMutation(x => x["resetBits"] = null);
+        RefuseV1PackedMutation(x => x["resetBits"] = "0");
         foreach (string version in new[] { "v2", "v3" })
         {
             JsonObject descriptor = Packed();
@@ -156,10 +174,14 @@ internal static class ContractRequestEnvelopeSmoke
                 Refuse(badRequest, Expected(badRequest, bad, StudioCSharpHlsCaptureRequestForm.DirectPacked));
             }
             RefusePackedMutation(x => x.Remove("resetBits"));
-            if (version == "v1") RefusePackedMutation(x => x["resetBits"] = null);
-            RefusePackedMutation(x => x["resetBits"] = version == "v1" ? "0" : new string('0', 32));
-            RefusePackedMutation(x => x["registerControls"] = null);
-            RefusePackedMutation(x => x["registerControls"]!["Low"]!["resetBits"] = "0");
+
+            RefusePackedMutation(x => x["resetBits"] = new string('0', 32));
+            if (version is "v2" or "v3")
+            {
+                RefusePackedMutation(x => x.Remove("registerControls"));
+                RefusePackedMutation(x => x["registerControls"] = null);
+                RefusePackedMutation(x => x["registerControls"]!["Low"]!["resetBits"] = "0");
+            }
         }
         foreach (Action<JsonObject> mutate in new Action<JsonObject>[]
         {

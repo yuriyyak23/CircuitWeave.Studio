@@ -11,7 +11,8 @@ internal enum WorkspaceOpenKind { Publication, Solution, Reload }
 internal sealed record WorkspaceLoadRequest(
     string Candidate, WorkspaceOpenKind Kind = WorkspaceOpenKind.Publication,
     string? ExpectedProjectId = null, bool OpenSources = false, bool OpenHwir = false,
-    string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null);
+    string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null,
+    CSharpHlsScheduledPublication? Scheduled = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -90,6 +91,9 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!Enum.IsDefined(request.Kind))
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
+            if (request.Scheduled is not null &&
+                (request.Kind != WorkspaceOpenKind.Publication || request.ProducerReceiptBytes is not null))
+                return WorkspaceLoadResult.Refused("Conflicting scheduled publication context.");
             if ((request.ProducerReceiptBytes is null) != (request.ProducerRequestSha256 is null))
                 return WorkspaceLoadResult.Refused("Core C# HLS request digest and receipt must be supplied together.");
 
@@ -113,7 +117,7 @@ internal sealed class WorkspaceLoadCoordinator(
             }
             else
             {
-                ordinaryValidation = publication;
+                if (request.Scheduled is null) ordinaryValidation = publication;
                 response = await openPublication(publication, token).ConfigureAwait(false);
             }
 
@@ -122,7 +126,8 @@ internal sealed class WorkspaceLoadCoordinator(
             if (!response.Success || response.Value is null)
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
-            StudioWorkspaceSession session = response.Value;
+            StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
+            token.ThrowIfCancellationRequested();
             if (request.ExpectedProjectId is not null &&
                 !string.Equals(session.Project.ProjectId, request.ExpectedProjectId, StringComparison.Ordinal))
                 return WorkspaceLoadResult.Refused("Repository sample identity changed · accepted snapshot retained.",

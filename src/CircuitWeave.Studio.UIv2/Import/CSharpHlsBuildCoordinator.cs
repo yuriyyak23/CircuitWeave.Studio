@@ -11,13 +11,13 @@ internal static class CSharpHlsBuildCoordinator
         ReadOnlyMemory<byte> capture, string captureSha256, ReadOnlyMemory<byte> semanticContext,
         Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken cancellationToken,
         StudioCSharpHlsValidationMode? requestedMode,
-        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null)
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareFromCaptureAsync(
             producerProfile, hostProfile, capture, captureSha256, semanticContext, cancellationToken,
-            projectCaptureReceipt);
+            projectCaptureReceipt, scheduled);
         if (!await approve(preview)) return null;
         cancellationToken.ThrowIfCancellationRequested();
         CSharpHlsRunApproval grant = preview.ApproveOnce();
@@ -34,7 +34,7 @@ internal static class CSharpHlsBuildCoordinator
         CancellationToken cancellationToken,
         CSharpHlsGeneratorRouteProfile? generatorRouteProfile = null,
         Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGeneratorRoute = null,
-        StudioCSharpHlsValidationMode? requestedMode = null)
+        StudioCSharpHlsValidationMode? requestedMode = null, CSharpHlsScheduledInput? scheduled = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approveCapture);
@@ -58,7 +58,7 @@ internal static class CSharpHlsBuildCoordinator
             CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
             await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
                 producerProfile, hostProfile, route.FinalRequestBytes, cancellationToken,
-                capture.HostReceipt, route).ConfigureAwait(false);
+                capture.HostReceipt, route, scheduled).ConfigureAwait(false);
             if (!await approveProducer(preview).ConfigureAwait(false)) return null;
             cancellationToken.ThrowIfCancellationRequested();
             return await CSharpHlsProducerHost.RunAsync(preview, preview.ApproveOnce(),
@@ -67,7 +67,7 @@ internal static class CSharpHlsBuildCoordinator
         return await RunApprovedFromCaptureAsync(producerProfile, hostProfile,
             capture.CaptureBytes, capture.CaptureSha256, semanticContext, approveProducer,
             cancellationToken, requestedMode: requestedMode,
-            projectCaptureReceipt: capture.HostReceipt).ConfigureAwait(false);
+            projectCaptureReceipt: capture.HostReceipt, scheduled: scheduled).ConfigureAwait(false);
     }
 
     public static async Task<CSharpHlsProducerRun?> RunApprovedAsync(

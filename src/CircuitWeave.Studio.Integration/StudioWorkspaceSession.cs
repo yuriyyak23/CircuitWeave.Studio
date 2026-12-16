@@ -74,6 +74,7 @@ public sealed record StudioWorkspaceSession(
 
     /// <summary>Root selected from the admitted Core design index; selection does not add target or physical constraints.</summary>
     public string? SelectedCSharpHlsRootId { get; init; }
+    public StudioCSharpHlsTransitionResultV1? ScheduledCandidate { get; internal init; }
 
     /// <summary>One immutable catalog per loaded publication; selection views retain the same catalog.</summary>
     public CompiledDesignCatalog? DesignCatalog { get; init; }
