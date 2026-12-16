@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
-public enum StudioCSharpHlsTransitionProfile { ExplicitClocked, DirectPacked, Scheduled }
+public enum StudioCSharpHlsTransitionProfile { ExplicitClocked, DirectPacked, Scheduled, Ram }
 public enum StudioCSharpHlsTransitionPublicationStatus { Blocked, CandidateOnly }
 public enum StudioCSharpHlsTransitionEvidenceStatus { StdoutOnly, ProvenancePinsMatched }
 public enum StudioCSharpHlsTransitionRtlReport { NotRun, ManagedCandidateReported }
@@ -71,6 +71,13 @@ public static class CSharpHlsTransitionResultReader
             byte[] stdoutBytes = Freeze(stdout, MaximumStdoutBytes);
             using JsonDocument document = Parse(stdoutBytes);
             JsonElement root = document.RootElement;
+            if (validated is null && root.TryGetProperty("schema", out _))
+            {
+                if (provenance.IsEmpty) throw new InvalidDataException("Missing v1 provenance.");
+                validated = ReadClockedV1(root, expected);
+            }
+            if (validated is null && expected.Profile == StudioCSharpHlsTransitionProfile.Ram)
+                throw new InvalidDataException("RAM requires a versioned candidate.");
             if (validated is null) Fields(root, ["status", "code", "publication", "studioSnapshot", "snapshotDigest", "hwirSha256",
                 "requestSha256", "publicationStatus", "provenanceSha256", "rtlEmitted", "rtlSha256",
                 "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256");
@@ -128,9 +135,9 @@ public static class CSharpHlsTransitionResultReader
                     constraints, "provenance constraints");
                 bool packed = expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked;
                 Match(Text(record, "schema", 96), scheduled ? "circuitweave.csharp-hls-scheduled-candidate/v1" :
-                    packed ? PackedSchema : ClockedSchema, "provenance schema");
+                    expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? "circuitweave.csharp-hls-ram-candidate/v1" : packed ? PackedSchema : ClockedSchema, "provenance schema");
                 Match(Text(record, "profileId", 96), scheduled ? "hwp-clocked-fixed-pipeline-v1" :
-                    packed ? PackedProfile : ClockedProfile, "transition profile");
+                    expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? RamProfile : packed ? PackedProfile : ClockedProfile, "transition profile");
                 Match(Text(record, "status", 32), "CandidateOnly", "provenance status");
                 Match(Hash(record, "requestSha256"), request, "provenance request");
                 Match(Hash(record, "snapshotSha256"), snapshot, "provenance Core snapshot");
@@ -156,6 +163,8 @@ public static class CSharpHlsTransitionResultReader
                     record.GetProperty("writes").ValueKind != JsonValueKind.Array ||
                     scheduled && record.GetProperty("writes").GetArrayLength() != 0)
                     throw new InvalidDataException("Malformed transition provenance containers.");
+                if (expected.Profile == StudioCSharpHlsTransitionProfile.Ram && (record.GetProperty("writes").GetArrayLength() != 0 || Text(record.GetProperty("transition"), "schema", 96) != "circuitweave.ram-transition/v1"))
+                    throw new InvalidDataException("Invalid RAM transition.");
                 if (packed)
                 {
                     JsonElement descriptor = record.GetProperty("transition");
@@ -180,6 +189,36 @@ public static class CSharpHlsTransitionResultReader
         catch (DecoderFallbackException ex) { throw new InvalidDataException("Malformed transition UTF-8.", ex); }
         catch (InvalidOperationException ex) { throw new InvalidDataException("Malformed transition JSON value.", ex); }
         catch (FormatException ex) { throw new InvalidDataException("Malformed transition numeric value.", ex); }
+    }
+
+    private const string RamProfile = "hwp-bounded-ram-1r1w-v1";
+
+    private static (string Provenance, string? Rtl) ReadClockedV1(JsonElement root, StudioCSharpHlsTransitionExpectedV1 expected)
+    {
+        Match(Text(root,"schema",96), "circuitweave.csharp-hls-compilation-result/v1", "schema");
+        Match(Text(root,"profileId",96), expected.Profile switch
+        {
+            StudioCSharpHlsTransitionProfile.DirectPacked => PackedProfile,
+            StudioCSharpHlsTransitionProfile.ExplicitClocked => ClockedProfile,
+            StudioCSharpHlsTransitionProfile.Ram => RamProfile,
+            _ => throw new InvalidDataException("Scheduled results require catalog validation.")
+        }, "profile");
+        Match(Text(root,"verification",32), "NotRun", "verification");
+        Match(Text(root,"policy",32), "NotEstablished", "policy");
+        Match(Hash(root,"producerImageSha256"),expected.ProducerImageSha256,"image");
+        Match(Hash(root,"producerSourceSnapshotSha256"),expected.ProducerSourceSnapshotSha256,"source");
+        Match(Hash(root,"companionSha256"),expected.CompanionSha256,"companion");
+        Match(NullableHash(root,"captureSha256"),expected.CaptureSha256,"capture");
+        _ = Hash(root,"manifestSha256");
+        foreach (string key in new[]{"scheduleSha256","constraintsSha256","producerReceipt","publicationEvidence","atomicReceipt","scheduledArchitecture"})
+            if (root.GetProperty(key).ValueKind != JsonValueKind.Null) throw new InvalidDataException("Unexpected clocked extension.");
+        var pins = new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (var row in root.GetProperty("artifacts").EnumerateArray())
+            if (!pins.TryAdd(Text(row,"id",256),Hash(row,"sha256"))) throw new InvalidDataException("Duplicate artifact.");
+        Match(pins["transition-design"],Hash(root,"hwirSha256"),"design");
+        if (expected.Profile == StudioCSharpHlsTransitionProfile.Ram) Match(pins["ram-transition"],expected.CompanionSha256,"RAM");
+        if (expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked) Match(pins["packed-transition"],expected.CompanionSha256,"packed");
+        return (pins["transition-provenance"],pins.GetValueOrDefault("transition-rtl"));
     }
 
     private static void ValidateExpected(StudioCSharpHlsTransitionExpectedV1 expected)
