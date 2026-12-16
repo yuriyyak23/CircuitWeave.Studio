@@ -266,6 +266,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal CSharpHlsScheduledInput? Schedule { get; init; }
     public string? ScheduleSha256 => Schedule?.Sha256;
     public bool IsDirectPacked { get; internal init; }
+    public string? ClockedProfile { get; internal init; }
     public byte[] CopyRequestBytes() => RequestBytes.ToArray();
     internal CSharpHlsProducerRuntimeProfile Profile { get; }
     internal YosysWslRuntimeProfile SystemProfile { get; }
@@ -462,12 +463,17 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
 
         byte[] frozenRequest = requestBytes.ToArray();
-        bool directPacked;
-        using (var requestDocument = JsonDocument.Parse(frozenRequest, new JsonDocumentOptions { MaxDepth = 64 }))
-            directPacked = requestDocument.RootElement.TryGetProperty("profileId", out var requestProfile) &&
-                requestProfile.GetString() == "hwp-packed-transition-v1";
-        if (directPacked && scheduled is not null)
-            throw new InvalidDataException("A packed transition cannot carry a scalar schedule.");
+        byte[] semanticRequest = UnwrapTransition(frozenRequest);
+        string? clockedProfile;
+        using (var requestDocument = JsonDocument.Parse(semanticRequest, new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }))
+        {
+            string? profileId = requestDocument.RootElement.GetProperty("profileId").GetString();
+            clockedProfile = !ReferenceEquals(semanticRequest, frozenRequest) ? "hwp-clocked-sync-enable-v1" :
+                profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? profileId : null;
+        }
+        bool directPacked = clockedProfile == "hwp-packed-transition-v1";
+        if (clockedProfile is not null && scheduled is not null)
+            throw new InvalidDataException("A clocked transition cannot carry a scalar schedule.");
         if (scheduled is not null)
         {
             if (scheduled.Bytes.Length is < 1 or > 1024 * 1024)
@@ -482,7 +488,7 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Retained schedule belongs to another request.");
             scheduled = new(frozenSchedule, pin, scheduled.EmitRtl);
         }
-        ValidateLegacyRequestVersion(frozenRequest);
+        ValidateLegacyRequestVersion(semanticRequest);
 
         if (projectCaptureReceipt is not null)
         {
@@ -493,19 +499,19 @@ public static partial class CSharpHlsProducerHost
         }
 
         string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
-        bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(frozenRequest);
+        bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(semanticRequest);
         ValidateGeneratorAttestationTrust(profile, requiresGeneratorAttestation);
-        ValidateRequestToolchain(frozenRequest, profile);
+        ValidateRequestToolchain(semanticRequest, profile);
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
             cancellationToken).ConfigureAwait(false);
         YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(systemProfile,
             cancellationToken).ConfigureAwait(false);
         CSharpHlsFirtoolRuntimeSnapshot firtoolRuntime = await CSharpHlsFirtoolRuntimeSnapshot.CaptureAsync(
             profile, cancellationToken).ConfigureAwait(false);
-        string? projectCaptureReceiptSha = ValidateProjectCaptureReceipt(frozenRequest, profile,
+        string? projectCaptureReceiptSha = ValidateProjectCaptureReceipt(semanticRequest, profile,
             projectCaptureReceipt, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
             system.IdentitySha256, generatorRouteRun);
-        string? generatorRouteReceiptSha = ValidateGeneratorRouteRun(frozenRequest, profile, producer,
+        string? generatorRouteReceiptSha = ValidateGeneratorRouteRun(semanticRequest, profile, producer,
             projectCaptureReceipt, generatorRouteRun);
         await VerifyWslFirtoolRuntimeAsync(new BoundedProcessRunner(), profile, firtoolRuntime,
             cancellationToken).ConfigureAwait(false);
@@ -519,15 +525,15 @@ public static partial class CSharpHlsProducerHost
             "closed-fs-v1", "output-v1"));
         if (scheduled is not null)
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
-        if (directPacked)
-            previewDigest = HashText($"{previewDigest}\npacked-transition\nCandidateOnly");
+        if (clockedProfile is not null)
+            previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
         DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
             systemProfile, system.IdentitySha256,
             firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
-            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, IsDirectPacked = directPacked };
+            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, IsDirectPacked = directPacked, ClockedProfile = clockedProfile };
     }
 
     /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
@@ -944,7 +950,7 @@ public static partial class CSharpHlsProducerHost
                     cancellationToken).ConfigureAwait(false);
             string requestPath = Path.Combine(inputRoot, "request.json");
             await File.WriteAllBytesAsync(requestPath, preview.RequestBytes, cancellationToken).ConfigureAwait(false);
-            bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(preview.RequestBytes);
+            bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(UnwrapTransition(preview.RequestBytes));
             ValidateGeneratorAttestationTrust(preview.Profile, requiresGeneratorAttestation);
             if (requiresGeneratorAttestation)
             {
@@ -957,7 +963,7 @@ public static partial class CSharpHlsProducerHost
                 await File.WriteAllBytesAsync(Path.Combine(inputRoot, "attestation-public.pem"), publicKey, cancellationToken)
                     .ConfigureAwait(false);
             }
-            ValidateRequestToolchain(preview.RequestBytes, preview.Profile);
+            ValidateRequestToolchain(UnwrapTransition(preview.RequestBytes), preview.Profile);
 
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, coreRoot,
                 producer.Files.ToDictionary(pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal),
@@ -1022,16 +1028,13 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
-            if (preview.Schedule is null && !preview.IsDirectPacked)
-                guestArgs.AddRange(["--result-format", "compilation-v1"]);
-            else if (preview.Schedule is not null)
-                guestArgs.AddRange(["--result-format", "compilation-v1"]);
+            guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.Schedule is { } schedule)
             {
                 guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
                 if (schedule.EmitRtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             }
-            if (preview.IsDirectPacked)
+            if (preview.ClockedProfile is not null)
                 guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             if (preview.ProjectCaptureReceipt is { } captureReceipt)
                 guestArgs.AddRange(["--source-display-root", captureReceipt.ProjectSourceRoot]);
@@ -1090,7 +1093,7 @@ public static partial class CSharpHlsProducerHost
             string? atomicReceiptSha256 = null;
             string? constraintsSha256 = null;
             string? guestPublication;
-            if (preview.Schedule is null && !preview.IsDirectPacked)
+            if (preview.Schedule is null && preview.ClockedProfile is null)
             {
                 (receiptBytes, guestPublication, atomicReceiptSha256) = ReadCompilationResultResponse(process.StandardOutput,
                     preview.RequestSha256, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256,
@@ -1098,41 +1101,25 @@ public static partial class CSharpHlsProducerHost
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                     preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
             }
-            else if (preview.Schedule is not null)
+            else if (IsCompilationResultV1(process.StandardOutput))
             {
-                if (IsCompilationResultV1(process.StandardOutput))
-                {
-                    managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
-                        preview.RequestBytes, preview.RequestSha256, preview.ProducerImageSha256,
-                        preview.ProducerSourceSnapshotSha256, preview.ScheduleSha256!);
-                    var result = managedCompilation.RootElement;
-                    constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
-                    guestPublication = result.GetProperty("publication").GetString();
-                }
-                else
-                {
-                    using var response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
-                    var result = response.RootElement;
-                    if (result.GetProperty("status").GetString() != "CandidateOnly" ||
-                        result.GetProperty("code").GetString() != "CWHLS0000" ||
-                        result.GetProperty("scheduleSha256").GetString() != preview.ScheduleSha256 ||
-                        !EqualDigest(result.GetProperty("requestSha256").GetString() ?? "", preview.RequestSha256))
-                        throw new InvalidDataException("Legacy scheduled producer response differs from the approved run.");
-                    constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
-                    guestPublication = result.GetProperty("publication").GetString();
-                }
+                managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
+                    UnwrapTransition(preview.RequestBytes), preview.RequestSha256, preview.ProducerImageSha256,
+                    preview.ProducerSourceSnapshotSha256, preview.ScheduleSha256, preview.ClockedProfile);
+                var result = managedCompilation.RootElement;
+                constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
+                guestPublication = result.GetProperty("publication").GetString();
             }
             else
             {
-                using var response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
+                using var response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
                 var result = response.RootElement;
-                if (result.GetProperty("status").GetString() != "CandidateOnly" ||
+                if (result.TryGetProperty("schema",out _) || result.GetProperty("status").GetString() != "CandidateOnly" ||
                     result.GetProperty("code").GetString() != "CWHLS0000" ||
                     result.GetProperty("scheduleSha256").GetString() != preview.ScheduleSha256 ||
-                    preview.IsDirectPacked && result.GetProperty("rtlSha256").GetString() is not { Length: 64 } ||
-                    !string.Equals(result.GetProperty("requestSha256").GetString(), preview.RequestSha256,
-                        StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Transition producer response differs from the approved run.");
+                    preview.ClockedProfile is not null && (!preview.IsDirectPacked || result.GetProperty("rtlSha256").GetString() is not { Length: 64 }) ||
+                    !EqualDigest(result.GetProperty("requestSha256").GetString() ?? "", preview.RequestSha256))
+                    throw new InvalidDataException("Legacy transition response differs from the approved run.");
                 constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
                 guestPublication = result.GetProperty("publication").GetString();
             }
@@ -1291,7 +1278,7 @@ public static partial class CSharpHlsProducerHost
 
     private static JsonDocument ReadManagedCompilationResultResponse(byte[] stdout,
         ReadOnlySpan<byte> requestBytes, string expectedRequestSha256, string expectedImageSha256,
-        string expectedSourceSha256, string expectedScheduleSha256)
+        string expectedSourceSha256, string? expectedScheduleSha256, string? clockedProfile = null)
     {
         if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Managed CompilationResult/v1 exceeds its byte bound.");
@@ -1310,10 +1297,17 @@ public static partial class CSharpHlsProducerHost
             JsonElement companion = request.RootElement.GetProperty("companion");
             byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
             using JsonDocument companionDocument = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16 });
-            string expectedSnapshot = companionDocument.RootElement.GetProperty("snapshotSha256").GetString() ?? "";
+            bool descriptor = clockedProfile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1";
+            string? expectedSnapshot = descriptor ? null : companionDocument.RootElement.GetProperty("snapshotSha256").GetString();
+            if (!EqualDigest(Convert.ToHexString(SHA256.HashData(companionBytes)), Text(companion,"sha256") ?? "") ||
+                !descriptor && expectedSnapshot is null ||
+                clockedProfile is not null && (root.GetProperty("scheduleSha256").ValueKind != JsonValueKind.Null ||
+                    root.GetProperty("constraintsSha256").ValueKind != JsonValueKind.Null ||
+                    root.GetProperty("scheduledArchitecture").ValueKind != JsonValueKind.Null))
+                throw new InvalidDataException("Clocked profile or companion is inconsistent.");
             if (root.ValueKind != JsonValueKind.Object || Text(root, "schema") != "circuitweave.csharp-hls-compilation-result/v1" ||
                 Text(root, "status") != "CandidateOnly" || Text(root, "code") != "CWHLS0000" ||
-                Text(root, "profileId") != "hwp-clocked-fixed-pipeline-v1" ||
+                Text(root, "profileId") != (clockedProfile ?? "hwp-clocked-fixed-pipeline-v1") ||
                 Text(root, "policy") != "NotEstablished" || Text(root, "verification") != "NotRun" ||
                 !root.TryGetProperty("independentlyVerified", out JsonElement verified) || verified.ValueKind != JsonValueKind.False ||
                 Text(root, "requestSha256") is not { } requestSha || !EqualDigest(requestSha, expectedRequestSha256) ||
@@ -1322,8 +1316,8 @@ public static partial class CSharpHlsProducerHost
                 Text(root, "producerImageSha256") is not { } imageSha || !EqualDigest(imageSha, expectedImageSha256) ||
                 Text(root, "producerSourceSnapshotSha256") is not { } sourceSha || !EqualDigest(sourceSha, expectedSourceSha256) ||
                 Text(root, "publication") != "/output/workspace/studio.project.json" ||
-                Text(root, "scheduleSha256") is not { } scheduleSha || !EqualDigest(scheduleSha, expectedScheduleSha256) ||
-                Text(root, "snapshotSha256") is not { Length: 64 } snapshot || !EqualDigest(snapshot, expectedSnapshot) ||
+                expectedScheduleSha256 is not null && (Text(root, "scheduleSha256") is not { } scheduleSha || !EqualDigest(scheduleSha, expectedScheduleSha256)) ||
+                Text(root, "snapshotSha256") is not { Length: 64 } snapshot || !snapshot.All(Uri.IsHexDigit) || expectedSnapshot is not null && !EqualDigest(snapshot, expectedSnapshot) ||
                 Text(root, "manifestSha256") is not { Length: 64 } manifestSha || !Regex.IsMatch(manifestSha, @"\A[A-Fa-f0-9]{64}\z") ||
                 Text(root, "studioSnapshot") is not { Length: 64 } studioSnapshot || !Regex.IsMatch(studioSnapshot, @"\A[A-Fa-f0-9]{64}\z") ||
                 Text(root, "hwirSha256") is not { Length: 64 } hwirSha || !Regex.IsMatch(hwirSha, @"\A[A-Fa-f0-9]{64}\z") ||
@@ -1387,11 +1381,15 @@ public static partial class CSharpHlsProducerHost
             artifactDigests.Add(id, sha);
         }
         if (ids.Count == 0 || !ids.Contains("transition-provenance") || !ids.Contains("transition-design") ||
-            !ids.Contains("retained-schedule") ||
+            (result.GetProperty("scheduleSha256").ValueKind == JsonValueKind.String) != ids.Contains("retained-schedule") ||
+            !ids.Contains("csharp-hls-design-index") ||
+            !ids.Contains("retained-schedule") && (!ids.Contains("transition-rtl") || ids.Contains("schedule-constraints")) ||
+            result.GetProperty("profileId").GetString() == "hwp-packed-transition-v1" && (!artifactDigests.TryGetValue("packed-transition",out var packed) || !EqualDigest(packed,result.GetProperty("companionSha256").GetString()!)) ||
+            result.GetProperty("profileId").GetString() == "hwp-bounded-ram-1r1w-v1" && (!artifactDigests.TryGetValue("ram-transition",out var ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!)) ||
             !artifactDigests.TryGetValue("transition-design", out string? designSha) ||
             !EqualDigest(designSha, result.GetProperty("hwirSha256").GetString()!) ||
             manifestDocument.RootElement.GetProperty("artifacts").GetArrayLength() != ids.Count ||
-            !EqualDigest(artifactDigests["retained-schedule"], result.GetProperty("scheduleSha256").GetString()!) ||
+            ids.Contains("retained-schedule") && !EqualDigest(artifactDigests["retained-schedule"], result.GetProperty("scheduleSha256").GetString()!) ||
             result.TryGetProperty("constraintsSha256", out JsonElement constraints) && constraints.ValueKind == JsonValueKind.String &&
                 (!artifactDigests.TryGetValue("schedule-constraints", out string? constraintsArtifactSha) ||
                  !EqualDigest(constraintsArtifactSha, constraints.GetString()!)))
@@ -1714,6 +1712,21 @@ public static partial class CSharpHlsProducerHost
 
     // This is a version admission boundary, not a full Core request validator or execution grant.
     // Keep the exact legacy support range aligned with Studio's capture-scope reader.
+    private static byte[] UnwrapTransition(byte[] request)
+    {
+        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        if (ReadUniqueSchema(root, "Core request") != "circuitweave.csharp-hls-transition-request/v1") return request;
+        if (root.EnumerateObject().Count() != 4 || root.GetProperty("transition").ValueKind != JsonValueKind.Object ||
+            root.GetProperty("request").ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid explicit transition envelope.");
+        var inner = Encoding.UTF8.GetBytes(root.GetProperty("request").GetRawText());
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(inner)),root.GetProperty("requestSha256").GetString() ?? "") ||
+            root.GetProperty("request").GetProperty("profileId").GetString() != "hwp-scalar-v1")
+            throw new InvalidDataException("Explicit transition differs from the pinned scalar request.");
+        return inner;
+    }
+
     internal static void ValidateLegacyRequestVersion(ReadOnlyMemory<byte> requestBytes)
     {
         if (requestBytes.Length is < 1 or > MaximumRequestBytes)
