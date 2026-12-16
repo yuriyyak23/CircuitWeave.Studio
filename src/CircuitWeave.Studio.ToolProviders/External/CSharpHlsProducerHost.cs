@@ -14,11 +14,15 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 {
     public CSharpHlsStopStage? StopAfter { get; init; }
     public bool CompareForwarding { get; init; }
+    public CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
 }
+public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid Invocation, string RequestSha256,
     string SnapshotSha256, string SemanticId, string BirId, string? ArchitectureId, string? HwirSha256,
     string? RtlSha256, string StdoutSha256, string ApprovalNonce)
 {
+    public string? CheckpointSha256 { get; internal init; }
+    public byte[]? CheckpointBytes { get; internal init; }
     public bool DedicatedForwarding { get; internal init; }
     public int? ForwardingRegisters { get; internal init; }
     public CSharpHlsForwardingAlternative? Alternative { get; internal init; }
@@ -31,6 +35,8 @@ public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string
     string LockFilePath, string LockFileSha256, string SourceHead, string FirtoolWslPath,
     string FirtoolSha256, string FirtoolVersion)
 {
+    public bool UseSnapshotAddressedTransport { get; init; } = true;
+    public bool EnableStageCheckpoints { get; init; }
     public string? SourceSnapshotSha256 { get; init; }
     public string? CaptureRuntimeDirectory { get; init; }
     public string? CaptureRuntimeLockFilePath { get; init; }
@@ -280,6 +286,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal string StageRoot { get; }
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
+    internal CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
     public string? ScheduleSha256 => Schedule?.Sha256;
     public CSharpHlsStopStage? StopAfter => Schedule?.StopAfter;
     public bool IsDirectPacked { get; internal init; }
@@ -508,6 +515,23 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Stage-only RTL intent is inconsistent.");
             if (scheduled.CompareForwarding && scheduled.StopAfter is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl))
                 throw new InvalidDataException("Comparison requires an HWIR or RTL stop.");
+            if (scheduled.ResumeCheckpoint is { } resume)
+            {
+                if (!profile.EnableStageCheckpoints ||
+                    scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
+                    scheduled.CompareForwarding || resume.Bytes.Length is < 1 or > 64 * 1024 * 1024)
+                    throw new InvalidDataException("Checkpoint resume requires a bounded Schedule, HWIR, or RTL stage without comparison.");
+                JsonElement scheduleRoot = scheduleDocument.RootElement;
+                bool hasNullCertificate = !scheduleRoot.TryGetProperty("certificate", out JsonElement inputCertificate) ||
+                    inputCertificate.ValueKind == JsonValueKind.Null;
+                if (scheduleRoot.GetProperty("schema").GetString() != "circuitweave.schedule-constraints/v1" || !hasNullCertificate)
+                    throw new InvalidDataException("Checkpoint resume requires schedule constraints with a null certificate.");
+                byte[] resumeBytes = resume.Bytes.ToArray();
+                string resumeSha = Convert.ToHexString(SHA256.HashData(resumeBytes));
+                if (!EqualDigest(resumeSha, resume.Sha256))
+                    throw new InvalidDataException("Retained stage checkpoint differs from its selected SHA-256.");
+                scheduled = scheduled with { ResumeCheckpoint = new(resumeSha.ToLowerInvariant(), resumeBytes) };
+            }
             scheduled = scheduled with { Bytes = frozenSchedule, Sha256 = pin };
         }
         ValidateLegacyRequestVersion(semanticRequest);
@@ -545,8 +569,12 @@ public static partial class CSharpHlsProducerHost
             generatorRouteReceiptSha ?? "",
             WslCgroupProcessRunner.BoundaryDescription,
             "closed-fs-v1", "output-v1"));
+        previewDigest = HashText($"{previewDigest}\nsnapshot-addressed-transport-v1\n{profile.UseSnapshotAddressedTransport}");
+        previewDigest = HashText($"{previewDigest}\nstage-checkpoints-v1\n{profile.EnableStageCheckpoints}");
         if (scheduled is not null)
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
+        if (scheduled?.ResumeCheckpoint is { } resumeCheckpoint)
+            previewDigest = HashText($"{previewDigest}\nresume-stage-v1\n{resumeCheckpoint.Sha256}");
         if (clockedProfile is not null)
             previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
@@ -557,7 +585,7 @@ public static partial class CSharpHlsProducerHost
             systemProfile, system.IdentitySha256,
             firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
-            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, IsDirectPacked = directPacked, ClockedProfile = clockedProfile };
+            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, ResumeCheckpoint = scheduled?.ResumeCheckpoint, IsDirectPacked = directPacked, ClockedProfile = clockedProfile };
     }
 
     /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
@@ -899,14 +927,14 @@ public static partial class CSharpHlsProducerHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        if (preview.StopAfter is not null) throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
+        if (preview.StopAfter is not null && preview.ResumeCheckpoint is null) throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Publication!;
     }
 
     public static async Task<CSharpHlsStageObservation> RunStageAsync(CSharpHlsProducerRunPreview preview,
         CSharpHlsRunApproval approval, IToolProcessRunner? processRunner = null, CancellationToken cancellationToken = default)
     {
-        if (preview.StopAfter is null) throw new InvalidOperationException("A stage preview is required.");
+        if (preview.StopAfter is null && preview.ResumeCheckpoint is null) throw new InvalidOperationException("A stage preview or resumed checkpoint is required.");
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Observation!;
     }
 
@@ -946,6 +974,18 @@ public static partial class CSharpHlsProducerHost
             Directory.CreateDirectory(inputRoot);
             Directory.CreateDirectory(publicationRoot);
             Directory.CreateDirectory(Path.Combine(publicationRoot, "workspace"));
+            bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is not null &&
+                preview.StopAfter is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl;
+            string stageStoreRoot = Path.Combine(publicationRoot, "stages");
+            if (exportCheckpoint || preview.ResumeCheckpoint is not null) Directory.CreateDirectory(stageStoreRoot);
+            if (preview.ResumeCheckpoint is { } resumeCheckpoint)
+            {
+                if (!preview.Profile.EnableStageCheckpoints || preview.StopAfter is not
+                    (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl))
+                    throw new InvalidDataException("Checkpoint resume is not enabled for this profile and stage.");
+                await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, resumeCheckpoint.Sha256.ToLowerInvariant() + ".cw-stage"),
+                    resumeCheckpoint.Bytes, cancellationToken).ConfigureAwait(false);
+            }
             await CopyPinnedFilesAsync(preview.Profile.RuntimeDirectory, coreRoot, producer.Files,
                 cancellationToken).ConfigureAwait(false);
             await CopyHashPinnedFilesAsync(system.RuntimeDirectory, runtimeRoot,
@@ -988,7 +1028,18 @@ public static partial class CSharpHlsProducerHost
                 await CopyPinnedFilesAsync(firtoolRuntime.RuntimeDirectory, runtimeRoot, additionalFirtoolFiles,
                     cancellationToken).ConfigureAwait(false);
             string requestPath = Path.Combine(inputRoot, "request.json");
-            await File.WriteAllBytesAsync(requestPath, preview.RequestBytes, cancellationToken).ConfigureAwait(false);
+            bool segmentedSnapshot = false;
+            if (preview.Profile.UseSnapshotAddressedTransport &&
+                CSharpHlsSnapshotAddressing.TrySplit(preview.RequestBytes, preview.RequestSha256,
+                    out byte[] addressedRequest, out byte[] snapshotBytes))
+            {
+                await File.WriteAllBytesAsync(requestPath, addressedRequest, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(Path.Combine(inputRoot, "snapshot.json"), snapshotBytes, cancellationToken)
+                    .ConfigureAwait(false);
+                segmentedSnapshot = true;
+            }
+            else
+                await File.WriteAllBytesAsync(requestPath, preview.RequestBytes, cancellationToken).ConfigureAwait(false);
             bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(UnwrapTransition(preview.RequestBytes));
             ValidateGeneratorAttestationTrust(preview.Profile, requiresGeneratorAttestation);
             if (requiresGeneratorAttestation)
@@ -1027,6 +1078,7 @@ public static partial class CSharpHlsProducerHost
             string inputWsl = wslStage + "/input";
             string outputWsl = wslStage + "/publication";
             string workspaceWsl = outputWsl + "/workspace";
+            string stageStoreWsl = outputWsl + "/stages";
             string cgroupLoader = systemWsl + "/" + LoaderRelative;
             string cgroupLibrary = systemWsl + "/" + LibraryRelative;
             string cgroupDash = systemWsl + "/usr/bin/dash";
@@ -1067,6 +1119,9 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
+            if (segmentedSnapshot) guestArgs.AddRange(["--snapshot-input", "/input/snapshot.json"]);
+            if (exportCheckpoint || preview.ResumeCheckpoint is not null) guestArgs.AddRange(["--stage-store", "/output/stages"]);
+            if (preview.ResumeCheckpoint is { } resume) guestArgs.AddRange(["--resume-stage", resume.Sha256.ToLowerInvariant()]);
             if (preview.StopAfter is { } terminal) guestArgs.AddRange(["--stop-after", terminal.ToString().ToLowerInvariant()]);
             else guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.Schedule is { } schedule)
@@ -1117,7 +1172,7 @@ public static partial class CSharpHlsProducerHost
                     "core/" + Entrypoint, "host/cw-run-nobody-bind-data",
                     preview.Profile.FirtoolWslPath.TrimStart('/')
                 }).ToArray(), shellDashWsl: "/usr/bin/dash",
-                writableOutputDirectoriesWsl: [workspaceWsl])
+                writableOutputDirectoriesWsl: exportCheckpoint ? [workspaceWsl, stageStoreWsl] : [workspaceWsl])
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
@@ -1161,7 +1216,10 @@ public static partial class CSharpHlsProducerHost
                 if (requested is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
                 {
                     var supplied = selected.RootElement.GetProperty("certificate");
-                    if (supplied.ValueKind != JsonValueKind.Object || !JsonElement.DeepEquals(supplied, row.GetProperty("certificate")))
+                    JsonElement returnedCertificate = row.GetProperty("certificate");
+                    if (returnedCertificate.ValueKind != JsonValueKind.Object ||
+                        (preview.ResumeCheckpoint is null &&
+                         (supplied.ValueKind != JsonValueKind.Object || !JsonElement.DeepEquals(supplied, returnedCertificate))))
                         throw new InvalidDataException("Stage result did not use the approved schedule.");
                 }
                 else if (row.GetProperty("certificate").ValueKind != JsonValueKind.Null)
@@ -1196,10 +1254,40 @@ public static partial class CSharpHlsProducerHost
                 }
                 else if (row.GetProperty("alternative").ValueKind != JsonValueKind.Null)
                     throw new InvalidDataException("Unexpected alternative architecture.");
+                string? checkpointSha = null;
+                byte[]? checkpoint = null;
+                if (exportCheckpoint)
+                {
+                    string expectedCheckpointSha = Pin("checkpointSha256").ToLowerInvariant();
+                    string checkpointLeaf = expectedCheckpointSha + ".cw-stage";
+                    if (!SafeRelative(checkpointLeaf) ||
+                        !expectedCheckpointSha.All(Uri.IsHexDigit) ||
+                        expectedCheckpointSha.Length != 64)
+                        throw new InvalidDataException("Invalid compiler stage checkpoint digest.");
+                    string checkpointPath = Path.GetFullPath(Path.Combine(stageStoreRoot, checkpointLeaf));
+                    string stagePrefix = Path.GetFullPath(stageStoreRoot) + Path.DirectorySeparatorChar;
+                    SafeToolPaths.CheckComponentsNoLinks(checkpointPath, directory: false);
+                    FileAttributes checkpointAttributes = File.GetAttributes(checkpointPath);
+                    if (!checkpointPath.StartsWith(stagePrefix, StringComparison.OrdinalIgnoreCase) ||
+                        (checkpointAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                        throw new InvalidDataException("Compiler stage checkpoint is not a regular file in the isolated stage store.");
+                    await using FileStream checkpointStream = new(checkpointPath, FileMode.Open, FileAccess.Read,
+                        FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    if (checkpointStream.Length is < 1 or > 64L * 1024 * 1024)
+                        throw new InvalidDataException("Compiler stage checkpoint exceeds its 64 MiB bound.");
+                    checkpoint = new byte[checked((int)checkpointStream.Length)];
+                    await checkpointStream.ReadExactlyAsync(checkpoint, cancellationToken).ConfigureAwait(false);
+                    if (checkpointStream.ReadByte() != -1)
+                        throw new InvalidDataException("Compiler stage checkpoint grew while the host was reading it.");
+                    checkpointSha = Convert.ToHexString(SHA256.HashData(checkpoint));
+                    if (!EqualDigest(checkpointSha, expectedCheckpointSha))
+                        throw new InvalidDataException("Compiler stage checkpoint digest differs from its report.");
+                }
                 return (null,new CSharpHlsStageObservation(requested, row.GetProperty("invocation").GetGuid(),Pin("requestSha256"),Pin("snapshotSha256"),
                     Pin("semanticId"),Pin("birId"),Optional("architectureId", requested != CSharpHlsStopStage.Bir),
                     Optional("hwirSha256", requested is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
-                    Optional("rtlSha256",requested == CSharpHlsStopStage.Rtl),process.CapturedStdoutSha256,approval.Nonce) { DedicatedForwarding = dedicated, ForwardingRegisters = registers, Alternative = alternative });
+                    Optional("rtlSha256",requested == CSharpHlsStopStage.Rtl),process.CapturedStdoutSha256,approval.Nonce) { DedicatedForwarding = dedicated, ForwardingRegisters = registers, Alternative = alternative,
+                    CheckpointSha256 = checkpointSha, CheckpointBytes = checkpoint });
             }
             byte[] receiptBytes = [];
             string? atomicReceiptSha256 = null;
