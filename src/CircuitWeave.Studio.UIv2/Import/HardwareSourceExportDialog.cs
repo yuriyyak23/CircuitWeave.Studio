@@ -158,6 +158,14 @@ internal static class HardwareSourceExportDialog
             Content = new ScrollViewer { Content = coreScheduleAssignments, MaxHeight = 160 }
         };
         StackPanel completedStageDetails = new() { Spacing = 6 };
+        ComboBox completedStageRuns = new() { Header = "Completed runs in this import session", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(completedStageRuns, "Select completed Core compilation result");
+        completedStageDetails.Children.Add(completedStageRuns);
+        completedStageDetails.Children.Add(new TextBlock
+        {
+            Text = "Keeps up to four completed runs and 128 MiB of checkpoint data while this import is open. Select a result to inspect or save its checkpoint. Resume requires a new approved Core run.",
+            TextWrapping = TextWrapping.Wrap
+        });
         completedStageDetails.Children.Add(coreStageResult);
         completedStageDetails.Children.Add(coreScheduleEvidence);
         Expander completedStage = new()
@@ -166,9 +174,14 @@ internal static class HardwareSourceExportDialog
             Visibility = Visibility.Collapsed,
             Content = new ScrollViewer { Content = completedStageDetails, MaxHeight = 240 }
         };
-        Button saveCoreCheckpoint = new() { Content = "Save stage checkpoint…", IsEnabled = false };
-        Button saveCoreSchedule = new() { Content = "Save Schedule…", IsEnabled = false };
+        Button saveCoreCheckpoint = new() { Content = "Save selected stage checkpoint…", IsEnabled = false };
+        Button saveCoreSchedule = new() { Content = "Save selected Schedule…", IsEnabled = false };
         CSharpHlsStageObservation? lastCoreStage = null;
+        // Bounded dialog-local result history. These handles are observations, not
+        // durable workspace entries or permission to reuse a result in another run.
+        const int MaximumCompletedRuns = 4;
+        const long MaximumCompletedCheckpointBytes = 128L * 1024 * 1024;
+        bool selectingCompletedRun = false;
         CheckBox useSchedule = new() { Content = "Use retained schedule when publishing clocked RTL",
             IsEnabled = openScheduled is not null && coreHlsProfileFilesPresent };
         Button runCoreProjectHls = new Button { Content = "Capture project and build Core C# HLS…", IsEnabled = false };
@@ -486,7 +499,7 @@ internal static class HardwareSourceExportDialog
         {
             string summary = "\nSchedule input SHA-256 " + scheduled.Sha256;
             if (scheduled.StopAfter is { } stage)
-                summary += $"\nTarget stage: {stage} · Fixed pipeline";
+                summary += $"\nTarget stage: {stage}";
             if (scheduled.ResumeCheckpoint is { } checkpoint)
                 summary += "\nResume checkpoint SHA-256 " + checkpoint.Sha256;
             if (scheduled.ResumeSchedule is { } stored)
@@ -498,11 +511,11 @@ internal static class HardwareSourceExportDialog
             return summary;
         }
 
-        void ShowCoreStage(CSharpHlsStageObservation result)
+        void SelectCoreStage(CSharpHlsStageObservation result)
         {
             lastCoreStage = result;
             completedStage.Visibility = Visibility.Visible;
-            completedStage.Header = $"Last completed stage · {result.Stage}";
+            completedStage.Header = $"Completed result · {result.Stage} · {result.Invocation}";
             var details = new List<string>
             {
                 $"{result.Stage} completed · CandidateOnly",
@@ -512,6 +525,7 @@ internal static class HardwareSourceExportDialog
                 $"Semantic graph {result.SemanticId}",
                 $"BIR {result.BirId}"
             };
+            if (result.ArchitectureId is { } architecture) details.Add("Architecture " + architecture);
             if (result.ScheduleInputSha256 is { } schedule) details.Add("Schedule input SHA-256 " + schedule);
             if (result.ResumedScheduleKey is { } resumed) details.Add("Reopened Schedule " + resumed);
             if (result.ResumedCheckpointSha256 is { } prior) details.Add("Reopened checkpoint " + prior);
@@ -522,7 +536,12 @@ internal static class HardwareSourceExportDialog
             foreach (string stage in new[] { "Semantic", "BIR", "Architecture", "Schedule", "HWIR", "RTL" })
             {
                 CSharpHlsStageKey? key = result.StageKeys.SingleOrDefault(key => key.Stage == stage);
-                details.Add(key is null ? $"{stage} · NotRun" : $"{stage} · Completed · {key.Sha256}");
+                details.Add(key is null ? $"{stage} · NotRun in this result" : $"{stage} · Completed · {key.Sha256}");
+                if (key is not null)
+                    details.Add("  Dependencies · " + (key.Dependencies.Count == 0 ? "none" :
+                        string.Join(", ", key.Dependencies.Select(dependency =>
+                            (result.StageKeys.FirstOrDefault(parent => parent.Sha256 == dependency)?.Stage ?? "Stage key") +
+                            " " + dependency))));
             }
             if (result.HwirSha256 is { } hwir) details.Add("HWIR SHA-256 " + hwir);
             if (result.RtlSha256 is { } rtl) details.Add("RTL SHA-256 " + rtl);
@@ -538,6 +557,7 @@ internal static class HardwareSourceExportDialog
                     details.Add($"{alternateMode} RTL SHA-256 {alternateRtl}");
             }
             coreScheduleEvidence.Visibility = result.ScheduleEvidence is null ? Visibility.Collapsed : Visibility.Visible;
+            coreScheduleAssignments.Text = "";
             if (result.ScheduleEvidence is { } scheduleEvidence)
             {
                 var assignments = scheduleEvidence.Assignments.Select(assignment =>
@@ -547,7 +567,34 @@ internal static class HardwareSourceExportDialog
                     "\n" + string.Join("\n", assignments);
             }
             details.Add("Publication and verification · NotRun");
+            details.Add("This result belongs to the invocation above. A later failed or cancelled run does not change it.");
             coreStageResult.Text = string.Join("\n", details);
+            UpdateExportState();
+        }
+
+        completedStageRuns.SelectionChanged += (_, _) =>
+        {
+            if (!selectingCompletedRun && completedStageRuns.SelectedItem is ComboBoxItem { Tag: CSharpHlsStageObservation result })
+                SelectCoreStage(result);
+        };
+
+        void ShowCoreStage(CSharpHlsStageObservation result)
+        {
+            selectingCompletedRun = true;
+            try
+            {
+                var item = new ComboBoxItem { Content = $"{result.Stage} · {result.Invocation}", Tag = result };
+                completedStageRuns.Items.Insert(0, item);
+                long CheckpointBytes(CSharpHlsStageObservation observation) =>
+                    (observation.CheckpointBytes?.LongLength ?? 0) + (observation.StoredSchedule?.Bytes.Length ?? 0);
+                while (completedStageRuns.Items.Count > MaximumCompletedRuns ||
+                    (completedStageRuns.Items.Count > 1 && completedStageRuns.Items.Cast<ComboBoxItem>()
+                        .Sum(entry => CheckpointBytes((CSharpHlsStageObservation)entry.Tag)) > MaximumCompletedCheckpointBytes))
+                    completedStageRuns.Items.RemoveAt(completedStageRuns.Items.Count - 1);
+                completedStageRuns.SelectedItem = item;
+            }
+            finally { selectingCompletedRun = false; }
+            SelectCoreStage(result);
             status.Text = $"Core {result.Stage} stage completed.";
             ReportCoreStage(result.Stage, "Completed · CandidateOnly");
             operationHistory.Add(coreStageActivity.Text + " · " + result.Invocation);
@@ -1486,6 +1533,8 @@ internal static class HardwareSourceExportDialog
                     string.Join("; ", additionalRoots) + "\nExport folder: " + (destination ?? "not selected") +
                     "\nDestination validation: " + (destinationError ?? "no current error") + "\n" + exportOutcome +
                     "\n" + status.Text + "\n" + coreStageActivity.Text +
+                    "\n\nSelected completed Core result:\n" + coreStageResult.Text +
+                    "\n" + coreScheduleAssignments.Text +
                     "\n\nExport history:\n" + string.Join("\n", operationHistory) +
                     "\n\n" + string.Join("\n\n", diagnosticLines));
                 Clipboard.SetContent(data); status.Text = "Diagnostics copied to clipboard.";
