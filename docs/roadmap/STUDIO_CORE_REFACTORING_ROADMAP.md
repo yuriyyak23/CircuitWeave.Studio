@@ -1,23 +1,29 @@
-# План рефакторинга и интеграции Studio
-Актуализировано 16.12.2026. Общие ID ведутся в [TODO](../../../CircuitWeave-main/docs/TODO.md).
+# Studio integration roadmap · AD-01–07
 
-## P0
-- CW-AUD-51. Закончить ordinary Host route packed v3 с receiverDomain и returnPort. Сохранить v1/v2.
-- CW-AUD-40/41/42. Полные clocked/packed/RAM/scheduled request/result profiles и admission.
-- F06. Общий versioned receipt, точные pins manifest, request, toolchain, policy и artifacts.
-- RF6-F03. Штатный isolation receipt для explicit Prototype.
-- CW-AUD-32/33. Свежая stateful компиляция до принятой UIv2 publication.
+Updated 2026-12-16 against Strategy 4.0 and permitted Studio.Integration/UIv2 production sources. Shared ownership and contracts are tracked in the CircuitWeave 4.0 roadmap.
 
-## P1
-- F11. Принять direct packed/RAM design index в immutable Catalog.
-- F12. Декомпозиция StudioRoot, operation ownership, cancellation и cleanup.
-- CW-AUD-52. Установить причину Yosys timeout по actual operation.
-- S08. Pinned OpenROAD runtime closure и physical flow synthetic ALU8080.
-- S06–S07. Simulation, waveform и независимое подтверждение functional/temporal semantics.
+## Active P0
 
-## Существующая основа
-Request/result readers packed v1/v2/v3, immutable Catalog, pinned inventory и last-good workspace механизмы уже существуют. Core имеет typed SSA, смешанные return/state outputs, clocked/multistage materialization и ROM/RAM primitives.
+- **AD-01 / DEV-04/05**. Add a strict UIv2 reader for `circuitweave.csharp-hls-compilation-result/v1`. Verify schema, request/snapshot identity, toolchain and policy, stable manifest pin, artifact list, design index, root entries and actual bytes before Catalog admission.
+- **AD-02 / DEV-24**. Route producer response through the common result contract. Keep existing readers as boundary adapters until all supported profiles use the unified path.
+- **ARCH-01 / DEV-10/11**. Accept scheduled roots with different input signatures and retain per-root input bindings.
+- **ARCH-02 / DEV-10/11/23**. Check scheduled effective latency using operation ready cycles and the common commit edge. Keep II and resource assignment bound to the schedule certificate.
+- **DEV-12/21**. Connect Host timing/resource constraints to admission and automatic scheduling. Missing or inconsistent proof remains CandidateOnly or Refused.
+- **AD-04/05**. Carry typed architecture data for storage, memory, resources, hierarchy, input/output binding and schedule into Catalog.
+- **AD-07**. Invalidate retained stage outputs when source, request, toolchain, policy or constraints change.
 
-Изменения должны проходить через существующие entry points. При отказе или отмене сохраняется последний корректный результат. Чтение candidate provenance сохраняет действующие qualification gates.
+## Active P1
 
-[STATUS](../current/STATUS.md) · [Общий план](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/README.md)
+- **AD-06 / DEV-06/07/20**. Connect persistent content-addressed workspace to UI lifecycle. Reuse artifacts only after verifying content identity and policy/toolchain keys.
+- **DEV-14–18/22**. Expose hierarchy and source-to-BIR/HWIR/RTL navigation from accepted metadata.
+- Exercise cancellation and cleanup across remaining routes while retaining last-good publication.
+
+## Verified implementation boundaries
+
+Packed v1/v2/v3 request parsing and packed candidate provenance checks exist. The immutable Catalog projection is derived from published manifest/index and pinned inventory. These mechanisms do not yet make the current transition reader admissible. That reader reports `CanAdmitPublication = false`, and the ordinary producer Host remains on specialized response readers. The new Core result contains manifest and artifact pins, but UIv2 has no production consumer for it yet.
+
+RAM and scheduled admission are not complete. A schedule-aware reader must preserve root-specific input binding, output binding, effective latency, II, resource allocation, certificate and retained artifact pins. Do not copy timing policy into a second standalone implementation.
+
+## Evidence
+
+Use [current status](../current/STATUS.md), [test queue](../TEST_TODO.md) and [blockers](../current/BLOCKERS.md) for current-ref receipts. Preserve completed P0–P10 and external-tools plans under `docs/archive` as historical evidence, rather than as the active work queue.
