@@ -1,6 +1,6 @@
 # Studio roadmap · Стратегия 4.0
 
-Текущая очередь интеграции следует решениям AD-01–07 из [Стратегии 4.0](../../CircuitWeave-main/docs/roadmap/unified-refactoring/STRATEGY_V4.md) и общему плану [CircuitWeave](../../CircuitWeave-main/docs/roadmap/unified-refactoring/README.md).
+Текущая очередь интеграции следует решениям AD-01–07 из [Стратегии 4.0](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/STRATEGY_V4.md) и общему плану [CircuitWeave](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/README.md).
 
 1. Подключить reader Unified CompilationResult к обычному Host маршруту. Сверять request, snapshot, toolchain, policy, stable manifest и хеши всех артефактов. Сохранить строгий допуск и текущую публикацию при отказе.
 2. Перевести Profile readers в совместимые адаптеры на границе producer. Удалять их из основного потока после подтверждённого покрытия всех профилей единым loader.
