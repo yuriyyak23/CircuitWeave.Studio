@@ -1021,6 +1021,8 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
+            if (preview.Schedule is null && !preview.IsDirectPacked)
+                guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.Schedule is { } schedule)
             {
                 guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
@@ -1086,7 +1088,9 @@ public static partial class CSharpHlsProducerHost
             string? guestPublication;
             if (preview.Schedule is null && !preview.IsDirectPacked)
             {
-                (receiptBytes, guestPublication, atomicReceiptSha256) = ReadProducerResponse(process.StandardOutput);
+                (receiptBytes, guestPublication, atomicReceiptSha256) = ReadCompilationResultResponse(process.StandardOutput,
+                    preview.RequestSha256, preview.Profile.SourceSnapshotSha256, preview.ProducerImageSha256,
+                    preview.ProducerSourceSnapshotSha256);
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                     preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
             }
@@ -1296,6 +1300,50 @@ public static partial class CSharpHlsProducerHost
         if (receiptBytes.Length is < 1 or > 512 * 1024)
             throw new InvalidDataException("Core producer receipt exceeds its byte bound.");
         return (receiptBytes, publication.GetString()!, atomicReceiptSha256);
+    }
+
+    internal static (byte[] Receipt, string Publication, string? AtomicReceiptSha256) ReadCompilationResultResponse(
+        byte[] stdout, string expectedRequestSha256, string expectedSnapshotSha256,
+        string expectedProducerImageSha256, string expectedProducerSourceSnapshotSha256)
+    {
+        if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
+            throw new InvalidDataException("Core compilation result exceeds its byte bound.");
+        using JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        }
+        catch (JsonException ex) { throw new InvalidDataException("Core compilation result is malformed or has duplicate fields.", ex); }
+        JsonElement root = document.RootElement;
+        static string? Text(JsonElement obj, string name) => obj.TryGetProperty(name, out JsonElement value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        if (root.ValueKind != JsonValueKind.Object || Text(root, "schema") != "circuitweave.csharp-hls-compilation-result/v1" ||
+            Text(root, "status") != "CandidateOnly" || Text(root, "code") != "CWHLS0000" ||
+            Text(root, "profileId") != "hwp-scalar-v1" || Text(root, "policy") != "NotEstablished" ||
+            Text(root, "verification") != "NotRun" || !root.TryGetProperty("independentlyVerified", out JsonElement verified) ||
+            verified.ValueKind != JsonValueKind.False || Text(root, "requestSha256") is not { } requestSha ||
+            !EqualDigest(requestSha, expectedRequestSha256) || Text(root, "snapshotSha256") is not { } snapshotSha ||
+            !EqualDigest(snapshotSha, expectedSnapshotSha256) || Text(root, "publication") != "/output/workspace/studio.project.json" ||
+            Text(root, "producerImageSha256") is not { } imageSha || !EqualDigest(imageSha, expectedProducerImageSha256) ||
+            Text(root, "producerSourceSnapshotSha256") is not { } sourceSha || !EqualDigest(sourceSha, expectedProducerSourceSnapshotSha256) ||
+            !root.TryGetProperty("producerReceipt", out JsonElement receipt) || receipt.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core CompilationResult/v1 does not match the approved scalar run.");
+        string? atomicSha = null;
+        if (!root.TryGetProperty("atomicReceipt", out JsonElement atomicReceipt) || atomicReceipt.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core CompilationResult/v1 is missing its atomic receipt pointer.");
+        HashSet<string> pointerFields = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in atomicReceipt.EnumerateObject())
+            if (!pointerFields.Add(property.Name) || property.Name is not ("schema" or "artifactId" or "sha256"))
+                throw new InvalidDataException("Compilation result atomic receipt pointer has duplicate or unsupported fields.");
+        if (pointerFields.Count != 3 || Text(atomicReceipt, "schema") != "circuitweave.csharp-hls-atomic-receipt/v5" ||
+            Text(atomicReceipt, "artifactId") != "csharp-hls-atomic-receipt" || Text(atomicReceipt, "sha256") is not { } atomicDigest ||
+            !Regex.IsMatch(atomicDigest, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Compilation result atomic receipt pointer is invalid.");
+        atomicSha = atomicDigest;
+        byte[] receiptBytes = Encoding.UTF8.GetBytes(receipt.GetRawText());
+        if (receiptBytes.Length is < 1 or > 512 * 1024)
+            throw new InvalidDataException("Embedded Core producer receipt exceeds its byte bound.");
+        return (receiptBytes, Text(root, "publication")!, atomicSha);
     }
 
     internal static void ValidateProducerReceiptToolchain(ReadOnlySpan<byte> receiptBytes,

@@ -4,7 +4,7 @@ Updated 2026-12-16 against Strategy 4.0 and permitted Studio.Integration/UIv2 pr
 
 ## Active P0
 
-- **AD-01 / DEV-04/05**. Add a strict UIv2 reader for `circuitweave.csharp-hls-compilation-result/v1`. Verify schema, request/snapshot identity, toolchain and policy, stable manifest pin, artifact list, design index, root entries and actual bytes before Catalog admission.
+- **AD-01 / DEV-04/05**. Complete the in-progress scalar opt-in `--result-format compilation-v1` route in `CSharpHlsProducerHost`. The host parses `producerReceipt` and `atomicReceipt`, validates toolchain receipt and atomic pointer/artifact bytes; Core scalar output uses atomic receipt v5 and publication evidence v3. Still open: full schema and request/snapshot/policy identity checks, strict result reader, Catalog admission and a live end-to-end verification.
 - **AD-02 / DEV-24**. Route producer response through the common result contract. Keep existing readers as boundary adapters until all supported profiles use the unified path.
 - **ARCH-01 / DEV-10/11**. Accept scheduled roots with different input signatures and retain per-root input bindings.
 - **ARCH-02 / DEV-10/11/23**. Check scheduled effective latency using operation ready cycles and the common commit edge. Keep II and resource assignment bound to the schedule certificate.
@@ -20,7 +20,7 @@ Updated 2026-12-16 against Strategy 4.0 and permitted Studio.Integration/UIv2 pr
 
 ## Verified implementation boundaries
 
-Packed v1/v2/v3 request parsing and packed candidate provenance checks exist. The immutable Catalog projection is derived from published manifest/index and pinned inventory. These mechanisms do not yet make the current transition reader admissible. That reader reports `CanAdmitPublication = false`, and the ordinary producer Host remains on specialized response readers. The new Core result contains manifest and artifact pins, but UIv2 has no production consumer for it yet.
+Packed v1/v2/v3 request parsing and packed candidate provenance checks exist. The immutable Catalog projection is derived from published manifest/index and pinned inventory. These mechanisms do not yet make the current transition reader admissible. That reader reports `CanAdmitPublication = false`, and the ordinary producer Host remains on specialized response readers. An opt-in scalar `compilation-v1` branch is now present in `CSharpHlsProducerHost`, but remains unverified and is not an accepted production admission path.
 
 RAM and scheduled admission are not complete. A schedule-aware reader must preserve root-specific input binding, output binding, effective latency, II, resource allocation, certificate and retained artifact pins. Do not copy timing policy into a second standalone implementation.
 
