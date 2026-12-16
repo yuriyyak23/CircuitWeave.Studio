@@ -125,26 +125,42 @@ internal static class CSharpHlsBuildCoordinator
         }
     }
 
-    public static async Task<CSharpHlsProducerRun?> RunApprovedFromCaptureAsync(
+    public static Task<CSharpHlsProducerRun?> RunApprovedFromCaptureAsync(
         CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
         ReadOnlyMemory<byte> capture, string captureSha256, ReadOnlyMemory<byte> semanticContext,
         Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken cancellationToken,
         StudioCSharpHlsValidationMode? requestedMode,
-        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null)
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null) =>
+        RunFromCaptureAsync(producerProfile, hostProfile, capture, captureSha256, semanticContext, approve,
+            cancellationToken, requestedMode, projectCaptureReceipt, scheduled, RunPublicationAsync);
+
+    public static Task<CSharpHlsStageObservation?> BuildStageAsync(
+        CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
+        ReadOnlyMemory<byte> capture, string captureSha256, ReadOnlyMemory<byte> semanticContext,
+        Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken cancellationToken,
+        StudioCSharpHlsValidationMode? requestedMode,
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null) =>
+        RunFromCaptureAsync(producerProfile, hostProfile, capture, captureSha256, semanticContext, approve,
+            cancellationToken, requestedMode, projectCaptureReceipt, RequireStage(scheduled), RunStageAsync);
+
+    private static async Task<TResult?> RunFromCaptureAsync<TResult>(
+        CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
+        ReadOnlyMemory<byte> capture, string captureSha256, ReadOnlyMemory<byte> semanticContext,
+        Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken cancellationToken,
+        StudioCSharpHlsValidationMode? requestedMode, CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt,
+        CSharpHlsScheduledInput? scheduled,
+        Func<CSharpHlsProducerRunPreview, CSharpHlsRunApproval, CancellationToken, Task<TResult>> run)
+        where TResult : class
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareFromCaptureAsync(
             producerProfile, hostProfile, capture, captureSha256, semanticContext, cancellationToken,
             projectCaptureReceipt, scheduled);
-        if (!await approve(preview)) return null;
-        cancellationToken.ThrowIfCancellationRequested();
-        CSharpHlsRunApproval grant = preview.ApproveOnce();
-        return await CSharpHlsProducerHost.RunAsync(preview, grant,
-            cancellationToken: cancellationToken);
+        return await RunAfterApprovalAsync(preview, approve, cancellationToken, run).ConfigureAwait(false);
     }
 
-    public static async Task<CSharpHlsProducerRun?> RunApprovedProjectCaptureAndProduceAsync(
+    public static Task<CSharpHlsProducerRun?> RunApprovedProjectCaptureAndProduceAsync(
         CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
         CSharpHlsCaptureRuntimeProfile captureProfile, string projectRoot, string projectRelativePath,
         string targetFramework, string configuration, ReadOnlyMemory<byte> semanticContext,
@@ -154,7 +170,40 @@ internal static class CSharpHlsBuildCoordinator
         CSharpHlsGeneratorRouteProfile? generatorRouteProfile = null,
         Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGeneratorRoute = null,
         StudioCSharpHlsValidationMode? requestedMode = null, CSharpHlsScheduledInput? scheduled = null,
-        ProjectSnapshot? snapshot = null, bool reuseSnapshot = false)
+        ProjectSnapshot? snapshot = null, bool reuseSnapshot = false) =>
+        RunProjectAsync(producerProfile, hostProfile, captureProfile, projectRoot, projectRelativePath,
+            targetFramework, configuration, semanticContext, approveCapture, approveProducer, cancellationToken,
+            generatorRouteProfile, approveGeneratorRoute, requestedMode, scheduled, snapshot, reuseSnapshot,
+            RunPublicationAsync);
+
+    public static Task<CSharpHlsStageObservation?> BuildProjectStageAsync(
+        CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
+        CSharpHlsCaptureRuntimeProfile captureProfile, string projectRoot, string projectRelativePath,
+        string targetFramework, string configuration, ReadOnlyMemory<byte> semanticContext,
+        Func<CSharpHlsProjectCapturePreview, Task<CSharpHlsProjectCaptureApproval?>> approveCapture,
+        Func<CSharpHlsProducerRunPreview, Task<bool>> approveProducer,
+        CancellationToken cancellationToken,
+        CSharpHlsGeneratorRouteProfile? generatorRouteProfile = null,
+        Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGeneratorRoute = null,
+        StudioCSharpHlsValidationMode? requestedMode = null, CSharpHlsScheduledInput? scheduled = null,
+        ProjectSnapshot? snapshot = null, bool reuseSnapshot = false) =>
+        RunProjectAsync(producerProfile, hostProfile, captureProfile, projectRoot, projectRelativePath,
+            targetFramework, configuration, semanticContext, approveCapture, approveProducer, cancellationToken,
+            generatorRouteProfile, approveGeneratorRoute, requestedMode, RequireStage(scheduled), snapshot,
+            reuseSnapshot, RunStageAsync);
+
+    private static async Task<TResult?> RunProjectAsync<TResult>(
+        CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
+        CSharpHlsCaptureRuntimeProfile captureProfile, string projectRoot, string projectRelativePath,
+        string targetFramework, string configuration, ReadOnlyMemory<byte> semanticContext,
+        Func<CSharpHlsProjectCapturePreview, Task<CSharpHlsProjectCaptureApproval?>> approveCapture,
+        Func<CSharpHlsProducerRunPreview, Task<bool>> approveProducer, CancellationToken cancellationToken,
+        CSharpHlsGeneratorRouteProfile? generatorRouteProfile,
+        Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGeneratorRoute,
+        StudioCSharpHlsValidationMode? requestedMode, CSharpHlsScheduledInput? scheduled,
+        ProjectSnapshot? snapshot, bool reuseSnapshot,
+        Func<CSharpHlsProducerRunPreview, CSharpHlsRunApproval, CancellationToken, Task<TResult>> run)
+        where TResult : class
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approveCapture);
@@ -184,15 +233,11 @@ internal static class CSharpHlsBuildCoordinator
             await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
                 producerProfile, hostProfile, route.FinalRequestBytes, cancellationToken,
                 capture.HostReceipt, route, scheduled).ConfigureAwait(false);
-            if (!await approveProducer(preview).ConfigureAwait(false)) return null;
-            cancellationToken.ThrowIfCancellationRequested();
-            return await CSharpHlsProducerHost.RunAsync(preview, preview.ApproveOnce(),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return await RunAfterApprovalAsync(preview, approveProducer, cancellationToken, run).ConfigureAwait(false);
         }
-        return await RunApprovedFromCaptureAsync(producerProfile, hostProfile,
+        return await RunFromCaptureAsync(producerProfile, hostProfile,
             capture.CaptureBytes, capture.CaptureSha256, semanticContext, approveProducer,
-            cancellationToken, requestedMode: requestedMode,
-            projectCaptureReceipt: capture.HostReceipt, scheduled: scheduled).ConfigureAwait(false);
+            cancellationToken, requestedMode, capture.HostReceipt, scheduled, run).ConfigureAwait(false);
     }
 
     public static async Task<CSharpHlsProducerRun?> RunApprovedAsync(
@@ -204,10 +249,30 @@ internal static class CSharpHlsBuildCoordinator
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
             producerProfile, hostProfile, request, cancellationToken);
-        if (!await approve(preview)) return null;
-        cancellationToken.ThrowIfCancellationRequested();
-        CSharpHlsRunApproval grant = preview.ApproveOnce();
-        return await CSharpHlsProducerHost.RunAsync(preview, grant,
-            cancellationToken: cancellationToken);
+        return await RunAfterApprovalAsync(preview, approve, cancellationToken, RunPublicationAsync)
+            .ConfigureAwait(false);
     }
+
+    private static async Task<TResult?> RunAfterApprovalAsync<TResult>(
+        CSharpHlsProducerRunPreview preview, Func<CSharpHlsProducerRunPreview, Task<bool>> approve,
+        CancellationToken cancellationToken,
+        Func<CSharpHlsProducerRunPreview, CSharpHlsRunApproval, CancellationToken, Task<TResult>> run)
+        where TResult : class
+    {
+        if (!await approve(preview).ConfigureAwait(false)) return null;
+        cancellationToken.ThrowIfCancellationRequested();
+        return await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static CSharpHlsScheduledInput RequireStage(CSharpHlsScheduledInput? scheduled) =>
+        scheduled is { StopAfter: not null } ? scheduled :
+        throw new InvalidDataException("Select a target compilation stage.");
+
+    private static Task<CSharpHlsProducerRun> RunPublicationAsync(CSharpHlsProducerRunPreview preview,
+        CSharpHlsRunApproval grant, CancellationToken token) =>
+        CSharpHlsProducerHost.RunAsync(preview, grant, cancellationToken: token);
+
+    private static Task<CSharpHlsStageObservation> RunStageAsync(CSharpHlsProducerRunPreview preview,
+        CSharpHlsRunApproval grant, CancellationToken token) =>
+        CSharpHlsProducerHost.RunStageAsync(preview, grant, cancellationToken: token);
 }

@@ -927,14 +927,14 @@ public static partial class CSharpHlsProducerHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        if (preview.StopAfter is not null && preview.ResumeCheckpoint is null) throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
+        if (preview.StopAfter is not null) throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Publication!;
     }
 
     public static async Task<CSharpHlsStageObservation> RunStageAsync(CSharpHlsProducerRunPreview preview,
         CSharpHlsRunApproval approval, IToolProcessRunner? processRunner = null, CancellationToken cancellationToken = default)
     {
-        if (preview.StopAfter is null && preview.ResumeCheckpoint is null) throw new InvalidOperationException("A stage preview or resumed checkpoint is required.");
+        if (preview.StopAfter is null) throw new InvalidOperationException("A stage preview is required.");
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Observation!;
     }
 
@@ -1305,7 +1305,7 @@ public static partial class CSharpHlsProducerHost
             {
                 managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
                     UnwrapTransition(preview.RequestBytes), preview.RequestSha256, preview.ProducerImageSha256,
-                    preview.ProducerSourceSnapshotSha256, preview.ScheduleSha256, preview.ClockedProfile);
+                    preview.ProducerSourceSnapshotSha256, preview.ResumeCheckpoint is null ? preview.ScheduleSha256 : null, preview.ClockedProfile);
                 var result = managedCompilation.RootElement;
                 constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
                 if (preview.ResumeCheckpoint is not null && preview.StopAfter is null &&
@@ -1328,7 +1328,7 @@ public static partial class CSharpHlsProducerHost
             byte[]? validatedProvenanceBytes = null;
             if (managedCompilation is not null)
                 validatedProvenanceBytes = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
-                    managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken).ConfigureAwait(false);
+                    managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken, preview.ResumeCheckpoint is null ? null : preview.Schedule).ConfigureAwait(false);
             StudioCSharpHlsTransitionResultV1? transitionResult = null;
             if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
             {
@@ -1563,7 +1563,7 @@ public static partial class CSharpHlsProducerHost
 
     private static async Task<byte[]> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
         IReadOnlyList<OutputFile> outputFiles, JsonElement result, byte[] approvedRequestBytes,
-        string? clockedProfile, CancellationToken token)
+        string? clockedProfile, CancellationToken token, CSharpHlsScheduledInput? approvedResume = null)
     {
         byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(manifestBytes)), result.GetProperty("manifestSha256").GetString()!) ||
@@ -1637,6 +1637,42 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Changed managed evidence.");
             if (id == "transition-provenance") pinnedProvenanceBytes = content;
             return JsonDocument.Parse(content,new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        }
+        if (approvedResume is not null)
+        {
+            using var retained = await ReadPinnedAsync("retained-schedule").ConfigureAwait(false);
+            using var approved = JsonDocument.Parse(approvedResume.Bytes,
+                new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            JsonElement actual = retained.RootElement;
+            if (actual.ValueKind != JsonValueKind.Object ||
+                !actual.TryGetProperty("schema", out JsonElement schema) ||
+                schema.GetString() != "circuitweave.retained-schedule/v1" ||
+                !actual.TryGetProperty("certificate", out JsonElement certificate) ||
+                certificate.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Resumed publication has no retained schedule certificate.");
+
+            var approvedFields = approved.RootElement.EnumerateObject()
+                .Where(property => property.Name is not ("schema" or "certificate"))
+                .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+            var actualFields = actual.EnumerateObject()
+                .Where(property => property.Name is not ("schema" or "certificate"))
+                .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+            foreach (string name in approvedFields.Keys.Union(actualFields.Keys, StringComparer.Ordinal))
+            {
+                bool hasApproved = approvedFields.TryGetValue(name, out JsonElement approvedValue);
+                bool hasActual = actualFields.TryGetValue(name, out JsonElement actualValue);
+                if (hasApproved && hasActual)
+                {
+                    if (!JsonElement.DeepEquals(approvedValue, actualValue))
+                        throw new InvalidDataException("Published retained schedule changed approved constraints.");
+                }
+                else if (name == "dedicatedForwarding" && (hasApproved ? approvedValue.GetBoolean() : actualValue.GetBoolean()))
+                    throw new InvalidDataException("Published schedule omitted a true forwarding policy.");
+                else if (name == "additionalResults" && (hasApproved ? approvedValue.ValueKind != JsonValueKind.Null : actualValue.ValueKind != JsonValueKind.Null))
+                    throw new InvalidDataException("Published schedule omitted non-null result bindings.");
+                else if (name is not ("dedicatedForwarding" or "additionalResults"))
+                    throw new InvalidDataException("Published retained schedule omits an approved constraint.");
+            }
         }
         using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
         using var evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
