@@ -34,11 +34,12 @@ bool freshGetHighLastGood = args.Length == 4 && args[0] == "--fresh-gethigh-r3-l
 bool freshGetValueRetention = args.Length == 4 && args[0] == "--fresh-getvalue-r3-workspace-retention";
 bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
+bool traceabilityPublicationRefusal = args.Length == 2 && args[0] == "--expect-traceability-refusal";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
 bool syntheticAluOrdinaryImport = (args.Length is 1 or 2) && args[0] == "--synthetic-alu-ordinary-import";
-if (args.Length != 0 && !syntheticAluOrdinaryImport && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !freshGetHighLastGood && !freshGetValueRetention && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
+if (args.Length != 0 && !syntheticAluOrdinaryImport && !traceabilityPublication && !traceabilityPublicationRefusal && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !freshGetHighLastGood && !freshGetValueRetention && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
 {
-    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --fresh-gethigh-r3-last-good <studio.project.json> <loader-receipt.json> <new-isolation-root> for pinned r3 refusal/cancellation retention checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, --synthetic-alu-ordinary-import <studio.project.json> for SyntheticOnly structural import/refusal checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
+    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --fresh-gethigh-r3-last-good <studio.project.json> <loader-receipt.json> <new-isolation-root> for pinned r3 refusal/cancellation retention checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, --synthetic-alu-ordinary-import <studio.project.json> for SyntheticOnly structural import/refusal checks, --traceability-publication <studio.project.json> to inspect a real publication, or --expect-traceability-refusal <studio.project.json> to check a strict loader refusal.");
 }
 
 int checks = 0;
@@ -1557,6 +1558,17 @@ if (traceabilityPublication)
     int rtlEndpointRows = session.SourceMap.Mappings.Count(mapping =>
         !string.IsNullOrWhiteSpace(mapping.RtlSignal));
     Console.WriteLine($"Real publication traceability: project={session.Project.ProjectId}; map={session.SourceMap.Mappings.Count}; projected={traceability.TotalRows}; ExactPublished map rows={exact}; Source artifact links=Unmapped; Ambiguous={ambiguousCount}; Unmapped graph rows={unmapped}; NotAvailable={notAvailable}; RTL candidate endpoint rows={rtlEndpointRows}; F12 rows={f12Samples.Length}.");
+}
+if (traceabilityPublicationRefusal)
+{
+    StudioLoadResult<StudioWorkspaceSession> refused = await new StudioWorkspaceLoader()
+        .OpenAsync(Path.GetFullPath(args[1]));
+    Check(!refused.Success && refused.Value is null &&
+        refused.Error?.Contains("C# HLS design-index v3 requires one admitted RTL location map.",
+            StringComparison.Ordinal) == true,
+        "design-index v3 without its location map is strictly refused");
+    Console.WriteLine("Expected UIv2 loader refusal observed: missing design-index v3 RTL location map.");
+    return;
 }
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
 

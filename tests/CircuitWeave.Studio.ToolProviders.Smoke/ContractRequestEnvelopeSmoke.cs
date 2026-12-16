@@ -148,13 +148,18 @@ internal static class ContractRequestEnvelopeSmoke
                 Expected(candidate, companion, StudioCSharpHlsCaptureRequestForm.DirectPacked));
             Check(projection.Transition?.PackedSchema == "circuitweave.packed-transition/" + version &&
                 projection.Transition.PackedFields[1].ResetBits == new string('1', 16), "per-register reset");
-            foreach (bool missing in new[] { false, true })
+            void RefusePackedMutation(Action<JsonObject> mutate)
             {
                 JsonObject invalid = (JsonObject)descriptor.DeepClone();
-                if (missing) invalid.Remove("resetBits"); else invalid["resetBits"] = new string('0', 16);
+                mutate(invalid);
                 byte[] bad = Bytes(invalid), badRequest = Bytes(Request(bad, true));
                 Refuse(badRequest, Expected(badRequest, bad, StudioCSharpHlsCaptureRequestForm.DirectPacked));
             }
+            RefusePackedMutation(x => x.Remove("resetBits"));
+            if (version == "v1") RefusePackedMutation(x => x["resetBits"] = null);
+            RefusePackedMutation(x => x["resetBits"] = version == "v1" ? "0" : new string('0', 32));
+            RefusePackedMutation(x => x["registerControls"] = null);
+            RefusePackedMutation(x => x["registerControls"]!["Low"]!["resetBits"] = "0");
         }
         foreach (Action<JsonObject> mutate in new Action<JsonObject>[]
         {
@@ -200,3 +205,6 @@ internal static class ContractRequestEnvelopeSmoke
         if (!value) throw new InvalidOperationException("Request envelope smoke: " + message);
     }
 }
+
+
+
