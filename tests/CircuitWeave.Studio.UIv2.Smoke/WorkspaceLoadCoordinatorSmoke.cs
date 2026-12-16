@@ -263,6 +263,19 @@ internal static class WorkspaceLoadCoordinatorSmoke
                 state = state.TryWithDocuments(state.Identity, state.Documents,
                     state.Documents.Open(WorkbenchView.Hwir))!;
                 var prior = state;
+                byte[] mutableReceipt = "{}"u8.ToArray();
+                var fixedGateway = new ReadOnlyProjectGateway((_, _) =>
+                    Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(state.Session, null)));
+                var baselineReceipt = await fixedGateway.OpenCSharpHlsAsync(aPath, digest, mutableReceipt, default);
+                var racingGateway = new ReadOnlyProjectGateway((_, _) =>
+                {
+                    mutableReceipt[0] = (byte)'x';
+                    return Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(state.Session, null));
+                });
+                var frozenReceipt = await racingGateway.OpenCSharpHlsAsync(aPath, digest, mutableReceipt, default);
+                Check(!frozenReceipt.Result.Success && frozenReceipt.Result.Error == baselineReceipt.Result.Error &&
+                    ReferenceEquals(frozenReceipt.ObservedPublication, state.Session),
+                    "receipt bytes frozen before loading; refusal retains observed publication");
                 var openB = actualGate.Begin();
                 var deniedB = await ActualPrepare(bPath, openB);
                 Check(deniedB.Status == WorkspaceLoadStatus.Refused &&

@@ -1490,7 +1490,8 @@ if (traceabilityPublication)
     StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
         .OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null,
-        "real source-rich publication is admitted through StudioWorkspaceLoader");
+        "real source-rich publication is admitted through StudioWorkspaceLoader: " +
+        (loaded.Error ?? "no loader diagnostic"));
     StudioWorkspaceSession session = loaded.Value!;
     TraceabilitySnapshot traceability = TraceabilityProjector.Build(session, 1, false);
     Check(traceability.Admitted && traceability.ScopeAdmitted,

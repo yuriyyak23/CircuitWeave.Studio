@@ -11,6 +11,42 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
+static async Task RunHostProfileSchemaSmokeAsync()
+{
+    string root = Path.Combine(Path.GetTempPath(), "cw-host-profile-schema-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    try
+    {
+        string path = Path.Combine(root, "profile.json");
+        foreach (string schema in new[] { CSharpHlsProducerLocalProfile.LocalSchema,
+                     CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime,
+                     CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute })
+        {
+            JsonObject profile = new() { ["schema"] = schema };
+            foreach (string name in new[] { "distribution", "runtimeDirectory", "lockFilePath", "lockFileSha256",
+                "sourceHead", "sourceSnapshotSha256", "firtoolWslPath", "firtoolSha256", "firtoolVersion",
+                "firtoolRuntimeDirectory", "firtoolRuntimeLockPath", "firtoolRuntimeLockSha256",
+                "bindDataLauncherPath", "bindDataLauncherSha256", "generatorRouteProfilePath",
+                "generatorRouteProfileSha256" })
+                profile[name] = "unused";
+            if (schema != CSharpHlsProducerLocalProfile.LocalSchema)
+                foreach (string name in new[] { "captureRuntimeDirectory", "captureRuntimeLockFilePath",
+                    "captureRuntimeLockFileSha256" }) profile[name] = "unused";
+            if (schema == CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute)
+                profile.Remove("generatorRouteProfileSha256");
+            await File.WriteAllTextAsync(path, profile.ToJsonString());
+            try
+            {
+                _ = await CSharpHlsProducerLocalProfile.ReadAsync(path);
+                throw new Exception("Inconsistent host profile schema was accepted.");
+            }
+            catch (InvalidDataException ex) when (ex.Message.Contains("schema and field groups", StringComparison.Ordinal)) { }
+        }
+        Console.WriteLine("PASS host profile rejects inconsistent schema groups before referenced file access.");
+    }
+    finally { Directory.Delete(root, recursive: true); }
+}
+
 static async Task RunCaptureRuntimeLockSmokeAsync()
 {
     string stageRoot = Path.Combine(Path.GetTempPath(), "cw-capture-runtime-lock-smoke-" + Guid.NewGuid().ToString("N"));
@@ -517,7 +553,10 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
         Response("circuitweave.csharp-hls-atomic-receipt/v7"),
         Response(atomicV4, artifactId: "wrong-artifact"),
         Response(atomicV4, sha256: "not-a-sha256"),
-        Response(atomicV4, extra: true)
+        Response(atomicV4, extra: true),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Response(atomicV4))[..^1] + ",\"status\":\"CandidateOnly\"}"),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Response(atomicV4)).Replace(
+            "\"receipt\":{", "\"receipt\":{\"schema\":\"shadow\",", StringComparison.Ordinal))
     })
     {
         bool refused = false;
@@ -1187,6 +1226,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
 
 static void RunRequestBoundPolicySmoke()
 {
+    RunHostProfileSchemaSmokeAsync().GetAwaiter().GetResult();
     ContractRequestBoundPolicySmoke.Run();
     Console.WriteLine("PASS managed ContractRequestBoundPolicySmoke.");
 }

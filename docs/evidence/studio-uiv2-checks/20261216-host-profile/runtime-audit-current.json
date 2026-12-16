@@ -1,0 +1,3588 @@
+{
+  "schema": "circuitweave.runtime-tool-audit/v1",
+  "generatedUtc": "2026-12-16T00:46:09.0327606Z",
+  "repairRequested": false,
+  "repairApplied": false,
+  "repairStatus": "NotRequested",
+  "configurationPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\external-tools.local.json",
+  "toolchainLockPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\external-tools-toolchain-lock.json",
+  "tools": [
+    {
+      "Name": "gtkWaveRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 330,
+        "Exact": 330,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "yosysRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\lib",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 9,
+        "Exact": 9,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "circtRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0\\firtool-1.163.0\\bin",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 11,
+        "Exact": 11,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "circtFirtoolRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0\\firtool-1.163.0\\bin",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 11,
+        "Exact": 11,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "iverilogRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 43,
+        "Exact": 43,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "vvpRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 7,
+        "Exact": 7,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "verilatorRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 245,
+        "Exact": 245,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "nextpnrIce40TargetData",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\share\\icebox",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 2,
+        "Exact": 2,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "nextpnrIce40Runtime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 50,
+        "Exact": 50,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": []
+    },
+    {
+      "Name": "tool:slang-server",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\slang-server-v0.3.1\\slang-server.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "b257efd3177adf7360b942179fb8083e5ed1a37186304f23595f20ca2e73b9f3",
+          "ExpectedSha256": "B257EFD3177ADF7360B942179FB8083E5ED1A37186304F23595F20CA2E73B9F3"
+        }
+      ]
+    },
+    {
+      "Name": "tool:verible",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\verible-v0.0-4298-g085eef05\\verible-v0.0-4298-g085eef05-win64\\verible-verilog-lint.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "ecc0944bf9e16d5037c8b4a26cc025685092bdb724a8846f35e392b19c874586",
+          "ExpectedSha256": "ECC0944BF9E16D5037C8B4A26CC025685092BDB724A8846F35E392B19C874586"
+        }
+      ]
+    },
+    {
+      "Name": "tool:verible-format",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\verible-v0.0-4298-g085eef05\\verible-v0.0-4298-g085eef05-win64\\verible-verilog-format.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "d8a01a12969dd75adefd7302430466c829bde055878a6c3a0adcb1941fdd8613",
+          "ExpectedSha256": "D8A01A12969DD75ADEFD7302430466C829BDE055878A6C3A0ADCB1941FDD8613"
+        }
+      ]
+    },
+    {
+      "Name": "tool:oss-cad-suite",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\yosys.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "d97c400b77e048b1ec4578faffed4c6d40c33befb2aae30ad82af85f635adf41",
+          "ExpectedSha256": "D97C400B77E048B1EC4578FAFFED4C6D40C33BEFB2AAE30AD82AF85F635ADF41"
+        }
+      ]
+    },
+    {
+      "Name": "tool:nextpnr-ice40",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\nextpnr-ice40.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "0d2fcacd8efda637dac782b0b8911415c05b958ff05fd680a87e9122ae21bf09",
+          "ExpectedSha256": "0D2FCACD8EFDA637DAC782B0B8911415C05B958FF05FD680A87E9122AE21BF09"
+        }
+      ]
+    },
+    {
+      "Name": "tool:iverilog",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\iverilog.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "d6fcb17a2fd25b045ff2f65437c162f57a7bf675c51e9a859c28baa4338b3f87",
+          "ExpectedSha256": "D6FCB17A2FD25B045FF2F65437C162F57A7BF675C51E9A859C28BAA4338B3F87"
+        }
+      ]
+    },
+    {
+      "Name": "tool:vvp",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\vvp.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "85580ee2f352070b0df32a244186bea81461d35756bac26e698e144c3b2c3797",
+          "ExpectedSha256": "85580EE2F352070B0DF32A244186BEA81461D35756BAC26E698E144C3B2C3797"
+        }
+      ]
+    },
+    {
+      "Name": "tool:verilator",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\verilator_bin.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "3e8b7aaf870ff3eb11ea0cc6df7499df1d841812a56d23fdb7e0b2921822797a",
+          "ExpectedSha256": "3E8B7AAF870FF3EB11EA0CC6DF7499DF1D841812A56D23FDB7E0B2921822797A"
+        }
+      ]
+    },
+    {
+      "Name": "tool:gtkwave",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\gtkwave.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "62cefc045da00075d0191a094b9623be52925454d0645d85c6cf1350b1dfb1a6",
+          "ExpectedSha256": "62CEFC045DA00075D0191A094B9623BE52925454D0645D85C6CF1350B1DFB1A6"
+        }
+      ]
+    },
+    {
+      "Name": "tool:circt-firtool",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0\\firtool-1.163.0\\bin\\firtool.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "1f954eb8a466aa5d6ce1ddaffa978a4a13788ecbaaad3bbfd8ee7bb18010ace4",
+          "ExpectedSha256": "1F954EB8A466AA5D6CE1DDAFFA978A4A13788ECBAAAD3BBFD8EE7BB18010ACE4"
+        }
+      ]
+    },
+    {
+      "Name": "tool:circt",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0\\firtool-1.163.0\\bin\\circt-opt.exe",
+      "Source": "external-tools.local.json.tools",
+      "State": "Exact",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 1,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "State": "Exact",
+          "ActualSha256": "8997e1567ee76ffe5bc1943df19790ed551e0a52ec4131076f7542870f89bc85",
+          "ExpectedSha256": "8997E1567EE76FFE5BC1943DF19790ED551E0A52EC4131076F7542870F89BC85"
+        }
+      ]
+    },
+    {
+      "Name": "nextpnrIce40Runtime.pythonTree",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\lib\\python3.11",
+      "Source": "external-tools.local.json.pythonTreeIdentitySha256",
+      "State": "Blocked",
+      "Counts": {
+        "PinCount": 10535,
+        "Exact": 0,
+        "Missing": 0,
+        "LengthMismatch": 0,
+        "ShaMismatch": 1,
+        "BothMismatch": 0,
+        "ActualFileCount": 10535,
+        "ActualTotalBytes": 250381978
+      },
+      "Failures": {
+        "ExpectedIdentitySha256": "24E5325E8E14BBEA46A72FEBD0F7DF28E64C4DE436E8C30561B6F3CB43E04AAA",
+        "State": "Blocked",
+        "ExpectedTotalBytes": 250381978,
+        "ExpectedFileCount": 10535,
+        "ActualIdentitySha256": "48c935fd40a6aba223f0ebc9071bfaa2871b0ead6021a8e3af03c8672ec2c318"
+      }
+    },
+    {
+      "Name": "yosysWslRuntime.configMap",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime",
+      "Source": "external-tools.local.json.fileSha256",
+      "State": "Blocked",
+      "Counts": {
+        "PinCount": 300,
+        "Exact": 26,
+        "Missing": 15,
+        "LengthMismatch": 0,
+        "ShaMismatch": 259,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "Path": "usr/bin/bwrap",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/cw-cgroup-dir",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/cw-run-nobody",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/dash",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/prlimit",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/setpriv",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/yosys",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libdl.so.2",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libpthread.so.0",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/librt.so.1",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libssl.so.3",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libzstd.so.1",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/share/yosys/__pycache__/smtio.cpython-314.pyc",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/share/yosys/__pycache__/ywio.cpython-314.pyc",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/share/yosys/abc9_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "f611eeeaedaf4f80fa05c244906b56cfac4fcb6960aaefa9e5569850d5ab193a"
+        },
+        {
+          "Path": "usr/share/yosys/abc9_model.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "38fedb5415db4102058e11d029b93343393df8f64d86d1ed40fc4685ecc60d26"
+        },
+        {
+          "Path": "usr/share/yosys/abc9_unmap.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "346b6d45d416d1631bb44385930b5271b84cb9626d09d140dddf7472a68d99e3"
+        },
+        {
+          "Path": "usr/share/yosys/achronix/speedster22i/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "78bceab2b67c5485896658bbdb720f2787714076f8232633380f475c17dcaa00"
+        },
+        {
+          "Path": "usr/share/yosys/achronix/speedster22i/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "613128b5cfee6c2a354256c2913763f8db3439352ac03d061e7d5f93f09a0d2f"
+        },
+        {
+          "Path": "usr/share/yosys/adff2dff.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b71f5443956a75ce32bdb0abddb025073978d08b40569f4ae8e63a177466659b"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "8d4e74ba4cc8f02621dcd4fd7564c152f80a8ae85df376df355dca615e080d03"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "5e466341568851bc3d3a73cc276301b3e50531c6bf7c77a547346cb3c8a1ac2a"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d796192ea32dfe32002282d77ed3a87af11a90c7687b543d0c11877346292be2"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "129abab8f94398657c33436e38a991292e68f46187158868fcd3ae049ad1bbb9"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "09b75e8c9b24f43f391fec96b6238131c4b19db20236b296b3479cf7337543c9"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/eagle_bb.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "3994adc4e5035c0e0150deef701204e9461eb5f13b8c1fd16dd5d14bee475d3b"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/lutrams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "a9f8db65cda5f7bfa41f11e70b43c24d2c75241594df6c369f70839e47bd17ea"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/lutrams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "abbde8f2f11e51736f75b92a34457bb201429ce7b03bd00682f1281f01333dbc"
+        },
+        {
+          "Path": "usr/share/yosys/cells.lib",
+          "State": "ShaMismatch",
+          "ActualSha256": "f47449ed0d7c9d765fad6ceebfe788456815a9a2fa9c09fcac05ef92783db765"
+        },
+        {
+          "Path": "usr/share/yosys/choices/han-carlson.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "c9442e2e8a77f5dee8e3645ce6be2613eee9df4431eea32ebc9cdd5b0a143b42"
+        },
+        {
+          "Path": "usr/share/yosys/choices/kogge-stone.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "f2601d85ad37cfa8fc1eb6940c58c7256031b97677a7c091bc3e12f82e53adcd"
+        },
+        {
+          "Path": "usr/share/yosys/choices/sklansky.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "17539d9725ace7a9862cc5adda794b684d1a59dcf877fcd80be1dfc592d229a2"
+        },
+        {
+          "Path": "usr/share/yosys/cmp2lcu.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a573c2ea4536815454b1d84397b030230ffba80087bac65f1f50e2f0a473bab9"
+        },
+        {
+          "Path": "usr/share/yosys/cmp2lut.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "c121fb051f187e19421204c6d05e8df70ea1bf7a7edab326a33ce9e0bdabde4c"
+        },
+        {
+          "Path": "usr/share/yosys/cmp2softlogic.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4bdd76ad92417cbf37718c0599967a338b833958785f662dab6a554f444176f0"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/cells_counter_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "78811a3861c10a25dcccc10588f7d173463b177b7ddfab89be0c4c99cf814550"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/cells_latch.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "028e5587850bd0e636d997f838d6e5d9ee3dad467d2b14bcedd65e31b460a64e"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "81f9a938a56456e08e4f295bc006dc12ade86da6481ac51b4f8bcc0fc523d6a4"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/tff_extract.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1e32c6d2cbc6c45eb584a32cec1836d83d013bf11b9a170de94e2c209a35e588"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/xc2_dff.lib",
+          "State": "ShaMismatch",
+          "ActualSha256": "496746171b5fc6c978ec702eba54dc9cdd73abe9fa021838fa2fb242a0248362"
+        },
+        {
+          "Path": "usr/share/yosys/dff2ff.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "fe6b781b109ebf56d89b02f315dca5226cb04706f811a9112618cd9d6d68d767"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2f83729eefbab1974fd8a9a8733e93841b271f2c6ac28087c15a3c96e997bc79"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "9e3eb252325a6dd147e15af42e3acb56b4b3f3cbeed209316992385ba571b8d1"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "97a406afee4baa816c502f2c1b82801ffefb28136dcf20bf88dfc6ae3b783288"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_bb.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4cd4bf58e6d63c77aabc725e896e760db0319d27bc6219e43e210837486b1ae5"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_ff.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "4e70a64b7204fc778858270654672ee63592144f48dd60e0de8a3f85bc6c9ae3"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_io.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "e2b7974f2308459293ea3b91e4747618099da8c21e5886b28b1d129535e689f9"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "dafaf7801e4256585c8bb962730dbca8a70351e0eedf1915726434c18fb6d73a"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "036e158e2ad687d9f7a8351246d8ad593f4ea651c0771b462ee009971e293f17"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d9250c0cd0772246c16f37d273536d597a0cf8ee718d9a9fe9a055b7d49f0129"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/lutrams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "a5a6012a21dde53e8197cf5174e532f933d2dbbd151904b4800c124a04777916"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/lutrams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "274b9fef3da7b2d6ee468a83b7775419b8b492b730f4923d403144349df809d3"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "f4199b073c5c1fd82f6e72a724c597ec452ebb02536560a4ba3b86da5c37fd5d"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "eeb2bbb3d219270ee938d5ea6d6b797f81e5e8b172481239aef59642619dc417"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "21abdc84c0a102c6349e30117e125fef7499c25a502f97817fb685eab57ae4e5"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "e9605a3cff270ddf4e82c20ef65977f4897ba2e5c270c186ea063beef4ec533f"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "eb190025cb3370b62dd9b1df0b046a4b1537f505cffca2749638e2693b073148"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/gbuf_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "54d1895ec6d03df13827a845255f219920fde461d70eb465ce57a91ecb5ec565"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a107e0ce038ccfe039d5e4b6ec6c926879a2fc118face59505182033bedea22c"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2af6bafd7d0a251192db3458ade3cb8b352a267e6a0cb0c1cb3b44942876a936"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/ff_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "61db6123a4170e9988c187e437785f49b804d71c09b2393b77ebb29e7c7d6c94"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/io_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "af07a0cdb5d259f0c9f7a97bdb03ea2935060a1d54ebcec03c3e04664fef9bfc"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/prims.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d60bfe3837e30bf8208a71481dc4f36c2f6ea6bae848543a7d15b6eb758cf1c8"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/ram_regfile.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "5e38623762272b523951f2055bce65a556ddcfbd871a1a8f1f79b16e4f9914bb"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/regfile_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "eae322a1c5beef5ea028b7a8c422afbcdce34afd6aab453d9eb630dd56a56d88"
+        },
+        {
+          "Path": "usr/share/yosys/gate2lut.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "35089c62c6734851473c1c0055d260719330aaec02a1b7deb712c0616c172ad2"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "415ed0dd3e67835d3050c819aa12a57bfefa893928b0c20e577c498baf2969e8"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/brams_init_20.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "786d10c743b0bac5261dd72dc79dac4dcbb57fac1eef8996daea494af426d2da"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/brams_init_40.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "98407a5d8b7eb5d427c6f0fc83c31dfa6687510d19c90c6069f0950666f17e5e"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/inv_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "88d5c17188f0deba9953aff21e7f63d856a0f7a1460e472b6bd87a0b50b300eb"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/lut_tree_cells.genlib",
+          "State": "ShaMismatch",
+          "ActualSha256": "93f13142725b43030cade4ed4b61b0a8e79b3769e6328cdd5f999ee32c5186ef"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/lut_tree_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d06d71b38149281e9ee1f56ad087b58909cea8a94c62eefa2a06a766f9d34df1"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/mul_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "53703cbc31bfa27f64e22816e19865126f2ebf8557f701212d5159b7d1bb823b"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "6ac6e27d92a2523a885e68a343f4e47ee96ce9674d7e569092fa11704bfecf12"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "12a18255a2ee2b6cc6eb8ec6ce9ab25086b904b3ad33c6b76a1c1ced9df47b9a"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "bbc10ee2e6756d9dc5600c039c9a7466fb6f0787935cab6dade1864b55bea4bf"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "364a0e83dc6c53a47d9021c0c640245f96c8f7fbfd76f6bb9cc23986bce2b13d"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "692074f4093061865332506329117cc66bd50da2af1d11fa6d78f644c681e1b2"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_xtra_gw1n.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "26cfaff75893b9371ec95837fbcfdf55ef3fc53e8337d926f3ffbec59b8e10bd"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_xtra_gw2a.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "762e9fbdfe6a8e2afafd4708fd0d8154f51e8c20a70fe83a9325c9f001800af7"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_xtra_gw5a.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4b35f53b0ed35f72ea2deae68d0d50e568576947e74603c5eb07f5503937e818"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/lutrams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "2da5f7b66ba3f81b0d839e24e6d90bf899d0a15298dca913d4578e04fb4fed2d"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/lutrams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "9ad90035e6a78317d5999dff62e68876f95d43b3c22f3687c427a252b04adf13"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_blackbox.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7eb1502897d15b3a6e753937e3ab293d4a4066fd6cde225c983b145518f93b0e"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_latch.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "ffa975558e7bf7ed1897ef102b61b36835696c93132794d97edfb9d9eaf122d0"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "926d1589fca2e641ae3f7cfef87520c882a00b00294fa5aeb580149b7a3da3ad"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "696966ed213a2c359f9fd08b7e2cb626039713f66c144d8916b6f645f65b9dfa"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim_ams.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7eeb70ced897c95ce050da8a35cf1db2ab85f2a3344e02675fa6ff7e343bc6c1"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim_digital.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "91ddda0ce7963417b437f60746c5b63341dd92903e1b532bcc3c5c2ab59099eb"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim_wip.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1e24f6002872838a686739e684bc0850c7527a4d6d23ffba12643e1d1aa90d3f"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/gp_dff.lib",
+          "State": "ShaMismatch",
+          "ActualSha256": "04282758f93d045ff920920f28a56d04a50191e9be7a998bfd0907248fef2a36"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/abc9_model.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "81caa7e17fc9a5c4665fe4d415a552826ef5847b98b97aebdc7fd9e4ed0c3e3a"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1d3a68bb2da7f40a79329f70dd2bc1dd915c01a5c91abba80a709a848dc86de7"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "3d0a9d60824351f3052093808077a3ed0e8ccba5e59a9efa7a442899942cb0fd"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "e1c56044f79743775fa3645bb7a58d42a482767b61d85c8c72ad0d8319fe37ac"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "18efc6be9498a385031417e795068cf0db3cb0d51cd36c34f73ad178027158a2"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4d5f6a5caa1b68f6374273044411e74bce2c02604ec680ee0992ecc1f7e1d554"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a347e13cc34f7c0d31e53690b1b4d22d482dea4ac20353ba5f355e13e26b0906"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/ff_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1e10762cfaa6ca988348b374e1f7722629e15afaecae7f5a3287e0a7c1a4a957"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/spram.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "d5d8a1eedf9e0c1d8ae88c89a1fad86f54cecd296cf1c8a1f118fd636254bf21"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/spram_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "de67215bf64152761394f46aa3509dedabeaef729df5d399ac83328b35c71ae5"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/altpll_bb.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2a2aebbc0467d2f7b06fc868b48c865b375e91f9e6221e69d28c4a875624e577"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/brams_m9k.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "24e509e1307973d28cb94db289afa5e60eea6d9ac02c186464006e81d8328d94"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/brams_map_m9k.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d56f9909ea5a5e483906df03c6176ddf11cf88509c652fa30970a53343921236"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/ff_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b1d533e121c100cf833b24fcb9550b4b6309c0805f48e6985db44d49b6ce22ec"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/m9k_bb.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a3eb44b87064de45d64b44bc99582e39b8b4a6cc574a93b058bacd9bacef5f5d"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cyclone10lp/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "fa10b7f2a663155d9357954398f7ba400b693362f9ba400d8c9f7573a4f17f52"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cyclone10lp/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b24b2e88b9a6ad0afcc49639cf950ab5a5ce78ce7b17ae3fe6ed7259a3ab3ed0"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneiv/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2b98d0adc3f3f25c2860bc3b305b128f2fec7eb46f64e1796e4d62026183fdd6"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneiv/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "ff14ea20469136310778f3b6078b6bb6ed413d4fe51573b5c98e1a522fe2de22"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneive/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "e69f49c8df99c5ebc9e11aa4d5f648543542e3f3ae7147aa6847091d3d491c9b"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneive/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "cf07682b8ad9503517628dd6c2b7c602d14c86d06d24f001088904f25d3fdc5b"
+        },
+        {
+          "Path": "usr/share/yosys/intel/max10/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "ea2e8430886d5e3e215d640b34d2210e281deb1cb805a503637649738d00b4a4"
+        },
+        {
+          "Path": "usr/share/yosys/intel/max10/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "22e536173eb8dd041b6d3703e5f8e7055a833cb3462df1544f507a066e3ed22c"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/abc9_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "6f346cbf78920e63d67d6097f870677ea219db356d8e271eeab453fe95e78729"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/abc9_model.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "105c6db856300d7b536c8ec84dad61a1d149c2af9999897901180cf3537a6d16"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/abc9_unmap.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "32bd37531acbf141841c1b8ec9bedf90228b118afc0a76ca0728f59a9cf9c6da"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/alm_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "ed91bfe3ea5f3d8fc8d8f4edc668446240502b4316f1a96479f89d27380ae856"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/alm_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "151b45d78cb308db67e1133fccc90b495671c28217bed12d4036e3a5ab68a22d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/arith_alm_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "673a10abd724ba0cb8c628f3296f60819a84e373f0f0191a1f84546299df588d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/bram_m10k.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "a2f8963b535e47d3a9acf536468fe5ad659097d81db4ca770af0205ff161742f"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/bram_m10k_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "8e87028b25546ac4612402c898bd52dd7835be8fc417a254cffc300605c2de85"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dff_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "3675087bd0a218eaaa7d7da71eb20b817c9cffe5ce19c73a76099a86b52d030d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dff_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4b41b2286240147ee59d074d2deb5f95db8885efc637bea324f74dd848d6004f"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "69e61e59c0d31206efd5403b4695ca96b1d85bb47fe7172d766f0841c760cdf6"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dsp_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "fd605fa7c24b73805ff9d50f3708ce605e9df2e28e6428f6eefb6254d6fd0734"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/lutram_mlab.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "7e351a87e3a20163cafe24a9ffda626b2a2200e2f8f117f8437735acfd69cebf"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/megafunction_bb.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "e6021199311388dd4bb8610d1dd0703f93d3c57c7e07295336e7700458240cdb"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/mem_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "174deb9ed4f885fe8bc89df52829d25eebaa8a3c6e362a73288ae010132d8a3a"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/misc_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "9036ee1237ac5cfa8662850b99ab70525fa5cbc6682dd1765bf7d4da3b93943d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/cyclonev/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b2b4f3506a5225f78cf53bf1f0355846b1b2a9b0a9d492b5e208a304acb38bc2"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/arith_map_ccu2c.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "088886caffff983ba4f03c6e866a783c77e264c20b855ffc57935f9d4e53c5b8"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/arith_map_ccu2d.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "73c397c2726511034a0bd91a3c17a6f5059526121edb1473fdc28c5852e986dc"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_16kd.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "62e49a39c1a267237350600c1bedaf75d0db2835f11fa242547b1aedbd1b482d"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_8kc.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "05a51bb24e0eba12f2c9ce6d008a1be271059d4defee778ddd2731089d55b2f8"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_map_16kd.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1d04463984e481ae727300b8ae01010129e38e7959560ba4b769ada7d8c984b9"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_map_8kc.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "479881179adbb864cb660f8d87e419ca33faa6d2741f732203e6764ba0b0dfcf"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/ccu2c_sim.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "dfad729a0536c9b0cce476a076ebe050eb77c3b3309661888b98ad63d01525af"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/ccu2d_sim.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "7f478e227842665dde23ae4e5fd3ac5ac627e4c493f03f7a5c292aac43b0d073"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_ecp5.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2305267a5c2688acc1650b7b9fa23f655ba452c53e963479e05e393ecac44930"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_xo2.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "518227912ec4653bf92b5e6993593b42f620ec0fba64a5c91f014e0942e86a32"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_xo3.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "518227912ec4653bf92b5e6993593b42f620ec0fba64a5c91f014e0942e86a32"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_xo3d.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "f5be6faa81e0413068cc1ec854e6abe675d3c7eeb93a4ba30df6b09b980f3ca2"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_ff.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "4e70a64b7204fc778858270654672ee63592144f48dd60e0de8a3f85bc6c9ae3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_io.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "e2b7974f2308459293ea3b91e4747618099da8c21e5886b28b1d129535e689f9"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "dafaf7801e4256585c8bb962730dbca8a70351e0eedf1915726434c18fb6d73a"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_ecp5.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "dab043bc71aacdc9d5dfa4fb86b8c7326f9ea3df00f2dafa39c9d199b21b9957"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_xo2.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a4dae92d97208ca1b9df734cd0765fa34149355f75ff1b4906e427b888a48ad3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_xo3.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a4dae92d97208ca1b9df734cd0765fa34149355f75ff1b4906e427b888a48ad3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_xo3d.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a4dae92d97208ca1b9df734cd0765fa34149355f75ff1b4906e427b888a48ad3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/common_sim.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "711550fb216421a38efd30fd009094b179b70d6a3c9932b13b100642b582bc28"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/dsp_map_18x18.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d9250c0cd0772246c16f37d273536d597a0cf8ee718d9a9fe9a055b7d49f0129"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/lutrams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "a5a6012a21dde53e8197cf5174e532f933d2dbbd151904b4800c124a04777916"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/lutrams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "274b9fef3da7b2d6ee468a83b7775419b8b492b730f4923d403144349df809d3"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/LSRAM.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "e40d39cf29773adac8b1b6f1bba83f05f0707809c4cd3022c25e3d3f1932be57"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/LSRAM_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2fd5e08b92239bc7020f426af4a5be19f2c82036ea00c281ce61c2acae014e3a"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "5dfc82798f38422aa26080acbc132fd36cceb514f77b6506d54266c49fe17356"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/brams_defs.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "18117051fc3830fbea43b9c091a6770498f7d9858c9874da64a879c56d0966ca"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "bc1a7ea7e296239c80d1a40a753ada5fcf653e6a3928d11c4191949dd386f7c6"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "218a57a927de999112a7d12cf0430990fdba1173e582300dd272a561efc1ba42"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/polarfire_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "605e90a8910b97992393c736e9abf25ac1c84e9b1103d8155f8f42117d7f19c8"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/uSRAM.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "6f112971d447c5e5491b8e61835a0ee12fad2c1a946d54c0acca6ccc030df29c"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/uSRAM_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "9540ce3090824c418ae742e3f7618d5bd46f8c96f2a4965bcf246a3c070bd1c6"
+        },
+        {
+          "Path": "usr/share/yosys/mul2dsp.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "8e44d1bcfae6d6bee7e3bf67ad3d7520bf31806ceb349c9b4603c918f5d06e60"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1070fc0ad666ecc8db98a5609ecef3bfd1a6fa4bae9ef049b64fc9537443e9f0"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "ae55a3df638273a5c545924bbf453b5e4aa46d22822538324cba7385a4ea2046"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/brams_init.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "97fbcb8c6440ab06bf8ac1f33185c28c10526ef63edf207d4f819a5ae1fa587b"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "bbd68755fcd9a98e21d15941d426321f0a281e03b53df09aff28ae0e4af21593"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10e2de9851e4c3da81d1052d11b8c24fe0e83e661ef8755a0dd5d515d30866a8"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb_l.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "efac3f01f2e6ad53134c808b1b08f7811e655e653fd4e49d6566b045b4a83505"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb_m.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "43351971967ae0d1bb760cd7917bd6bf694335eb3e7281716c66fbdb9e8e4917"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb_u.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7fb82687c63ccde12aa90e39d98917eb662f1f5a43d06daf8ce55dc455309f33"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b6e9bb65e319ac2a3f1e7239a4d612cb576646ac9bbc64080990a2cf90e22d3d"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7b7f8a8c2635fa0243b30008a7c092fbcc7cfb767d1744973b4694e461ccf791"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_sim_u.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "282caf6f1be1737b9dfefc94e687dee24e4c746ebbd0bf21c8fbeac23fbe16a7"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "83a979bea97f1e3efcb6f45fe0510ce64479497e598bd78035f71114f33ac732"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap_l.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "5a012da8f15f872cc03d4a77af69a2e4c70ae722b56a41c5fc722b4615deb139"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap_m.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "8a4fce91f8cc30ca95ef88831e493daf2499fab1d63230ee1da30947b40a9526"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap_u.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "5ab814f9b3fa27200a4fa53c915a6c468a6529fdb64c7d1d14da2fdadb8ed1dd"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/io_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1183614f072d53eb264f8ec186fd2f037497ea05aac7e459aa3fcee8a530084f"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_init.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "6e4369c925efad0da3fcb3fb5478375fd2bdb5e5b00aa0351f19f0bc1066b69e"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_l.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "b033d09c7fba67ee17b64d45a63dafa8cb8097e263984b6e1be45250c6933395"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_m.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "d3b649b41fc12d96e5de79292c768ee759ddd2049128f626cf662ab7600ef0ee"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_map_l.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d6322824d63ea1960ad036434a336a6e15fad9c99f951cbb1bb6b30565f1e385"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_map_m.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "cbc8c994af7788919797803576501500787694a102e80e3b5b2f9b087ad6a62a"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_map_u.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "e4752f81a964833038ceb742b9bc3ec156068f7bc835ea8fac46cac301520248"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_u.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "5cc6deb9f7c36382f9ef2acc759fddb5ede6b8e81cff32e6aae7780777cde926"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "c373af75f7885a8414167484bbb243009e117584381034edb56eefeece78f1ec"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "69f9fc8af8bd12b59d3e061e82265380232f18e3e95f5c9777417c7026b11d9e"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "84257e8caa2ccc63b46969e371ec8eb36c21008e89c7fb0de3ef6c30f2937e7f"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "fedef65b2c6bd625f8b39c125ddb2b69df718d379c4dd997893ccad0edf4903b"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "036120da22626aca451df79b702e4ab500581461445e23c7d8e0e5e12f1240ab"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/cells_xtra.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "9c6058e9b95640e71bf7caf28714c49c9ca08df1bf8d4dfe3909e59185d79aa8"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b4a4ae93e96e02d8ee3c194e8cc9421568e3f6c91ec9ecba61f3e8c485180605"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lrams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "91a1624a64c0243562092dc26386c360b9500073b7f7bbf1d08aeb388bd8eefb"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lrams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7cd413be5c8b092ef3f90da940289ac9ea5206113c45eade2ca6d1cf47839ffc"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lutrams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "ca93c10d5d3ec96aa4baa5052ea42d27ad971c0777a30ed95a515b45ec6c5817"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lutrams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "71b7edc719a26be51baf94ee6319f6d07bffa65caa7ca114586e2fa6039a5f81"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/parse_init.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "d661f1bcd8250b7efdeb4a9b80497662eab2e5054033403e360f66ab725a8331"
+        },
+        {
+          "Path": "usr/share/yosys/pmux2mux.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "c0d310564fe91bebe94303fde2c78c610ee77aa2d54602ebc2c0488d9afd7a8b"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/common/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7c7c92e73c3998eb8b59751b4fb45cddfd66f55a283b605669907587e9dfb09a"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/abc9_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a33717cb569289c1a8aa2e3ae89227f1055d5b2d969e165b505e8ac0e2f9448f"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/abc9_model.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d26489d018d3353fa28bc2a6f772a7c14181bc23d3a29cb1f9996c3822414ff5"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/abc9_unmap.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a9e7bfb41b2a686711446d16e99b1ef5b3c7b24d67e5876e1993a32c86f71fe9"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "8f97ba62bf7a23ad0b3bc4b4888a164e323c8a3bbefd23e4b22766ccaf8941c6"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "70cdb08f0455ffa34e984cd7980a3efdfc3912bb9886028a72b4247cea6c8024"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/ffs_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "44daaf117c961d9a00f2b83c13b5046244b4f422f626e5dad6b9569c935c3abe"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/latches_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "77b54a80c55182bb81fca3f5c128cc5bbb3f0174fdfb0671ac7964db004f47f3"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/lut_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7de4952eaa0af9cb6bcc0ebaec1f82ac4960894c6c804be02c351b3aee255a4e"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/TDP18K_FIFO.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "0ede44f06715d422613f2c1c667bfedc97b8b8ece39e9610da33922fce78272e"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "41df27997e663b3e1e1eb361d51a8f22d60ae26b2a0a2621b591c5b49d264c2f"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/bram_types_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "cdc047ccd00515454387500c9f360970326d04fb623d880be722ed035122d43c"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "6d2532fab5d1d91ccac0efaf93256ad673e4f14dbad548d2840403bbd265f750"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/brams_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "c79f2bd8f50f3f22515fa01d773809416ee281506bac69c0fe31948edf5fe200"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "8807f1f7b9674ab362e54899ed4e0eb85082760a723594f14a4dfd479a363b9d"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/dsp_final_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "327523af10d2a4853f99c8f1447ae389d19ceeff1fb4d0c9a230cbbbfa209eda"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "afeb88645d31762c6ef0926c11937d79156b9f4177788adb8e8a7c10b2c5f629"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/dsp_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "26d3e6abf1a0d3756b649561188b73aefaa9b8fff84b185add19c15e77ddcb25"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/ffs_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "96bed9efb52361f79d83c6d693351948632012ee6ba7c490888e49a2651f4a64"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "13b03f0571c247b30f465b69c7a4e3d1a9d6508659268f44470f7274baf032fd"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d867862da64900c5f3e8690a060b59ff8727b3be71f533461ea7326dbc790f34"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/sram1024x18_mem.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "5bcf2f3d96d8f28e6dfba5007e84741a4fa71a35c572c9af1750649f176fee20"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/ufifo_ctl.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "78245e3f4a5b8fc4fc407cc1998ebb6d49a6cf86172e64c64771b78f4a1bede3"
+        },
+        {
+          "Path": "usr/share/yosys/sf2/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1c8e195737b833b6fe99d40be194a245475680422e8070edd19b6f5f514af9a3"
+        },
+        {
+          "Path": "usr/share/yosys/sf2/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "22854151b7126d8f30169b4d56d06f53a3387fc6924bbf4490edeb313032b436"
+        },
+        {
+          "Path": "usr/share/yosys/sf2/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d4249e446653d245eac96979a618ceaef827ea29924852f60f063526f4e14ca7"
+        },
+        {
+          "Path": "usr/share/yosys/simcells.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "7ada2a60725bcf53b20091a7b5838f2f0fab5363b8715d915ca3426f4c3f0d50"
+        },
+        {
+          "Path": "usr/share/yosys/simlib.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "187c619749a22284d3fb4e4ac75c110e99a4bef309bc43106b411f72c4ea47f6"
+        },
+        {
+          "Path": "usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib",
+          "State": "ShaMismatch",
+          "ActualSha256": "042cb74ca4f05fecfe18f3b9acf07b00d457b0809e70ff82ea72f4557ef94ecf"
+        },
+        {
+          "Path": "usr/share/yosys/smtio.py",
+          "State": "ShaMismatch",
+          "ActualSha256": "44476afd39315b853b9d30dc906bb4d5c9cf868b65e2f995f7e15715c59f8da5"
+        },
+        {
+          "Path": "usr/share/yosys/smtmap.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "020f02b09e2c2cfb005e45ab09c9f24d362d21771bb5af9b5470b688e651c992"
+        },
+        {
+          "Path": "usr/share/yosys/techmap.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "820d474fe834089bc2132ee522ee4dcc5c928e8254facece1c0b58d5fbb0f865"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/abc9_model.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "bab0f9afab07f838b978fb842b630cbfdaadbfb04cc4890bbbf4a342c5beb91a"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/arith_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "d3f1557a6f66bbfd815d6689bcb64a36c35ba566a1eff675b135ae717dbfff5b"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_defs.vh",
+          "State": "ShaMismatch",
+          "ActualSha256": "8985aa9207613b073d0d10c2a5a977a37c9f1d2896f671d01391743eb361fe45"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc2v.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "c35bf0edb3a74900b1b9f798aa48010727adf907e449c98d86191eeb2054883e"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc2v_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "05e8cfd1318900d8ff64da1a9a7a9c7a2055dec1d8859dbdd4677fc0ef29ff8d"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc3sda.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "c44ef2591bf385cb5b735a641d3eb3c2031ae158a721a34f91d3877f7266e911"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc3sda_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "f2611848956577aaf64d6b04b1022a5c1a335f5592fe51f064bbabc3a6635090"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc4v.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "43f05a61a3b299bf0414e3252e21b870b189c9d7f8948de59fbd6f0a5dec7257"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc4v_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "158eb9fc028439b5baa6ec6ed95037a935e5b551d3094fc8017acd70e2dfa841"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc5v_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "80570a54952a618153068eccff740c770ba74ad30305ac0e545cf8c4eb328c1e"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc6v_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4904aedf4683bcb3cb3edd281882daed87cdfb1b7476884e4667b7569a784305"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xcu_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "ede608085c5280183da813f5876088a9c94888b5cdb2248a8b700669390c2eca"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xcv.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "5a5a4b4b88efb1ca56891b8922a6c89107158b7d79a0a1ddf6d1a87df40fb0bb"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xcv_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "992dd92f7e5c7c3fa3bd9ba028ca236148a316be71af69f73b9fb7b7b209f085"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/cells_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "aadf20841e917b6fdfdf131f3a7f5ae6347833b7dfd78084db2fd429d0e14f4d"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/cells_sim.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "4b348c0cb9a8de1348712c018140dd0894ddb20708974ea1bc3587aac24eb404"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/cells_xtra.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "08506df199d0afce6079415c070204e9b78843c7d0b858cfbe29af5987cb1e6d"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/ff_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "0f99a90a1f7623d982ceef4d311ae848b122aa33f04a82d798423a2671584423"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lut_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "2e8c54c9d5e6c5cf9b747f80ea0ab6927399dff98dbcfff3452780007f199e28"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xc5v.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "a2c377986596f4a52a2f8439502ba366ef1a35e0894a85523ac28759c5fc56f0"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xc5v_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "318307ba314cfc4a5bda94530765a06869636e547e381cd6515eaaa2f30eeef2"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xcu.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "dd5ea6246a6cb350e47bb7f057783951d02890122c37aab1e47b26297df160e0"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xcv.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "60fd7a330a1deb8bd07347246b8441d358e066e815bac33f20639ffa0983e891"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xcv_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "a27f4dedde8296f1c99bd1b615b3a090be3457654f83d9138ef4698d100fcd80"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/mux_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "5c4758262ee7ed49d79db53fd0670a6531aa2147582a44313e28c63a401b2ffb"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/urams.txt",
+          "State": "ShaMismatch",
+          "ActualSha256": "a1bcb781d53ca6dbc95847b5b57e28d8494346d17b6a6decab410fc61c332a42"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/urams_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b3abe249707b9f801d105243d365449074cef00b972a14563cb4d05db45bcaff"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc3s_mult_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "9078f391760fa709beab674190dff3b53deefac15d102002677e76181626d14b"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc3sda_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "786087665fc698cac3cde0c0255dbca74fcb2372787ff4bb929367be285f79fa"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc4v_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "781b1c55de1095c2c2012187e901e30c711a5bf675a7d3fc5e5dade4482a5ee1"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc5v_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "e9fc970b4252451ae3e863eda99e68abae515cdf9cce4d05a619a03fc26e1356"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc6s_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "581b8a2947eb895be812555ea4cfd1514456cb080324de9d70e48037ae2a1ccb"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc7_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "b90d9592c7849255a70e255b93d9fd08b14936b7a7b25b5fc20b6b4e9cb859d1"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xcu_dsp_map.v",
+          "State": "ShaMismatch",
+          "ActualSha256": "1434f75687f1c1fc4b8e2d36e973f8de0c69ea211b7145ff246247ca185d26af"
+        },
+        {
+          "Path": "usr/share/yosys/ywio.py",
+          "State": "ShaMismatch",
+          "ActualSha256": "a6d5577320150d3c4cf53cc80c0e15f72d675a7510f3ab384c68d6425e4c974a"
+        }
+      ]
+    },
+    {
+      "Name": "yosysWslRuntime.lock",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime",
+      "Source": "samples/HybridCPU/yosys-wsl-runtime.lock.json",
+      "State": "Blocked",
+      "Counts": {
+        "PinCount": 304,
+        "Exact": 27,
+        "Missing": 18,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 259
+      },
+      "Failures": [
+        {
+          "Path": "usr/bin/bwrap",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/cw-cgroup-dir",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/cw-run-nobody",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/dash",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/mkdir",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/prlimit",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/rmdir",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/setpriv",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/yosys",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/bin/yosys-abc",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libdl.so.2",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libpthread.so.0",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/librt.so.1",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libssl.so.3",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/lib/x86_64-linux-gnu/libzstd.so.1",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/share/yosys/__pycache__/smtio.cpython-314.pyc",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/share/yosys/__pycache__/ywio.cpython-314.pyc",
+          "State": "Missing"
+        },
+        {
+          "Path": "usr/share/yosys/abc9_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 950,
+          "ActualSha256": "f611eeeaedaf4f80fa05c244906b56cfac4fcb6960aaefa9e5569850d5ab193a"
+        },
+        {
+          "Path": "usr/share/yosys/abc9_model.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 682,
+          "ActualSha256": "38fedb5415db4102058e11d029b93343393df8f64d86d1ed40fc4685ecc60d26"
+        },
+        {
+          "Path": "usr/share/yosys/abc9_unmap.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 654,
+          "ActualSha256": "346b6d45d416d1631bb44385930b5271b84cb9626d09d140dddf7472a68d99e3"
+        },
+        {
+          "Path": "usr/share/yosys/achronix/speedster22i/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2702,
+          "ActualSha256": "78bceab2b67c5485896658bbdb720f2787714076f8232633380f475c17dcaa00"
+        },
+        {
+          "Path": "usr/share/yosys/achronix/speedster22i/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2422,
+          "ActualSha256": "613128b5cfee6c2a354256c2913763f8db3439352ac03d061e7d5f93f09a0d2f"
+        },
+        {
+          "Path": "usr/share/yosys/adff2dff.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 605,
+          "ActualSha256": "b71f5443956a75ce32bdb0abddb025073978d08b40569f4ae8e63a177466659b"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2566,
+          "ActualSha256": "8d4e74ba4cc8f02621dcd4fd7564c152f80a8ae85df376df355dca615e080d03"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1206,
+          "ActualSha256": "5e466341568851bc3d3a73cc276301b3e50531c6bf7c77a547346cb3c8a1ac2a"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12626,
+          "ActualSha256": "d796192ea32dfe32002282d77ed3a87af11a90c7687b543d0c11877346292be2"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3976,
+          "ActualSha256": "129abab8f94398657c33436e38a991292e68f46187158868fcd3ae049ad1bbb9"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3400,
+          "ActualSha256": "09b75e8c9b24f43f391fec96b6238131c4b19db20236b296b3479cf7337543c9"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/eagle_bb.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 34614,
+          "ActualSha256": "3994adc4e5035c0e0150deef701204e9461eb5f13b8c1fd16dd5d14bee475d3b"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/lutrams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 163,
+          "ActualSha256": "a9f8db65cda5f7bfa41f11e70b43c24d2c75241594df6c369f70839e47bd17ea"
+        },
+        {
+          "Path": "usr/share/yosys/anlogic/lutrams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 693,
+          "ActualSha256": "abbde8f2f11e51736f75b92a34457bb201429ce7b03bd00682f1281f01333dbc"
+        },
+        {
+          "Path": "usr/share/yosys/cells.lib",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2540,
+          "ActualSha256": "f47449ed0d7c9d765fad6ceebfe788456815a9a2fa9c09fcac05ef92783db765"
+        },
+        {
+          "Path": "usr/share/yosys/choices/han-carlson.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1247,
+          "ActualSha256": "c9442e2e8a77f5dee8e3645ce6be2613eee9df4431eea32ebc9cdd5b0a143b42"
+        },
+        {
+          "Path": "usr/share/yosys/choices/kogge-stone.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1637,
+          "ActualSha256": "f2601d85ad37cfa8fc1eb6940c58c7256031b97677a7c091bc3e12f82e53adcd"
+        },
+        {
+          "Path": "usr/share/yosys/choices/sklansky.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 818,
+          "ActualSha256": "17539d9725ace7a9862cc5adda794b684d1a59dcf877fcd80be1dfc592d229a2"
+        },
+        {
+          "Path": "usr/share/yosys/cmp2lcu.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5389,
+          "ActualSha256": "a573c2ea4536815454b1d84397b030230ffba80087bac65f1f50e2f0a473bab9"
+        },
+        {
+          "Path": "usr/share/yosys/cmp2lut.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2638,
+          "ActualSha256": "c121fb051f187e19421204c6d05e8df70ea1bf7a7edab326a33ce9e0bdabde4c"
+        },
+        {
+          "Path": "usr/share/yosys/cmp2softlogic.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2833,
+          "ActualSha256": "4bdd76ad92417cbf37718c0599967a338b833958785f662dab6a554f444176f0"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/cells_counter_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5046,
+          "ActualSha256": "78811a3861c10a25dcccc10588f7d173463b177b7ddfab89be0c4c99cf814550"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/cells_latch.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 386,
+          "ActualSha256": "028e5587850bd0e636d997f838d6e5d9ee3dad467d2b14bcedd65e31b460a64e"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5745,
+          "ActualSha256": "81f9a938a56456e08e4f295bc006dc12ade86da6481ac51b4f8bcc0fc523d6a4"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/tff_extract.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 506,
+          "ActualSha256": "1e32c6d2cbc6c45eb584a32cec1836d83d013bf11b9a170de94e2c209a35e588"
+        },
+        {
+          "Path": "usr/share/yosys/coolrunner2/xc2_dff.lib",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 870,
+          "ActualSha256": "496746171b5fc6c978ec702eba54dc9cdd73abe9fa021838fa2fb242a0248362"
+        },
+        {
+          "Path": "usr/share/yosys/dff2ff.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 315,
+          "ActualSha256": "fe6b781b109ebf56d89b02f315dca5226cb04706f811a9112618cd9d6d68d767"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2681,
+          "ActualSha256": "2f83729eefbab1974fd8a9a8733e93841b271f2c6ac28087c15a3c96e997bc79"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 874,
+          "ActualSha256": "9e3eb252325a6dd147e15af42e3acb56b4b3f3cbeed209316992385ba571b8d1"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12406,
+          "ActualSha256": "97a406afee4baa816c502f2c1b82801ffefb28136dcf20bf88dfc6ae3b783288"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_bb.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 37410,
+          "ActualSha256": "4cd4bf58e6d63c77aabc725e896e760db0319d27bc6219e43e210837486b1ae5"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_ff.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 6169,
+          "ActualSha256": "4e70a64b7204fc778858270654672ee63592144f48dd60e0de8a3f85bc6c9ae3"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_io.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2069,
+          "ActualSha256": "e2b7974f2308459293ea3b91e4747618099da8c21e5886b28b1d129535e689f9"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 15201,
+          "ActualSha256": "dafaf7801e4256585c8bb962730dbca8a70351e0eedf1915726434c18fb6d73a"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 23502,
+          "ActualSha256": "036e158e2ad687d9f7a8351246d8ad593f4ea651c0771b462ee009971e293f17"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1453,
+          "ActualSha256": "d9250c0cd0772246c16f37d273536d597a0cf8ee718d9a9fe9a055b7d49f0129"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/lutrams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 157,
+          "ActualSha256": "a5a6012a21dde53e8197cf5174e532f933d2dbbd151904b4800c124a04777916"
+        },
+        {
+          "Path": "usr/share/yosys/ecp5/lutrams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 549,
+          "ActualSha256": "274b9fef3da7b2d6ee468a83b7775419b8b492b730f4923d403144349df809d3"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2525,
+          "ActualSha256": "f4199b073c5c1fd82f6e72a724c597ec452ebb02536560a4ba3b86da5c37fd5d"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 315,
+          "ActualSha256": "eeb2bbb3d219270ee938d5ea6d6b797f81e5e8b172481239aef59642619dc417"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3752,
+          "ActualSha256": "21abdc84c0a102c6349e30117e125fef7499c25a502f97817fb685eab57ae4e5"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2789,
+          "ActualSha256": "e9605a3cff270ddf4e82c20ef65977f4897ba2e5c270c186ea063beef4ec533f"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5572,
+          "ActualSha256": "eb190025cb3370b62dd9b1df0b046a4b1537f505cffca2749638e2693b073148"
+        },
+        {
+          "Path": "usr/share/yosys/efinix/gbuf_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 134,
+          "ActualSha256": "54d1895ec6d03df13827a845255f219920fde461d70eb465ce57a91ecb5ec565"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1450,
+          "ActualSha256": "a107e0ce038ccfe039d5e4b6ec6c926879a2fc118face59505182033bedea22c"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1097,
+          "ActualSha256": "2af6bafd7d0a251192db3458ade3cb8b352a267e6a0cb0c1cb3b44942876a936"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/ff_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 729,
+          "ActualSha256": "61db6123a4170e9988c187e437785f49b804d71c09b2393b77ebb29e7c7d6c94"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/io_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 298,
+          "ActualSha256": "af07a0cdb5d259f0c9f7a97bdb03ea2935060a1d54ebcec03c3e04664fef9bfc"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/prims.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12194,
+          "ActualSha256": "d60bfe3837e30bf8208a71481dc4f36c2f6ea6bae848543a7d15b6eb758cf1c8"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/ram_regfile.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 828,
+          "ActualSha256": "5e38623762272b523951f2055bce65a556ddcfbd871a1a8f1f79b16e4f9914bb"
+        },
+        {
+          "Path": "usr/share/yosys/fabulous/regfile_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1473,
+          "ActualSha256": "eae322a1c5beef5ea028b7a8c422afbcdce34afd6aab453d9eb630dd56a56d88"
+        },
+        {
+          "Path": "usr/share/yosys/gate2lut.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1534,
+          "ActualSha256": "35089c62c6734851473c1c0055d260719330aaec02a1b7deb712c0616c172ad2"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1310,
+          "ActualSha256": "415ed0dd3e67835d3050c819aa12a57bfefa893928b0c20e577c498baf2969e8"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/brams_init_20.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4544,
+          "ActualSha256": "786d10c743b0bac5261dd72dc79dac4dcbb57fac1eef8996daea494af426d2da"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/brams_init_40.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 18230,
+          "ActualSha256": "98407a5d8b7eb5d427c6f0fc83c31dfa6687510d19c90c6069f0950666f17e5e"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/inv_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 184,
+          "ActualSha256": "88d5c17188f0deba9953aff21e7f63d856a0f7a1460e472b6bd87a0b50b300eb"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/lut_tree_cells.genlib",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 6643,
+          "ActualSha256": "93f13142725b43030cade4ed4b61b0a8e79b3769e6328cdd5f999ee32c5186ef"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/lut_tree_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 19941,
+          "ActualSha256": "d06d71b38149281e9ee1f56ad087b58909cea8a94c62eefa2a06a766f9d34df1"
+        },
+        {
+          "Path": "usr/share/yosys/gatemate/mul_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2106,
+          "ActualSha256": "53703cbc31bfa27f64e22816e19865126f2ebf8557f701212d5159b7d1bb823b"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2171,
+          "ActualSha256": "6ac6e27d92a2523a885e68a343f4e47ee96ce9674d7e569092fa11704bfecf12"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1222,
+          "ActualSha256": "12a18255a2ee2b6cc6eb8ec6ce9ab25086b904b3ad33c6b76a1c1ced9df47b9a"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 9003,
+          "ActualSha256": "bbc10ee2e6756d9dc5600c039c9a7466fb6f0787935cab6dade1864b55bea4bf"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 6277,
+          "ActualSha256": "364a0e83dc6c53a47d9021c0c640245f96c8f7fbfd76f6bb9cc23986bce2b13d"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 49554,
+          "ActualSha256": "692074f4093061865332506329117cc66bd50da2af1d11fa6d78f644c681e1b2"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_xtra_gw1n.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 64474,
+          "ActualSha256": "26cfaff75893b9371ec95837fbcfdf55ef3fc53e8337d926f3ffbec59b8e10bd"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_xtra_gw2a.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 64211,
+          "ActualSha256": "762e9fbdfe6a8e2afafd4708fd0d8154f51e8c20a70fe83a9325c9f001800af7"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/cells_xtra_gw5a.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 98394,
+          "ActualSha256": "4b35f53b0ed35f72ea2deae68d0d50e568576947e74603c5eb07f5503937e818"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/lutrams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 173,
+          "ActualSha256": "2da5f7b66ba3f81b0d839e24e6d90bf899d0a15298dca913d4578e04fb4fed2d"
+        },
+        {
+          "Path": "usr/share/yosys/gowin/lutrams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1187,
+          "ActualSha256": "9ad90035e6a78317d5999dff62e68876f95d43b3c22f3687c427a252b04adf13"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_blackbox.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 383,
+          "ActualSha256": "7eb1502897d15b3a6e753937e3ab293d4a4066fd6cde225c983b145518f93b0e"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_latch.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 263,
+          "ActualSha256": "ffa975558e7bf7ed1897ef102b61b36835696c93132794d97edfb9d9eaf122d0"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5559,
+          "ActualSha256": "926d1589fca2e641ae3f7cfef87520c882a00b00294fa5aeb580149b7a3da3ad"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 110,
+          "ActualSha256": "696966ed213a2c359f9fd08b7e2cb626039713f66c144d8916b6f645f65b9dfa"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim_ams.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2182,
+          "ActualSha256": "7eeb70ced897c95ce050da8a35cf1db2ab85f2a3344e02675fa6ff7e343bc6c1"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim_digital.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 15800,
+          "ActualSha256": "91ddda0ce7963417b437f60746c5b63341dd92903e1b532bcc3c5c2ab59099eb"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/cells_sim_wip.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3062,
+          "ActualSha256": "1e24f6002872838a686739e684bc0850c7527a4d6d23ffba12643e1d1aa90d3f"
+        },
+        {
+          "Path": "usr/share/yosys/greenpak4/gp_dff.lib",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1034,
+          "ActualSha256": "04282758f93d045ff920920f28a56d04a50191e9be7a998bfd0907248fef2a36"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/abc9_model.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3698,
+          "ActualSha256": "81caa7e17fc9a5c4665fe4d415a552826ef5847b98b97aebdc7fd9e4ed0c3e3a"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2247,
+          "ActualSha256": "1d3a68bb2da7f40a79329f70dd2bc1dd915c01a5c91abba80a709a848dc86de7"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 323,
+          "ActualSha256": "3d0a9d60824351f3052093808077a3ed0e8ccba5e59a9efa7a442899942cb0fd"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4176,
+          "ActualSha256": "e1c56044f79743775fa3645bb7a58d42a482767b61d85c8c72ad0d8319fe37ac"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1119,
+          "ActualSha256": "18efc6be9498a385031417e795068cf0db3cb0d51cd36c34f73ad178027158a2"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 157445,
+          "ActualSha256": "4d5f6a5caa1b68f6374273044411e74bce2c02604ec680ee0992ecc1f7e1d554"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 823,
+          "ActualSha256": "a347e13cc34f7c0d31e53690b1b4d22d482dea4ac20353ba5f355e13e26b0906"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/ff_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3068,
+          "ActualSha256": "1e10762cfaa6ca988348b374e1f7722629e15afaecae7f5a3287e0a7c1a4a957"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/spram.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 165,
+          "ActualSha256": "d5d8a1eedf9e0c1d8ae88c89a1fad86f54cecd296cf1c8a1f118fd636254bf21"
+        },
+        {
+          "Path": "usr/share/yosys/ice40/spram_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 499,
+          "ActualSha256": "de67215bf64152761394f46aa3509dedabeaef729df5d399ac83328b35c71ae5"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/altpll_bb.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 14668,
+          "ActualSha256": "2a2aebbc0467d2f7b06fc868b48c865b375e91f9e6221e69d28c4a875624e577"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/brams_m9k.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 551,
+          "ActualSha256": "24e509e1307973d28cb94db289afa5e60eea6d9ac02c186464006e81d8328d94"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/brams_map_m9k.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4412,
+          "ActualSha256": "d56f9909ea5a5e483906df03c6176ddf11cf88509c652fa30970a53343921236"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/ff_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 641,
+          "ActualSha256": "b1d533e121c100cf833b24fcb9550b4b6309c0805f48e6985db44d49b6ce22ec"
+        },
+        {
+          "Path": "usr/share/yosys/intel/common/m9k_bb.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3146,
+          "ActualSha256": "a3eb44b87064de45d64b44bc99582e39b8b4a6cc574a93b058bacd9bacef5f5d"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cyclone10lp/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3517,
+          "ActualSha256": "fa10b7f2a663155d9357954398f7ba400b693362f9ba400d8c9f7573a4f17f52"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cyclone10lp/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4510,
+          "ActualSha256": "b24b2e88b9a6ad0afcc49639cf950ab5a5ce78ce7b17ae3fe6ed7259a3ab3ed0"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneiv/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2361,
+          "ActualSha256": "2b98d0adc3f3f25c2860bc3b305b128f2fec7eb46f64e1796e4d62026183fdd6"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneiv/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 9989,
+          "ActualSha256": "ff14ea20469136310778f3b6078b6bb6ed413d4fe51573b5c98e1a522fe2de22"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneive/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3512,
+          "ActualSha256": "e69f49c8df99c5ebc9e11aa4d5f648543542e3f3ae7147aa6847091d3d491c9b"
+        },
+        {
+          "Path": "usr/share/yosys/intel/cycloneive/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 10131,
+          "ActualSha256": "cf07682b8ad9503517628dd6c2b7c602d14c86d06d24f001088904f25d3fdc5b"
+        },
+        {
+          "Path": "usr/share/yosys/intel/max10/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2377,
+          "ActualSha256": "ea2e8430886d5e3e215d640b34d2210e281deb1cb805a503637649738d00b4a4"
+        },
+        {
+          "Path": "usr/share/yosys/intel/max10/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 11157,
+          "ActualSha256": "22e536173eb8dd041b6d3703e5f8e7055a833cb3462df1544f507a066e3ed22c"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/abc9_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 650,
+          "ActualSha256": "6f346cbf78920e63d67d6097f870677ea219db356d8e271eeab453fe95e78729"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/abc9_model.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 352,
+          "ActualSha256": "105c6db856300d7b536c8ec84dad61a1d149c2af9999897901180cf3537a6d16"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/abc9_unmap.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 363,
+          "ActualSha256": "32bd37531acbf141841c1b8ec9bedf90228b118afc0a76ca0728f59a9cf9c6da"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/alm_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1561,
+          "ActualSha256": "ed91bfe3ea5f3d8fc8d8f4edc668446240502b4316f1a96479f89d27380ae856"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/alm_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 6325,
+          "ActualSha256": "151b45d78cb308db67e1133fccc90b495671c28217bed12d4036e3a5ab68a22d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/arith_alm_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2167,
+          "ActualSha256": "673a10abd724ba0cb8c628f3296f60819a84e373f0f0191a1f84546299df588d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/bram_m10k.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 607,
+          "ActualSha256": "a2f8963b535e47d3a9acf536468fe5ad659097d81db4ca770af0205ff161742f"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/bram_m10k_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 772,
+          "ActualSha256": "8e87028b25546ac4612402c898bd52dd7835be8fc417a254cffc300605c2de85"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dff_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 592,
+          "ActualSha256": "3675087bd0a218eaaa7d7da71eb20b817c9cffe5ce19c73a76099a86b52d030d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dff_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3755,
+          "ActualSha256": "4b41b2286240147ee59d074d2deb5f95db8885efc637bea324f74dd848d6004f"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 942,
+          "ActualSha256": "69e61e59c0d31206efd5403b4695ca96b1d85bb47fe7172d766f0841c760cdf6"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/dsp_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2368,
+          "ActualSha256": "fd605fa7c24b73805ff9d50f3708ce605e9df2e28e6428f6eefb6254d6fd0734"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/lutram_mlab.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 333,
+          "ActualSha256": "7e351a87e3a20163cafe24a9ffda626b2a2200e2f8f117f8437735acfd69cebf"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/megafunction_bb.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 24306,
+          "ActualSha256": "e6021199311388dd4bb8610d1dd0703f93d3c57c7e07295336e7700458240cdb"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/mem_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3820,
+          "ActualSha256": "174deb9ed4f885fe8bc89df52829d25eebaa8a3c6e362a73288ae010132d8a3a"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/common/misc_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 582,
+          "ActualSha256": "9036ee1237ac5cfa8662850b99ab70525fa5cbc6682dd1765bf7d4da3b93943d"
+        },
+        {
+          "Path": "usr/share/yosys/intel_alm/cyclonev/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5690,
+          "ActualSha256": "b2b4f3506a5225f78cf53bf1f0355846b1b2a9b0a9d492b5e208a304acb38bc2"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/arith_map_ccu2c.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2682,
+          "ActualSha256": "088886caffff983ba4f03c6e866a783c77e264c20b855ffc57935f9d4e53c5b8"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/arith_map_ccu2d.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2686,
+          "ActualSha256": "73c397c2726511034a0bd91a3c17a6f5059526121edb1473fdc28c5852e986dc"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_16kd.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 864,
+          "ActualSha256": "62e49a39c1a267237350600c1bedaf75d0db2835f11fa242547b1aedbd1b482d"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_8kc.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 971,
+          "ActualSha256": "05a51bb24e0eba12f2c9ce6d008a1be271059d4defee778ddd2731089d55b2f8"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_map_16kd.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12396,
+          "ActualSha256": "1d04463984e481ae727300b8ae01010129e38e7959560ba4b769ada7d8c984b9"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/brams_map_8kc.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 8449,
+          "ActualSha256": "479881179adbb864cb660f8d87e419ca33faa6d2741f732203e6764ba0b0dfcf"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/ccu2c_sim.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1685,
+          "ActualSha256": "dfad729a0536c9b0cce476a076ebe050eb77c3b3309661888b98ad63d01525af"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/ccu2d_sim.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1116,
+          "ActualSha256": "7f478e227842665dde23ae4e5fd3ac5ac627e4c493f03f7a5c292aac43b0d073"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_ecp5.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 63315,
+          "ActualSha256": "2305267a5c2688acc1650b7b9fa23f655ba452c53e963479e05e393ecac44930"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_xo2.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 20981,
+          "ActualSha256": "518227912ec4653bf92b5e6993593b42f620ec0fba64a5c91f014e0942e86a32"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_xo3.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 20981,
+          "ActualSha256": "518227912ec4653bf92b5e6993593b42f620ec0fba64a5c91f014e0942e86a32"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_bb_xo3d.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 21001,
+          "ActualSha256": "f5be6faa81e0413068cc1ec854e6abe675d3c7eeb93a4ba30df6b09b980f3ca2"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_ff.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 6169,
+          "ActualSha256": "4e70a64b7204fc778858270654672ee63592144f48dd60e0de8a3f85bc6c9ae3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_io.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2069,
+          "ActualSha256": "e2b7974f2308459293ea3b91e4747618099da8c21e5886b28b1d129535e689f9"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 15201,
+          "ActualSha256": "dafaf7801e4256585c8bb962730dbca8a70351e0eedf1915726434c18fb6d73a"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_ecp5.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 134,
+          "ActualSha256": "dab043bc71aacdc9d5dfa4fb86b8c7326f9ea3df00f2dafa39c9d199b21b9957"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_xo2.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 134,
+          "ActualSha256": "a4dae92d97208ca1b9df734cd0765fa34149355f75ff1b4906e427b888a48ad3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_xo3.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 134,
+          "ActualSha256": "a4dae92d97208ca1b9df734cd0765fa34149355f75ff1b4906e427b888a48ad3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/cells_sim_xo3d.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 134,
+          "ActualSha256": "a4dae92d97208ca1b9df734cd0765fa34149355f75ff1b4906e427b888a48ad3"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/common_sim.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 9903,
+          "ActualSha256": "711550fb216421a38efd30fd009094b179b70d6a3c9932b13b100642b582bc28"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/dsp_map_18x18.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1453,
+          "ActualSha256": "d9250c0cd0772246c16f37d273536d597a0cf8ee718d9a9fe9a055b7d49f0129"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/lutrams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 157,
+          "ActualSha256": "a5a6012a21dde53e8197cf5174e532f933d2dbbd151904b4800c124a04777916"
+        },
+        {
+          "Path": "usr/share/yosys/lattice/lutrams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 549,
+          "ActualSha256": "274b9fef3da7b2d6ee468a83b7775419b8b492b730f4923d403144349df809d3"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/LSRAM.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4980,
+          "ActualSha256": "e40d39cf29773adac8b1b6f1bba83f05f0707809c4cd3022c25e3d3f1932be57"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/LSRAM_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 9677,
+          "ActualSha256": "2fd5e08b92239bc7020f426af4a5be19f2c82036ea00c281ce61c2acae014e3a"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2930,
+          "ActualSha256": "5dfc82798f38422aa26080acbc132fd36cceb514f77b6506d54266c49fe17356"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/brams_defs.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2408,
+          "ActualSha256": "18117051fc3830fbea43b9c091a6770498f7d9858c9874da64a879c56d0966ca"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3365,
+          "ActualSha256": "bc1a7ea7e296239c80d1a40a753ada5fcf653e6a3928d11c4191949dd386f7c6"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12549,
+          "ActualSha256": "218a57a927de999112a7d12cf0430990fdba1173e582300dd272a561efc1ba42"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/polarfire_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2309,
+          "ActualSha256": "605e90a8910b97992393c736e9abf25ac1c84e9b1103d8155f8f42117d7f19c8"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/uSRAM.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1673,
+          "ActualSha256": "6f112971d447c5e5491b8e61835a0ee12fad2c1a946d54c0acca6ccc030df29c"
+        },
+        {
+          "Path": "usr/share/yosys/microchip/uSRAM_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3015,
+          "ActualSha256": "9540ce3090824c418ae742e3f7618d5bd46f8c96f2a4965bcf246a3c070bd1c6"
+        },
+        {
+          "Path": "usr/share/yosys/mul2dsp.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 9383,
+          "ActualSha256": "8e44d1bcfae6d6bee7e3bf67ad3d7520bf31806ceb349c9b4603c918f5d06e60"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2171,
+          "ActualSha256": "1070fc0ad666ecc8db98a5609ecef3bfd1a6fa4bae9ef049b64fc9537443e9f0"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 880,
+          "ActualSha256": "ae55a3df638273a5c545924bbf453b5e4aa46d22822538324cba7385a4ea2046"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/brams_init.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 671,
+          "ActualSha256": "97fbcb8c6440ab06bf8ac1f33185c28c10526ef63edf207d4f819a5ae1fa587b"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2598,
+          "ActualSha256": "bbd68755fcd9a98e21d15941d426321f0a281e03b53df09aff28ae0e4af21593"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3052,
+          "ActualSha256": "10e2de9851e4c3da81d1052d11b8c24fe0e83e661ef8755a0dd5d515d30866a8"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb_l.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 55921,
+          "ActualSha256": "efac3f01f2e6ad53134c808b1b08f7811e655e653fd4e49d6566b045b4a83505"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb_m.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 36546,
+          "ActualSha256": "43351971967ae0d1bb760cd7917bd6bf694335eb3e7281716c66fbdb9e8e4917"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_bb_u.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 73522,
+          "ActualSha256": "7fb82687c63ccde12aa90e39d98917eb662f1f5a43d06daf8ce55dc455309f33"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4497,
+          "ActualSha256": "b6e9bb65e319ac2a3f1e7239a4d612cb576646ac9bbc64080990a2cf90e22d3d"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 11077,
+          "ActualSha256": "7b7f8a8c2635fa0243b30008a7c092fbcc7cfb767d1744973b4694e461ccf791"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_sim_u.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 8323,
+          "ActualSha256": "282caf6f1be1737b9dfefc94e687dee24e4c746ebbd0bf21c8fbeac23fbe16a7"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4055,
+          "ActualSha256": "83a979bea97f1e3efcb6f45fe0510ce64479497e598bd78035f71114f33ac732"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap_l.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 47504,
+          "ActualSha256": "5a012da8f15f872cc03d4a77af69a2e4c70ae722b56a41c5fc722b4615deb139"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap_m.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 31656,
+          "ActualSha256": "8a4fce91f8cc30ca95ef88831e493daf2499fab1d63230ee1da30947b40a9526"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/cells_wrap_u.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 91232,
+          "ActualSha256": "5ab814f9b3fa27200a4fa53c915a6c468a6529fdb64c7d1d14da2fdadb8ed1dd"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/io_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 498,
+          "ActualSha256": "1183614f072d53eb264f8ec186fd2f037497ea05aac7e459aa3fcee8a530084f"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_init.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 439,
+          "ActualSha256": "6e4369c925efad0da3fcb3fb5478375fd2bdb5e5b00aa0351f19f0bc1066b69e"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_l.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 231,
+          "ActualSha256": "b033d09c7fba67ee17b64d45a63dafa8cb8097e263984b6e1be45250c6933395"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_m.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 231,
+          "ActualSha256": "d3b649b41fc12d96e5de79292c768ee759ddd2049128f626cf662ab7600ef0ee"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_map_l.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 693,
+          "ActualSha256": "d6322824d63ea1960ad036434a336a6e15fad9c99f951cbb1bb6b30565f1e385"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_map_m.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 693,
+          "ActualSha256": "cbc8c994af7788919797803576501500787694a102e80e3b5b2f9b087ad6a62a"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_map_u.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 8733,
+          "ActualSha256": "e4752f81a964833038ceb742b9bc3ec156068f7bc835ea8fac46cac301520248"
+        },
+        {
+          "Path": "usr/share/yosys/nanoxplore/rf_rams_u.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1116,
+          "ActualSha256": "5cc6deb9f7c36382f9ef2acc759fddb5ede6b8e81cff32e6aae7780777cde926"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2903,
+          "ActualSha256": "c373af75f7885a8414167484bbb243009e117584381034edb56eefeece78f1ec"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 929,
+          "ActualSha256": "69f9fc8af8bd12b59d3e061e82265380232f18e3e95f5c9777417c7026b11d9e"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 16035,
+          "ActualSha256": "84257e8caa2ccc63b46969e371ec8eb36c21008e89c7fb0de3ef6c30f2937e7f"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4045,
+          "ActualSha256": "fedef65b2c6bd625f8b39c125ddb2b69df718d379c4dd997893ccad0edf4903b"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 26164,
+          "ActualSha256": "036120da22626aca451df79b702e4ab500581461445e23c7d8e0e5e12f1240ab"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/cells_xtra.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1171875,
+          "ActualSha256": "9c6058e9b95640e71bf7caf28714c49c9ca08df1bf8d4dfe3909e59185d79aa8"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1750,
+          "ActualSha256": "b4a4ae93e96e02d8ee3c194e8cc9421568e3f6c91ec9ecba61f3e8c485180605"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "10900547548ef48157ece04a888335da18644d943972df297ec8af5fc0b3633b"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lrams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 345,
+          "ActualSha256": "91a1624a64c0243562092dc26386c360b9500073b7f7bbf1d08aeb388bd8eefb"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lrams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 8751,
+          "ActualSha256": "7cd413be5c8b092ef3f90da940289ac9ea5206113c45eade2ca6d1cf47839ffc"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lutrams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 160,
+          "ActualSha256": "ca93c10d5d3ec96aa4baa5052ea42d27ad971c0777a30ed95a515b45ec6c5817"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/lutrams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 451,
+          "ActualSha256": "71b7edc719a26be51baf94ee6319f6d07bffa65caa7ca114586e2fa6039a5f81"
+        },
+        {
+          "Path": "usr/share/yosys/nexus/parse_init.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 888,
+          "ActualSha256": "d661f1bcd8250b7efdeb4a9b80497662eab2e5054033403e360f66ab725a8331"
+        },
+        {
+          "Path": "usr/share/yosys/pmux2mux.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 363,
+          "ActualSha256": "c0d310564fe91bebe94303fde2c78c610ee77aa2d54602ebc2c0488d9afd7a8b"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/common/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 402,
+          "ActualSha256": "7c7c92e73c3998eb8b59751b4fb45cddfd66f55a283b605669907587e9dfb09a"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/abc9_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 797,
+          "ActualSha256": "a33717cb569289c1a8aa2e3ae89227f1055d5b2d969e165b505e8ac0e2f9448f"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/abc9_model.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 208,
+          "ActualSha256": "d26489d018d3353fa28bc2a6f772a7c14181bc23d3a29cb1f9996c3822414ff5"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/abc9_unmap.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 398,
+          "ActualSha256": "a9e7bfb41b2a686711446d16e99b1ef5b3c7b24d67e5876e1993a32c86f71fe9"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 535,
+          "ActualSha256": "8f97ba62bf7a23ad0b3bc4b4888a164e323c8a3bbefd23e4b22766ccaf8941c6"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 8333,
+          "ActualSha256": "70cdb08f0455ffa34e984cd7980a3efdfc3912bb9886028a72b4247cea6c8024"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/ffs_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 198,
+          "ActualSha256": "44daaf117c961d9a00f2b83c13b5046244b4f422f626e5dad6b9569c935c3abe"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/latches_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 269,
+          "ActualSha256": "77b54a80c55182bb81fca3f5c128cc5bbb3f0174fdfb0671ac7964db004f47f3"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/pp3/lut_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 981,
+          "ActualSha256": "7de4952eaa0af9cb6bcc0ebaec1f82ac4960894c6c804be02c351b3aee255a4e"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/TDP18K_FIFO.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 10748,
+          "ActualSha256": "0ede44f06715d422613f2c1c667bfedc97b8b8ece39e9610da33922fce78272e"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2659,
+          "ActualSha256": "41df27997e663b3e1e1eb361d51a8f22d60ae26b2a0a2621b591c5b49d264c2f"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/bram_types_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2625760,
+          "ActualSha256": "cdc047ccd00515454387500c9f360970326d04fb623d880be722ed035122d43c"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 107845,
+          "ActualSha256": "6d2532fab5d1d91ccac0efaf93256ad673e4f14dbad548d2840403bbd265f750"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/brams_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 350582,
+          "ActualSha256": "c79f2bd8f50f3f22515fa01d773809416ee281506bac69c0fe31948edf5fe200"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 7722,
+          "ActualSha256": "8807f1f7b9674ab362e54899ed4e0eb85082760a723594f14a4dfd479a363b9d"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/dsp_final_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 7649,
+          "ActualSha256": "327523af10d2a4853f99c8f1447ae389d19ceeff1fb4d0c9a230cbbbfa209eda"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3188,
+          "ActualSha256": "afeb88645d31762c6ef0926c11937d79156b9f4177788adb8e8a7c10b2c5f629"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/dsp_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 111789,
+          "ActualSha256": "26d3e6abf1a0d3756b649561188b73aefaa9b8fff84b185add19c15e77ddcb25"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/ffs_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3266,
+          "ActualSha256": "96bed9efb52361f79d83c6d693351948632012ee6ba7c490888e49a2651f4a64"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 374,
+          "ActualSha256": "13b03f0571c247b30f465b69c7a4e3d1a9d6508659268f44470f7274baf032fd"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 14603,
+          "ActualSha256": "d867862da64900c5f3e8690a060b59ff8727b3be71f533461ea7326dbc790f34"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/sram1024x18_mem.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1192,
+          "ActualSha256": "5bcf2f3d96d8f28e6dfba5007e84741a4fa71a35c572c9af1750649f176fee20"
+        },
+        {
+          "Path": "usr/share/yosys/quicklogic/qlf_k6n10f/ufifo_ctl.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 19688,
+          "ActualSha256": "78245e3f4a5b8fc4fc407cc1998ebb6d49a6cf86172e64c64771b78f4a1bede3"
+        },
+        {
+          "Path": "usr/share/yosys/sf2/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2011,
+          "ActualSha256": "1c8e195737b833b6fe99d40be194a245475680422e8070edd19b6f5f514af9a3"
+        },
+        {
+          "Path": "usr/share/yosys/sf2/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1796,
+          "ActualSha256": "22854151b7126d8f30169b4d56d06f53a3387fc6924bbf4490edeb313032b436"
+        },
+        {
+          "Path": "usr/share/yosys/sf2/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 9028,
+          "ActualSha256": "d4249e446653d245eac96979a618ceaef827ea29924852f60f063526f4e14ca7"
+        },
+        {
+          "Path": "usr/share/yosys/simcells.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 94271,
+          "ActualSha256": "7ada2a60725bcf53b20091a7b5838f2f0fab5363b8715d915ca3426f4c3f0d50"
+        },
+        {
+          "Path": "usr/share/yosys/simlib.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 81229,
+          "ActualSha256": "187c619749a22284d3fb4e4ac75c110e99a4bef309bc43106b411f72c4ea47f6"
+        },
+        {
+          "Path": "usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12973295,
+          "ActualSha256": "042cb74ca4f05fecfe18f3b9acf07b00d457b0809e70ff82ea72f4557ef94ecf"
+        },
+        {
+          "Path": "usr/share/yosys/smtio.py",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 50135,
+          "ActualSha256": "44476afd39315b853b9d30dc906bb4d5c9cf868b65e2f995f7e15715c59f8da5"
+        },
+        {
+          "Path": "usr/share/yosys/smtmap.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 682,
+          "ActualSha256": "020f02b09e2c2cfb005e45ab09c9f24d362d21771bb5af9b5470b688e651c992"
+        },
+        {
+          "Path": "usr/share/yosys/techmap.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 17623,
+          "ActualSha256": "820d474fe834089bc2132ee522ee4dcc5c928e8254facece1c0b58d5fbb0f865"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/abc9_model.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1536,
+          "ActualSha256": "bab0f9afab07f838b978fb842b630cbfdaadbfb04cc4890bbbf4a342c5beb91a"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/arith_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 4795,
+          "ActualSha256": "d3f1557a6f66bbfd815d6689bcb64a36c35ba566a1eff675b135ae717dbfff5b"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_defs.vh",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 16076,
+          "ActualSha256": "8985aa9207613b073d0d10c2a5a977a37c9f1d2896f671d01391743eb361fe45"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc2v.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 698,
+          "ActualSha256": "c35bf0edb3a74900b1b9f798aa48010727adf907e449c98d86191eeb2054883e"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc2v_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12284,
+          "ActualSha256": "05e8cfd1318900d8ff64da1a9a7a9c7a2055dec1d8859dbdd4677fc0ef29ff8d"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc3sda.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2477,
+          "ActualSha256": "c44ef2591bf385cb5b735a641d3eb3c2031ae158a721a34f91d3877f7266e911"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc3sda_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5815,
+          "ActualSha256": "f2611848956577aaf64d6b04b1022a5c1a335f5592fe51f064bbabc3a6635090"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc4v.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3437,
+          "ActualSha256": "43f05a61a3b299bf0414e3252e21b870b189c9d7f8948de59fbd6f0a5dec7257"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc4v_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3650,
+          "ActualSha256": "158eb9fc028439b5baa6ec6ed95037a935e5b551d3094fc8017acd70e2dfa841"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc5v_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5845,
+          "ActualSha256": "80570a54952a618153068eccff740c770ba74ad30305ac0e545cf8c4eb328c1e"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xc6v_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 7495,
+          "ActualSha256": "4904aedf4683bcb3cb3edd281882daed87cdfb1b7476884e4667b7569a784305"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xcu_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 6174,
+          "ActualSha256": "ede608085c5280183da813f5876088a9c94888b5cdb2248a8b700669390c2eca"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xcv.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 319,
+          "ActualSha256": "5a5a4b4b88efb1ca56891b8922a6c89107158b7d79a0a1ddf6d1a87df40fb0bb"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/brams_xcv_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5467,
+          "ActualSha256": "992dd92f7e5c7c3fa3bd9ba028ca236148a316be71af69f73b9fb7b7b209f085"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/cells_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 16447,
+          "ActualSha256": "aadf20841e917b6fdfdf131f3a7f5ae6347833b7dfd78084db2fd429d0e14f4d"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/cells_sim.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 165667,
+          "ActualSha256": "4b348c0cb9a8de1348712c018140dd0894ddb20708974ea1bc3587aac24eb404"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/cells_xtra.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1409256,
+          "ActualSha256": "08506df199d0afce6079415c070204e9b78843c7d0b858cfbe29af5987cb1e6d"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/ff_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 5063,
+          "ActualSha256": "0f99a90a1f7623d982ceef4d311ae848b122aa33f04a82d798423a2671584423"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lut_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3604,
+          "ActualSha256": "2e8c54c9d5e6c5cf9b747f80ea0ab6927399dff98dbcfff3452780007f199e28"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xc5v.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 1464,
+          "ActualSha256": "a2c377986596f4a52a2f8439502ba366ef1a35e0894a85523ac28759c5fc56f0"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xc5v_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 20423,
+          "ActualSha256": "318307ba314cfc4a5bda94530765a06869636e547e381cd6515eaaa2f30eeef2"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xcu.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2329,
+          "ActualSha256": "dd5ea6246a6cb350e47bb7f057783951d02890122c37aab1e47b26297df160e0"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xcv.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 856,
+          "ActualSha256": "60fd7a330a1deb8bd07347246b8441d358e066e815bac33f20639ffa0983e891"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/lutrams_xcv_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3386,
+          "ActualSha256": "a27f4dedde8296f1c99bd1b615b3a090be3457654f83d9138ef4698d100fcd80"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/mux_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 2572,
+          "ActualSha256": "5c4758262ee7ed49d79db53fd0670a6531aa2147582a44313e28c63a401b2ffb"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/urams.txt",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 654,
+          "ActualSha256": "a1bcb781d53ca6dbc95847b5b57e28d8494346d17b6a6decab410fc61c332a42"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/urams_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 3704,
+          "ActualSha256": "b3abe249707b9f801d105243d365449074cef00b972a14563cb4d05db45bcaff"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc3s_mult_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 280,
+          "ActualSha256": "9078f391760fa709beab674190dff3b53deefac15d102002677e76181626d14b"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc3sda_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 594,
+          "ActualSha256": "786087665fc698cac3cde0c0255dbca74fcb2372787ff4bb929367be285f79fa"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc4v_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 699,
+          "ActualSha256": "781b1c55de1095c2c2012187e901e30c711a5bf675a7d3fc5e5dade4482a5ee1"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc5v_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 830,
+          "ActualSha256": "e9fc970b4252451ae3e863eda99e68abae515cdf9cce4d05a619a03fc26e1356"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc6s_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 597,
+          "ActualSha256": "581b8a2947eb895be812555ea4cfd1514456cb080324de9d70e48037ae2a1ccb"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xc7_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 934,
+          "ActualSha256": "b90d9592c7849255a70e255b93d9fd08b14936b7a7b25b5fc20b6b4e9cb859d1"
+        },
+        {
+          "Path": "usr/share/yosys/xilinx/xcu_dsp_map.v",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 933,
+          "ActualSha256": "1434f75687f1c1fc4b8e2d36e973f8de0c69ea211b7145ff246247ca185d26af"
+        },
+        {
+          "Path": "usr/share/yosys/ywio.py",
+          "State": "LengthAndShaMismatch",
+          "ActualLength": 12874,
+          "ActualSha256": "a6d5577320150d3c4cf53cc80c0e15f72d675a7510f3ab384c68d6425e4c974a"
+        }
+      ]
+    },
+    {
+      "Name": "yosysWslSandbox",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime",
+      "Source": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-sandbox.lock.json",
+      "State": "Blocked",
+      "Counts": {
+        "PinCount": 1,
+        "Exact": 0,
+        "Missing": 1,
+        "LengthMismatch": 0,
+        "ShaMismatch": 0,
+        "BothMismatch": 0
+      },
+      "Failures": [
+        {
+          "Path": "usr/bin/bwrap",
+          "State": "Missing"
+        }
+      ]
+    },
+    {
+      "Name": "openroadWslRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\openroad-wsl-runtime",
+      "Source": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\openroad-wsl-runtime.lock.json",
+      "State": "EvidenceUnavailable",
+      "Counts": null,
+      "Failures": [
+        {
+          "ExpectedSha256": "7D2FACE7158F70C352D9C69B4828A072D806EDBA6AE92E6C0938809D794D938B",
+          "State": "LockFileMissing"
+        }
+      ]
+    },
+    {
+      "Name": "nextpnrWslRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\nextpnr-runtime",
+      "Source": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\nextpnr-experiment.lock.json",
+      "State": "LockPinMismatch",
+      "Counts": null,
+      "Failures": [
+        {
+          "State": "ShaMismatch",
+          "ActualSha256": "94f7809abc29cf60adcdb754325f7ead77450a665af3d68e1c99f52f68939ebe",
+          "ExpectedSha256": "981D7BAA63B93E8DD7540ECA4F23AD47B52D43C5EF1F7EE0F618C34091662739"
+        }
+      ]
+    },
+    {
+      "Name": "openStaWslRuntime",
+      "Root": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\opensta-independent\\runtime",
+      "Source": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\opensta-independent\\runtime-lock.json",
+      "State": "EvidenceUnavailable",
+      "Counts": null,
+      "Failures": [
+        {
+          "ExpectedSha256": "13CE34B3FEDD468BE86B0E8384772C4B515A41DF785E30A522B74334429E5128",
+          "State": "LockFileMissing"
+        }
+      ]
+    }
+  ],
+  "archives": [
+    {
+      "Package": "oss-cad-suite",
+      "Version": "2026-11-10",
+      "Asset": "windows-x64",
+      "FileName": "oss-cad-suite-windows-x64-20261110.tgz",
+      "ExpectedSha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "oss-cad-suite",
+      "Version": "2026-11-10",
+      "Asset": "linux-x64",
+      "FileName": "oss-cad-suite-linux-x64-20261110.tgz",
+      "ExpectedSha256": "9571b5e82a20d7710d3452704644927b0df0068ae7258e944f9fc03b3940bb8f",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "oss-cad-suite",
+      "Version": "2026-11-10",
+      "Asset": "linux-arm64",
+      "FileName": "oss-cad-suite-linux-arm64-20261110.tgz",
+      "ExpectedSha256": "fc4182968adccf1090eaf2aa280b7172e5cef77e9672a64cc9480b4dee9d7266",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "slang-server",
+      "Version": "v0.3.1",
+      "Asset": "windows-x64",
+      "FileName": "slang-server-windows-x64.zip",
+      "ExpectedSha256": "8ceac5165ad30f0a7bd2cf2501a8152e2dfb9deb370dc72d706daded5ab6a623",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "slang-server",
+      "Version": "v0.3.1",
+      "Asset": "windows-arm64",
+      "FileName": "slang-server-windows-arm64.zip",
+      "ExpectedSha256": "60f73681fc44e97ec898fcd8c2d775d69e98ab01f70f9ec758a261c6601f1d1a",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "slang-server",
+      "Version": "v0.3.1",
+      "Asset": "linux-x64",
+      "FileName": "slang-server-linux-x64.tar.gz",
+      "ExpectedSha256": "5162701e675e5b2cc8b43eab1b98a2af8bc2081667fc80d07aa971866bc9b867",
+      "State": "ExactArchiveAvailable",
+      "Matches": [
+        {
+          "Path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\slang-server-v0.3.1-linux-x64-research\\slang-server-linux-x64.tar.gz",
+          "Sha256": "5162701e675e5b2cc8b43eab1b98a2af8bc2081667fc80d07aa971866bc9b867"
+        }
+      ]
+    },
+    {
+      "Package": "slang-server",
+      "Version": "v0.3.1",
+      "Asset": "linux-arm64",
+      "FileName": "slang-server-linux-arm64.tar.gz",
+      "ExpectedSha256": "5cd14dc98e92a622f4627677cc6029f328aed1b8d221a0495fcb4156676264c3",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "circt",
+      "Version": "firtool-1.163.0",
+      "Asset": "windows-x64",
+      "FileName": "circt-full-static-windows-x64.zip",
+      "ExpectedSha256": "f3e9c208bb7d95b8eee434f9318ed8228768852d1fb8228e67c3f3eecec0079d",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "circt",
+      "Version": "firtool-1.163.0",
+      "Asset": "linux-x64",
+      "FileName": "circt-full-shared-linux-x64.tar.gz",
+      "ExpectedSha256": "2a3b8a19a8884e7adf9508555346bb9107feb6aaced9ad7fdf247dbf7048a945",
+      "State": "EvidenceUnavailable:FoundButHashMismatch",
+      "Matches": [
+        {
+          "Path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.160.0-linux-x64\\circt-full-shared-linux-x64.tar.gz",
+          "Sha256": "1dd7ecc0b24706c77da9f09a0578ccfd9385773271e83321737d255f2d86c823",
+          "State": "HashMismatch"
+        }
+      ]
+    },
+    {
+      "Package": "verible",
+      "Version": "v0.0-4298-g085eef05",
+      "Asset": "windows-x64",
+      "FileName": "verible-v0.0-4298-g085eef05-win64.zip",
+      "ExpectedSha256": "5d22bb16318ec8b1134fdff95ecdcf64a493dfddea7f5ce8fd47c23c63c1da3f",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    },
+    {
+      "Package": "verible",
+      "Version": "v0.0-4298-g085eef05",
+      "Asset": "linux-x64",
+      "FileName": "verible-v0.0-4298-g085eef05-linux-static-x86_64.tar.gz",
+      "ExpectedSha256": "ca83778c7c2b73272277bd670d1851c8caf973fd3283688aeb0d36d4b3598a90",
+      "State": "EvidenceUnavailable:ArchiveAbsent",
+      "Matches": []
+    }
+  ],
+  "overall": "BlockedOrEvidenceUnavailable",
+  "runtimeOwner": "HybridCPU external-toolchain custodian (Yuriy)",
+  "recheckCondition": "Provide the exact pinned package/archive and missing OpenROAD/OpenSTA lock/runtime trees, then rerun this script without changing pin files."
+}

@@ -1,0 +1,7 @@
+  CircuitWeave.Studio.ToolProviders.Smoke -> C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\tests\CircuitWeave.Studio.ToolProviders.Smoke\bin\Release\net11.0\CircuitWeave.Studio.ToolProviders.Smoke.dll
+
+Сборка успешно завершена.
+    Предупреждений: 0
+    Ошибок: 0
+
+Прошло времени 00:00:22.12

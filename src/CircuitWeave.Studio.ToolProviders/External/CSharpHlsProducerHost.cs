@@ -85,6 +85,18 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
             Value("firtoolWslPath"), Value("firtoolSha256"), Value("firtoolVersion"),
             Value("firtoolRuntimeDirectory"), Value("firtoolRuntimeLockPath"), Value("firtoolRuntimeLockSha256"),
             Value("bindDataLauncherPath"), Value("bindDataLauncherSha256"));
+        // Validate the schema's field groups before opening any referenced profile.
+        bool hasCapture = captureRuntimeNames.All(seen.Contains);
+        bool hasRoute = generatorRouteNames.All(seen.Contains);
+        bool validGroups = profile.Schema switch
+        {
+            LocalSchema => !captureRuntimeNames.Any(seen.Contains) && !generatorRouteNames.Any(seen.Contains),
+            LocalSchemaWithCaptureRuntime => hasCapture && !generatorRouteNames.Any(seen.Contains),
+            LocalSchemaWithGeneratorRoute => hasCapture && hasRoute,
+            _ => false
+        };
+        if (!validGroups)
+            throw new InvalidDataException("Local C# HLS host profile schema and field groups disagree.");
         if (optionalTrustNames.Any(seen.Contains))
         {
             if (!optionalTrustNames.All(seen.Contains))
@@ -1167,7 +1179,20 @@ public static partial class CSharpHlsProducerHost
     {
         if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Core producer response exceeds its byte bound.");
-        using JsonDocument document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32 });
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(stdout, new JsonDocumentOptions
+            {
+                MaxDepth = 32,
+                AllowDuplicateProperties = false
+            });
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("Core producer response contains malformed or duplicate JSON fields.", ex);
+        }
+        using var documentLease = document;
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("status", out JsonElement status) ||
             status.GetString() != "CandidateOnly" || !root.TryGetProperty("publication", out JsonElement publication) ||

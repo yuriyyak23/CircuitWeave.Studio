@@ -12,6 +12,12 @@ internal sealed record ProducerPublicationLoad(
 internal sealed class ReadOnlyProjectGateway
 {
     private readonly StudioWorkspaceLoader _loader = new();
+    private readonly Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>>? _openForTests;
+
+    internal ReadOnlyProjectGateway() { }
+    internal ReadOnlyProjectGateway(
+        Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>> openForTests) =>
+        _openForTests = openForTests;
 
     public Task<StudioLoadResult<StudioWorkspaceSession>> OpenAsync(
         string path, CancellationToken token)
@@ -26,17 +32,22 @@ internal sealed class ReadOnlyProjectGateway
         string path, string requestSha256, ReadOnlyMemory<byte> producerReceipt,
         CancellationToken token)
     {
-        StudioLoadResult<StudioWorkspaceSession> result = await OpenAsync(path, token).ConfigureAwait(false);
+        // The caller can own mutable backing storage. Freeze before the first await.
+        byte[]? receipt = producerReceipt.Length is >= 1 and <= CSharpHlsProducerReceiptReader.MaximumBytes
+            ? producerReceipt.ToArray() : null;
+        StudioLoadResult<StudioWorkspaceSession> result = await
+            (_openForTests ?? OpenAsync)(path, token).ConfigureAwait(false);
         if (!result.Success || result.Value is null) return new(result, null);
         StudioWorkspaceSession observed = result.Value;
         try
         {
-            StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
-                producerReceipt, requestSha256, result.Value);
-            return new(result with { Value = observed with { CSharpHlsProducerReceipt = receipt } }, observed);
+            if (receipt is null) throw new InvalidDataException("Core C# HLS receipt exceeds its byte bound.");
+            StudioCSharpHlsProducerReceipt parsed = CSharpHlsProducerReceiptReader.Read(
+                receipt, requestSha256, result.Value);
+            return new(result with { Value = observed with { CSharpHlsProducerReceipt = parsed } }, observed);
         }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or
-            ArgumentException or InvalidOperationException or OverflowException)
+            ArgumentException or InvalidOperationException or OverflowException or KeyNotFoundException or FormatException)
         {
             return new(new(null, "Core C# HLS receipt rejected: " + ex.Message), observed);
         }

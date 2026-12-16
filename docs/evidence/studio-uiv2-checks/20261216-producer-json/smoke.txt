@@ -1,0 +1,1 @@
+PASS producer response parser accepts atomic receipt v1-v6 and refuses unsupported/malformed pointers.
