@@ -291,7 +291,8 @@ public static class CSharpHlsDesignIndexReader
                 ? (sourceTypes[0].Members ?? []).Where(member =>
                     member.Id.StartsWith("M:" + originSymbol + "(", StringComparison.Ordinal) &&
                     hasSourceText && MemberDeclarationMatches(sourceText!, originMember, member.Id, member.Locations,
-                        identities[0].Path, spanStart!.Value, spanLength!.Value))
+                        identities[0].Path, spanStart!.Value, spanLength!.Value, originAssembly, originType,
+                        sourceInventory.Symbols))
                     .Take(2).ToArray()
                 : [];
             bool capturedIdentityMatches = identities.Length == 1 && EqualDigest(identities[0].Sha256, sourceSha) &&
@@ -338,7 +339,8 @@ public static class CSharpHlsDesignIndexReader
 
     private static bool MemberDeclarationMatches(string sourceText, string memberName, string memberId,
         IReadOnlyList<StudioSourceInventoryMemberLocation> inventoryLocations, string sourcePath,
-        int spanStart, int spanLength)
+        int spanStart, int spanLength, string originAssembly, string originType,
+        IReadOnlyList<StudioSourceInventorySymbol> sourceSymbols)
     {
         // Kept intentionally narrow: ambiguous or unsupported signatures remain unmapped.
         int openId = memberId.IndexOf('('), closeId = memberId.IndexOf(')', openId + 1);
@@ -353,7 +355,8 @@ public static class CSharpHlsDesignIndexReader
             int close = MatchingDelimiter(sourceText, open, '(', ')');
             if (close < 0) continue;
             if (!TryParseSourceParameterTypes(sourceText[(open + 1)..close], out string[] sourceTypes) ||
-                !sourceTypes.SequenceEqual(requestedTypes, StringComparer.Ordinal)) continue;
+                !SourceParameterTypesMatch(sourceTypes, requestedTypes, sourceText, originAssembly, originType,
+                    sourceSymbols)) continue;
             int body = close + 1;
             while (body < sourceText.Length && char.IsWhiteSpace(sourceText[body])) body++;
             int bodyEnd;
@@ -377,6 +380,90 @@ public static class CSharpHlsDesignIndexReader
             matchingDeclarations++;
         }
         return matchingDeclarations == 1;
+    }
+
+    private static bool SourceParameterTypesMatch(string[] sourceTypes, string[] metadataTypes, string sourceText,
+        string originAssembly, string originType, IReadOnlyList<StudioSourceInventorySymbol> sourceSymbols)
+    {
+        if (sourceTypes.Length != metadataTypes.Length) return false;
+        for (int i = 0; i < sourceTypes.Length; i++)
+        {
+            string sourceType = NormalizeTypeName(MetadataType(sourceTypes[i]));
+            string metadataType = NormalizeTypeName(metadataTypes[i]);
+            if (string.Equals(sourceType, metadataType, StringComparison.Ordinal)) continue;
+            if (sourceType.Contains('.', StringComparison.Ordinal) || !IsSimpleTypeName(sourceType) ||
+                HasTypeAlias(sourceText, sourceType)) return false;
+
+            string containingType = NormalizeTypeName(originType);
+            int containingTypeSeparator = containingType.LastIndexOf('.');
+            string declaringNamespace = containingTypeSeparator < 0 ? string.Empty : containingType[..containingTypeSeparator];
+            string namespaceType = declaringNamespace.Length == 0 ? sourceType : declaringNamespace + "." + sourceType;
+            string nestedType = containingType + "." + sourceType;
+            string[] assemblyTypes = sourceSymbols.Where(symbol => symbol.Assembly == originAssembly)
+                .Select(symbol => NormalizeTypeName(symbol.Symbol)).Where(name => name.Length > 0)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            bool namespaceTypeExists = assemblyTypes.Count(name => name == namespaceType) == 1;
+            bool nestedTypeExists = assemblyTypes.Contains(nestedType, StringComparer.Ordinal);
+            if (nestedTypeExists)
+            {
+                if (string.Equals(nestedType, metadataType, StringComparison.Ordinal)) continue;
+                return false;
+            }
+            if (namespaceTypeExists && string.Equals(namespaceType, metadataType, StringComparison.Ordinal)) continue;
+
+            if (TryGetClrIntegerType(sourceType, out string? clrType) &&
+                string.Equals(clrType, metadataType, StringComparison.Ordinal) &&
+                HasExplicitSystemUsing(sourceText) &&
+                !assemblyTypes.Any(name => string.Equals(SimpleTypeName(name), sourceType, StringComparison.Ordinal)))
+                continue;
+
+            return false;
+        }
+        return true;
+    }
+
+    private static bool IsSimpleTypeName(string name) => Regex.IsMatch(name,
+        @"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
+
+    private static string NormalizeTypeName(string name) => name.StartsWith("global::", StringComparison.Ordinal)
+        ? name[8..]
+        : name;
+
+    private static string SimpleTypeName(string name)
+    {
+        int separator = name.LastIndexOf('.');
+        return separator < 0 ? name : name[(separator + 1)..];
+    }
+
+    private static bool HasTypeAlias(string sourceText, string typeName) =>
+        Regex.Matches(sourceText, @"(?m)^\s*(?:global\s+)?using\s+(?<alias>@?[A-Za-z_][A-Za-z0-9_]*)\s*=")
+            .Cast<Match>().Any(match => string.Equals(match.Groups["alias"].Value.TrimStart('@'), typeName,
+                StringComparison.Ordinal));
+
+    private static bool HasExplicitSystemUsing(string sourceText)
+    {
+        Match namespaceStart = Regex.Match(sourceText, @"\bnamespace\s+[A-Za-z_][A-Za-z0-9_.]*\s*[;{]",
+            RegexOptions.CultureInvariant);
+        string compilationUnitHeader = namespaceStart.Success ? sourceText[..namespaceStart.Index] : sourceText;
+        return Regex.IsMatch(compilationUnitHeader,
+            @"(?m)^\s*(?:global\s+)?using\s+System\s*;\s*(?://[^\r\n]*)?$", RegexOptions.CultureInvariant);
+    }
+
+    private static bool TryGetClrIntegerType(string sourceType, out string? metadataType)
+    {
+        metadataType = sourceType switch
+        {
+            "Byte" => "System.Byte",
+            "SByte" => "System.SByte",
+            "Int16" => "System.Int16",
+            "UInt16" => "System.UInt16",
+            "Int32" => "System.Int32",
+            "UInt32" => "System.UInt32",
+            "Int64" => "System.Int64",
+            "UInt64" => "System.UInt64",
+            _ => null
+        };
+        return metadataType is not null;
     }
 
     private static bool InventoryLocationInsideDeclaration(string sourceText,
