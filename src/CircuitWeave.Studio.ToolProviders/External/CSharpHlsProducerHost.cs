@@ -1023,6 +1023,8 @@ public static partial class CSharpHlsProducerHost
             ];
             if (preview.Schedule is null && !preview.IsDirectPacked)
                 guestArgs.AddRange(["--result-format", "compilation-v1"]);
+            else if (preview.Schedule is not null)
+                guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.Schedule is { } schedule)
             {
                 guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
@@ -1085,6 +1087,8 @@ public static partial class CSharpHlsProducerHost
 
             byte[] receiptBytes = [];
             string? atomicReceiptSha256 = null;
+            string? constraintsSha256 = null;
+            JsonDocument? managedCompilation = null;
             string? guestPublication;
             if (preview.Schedule is null && !preview.IsDirectPacked)
             {
@@ -1093,6 +1097,30 @@ public static partial class CSharpHlsProducerHost
                     preview.Profile.SourceSnapshotSha256);
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                     preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+            }
+            else if (preview.Schedule is not null)
+            {
+                if (IsCompilationResultV1(process.StandardOutput))
+                {
+                    managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
+                        preview.RequestBytes, preview.RequestSha256, preview.ProducerImageSha256,
+                        preview.ProducerSourceSnapshotSha256, preview.ScheduleSha256!);
+                    var result = managedCompilation.RootElement;
+                    constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
+                    guestPublication = result.GetProperty("publication").GetString();
+                }
+                else
+                {
+                    using var response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
+                    var result = response.RootElement;
+                    if (result.GetProperty("status").GetString() != "CandidateOnly" ||
+                        result.GetProperty("code").GetString() != "CWHLS0000" ||
+                        result.GetProperty("scheduleSha256").GetString() != preview.ScheduleSha256 ||
+                        !EqualDigest(result.GetProperty("requestSha256").GetString() ?? "", preview.RequestSha256))
+                        throw new InvalidDataException("Legacy scheduled producer response differs from the approved run.");
+                    constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
+                    guestPublication = result.GetProperty("publication").GetString();
+                }
             }
             else
             {
@@ -1105,6 +1133,7 @@ public static partial class CSharpHlsProducerHost
                     !string.Equals(result.GetProperty("requestSha256").GetString(), preview.RequestSha256,
                         StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Transition producer response differs from the approved run.");
+                constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
                 guestPublication = result.GetProperty("publication").GetString();
             }
             if (guestPublication != "/output/workspace/studio.project.json")
@@ -1116,6 +1145,12 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Core producer did not publish studio.project.json.");
             await ValidateAtomicReceiptPointerAsync(manifestPath, outputFiles, atomicReceiptSha256,
                 cancellationToken).ConfigureAwait(false);
+            if (constraintsSha256 is not null)
+                await ValidatePublishedConstraintsDigestAsync(manifestPath, outputFiles,
+                    constraintsSha256, cancellationToken).ConfigureAwait(false);
+            if (managedCompilation is not null)
+                await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
+                    managedCompilation.RootElement, cancellationToken).ConfigureAwait(false);
             string producerIdentity = preview.ProducerIdentitySha256;
             string systemIdentity = preview.SystemIdentitySha256;
             CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
@@ -1142,6 +1177,7 @@ public static partial class CSharpHlsProducerHost
         }
         finally
         {
+            managedCompilation?.Dispose();
             Exception? leaseReleaseFailure = null;
             foreach (PinnedRuntimeLease lease in leases.AsEnumerable().Reverse())
             {
@@ -1240,6 +1276,170 @@ public static partial class CSharpHlsProducerHost
         string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
         if (!EqualDigest(actual, expectedSha256))
             throw new InvalidDataException("Core atomic receipt artifact SHA differs from the producer response pointer.");
+    }
+
+    private static string? ReadConstraintsDigest(JsonElement response, CSharpHlsScheduledInput? schedule)
+    {
+        if (schedule is null) return null;
+        if (!response.TryGetProperty("constraintsSha256", out JsonElement digest)) return null;
+        if (digest.ValueKind == JsonValueKind.Null) return null;
+        if (digest.ValueKind != JsonValueKind.String || digest.GetString() is not { } value ||
+            !Regex.IsMatch(value, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Scheduled producer response has an invalid input constraints digest.");
+        return value;
+    }
+
+    private static JsonDocument ReadManagedCompilationResultResponse(byte[] stdout,
+        ReadOnlySpan<byte> requestBytes, string expectedRequestSha256, string expectedImageSha256,
+        string expectedSourceSha256, string expectedScheduleSha256)
+    {
+        if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
+            throw new InvalidDataException("Managed CompilationResult/v1 exceeds its byte bound.");
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        }
+        catch (JsonException ex) { throw new InvalidDataException("Managed CompilationResult/v1 is malformed.", ex); }
+        try
+        {
+            JsonElement root = document.RootElement;
+            using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+            static string? Text(JsonElement obj, string name) => obj.TryGetProperty(name, out JsonElement value) &&
+                value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            JsonElement companion = request.RootElement.GetProperty("companion");
+            byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
+            using JsonDocument companionDocument = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16 });
+            string expectedSnapshot = companionDocument.RootElement.GetProperty("snapshotSha256").GetString() ?? "";
+            if (root.ValueKind != JsonValueKind.Object || Text(root, "schema") != "circuitweave.csharp-hls-compilation-result/v1" ||
+                Text(root, "status") != "CandidateOnly" || Text(root, "code") != "CWHLS0000" ||
+                Text(root, "profileId") != "hwp-clocked-fixed-pipeline-v1" ||
+                Text(root, "policy") != "NotEstablished" || Text(root, "verification") != "NotRun" ||
+                !root.TryGetProperty("independentlyVerified", out JsonElement verified) || verified.ValueKind != JsonValueKind.False ||
+                Text(root, "requestSha256") is not { } requestSha || !EqualDigest(requestSha, expectedRequestSha256) ||
+                Text(root, "captureSha256") != Text(request.RootElement, "captureSha256") ||
+                Text(root, "companionSha256") != Text(request.RootElement.GetProperty("companion"), "sha256") ||
+                Text(root, "producerImageSha256") is not { } imageSha || !EqualDigest(imageSha, expectedImageSha256) ||
+                Text(root, "producerSourceSnapshotSha256") is not { } sourceSha || !EqualDigest(sourceSha, expectedSourceSha256) ||
+                Text(root, "publication") != "/output/workspace/studio.project.json" ||
+                Text(root, "scheduleSha256") is not { } scheduleSha || !EqualDigest(scheduleSha, expectedScheduleSha256) ||
+                Text(root, "snapshotSha256") is not { Length: 64 } snapshot || !EqualDigest(snapshot, expectedSnapshot) ||
+                Text(root, "manifestSha256") is not { Length: 64 } manifestSha || !Regex.IsMatch(manifestSha, @"\A[A-Fa-f0-9]{64}\z") ||
+                Text(root, "studioSnapshot") is not { Length: 64 } studioSnapshot || !Regex.IsMatch(studioSnapshot, @"\A[A-Fa-f0-9]{64}\z") ||
+                Text(root, "hwirSha256") is not { Length: 64 } hwirSha || !Regex.IsMatch(hwirSha, @"\A[A-Fa-f0-9]{64}\z") ||
+                Text(root, "publicationStatus") != "CandidateOnly" ||
+                !root.TryGetProperty("toolchain", out JsonElement toolchain) || toolchain.ValueKind != JsonValueKind.Object ||
+                !request.RootElement.TryGetProperty("toolchain", out JsonElement requestToolchain) ||
+                !JsonElement.DeepEquals(toolchain, requestToolchain) ||
+                !root.TryGetProperty("producerReceipt", out JsonElement receipt) || receipt.ValueKind != JsonValueKind.Null ||
+                !root.TryGetProperty("atomicReceipt", out JsonElement atomic) || atomic.ValueKind != JsonValueKind.Null ||
+                !root.TryGetProperty("publicationEvidence", out JsonElement evidence) || evidence.ValueKind != JsonValueKind.Null ||
+                !root.TryGetProperty("artifacts", out JsonElement artifacts) || artifacts.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("Managed CompilationResult/v1 differs from the approved run or claims unsupported evidence.");
+            return document;
+        }
+        catch { document.Dispose(); throw; }
+    }
+
+    private static bool IsCompilationResultV1(byte[] stdout)
+    {
+        using JsonDocument document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32 });
+        return document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("schema", out JsonElement schema) &&
+            schema.ValueKind == JsonValueKind.String &&
+            schema.GetString() == "circuitweave.csharp-hls-compilation-result/v1";
+    }
+
+    private static async Task ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
+        IReadOnlyList<OutputFile> outputFiles, JsonElement result, CancellationToken token)
+    {
+        byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(manifestBytes)), result.GetProperty("manifestSha256").GetString()!) ||
+            manifest.Bytes != manifestBytes.LongLength)
+            throw new InvalidDataException("Managed CompilationResult/v1 manifest pin differs from actual bytes.");
+        using JsonDocument manifestDocument = JsonDocument.Parse(manifestBytes, new JsonDocumentOptions { MaxDepth = 32 });
+        if (!EqualDigest(manifestDocument.RootElement.GetProperty("snapshotDigest").GetString()!,
+                result.GetProperty("studioSnapshot").GetString()!))
+            throw new InvalidDataException("Managed CompilationResult/v1 snapshot differs from its manifest.");
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        HashSet<string> paths = new(StringComparer.Ordinal);
+        Dictionary<string, string> artifactDigests = new(StringComparer.Ordinal);
+        foreach (JsonElement artifact in result.GetProperty("artifacts").EnumerateArray())
+        {
+            string id = artifact.GetProperty("id").GetString() ?? "";
+            string path = artifact.GetProperty("relativePath").GetString() ?? "";
+            string sha = artifact.GetProperty("sha256").GetString() ?? "";
+            if (id.Length is < 1 or > 128 || !ids.Add(id) || !SafeRelative(path) ||
+                !path.StartsWith("snapshots/", StringComparison.Ordinal) || !paths.Add(path) ||
+                !Regex.IsMatch(sha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !artifact.TryGetProperty("byteLength", out JsonElement size) || !size.TryGetInt64(out long bytes) || bytes < 1)
+                throw new InvalidDataException("Managed CompilationResult/v1 artifact inventory is malformed or duplicated.");
+            OutputFile[] files = outputFiles.Where(file => file.RelativePath == path).Take(2).ToArray();
+            if (files.Length != 1 || files[0].Bytes != bytes || !EqualDigest(files[0].Sha256, sha))
+                throw new InvalidDataException("Managed CompilationResult/v1 artifact differs from inspected publication bytes.");
+            JsonElement[] manifestArtifacts = manifestDocument.RootElement.GetProperty("artifacts").EnumerateArray()
+                .Where(row => row.GetProperty("id").GetString() == id).Take(2).ToArray();
+            if (manifestArtifacts.Length != 1 || manifestArtifacts[0].GetProperty("relativePath").GetString() != path ||
+                !EqualDigest(manifestArtifacts[0].GetProperty("sha256").GetString()!, sha) ||
+                manifestArtifacts[0].GetProperty("byteLength").GetInt64() != bytes ||
+                manifestArtifacts[0].GetProperty("kind").GetString() != artifact.GetProperty("kind").GetString())
+                throw new InvalidDataException("Managed CompilationResult/v1 artifact is not the manifest artifact with the same identity.");
+            artifactDigests.Add(id, sha);
+        }
+        if (ids.Count == 0 || !ids.Contains("transition-provenance") || !ids.Contains("transition-design") ||
+            !ids.Contains("retained-schedule") ||
+            !artifactDigests.TryGetValue("transition-design", out string? designSha) ||
+            !EqualDigest(designSha, result.GetProperty("hwirSha256").GetString()!) ||
+            manifestDocument.RootElement.GetProperty("artifacts").GetArrayLength() != ids.Count ||
+            !EqualDigest(artifactDigests["retained-schedule"], result.GetProperty("scheduleSha256").GetString()!) ||
+            result.TryGetProperty("constraintsSha256", out JsonElement constraints) && constraints.ValueKind == JsonValueKind.String &&
+                (!artifactDigests.TryGetValue("schedule-constraints", out string? constraintsArtifactSha) ||
+                 !EqualDigest(constraintsArtifactSha, constraints.GetString()!)))
+            throw new InvalidDataException("Managed scheduled CompilationResult/v1 omits required candidate artifacts.");
+    }
+
+    private static async Task ValidatePublishedConstraintsDigestAsync(string manifestPath,
+        IReadOnlyList<OutputFile> outputFiles, string expectedConstraintsSha256, CancellationToken token)
+    {
+        byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
+        using JsonDocument document = JsonDocument.Parse(manifestBytes, new JsonDocumentOptions { MaxDepth = 32 });
+        if (!document.RootElement.TryGetProperty("artifacts", out JsonElement artifacts) ||
+            artifacts.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Scheduled publication has no artifact inventory.");
+        JsonElement[] matches = artifacts.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object &&
+            item.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.String &&
+            id.GetString() == "schedule-constraints").Take(2).ToArray();
+        JsonElement constraint = matches.Length == 1 ? matches[0] : default;
+        long? manifestArtifactBytes = constraint.TryGetProperty("byteLength", out JsonElement byteLength) &&
+            byteLength.ValueKind == JsonValueKind.Number && byteLength.TryGetInt64(out long parsedBytes)
+                ? parsedBytes : null;
+        if (matches.Length != 1 || !matches[0].TryGetProperty("sha256", out JsonElement sha) ||
+            sha.ValueKind != JsonValueKind.String || sha.GetString() is not { } constraintsSha ||
+            !Regex.IsMatch(constraintsSha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+            !EqualDigest(constraintsSha, expectedConstraintsSha256) ||
+            !constraint.TryGetProperty("kind", out JsonElement kind) || kind.ValueKind != JsonValueKind.String ||
+            kind.GetString() != "CandidateRunProvenance" || manifestArtifactBytes is null or < 1 or > 1024 * 1024 ||
+            !matches[0].TryGetProperty("relativePath", out JsonElement relative) ||
+            relative.ValueKind != JsonValueKind.String || !SafeRelative(relative.GetString()!) ||
+            !relative.GetString()!.StartsWith("snapshots/", StringComparison.Ordinal))
+            throw new InvalidDataException("Scheduled publication does not identify exactly one safe constraints artifact.");
+        OutputFile[] files = outputFiles.Where(file => file.RelativePath == relative.GetString()).Take(2).ToArray();
+        if (files.Length != 1 || files[0].Bytes != manifestArtifactBytes || !EqualDigest(files[0].Sha256, constraintsSha))
+            throw new InvalidDataException("Published constraints artifact bytes differ from the manifest digest.");
+        string publicationRoot = Path.GetDirectoryName(Path.GetFullPath(manifestPath)) ??
+            throw new InvalidDataException("Scheduled publication manifest has no parent directory.");
+        string artifactPath = Path.GetFullPath(Path.Combine(publicationRoot,
+            relative.GetString()!.Replace('/', Path.DirectorySeparatorChar)));
+        if (!SafeToolPaths.IsWithin(publicationRoot, artifactPath))
+            throw new InvalidDataException("Constraints artifact escapes the publication directory.");
+        SafeToolPaths.CheckComponentsNoLinks(artifactPath, directory: false);
+        await using FileStream stream = new(artifactPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length is < 1 or > 1024 * 1024 || files[0].Bytes != stream.Length)
+            throw new InvalidDataException("Published constraints artifact exceeds its byte bound.");
+        string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
+        if (!EqualDigest(actual, constraintsSha))
+            throw new InvalidDataException("Published constraints artifact digest changed after inspection.");
     }
 
     internal static (byte[] Receipt, string Publication, string? AtomicReceiptSha256) ReadProducerResponse(byte[] stdout)

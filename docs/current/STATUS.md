@@ -27,3 +27,21 @@ Updated 2026-12-16 from permitted Studio production sources at local revision `d
 Packed reader and immutable Catalog projection are implemented. Their historical smoke receipts are linked in [status history](STATUS-HISTORY-2026-12-16.md). No live verification of the new scalar `compilation-v1` branch is recorded. Current-revision full stateful compilation, unified-result consumption/admission, RAM/scheduled admission, ADC-to-RTL publication, and independent RTL equivalence are not established by this status. Check the [test queue](../TEST_TODO.md) and [blockers](BLOCKERS.md) for active evidence requirements.
 
 [Strategy 4.0 roadmap](../roadmap/README.md) · [Shared CircuitWeave roadmap](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/README.md)
+
+## Current packed-reset fixture recheck · 2026-12-16
+
+Current local Studio ref from `.git/HEAD`: `c942e290ffbb4cf3874916c5e5f86a2cc5cdd490`; SDK `11.0.101` is pinned with roll-forward disabled. Non-WinUI fixture source `tests/CircuitWeave.Studio.ToolProviders.Smoke/ContractRequestEnvelopeSmoke.cs` (SHA-256 `683F5B1EFEA303559955B43DDC111C846AF2380735E33DCD8EE5E7EF4A3A53F9`) contains the packed v1 shared reset at 16 bits for each 16-bit field; v1 allows omitted or explicit-null `registerControls`, and refuses missing/null/short `resetBits`. v2/v3 fixtures require explicit `resetBits: null` plus complete per-register controls, and refuse missing/null controls and invalid reset widths. The v3 positive fixture carries `receiverDomain=NonNullSelectedPaths` and the object-state selector.
+
+The local test/build process could not start because Windows reported insufficient system resources, so these current fixtures have not been executed at this ref (`NotRun`). This entry records source inspection only. `CircuitWeave.Studio.WinUI` was not inspected or run.
+
+## Current UIv2 publication-retention source review · 2026-12-16
+
+At Studio ref `c942e290ffbb4cf3874916c5e5f86a2cc5cdd490`, UIv2 `StudioRoot.OpenAsync` prepares and validates a candidate before `AcceptedWorkspaceState.TryAccept`; refusal/cancel before commit retains the accepted session, and ancillary UI failure after commit keeps it. Non-WinUI smoke sources `AcceptedWorkspaceStateSmoke.cs` (SHA-256 `FEF1E1E6D7C7FDCD8D3B977E88AB9932E7747B730566EE78DAA5D265559FA75E`) and `WorkspaceLoadCoordinatorSmoke.cs` (SHA-256 `AABE140E816692571E59FCA4E24C7A79724D6E4758846BF772498CB34E040EF2`) cover retaining A on B refusal/cancel and keeping accepted candidate after late cancel. Current smoke build and штатный UIv2 host/loader execution remain `NotRun` because .NET cannot start. `CircuitWeave.Studio.WinUI` was not inspected or run.
+
+## T09 UIv2 host and external-tool lifecycle recheck · 2026-12-16
+
+At Studio ref `c942e290ffbb4cf3874916c5e5f86a2cc5cdd490`, the штатный UIv2 entry point is `src/CircuitWeave.Studio.UIv2/Program.cs` -> `ReactorApp.Run<StudioRoot>`. Existing `StudioRoot.OpenAsync` source review establishes candidate preparation/validation before commit and accepted-publication retention on refusal/cancel before commit. This is source evidence only.
+
+Shared external-tool implementation resides in `src/CircuitWeave.Studio.ToolProviders`. `ApprovedToolExecutor` applies one linked time budget across executable and output hashing/process execution; `BoundedProcessRunner` uses fixed argv without a shell, bounded concurrent pipe draining, cancellation/timeout mapping, and process-tree cleanup. Non-WinUI `ToolProviders.Smoke/PipeLifecycleSmoke.cs` source covers output-before-input, direct cancellation, timeout, and child cleanup. These fixtures were not executed at the current ref: host and smoke runs are `NotRun` because Windows could not start additional .NET processes due to system resource exhaustion. Opt-in Yosys/Icarus probes also remain `NotRun`.
+
+OpenROAD executable/process integration and UIv2 simulation-action integration were not found in the reviewed non-WinUI source; receipt-verification/replay helpers do not establish an actual tool run. Mark these integration claims `NotEstablished`, owner Studio lifecycle. `CircuitWeave.Studio.WinUI` was not inspected or run.
