@@ -6,6 +6,7 @@ using System.Globalization;
 namespace CircuitWeave.Studio.UIv2.Rtl;
 
 public enum RtlHwirObservation { Unscoped, Unavailable, InspectedByteIdentity }
+public enum RtlLocationObservation { Unscoped, Unmapped, Unavailable, ExactLocationCandidate }
 
 /// <summary>
 /// UI-only projection of decoded bytes already accepted by StudioWorkspaceLoader.
@@ -22,6 +23,47 @@ public sealed record RtlArtifactDocument(
         RtlHwirObservation.InspectedByteIdentity => "HWIR byte identity inspected",
         RtlHwirObservation.Unavailable => "HWIR byte identity unavailable",
         _ => "HWIR root scope not selected"
+    };
+
+    // The loader already validates the typed v3 location row. This projection
+    // only gates its read-only presentation to the current document scope.
+    // It neither reparses HDL nor establishes a coordinate or navigation proof.
+    public RtlLocationObservation LocationObservation
+    {
+        get
+        {
+            if (Identity.SelectedRootId is null) return RtlLocationObservation.Unscoped;
+            if (!CanDisplay || Identity.DesignIndexSchema is not
+                (CSharpHlsDesignIndexReader.SchemaV2 or CSharpHlsDesignIndexReader.SchemaV3))
+                return RtlLocationObservation.Unavailable;
+            if (Identity.ReportedMappingStatus == "Unmapped" && Identity.RetainedExactLocation is null)
+                return RtlLocationObservation.Unmapped;
+            if (Identity.DesignIndexSchema != CSharpHlsDesignIndexReader.SchemaV3 ||
+                Identity.ReportedMappingStatus != "ExactLocationCandidate" ||
+                HwirObservation != RtlHwirObservation.InspectedByteIdentity ||
+                Identity.RetainedExactLocation is not { } location ||
+                string.IsNullOrWhiteSpace(location.SourcePath) ||
+                string.IsNullOrWhiteSpace(location.HwirOutputNodeId) ||
+                string.IsNullOrWhiteSpace(location.RtlModule) ||
+                string.IsNullOrWhiteSpace(location.RtlSignal) ||
+                location.SourceLine < 1 || location.SourceColumn < 1 ||
+                location.RtlLine < 1 || location.RtlColumn < 1)
+                return RtlLocationObservation.Unavailable;
+            return RtlLocationObservation.ExactLocationCandidate;
+        }
+    }
+
+    public StudioCSharpHlsRtlLocation? LocationCandidate =>
+        LocationObservation == RtlLocationObservation.ExactLocationCandidate
+            ? Identity.RetainedExactLocation : null;
+
+    public string LocationObservationText => LocationObservation switch
+    {
+        RtlLocationObservation.ExactLocationCandidate =>
+            "ExactLocationCandidate · retained producer relation · read-only",
+        RtlLocationObservation.Unmapped => "Unmapped · no retained exact location",
+        RtlLocationObservation.Unavailable => "Unavailable · exact location not established for this document",
+        _ => "Unscoped · no selected-root location"
     };
 }
 
@@ -66,7 +108,9 @@ public static class RtlWorkspaceProjection
                 DesignIndexSchema = root is null ? null : session.CSharpHlsDesignIndex?.Schema,
                 SnapshotSha256 = root is null ? null : session.CSharpHlsDesignIndex?.SnapshotSha256?.ToLowerInvariant(),
                 CompanionSha256 = root is null ? null : session.CSharpHlsDesignIndex?.CompanionSha256?.ToLowerInvariant(),
-                PublicationManifestSha256 = root is null ? null : session.ProjectManifestSha256?.ToLowerInvariant()
+                PublicationManifestSha256 = root is null ? null : session.ProjectManifestSha256?.ToLowerInvariant(),
+                ReportedMappingStatus = root?.RtlMapping,
+                RetainedExactLocation = root?.ExactRtlLocation
             };
 
             string? failure = null;

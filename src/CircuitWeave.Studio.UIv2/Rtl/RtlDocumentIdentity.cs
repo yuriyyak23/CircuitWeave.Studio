@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.Integration;
+
 namespace CircuitWeave.Studio.UIv2.Rtl;
 
 /// <summary>
@@ -23,6 +25,10 @@ public sealed record RtlDocumentIdentity(
     public string? SnapshotSha256 { get; init; }
     public string? CompanionSha256 { get; init; }
     public string? PublicationManifestSha256 { get; init; }
+    // Retained reader result, not a local semantic mapping or navigation grant.
+    // Including both fields in record equality retires stale mapping selections.
+    public string? ReportedMappingStatus { get; init; }
+    public StudioCSharpHlsRtlLocation? RetainedExactLocation { get; init; }
 
     public bool HasExactIdentity(string projectId, long revision, string sha256) =>
         ProjectId == projectId && Revision == revision &&

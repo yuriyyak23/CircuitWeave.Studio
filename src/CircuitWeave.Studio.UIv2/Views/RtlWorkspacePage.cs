@@ -1338,12 +1338,27 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 .FontFamily("Cascadia Mono").FontSize(10)
                                 .IsTextSelectionEnabled(),
                             WorkspaceChrome.Line("Mode", state.Mode),
-                            TextBlock("Mapping: " + (session.RtlMappingCandidates is null ?
-                                "Unmapped — no accepted exact relation" :
-                                "Candidate only — cross-probe disabled")),
-                            TextBlock("Text markers cannot identify ports, signals or source mapping."),
-                            TextBlock("RTL source span: Unmapped · no producer-owned exact RTL digest/line relation.")
-                                .FontSize(11),
+                            TextBlock("Mapping: " + (selected?.LocationObservationText ??
+                                "Unavailable · select a current RTL document"))
+                                .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            selected?.LocationCandidate is { } retainedLocation
+                                ? VStack(4,
+                                    TextBlock("Retained source / HWIR / RTL location").Bold().FontSize(11),
+                                    WorkspaceChrome.Line("Source path",
+                                        UiSafetyPolicy.Preview(retainedLocation.SourcePath, 180)),
+                                    WorkspaceChrome.Line("Source line / column",
+                                        $"{retainedLocation.SourceLine} / {retainedLocation.SourceColumn}"),
+                                    WorkspaceChrome.Line("HWIR output (reported)",
+                                        UiSafetyPolicy.Preview(retainedLocation.HwirOutputNodeId, 128)),
+                                    WorkspaceChrome.Line("RTL module",
+                                        UiSafetyPolicy.Preview(retainedLocation.RtlModule, 128)),
+                                    WorkspaceChrome.Line("RTL signal",
+                                        UiSafetyPolicy.Preview(retainedLocation.RtlSignal, 128)),
+                                    WorkspaceChrome.Line("RTL line / column",
+                                        $"{retainedLocation.RtlLine} / {retainedLocation.RtlColumn}"))
+                                : Empty(),
+                            TextBlock("Retained locations are candidate observations, not proof of equivalence or a navigation grant. Text markers cannot identify ports, signals or source mapping.")
+                                .FontSize(11).TextWrapping(TextWrapping.Wrap),
                             TextBlock("External tools · pinned Verible diagnostics are available only for the exact admitted .sv artifact; Slang/Yosys source execution remains Blocked.")
                                 .Bold().FontSize(11),
                             Button(veribleBusy ? "Verible lint running…" : "Run pinned Verible lint once",
