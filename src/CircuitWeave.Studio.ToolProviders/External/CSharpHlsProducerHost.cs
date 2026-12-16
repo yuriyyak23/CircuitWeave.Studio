@@ -1179,7 +1179,7 @@ public static partial class CSharpHlsProducerHost
                     alternative = new(other.GetProperty("invocation").GetGuid(),OtherPin("architectureId"),
                         other.GetProperty("dedicatedForwarding").GetBoolean(),other.GetProperty("forwardingRegisters").GetInt32(),
                         OtherPin("hwirSha256"),requested == CSharpHlsStopStage.Rtl ? OtherPin("rtlSha256") : null);
-                    if (alternative.Invocation == Guid.Empty || alternative.Invocation == row.GetProperty("invocation").GetGuid() ||
+                    if (!EqualDigest(OtherPin("scheduleSha256"), row.GetProperty("stages").GetProperty("keys")[3].GetProperty("digest").GetString()!) || alternative.Invocation == Guid.Empty || alternative.Invocation == row.GetProperty("invocation").GetGuid() ||
                         alternative.DedicatedForwarding == dedicated || alternative.ForwardingRegisters is < 0 or > 4096 ||
                         EqualDigest(alternative.ArchitectureId,Pin("architectureId")) ||
                         requested != CSharpHlsStopStage.Rtl && other.GetProperty("rtlSha256").ValueKind != JsonValueKind.Null)
