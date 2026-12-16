@@ -296,6 +296,17 @@ else
             string.Equals(observed.ActualSha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) == 1),
         "repository sample pins every artifact's exact bytes while retaining unverified sample trust");
 
+    // Inspect the catalog attached by the actual loader, not a separately
+    // projected or fabricated session. Legacy RTL remains inventory only.
+    var legacyCatalog = session.DesignCatalog;
+    Check(legacyCatalog is { Kind: StudioCompiledDesignCatalogKind.ManifestDefault,
+        Designs.Count: 1, CanAuthorizeExecution: false } &&
+        legacyCatalog.ManifestSha256 == session.ProjectManifestSha256!.ToLowerInvariant() &&
+        legacyCatalog.DefaultDesign?.DesignId == "hwir-preview" &&
+        legacyCatalog.Designs[0].RootId is null && legacyCatalog.Designs[0].Rtl is null &&
+        legacyCatalog.PublicationArtifacts.Any(row => row.ArtifactId == "scalar_addw.sample.sv"),
+        "loader attaches legacy default catalog without inferring RTL association or execution authority");
+
     // D-only derived corpus: copy the exact checked-in HWIR bytes and pin
     // into a distinct HWIR-only project. No producer or tool is invoked.
     // Reusing the artifact ID and digest deliberately exercises project scope.
@@ -336,6 +347,15 @@ else
             control.Graph.TopModuleId == session.Graph.TopModuleId &&
             control.CSharpHlsDesignIndex is null && control.CSharpHlsProducerReceipt is null,
             "HWIR-only control retains structural graph without inventing producer receipt or index");
+
+        var hwOnlyCatalog = control.DesignCatalog;
+        Check(hwOnlyCatalog is { Kind: StudioCompiledDesignCatalogKind.ManifestDefault,
+            Designs.Count: 1, PublicationArtifacts.Count: 1, CanAuthorizeExecution: false } &&
+            hwOnlyCatalog.DefaultDesign is { } controlKey &&
+            hwOnlyCatalog.Find(controlKey)?.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } &&
+            hwOnlyCatalog.Find(legacyCatalog!.DefaultDesign!) is null &&
+            legacyCatalog.Find(controlKey) is null,
+            "same graph bytes cannot transfer catalog keys between distinct loaded publications");
 
         var controlInspection = control.Artifacts.Single();
         var controlIdentity = ArtifactDocumentIdentity.Capture(control, 1, controlInspection);
@@ -464,6 +484,47 @@ if (args.Length == 0)
             mixed.CSharpHlsDesignIndex.DefaultRootId == rootA && mixed.CSharpHlsProducerReceipt is null &&
             mixed.Artifacts.Count == 4, "synthetic index is admitted as inventory only, without producer receipt");
 
+        var catalog = mixed.DesignCatalog ?? throw new InvalidDataException("Loader did not attach compiled design catalog.");
+        string manifestSha = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(manifestPath)));
+        var keyA = new StudioCompiledDesignKey(mixed.Project.ProjectId, manifestSha, rootA);
+        var keyB = keyA with { DesignId = rootB };
+        Check(catalog.Kind == StudioCompiledDesignCatalogKind.CSharpHlsDesignIndex &&
+            catalog.ProjectId == mixed.Project.ProjectId && catalog.ManifestSha256 == manifestSha &&
+            catalog.ManifestSha256 == mixed.ProjectManifestSha256!.ToLowerInvariant() &&
+            catalog.DesignIndexSchema == CSharpHlsDesignIndexReader.SchemaV2 &&
+            catalog.DesignIndexArtifact is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } indexPin &&
+            indexPin.RawSha256 == Convert.ToHexStringLower(SHA256.HashData(index)) &&
+            indexPin.ByteLength == index.Length &&
+            catalog.CoreSnapshotSha256 == new string('a', 64) &&
+            catalog.CompanionSha256 == new string('b', 64) &&
+            catalog.DefaultDesign == keyA && catalog.Designs.Count == 2 &&
+            catalog.PublicationArtifacts.Count == 4 && !catalog.CanAuthorizeExecution,
+            "actual loader attaches catalog with exact manifest, index and context pins, not execution authority");
+        var designA = catalog.Find(keyA);
+        var designB = catalog.Find(keyB);
+        Check(designA is { RootId: rootA, ModuleName: "scalar_addw_preview",
+            Status: StudioCompiledDesignStatus.CandidateHwirPublished, RtlStatus: "CandidateOnly",
+            RtlMapping: "Unmapped", ProfileId: null } &&
+            designA.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } aPin &&
+            aPin.ArtifactId == Field(graphA, "id") && aPin.RawSha256 == Field(graphA, "sha256") &&
+            aPin.ByteLength == graphA["byteLength"]!.GetValue<long>() &&
+            designA.Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } rtlPin &&
+            rtlPin.ArtifactId == Field(rtlA, "id") && rtlPin.RawSha256 == Field(rtlA, "sha256") &&
+            rtlPin.ByteLength == rtlA["byteLength"]!.GetValue<long>(),
+            "catalog binds root A to its exact HWIR and RTL without inventing a profile");
+        Check(designB is { RootId: rootB, ModuleName: "get_high_u16",
+            Status: StudioCompiledDesignStatus.CandidateHwirPublished, RtlStatus: "NotRun",
+            Rtl: null, ProfileId: null, TopModuleId: null } &&
+            designB.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } bPin &&
+            bPin.ArtifactId == Field(graphB, "id") && bPin.RawSha256 == Field(graphB, "sha256") &&
+            bPin.ByteLength == graphB["byteLength"]!.GetValue<long>() &&
+            catalog.PublicationArtifacts.Any(row => row.ArtifactId == Field(rtlA, "id")),
+            "catalog retains sibling RTL as publication inventory, not root B RTL");
+        Check(catalog.Find(keyA with { ProjectId = session.Project.ProjectId }) is null &&
+            catalog.Find(keyA with { ManifestSha256 = new string('0', 64) }) is null &&
+            catalog.Find(keyA with { DesignId = rootA.ToUpperInvariant() }) is null,
+            "catalog lookup refuses cross-project, cross-manifest and wrong-case design keys");
+
         var aResult = await CSharpHlsRootSelection.SelectAsync(mixed, rootA);
         Check(aResult.Success && aResult.Value is not null, "select HWIR+RTL root: " + aResult.Error);
         var a = aResult.Value!;
@@ -521,6 +582,19 @@ if (args.Length == 0)
             !PhysicalWorkspaceProjection.Build(back, false).CanClaimSignoff,
             "prior immutable views remain intact; stale or candidate data cannot claim signoff");
 
+        Check(ReferenceEquals(mixed.DesignCatalog, a.DesignCatalog) &&
+            ReferenceEquals(catalog, b.DesignCatalog) && ReferenceEquals(catalog, back.DesignCatalog) &&
+            catalog.DefaultDesign == keyA && ReferenceEquals(catalog.Find(keyB), designB),
+            "A-B-A selection retains one immutable publication catalog; default is not mutable selection");
+        Check(aRtl[0].Identity.SelectedRootId == keyA.DesignId &&
+            aRtl[0].Identity.PublicationManifestSha256 == keyA.ManifestSha256 &&
+            aRtl[0].Identity.HwirArtifactId == designA!.Hwir!.ArtifactId &&
+            aRtl[0].Identity.HwirSha256 == designA.Hwir.RawSha256 &&
+            aRtl[0].Identity.Sha256 == designA.Rtl!.RawSha256 &&
+            backRtl[0].Identity.PublicationManifestSha256 == keyA.ManifestSha256 &&
+            backRtl[0].Identity.Revision != aRtl[0].Identity.Revision,
+            "S05 identity agrees with catalog pins while UI revision remains a separate domain");
+
         // A selected root must re-read the exact admitted bytes, not reuse
         // a graph/preview from a previous selection. Mutate only disposable
         // copies, retain the original length, and restore each input in finally.
@@ -557,6 +631,8 @@ if (args.Length == 0)
                     RtlWorkspaceProjection.From(prior, revision).SequenceEqual(priorRtl) &&
                     (priorRtl.Count > 0) == expectRtl,
                     "refusal leaves the prior in-memory view intact, not revalidated: " + relativePath);
+                Check(ReferenceEquals(prior.DesignCatalog, catalog) && !catalog.CanAuthorizeExecution,
+                    "retained catalog is load-time metadata only during read-at-use refusal: " + relativePath);
                 var staleRows = StageOverviewProjector.Build(prior, stale: true, revision: revision);
                 Check(staleRows.All(row => row.Artifact == OverviewArtifactState.Stale &&
                     row.ObservedItems == 0 && (row.Guide is null || !row.Guide.CanOpen)) &&
@@ -577,6 +653,12 @@ if (args.Length == 0)
             var revalidated = await new StudioWorkspaceLoader().OpenAsync(manifestPath);
             Check(revalidated.Success && revalidated.Value?.ProjectManifestSha256 == priorManifest,
                 "restored publication passes full loader revalidation: " + relativePath);
+            Check(ReferenceEquals(restored.Value!.DesignCatalog, catalog) &&
+                revalidated.Value!.DesignCatalog is { } freshCatalog &&
+                !ReferenceEquals(freshCatalog, catalog) && !freshCatalog.CanAuthorizeExecution &&
+                freshCatalog.DefaultDesign == keyA && freshCatalog.Find(keyA) == designA &&
+                freshCatalog.Find(keyB) == designB,
+                "reloading exact bytes recreates equivalent catalog keys, not a reused session object: " + relativePath);
         }
         await RefuseChangedRoot("b.hwir.json", rootB, back, backGraph!, 3, expectRtl: true);
         await RefuseChangedRoot("a.sv", rootA, b, bGraph!, 2, expectRtl: false);
