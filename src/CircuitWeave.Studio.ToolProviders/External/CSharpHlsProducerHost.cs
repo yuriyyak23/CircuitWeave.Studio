@@ -1228,7 +1228,7 @@ public static partial class CSharpHlsProducerHost
             byte[]? validatedProvenanceBytes = null;
             if (managedCompilation is not null)
                 validatedProvenanceBytes = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
-                    managedCompilation.RootElement, cancellationToken).ConfigureAwait(false);
+                    managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken).ConfigureAwait(false);
             StudioCSharpHlsTransitionResultV1? transitionResult = null;
             if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
             {
@@ -1461,17 +1461,9 @@ public static partial class CSharpHlsProducerHost
         catch { document.Dispose(); throw; }
     }
 
-    private static bool IsCompilationResultV1(byte[] stdout)
-    {
-        using JsonDocument document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32 });
-        return document.RootElement.ValueKind == JsonValueKind.Object &&
-            document.RootElement.TryGetProperty("schema", out JsonElement schema) &&
-            schema.ValueKind == JsonValueKind.String &&
-            schema.GetString() == "circuitweave.csharp-hls-compilation-result/v1";
-    }
-
     private static async Task<byte[]> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
-        IReadOnlyList<OutputFile> outputFiles, JsonElement result, CancellationToken token)
+        IReadOnlyList<OutputFile> outputFiles, JsonElement result, byte[] approvedRequestBytes,
+        string? clockedProfile, CancellationToken token)
     {
         byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(manifestBytes)), result.GetProperty("manifestSha256").GetString()!) ||
@@ -1549,6 +1541,29 @@ public static partial class CSharpHlsProducerHost
         using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
         using var evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
         var proof = evidence.RootElement;
+        if (clockedProfile is "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-sync-enable-v1")
+        {
+            JsonElement approvedTransition;
+            if (clockedProfile == "hwp-clocked-sync-enable-v1")
+            {
+                using JsonDocument outerRequest = JsonDocument.Parse(approvedRequestBytes,
+                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                approvedTransition = outerRequest.RootElement.GetProperty("transition");
+                if (!JsonElement.DeepEquals(proof.GetProperty("transition"), approvedTransition))
+                    throw new InvalidDataException("Managed explicit-clocked transition differs from the approved request.");
+            }
+            else
+            {
+                using JsonDocument approvedRequest = JsonDocument.Parse(UnwrapTransition(approvedRequestBytes),
+                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                byte[] ramCompanionBytes = Convert.FromBase64String(approvedRequest.RootElement
+                    .GetProperty("companion").GetProperty("base64").GetString()!);
+                using JsonDocument ramCompanion = JsonDocument.Parse(ramCompanionBytes,
+                    new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                if (!JsonElement.DeepEquals(proof.GetProperty("transition"), ramCompanion.RootElement))
+                    throw new InvalidDataException("Managed RAM transition differs from the approved companion.");
+            }
+        }
         foreach (string key in new[] { "profileId", "requestSha256", "snapshotSha256", "companionSha256", "captureSha256",
             "producerImageSha256", "producerSourceSnapshotSha256", "hwirSha256", "scheduleSha256", "constraintsSha256" })
             if (!JsonElement.DeepEquals(result.GetProperty(key), proof.GetProperty(key)))
