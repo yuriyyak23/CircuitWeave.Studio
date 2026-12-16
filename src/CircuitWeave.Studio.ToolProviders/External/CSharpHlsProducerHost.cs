@@ -27,6 +27,11 @@ public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid In
     string SnapshotSha256, string SemanticId, string BirId, string? ArchitectureId, string? HwirSha256,
     string? RtlSha256, string StdoutSha256, string ApprovalNonce)
 {
+    /// <summary>Producer and toolchain identities pinned and revalidated by the approved Host run.</summary>
+    public string? ProducerImageSha256 { get; internal init; }
+    public string? ProducerSourceSnapshotSha256 { get; internal init; }
+    public string? ProducerRuntimeIdentitySha256 { get; internal init; }
+    public string? FirtoolRuntimeIdentitySha256 { get; internal init; }
     public IReadOnlyList<CSharpHlsStageKey> StageKeys { get; internal init; } = [];
     public string? ScheduleInputSha256 { get; internal init; }
     public string? ResumedCheckpointSha256 { get; internal init; }
@@ -1350,6 +1355,10 @@ public static partial class CSharpHlsProducerHost
                     Optional("rtlSha256",requested == CSharpHlsStopStage.Rtl),process.CapturedStdoutSha256,approval.Nonce) { DedicatedForwarding = dedicated, ForwardingRegisters = registers, Alternative = alternative,
                     CheckpointSha256 = checkpointSha, CheckpointBytes = checkpoint,
                     ScheduleInputSha256 = preview.ScheduleSha256, StageKeys = stageKeys,
+                    ProducerImageSha256 = preview.ProducerImageSha256,
+                    ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
+                    ProducerRuntimeIdentitySha256 = producer.IdentitySha256,
+                    FirtoolRuntimeIdentitySha256 = firtoolRuntime.IdentitySha256,
                     ResumedCheckpointSha256 = preview.ResumeCheckpoint?.Sha256,
                     ResumedScheduleKey = preview.Schedule.ResumeSchedule?.StageKey, StoredSchedule = storedSchedule,
                     ScheduleEvidence = certificateEvidence });
@@ -1682,9 +1691,14 @@ public static partial class CSharpHlsProducerHost
                     root.GetProperty("constraintsSha256").ValueKind != JsonValueKind.Null ||
                     root.GetProperty("scheduledArchitecture").ValueKind != JsonValueKind.Null))
                 throw new InvalidDataException("Clocked profile or companion is inconsistent.");
+            string outputProfile = Text(root, "profileId") ?? "";
+            bool transactionFsm = clockedProfile == "hwp-bounded-ram-1r1w-v1" &&
+                outputProfile == "hwp-clocked-transaction-fsm-v1";
+            string expectedProfile = transactionFsm ? "hwp-clocked-transaction-fsm-v1" :
+                clockedProfile ?? "hwp-clocked-fixed-pipeline-v1";
             if (root.ValueKind != JsonValueKind.Object || Text(root, "schema") != "circuitweave.csharp-hls-compilation-result/v1" ||
                 Text(root, "status") != "CandidateOnly" || Text(root, "code") != "CWHLS0000" ||
-                Text(root, "profileId") != (clockedProfile ?? "hwp-clocked-fixed-pipeline-v1") ||
+                outputProfile != expectedProfile ||
                 Text(root, "policy") != "NotEstablished" || Text(root, "verification") != "NotRun" ||
                 !root.TryGetProperty("independentlyVerified", out JsonElement verified) || verified.ValueKind != JsonValueKind.False ||
                 Text(root, "requestSha256") is not { } requestSha || !EqualDigest(requestSha, expectedRequestSha256) ||

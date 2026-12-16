@@ -148,13 +148,23 @@ internal static class HardwareSourceExportDialog
         coreTarget.SelectedIndex = 0;
         CheckBox resumeCoreStage = new() { Content = "Resume from saved Schedule or checkpoint" };
         CheckBox compareForwarding = new() { Content = "Compare forwarding allocation" };
-        TextBlock coreStageResult = new() { TextWrapping = TextWrapping.Wrap };
+        TextBlock coreStageActivity = new() { TextWrapping = TextWrapping.Wrap };
+        TextBlock coreStageResult = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         TextBlock coreScheduleAssignments = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         Expander coreScheduleEvidence = new()
         {
             Header = "Schedule certificate assignments",
             Visibility = Visibility.Collapsed,
             Content = new ScrollViewer { Content = coreScheduleAssignments, MaxHeight = 160 }
+        };
+        StackPanel completedStageDetails = new() { Spacing = 6 };
+        completedStageDetails.Children.Add(coreStageResult);
+        completedStageDetails.Children.Add(coreScheduleEvidence);
+        Expander completedStage = new()
+        {
+            Header = "Last completed stage",
+            Visibility = Visibility.Collapsed,
+            Content = new ScrollViewer { Content = completedStageDetails, MaxHeight = 240 }
         };
         Button saveCoreCheckpoint = new() { Content = "Save stage checkpoint…", IsEnabled = false };
         Button saveCoreSchedule = new() { Content = "Save Schedule…", IsEnabled = false };
@@ -388,6 +398,7 @@ internal static class HardwareSourceExportDialog
                 throw new InvalidDataException("A retained schedule must be at most 1 MiB.");
             byte[] bytes = new byte[(int)stream.Length];
             await stream.ReadExactlyAsync(bytes, actionToken);
+            if (stream.ReadByte() != -1) throw new InvalidDataException("Schedule input changed while reading.");
             var scheduled = new CSharpHlsScheduledInput(bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)),
                 stage is null or CSharpHlsStopStage.Rtl) { StopAfter = stage };
             if (stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl &&
@@ -408,6 +419,15 @@ internal static class HardwareSourceExportDialog
                 byte[] retained = new byte[(int)checkpoint.Length];
                 await checkpoint.ReadExactlyAsync(retained, actionToken);
                 if (checkpoint.ReadByte() != -1) throw new InvalidDataException("Core stage record changed while reading.");
+                byte[]? constraints = CreateResumeConstraints(bytes);
+                if (constraints is not null)
+                {
+                    scheduled = scheduled with
+                    {
+                        Bytes = constraints,
+                        Sha256 = Convert.ToHexStringLower(SHA256.HashData(constraints))
+                    };
+                }
                 return scheduleEntry
                     ? scheduled with { ResumeSchedule = new(digest, retained) }
                     : scheduled with { ResumeCheckpoint = new(digest, retained) };
@@ -420,6 +440,41 @@ internal static class HardwareSourceExportDialog
             };
         }
 
+        static byte[]? CreateResumeConstraints(ReadOnlyMemory<byte> original)
+        {
+            using var document = JsonDocument.Parse(original, new JsonDocumentOptions
+            {
+                MaxDepth = 12,
+                AllowDuplicateProperties = false
+            });
+            JsonElement root = document.RootElement;
+            if (root.GetProperty("schema").GetString() != "circuitweave.retained-schedule/v1")
+                return null;
+
+            using MemoryStream output = new();
+            using (Utf8JsonWriter writer = new(output))
+            {
+                writer.WriteStartObject();
+                foreach (JsonProperty property in root.EnumerateObject())
+                {
+                    switch (property.Name)
+                    {
+                        case "schema":
+                            writer.WriteString("schema", "circuitweave.schedule-constraints/v1");
+                            break;
+                        case "certificate":
+                            writer.WriteNull("certificate");
+                            break;
+                        default:
+                            property.WriteTo(writer);
+                            break;
+                    }
+                }
+                writer.WriteEndObject();
+            }
+            return output.ToArray();
+        }
+
         static string DescribeStageInputs(CSharpHlsScheduledInput scheduled)
         {
             string summary = "\nSchedule input SHA-256 " + scheduled.Sha256;
@@ -430,6 +485,8 @@ internal static class HardwareSourceExportDialog
             if (scheduled.ResumeSchedule is { } stored)
                 summary += "\nResume Schedule key " + stored.StageKey +
                     "\nStored Schedule SHA-256 " + Convert.ToHexStringLower(SHA256.HashData(stored.Bytes.Span));
+            if (scheduled.ResumeCheckpoint is not null || scheduled.ResumeSchedule is not null)
+                summary += "\nCore will validate the saved result against these constraints.";
             if (scheduled.CompareForwarding) summary += "\nCompare forwarding allocations";
             return summary;
         }
@@ -437,6 +494,8 @@ internal static class HardwareSourceExportDialog
         void ShowCoreStage(CSharpHlsStageObservation result)
         {
             lastCoreStage = result;
+            completedStage.Visibility = Visibility.Visible;
+            completedStage.Header = $"Last completed stage · {result.Stage}";
             var details = new List<string>
             {
                 $"{result.Stage} completed · CandidateOnly",
@@ -449,6 +508,10 @@ internal static class HardwareSourceExportDialog
             if (result.ScheduleInputSha256 is { } schedule) details.Add("Schedule input SHA-256 " + schedule);
             if (result.ResumedScheduleKey is { } resumed) details.Add("Reopened Schedule " + resumed);
             if (result.ResumedCheckpointSha256 is { } prior) details.Add("Reopened checkpoint " + prior);
+            if (result.ProducerImageSha256 is { } image) details.Add("Producer image SHA-256 " + image);
+            if (result.ProducerSourceSnapshotSha256 is { } source) details.Add("Producer source snapshot SHA-256 " + source);
+            if (result.ProducerRuntimeIdentitySha256 is { } runtime) details.Add("Producer runtime " + runtime);
+            if (result.FirtoolRuntimeIdentitySha256 is { } toolchain) details.Add("Firtool runtime " + toolchain);
             foreach (string stage in new[] { "Semantic", "BIR", "Architecture", "Schedule", "HWIR", "RTL" })
             {
                 CSharpHlsStageKey? key = result.StageKeys.SingleOrDefault(key => key.Stage == stage);
@@ -459,9 +522,13 @@ internal static class HardwareSourceExportDialog
             if (result.CheckpointSha256 is { } checkpoint) details.Add("Checkpoint " + checkpoint);
             if (result.Alternative is { } alternative)
             {
-                details.Add($"Forwarding registers {result.ForwardingRegisters} → {alternative.ForwardingRegisters}");
-                details.Add("Alternative architecture " + alternative.ArchitectureId);
-                details.Add("Alternative HWIR SHA-256 " + alternative.HwirSha256);
+                string primaryMode = result.DedicatedForwarding ? "Dedicated" : "Streaming";
+                string alternateMode = alternative.DedicatedForwarding ? "Dedicated" : "Streaming";
+                details.Add($"Forwarding registers · {primaryMode} {result.ForwardingRegisters} · {alternateMode} {alternative.ForwardingRegisters}");
+                details.Add($"{alternateMode} architecture {alternative.ArchitectureId}");
+                details.Add($"{alternateMode} HWIR SHA-256 {alternative.HwirSha256}");
+                if (alternative.RtlSha256 is { } alternateRtl)
+                    details.Add($"{alternateMode} RTL SHA-256 {alternateRtl}");
             }
             coreScheduleEvidence.Visibility = result.ScheduleEvidence is null ? Visibility.Collapsed : Visibility.Visible;
             if (result.ScheduleEvidence is { } scheduleEvidence)
@@ -475,7 +542,17 @@ internal static class HardwareSourceExportDialog
             details.Add("Publication and verification · NotRun");
             coreStageResult.Text = string.Join("\n", details);
             status.Text = $"Core {result.Stage} stage completed.";
-            operationHistory.Add(status.Text + " " + result.Invocation);
+            ReportCoreStage(result.Stage, "Completed · CandidateOnly");
+            operationHistory.Add(coreStageActivity.Text + " · " + result.Invocation);
+        }
+
+        void ReportCoreStage(CSharpHlsStopStage stage, string activity) =>
+            coreStageActivity.Text = $"{stage} · {activity}";
+
+        void ReportCoreStageError(CSharpHlsStopStage? stage, Exception error)
+        {
+            ShowError(error);
+            if (stage is { } target) ReportCoreStage(target, "Failed · " + error.Message);
         }
 
         async Task OpenPackedAsync(CSharpHlsProducerRun run, CancellationToken actionToken)
@@ -917,17 +994,18 @@ internal static class HardwareSourceExportDialog
                             CloseButtonText = "Cancel"
                         };
                         bool approved = await ConfirmAsync(approval, actionToken);
-                        if (approved && stage is { } running) status.Text = $"Core {running} stage running…";
+                        if (approved && stage is { } running) ReportCoreStage(running, "Running");
                         return approved;
                     });
                 if (stage is { } requestedStage)
                 {
+                    ReportCoreStage(requestedStage, "Preparing inputs for approval");
                     CSharpHlsStageObservation? observation = await CSharpHlsBuildCoordinator.BuildStageAsync(
                         producerProfile, hostProfile, captureBytes, captureSha256, contextBytes, ApproveProducerAsync,
                         actionToken, requestedMode, scheduled: scheduled);
                     if (!Retired())
                     {
-                        if (observation is null) status.Text = $"Core {requestedStage} stage cancelled before execution.";
+                        if (observation is null) ReportCoreStage(requestedStage, "Cancelled before execution");
                         else ShowCoreStage(observation);
                     }
                     return;
@@ -1010,11 +1088,11 @@ internal static class HardwareSourceExportDialog
             }
             catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
             {
-                if (!Retired()) status.Text = stage is { } stopped
-                    ? $"Core {stopped} stage cancelled."
-                    : "Core C# HLS run cancelled; current publication is unchanged.";
+                if (!Retired() && stage is { } stopped) ReportCoreStage(stopped, "Cancelled");
+                else if (!Retired()) status.Text = "Core C# HLS run cancelled; current publication is unchanged.";
             }
-            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException))
+            { if (!Retired()) ReportCoreStageError(stage, ex); }
             finally
             {
                 producerCancellation?.Dispose(); producerCancellation = null;
@@ -1085,6 +1163,7 @@ internal static class HardwareSourceExportDialog
 
             producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             CancellationToken actionToken = producerCancellation.Token;
+            CSharpHlsStopStage? stage = coreTarget.SelectedItem as CSharpHlsStopStage?;
             UpdateExportState();
             try
             {
@@ -1105,7 +1184,6 @@ internal static class HardwareSourceExportDialog
                 if (!string.Equals(hostProfile.Distribution, producerProfile.Distribution, StringComparison.Ordinal))
                     throw new InvalidDataException("Core producer and WSL host profile distributions differ.");
 
-                CSharpHlsStopStage? stage = coreTarget.SelectedItem as CSharpHlsStopStage?;
                 CSharpHlsScheduledInput? scheduled = null;
                 byte[]? approvedRequest = null;
                 bool directPacked = false;
@@ -1193,7 +1271,7 @@ internal static class HardwareSourceExportDialog
                             CloseButtonText = "Cancel"
                         };
                         bool approved = await ConfirmAsync(producerApproval, actionToken);
-                        if (approved && stage is { } running) status.Text = $"Core {running} stage running…";
+                        if (approved && stage is { } running) ReportCoreStage(running, "Running");
                         return approved;
                     });
                 Task<CSharpHlsGeneratorRouteApproval?> ApproveGeneratorAsync(CSharpHlsGeneratorRoutePreview routePreview) =>
@@ -1231,13 +1309,14 @@ internal static class HardwareSourceExportDialog
                     local.GeneratorRouteProfile is null ? null : ApproveGeneratorAsync;
                 if (stage is { } requestedStage)
                 {
+                    ReportCoreStage(requestedStage, "Preparing inputs for approval");
                     CSharpHlsStageObservation? observation = await CSharpHlsBuildCoordinator.BuildProjectStageAsync(
                         producerProfile, hostProfile, captureRuntime, draft.ReadRoot, draft.RelativeProject,
                         targetFramework, draft.Configuration, context, ApproveCaptureAsync, ApproveProducerAsync, actionToken,
                         local.GeneratorRouteProfile, approveGenerator, requestedMode, scheduled, projectSnapshot, replay);
                     if (!Retired())
                     {
-                        if (observation is null) status.Text = $"Core {requestedStage} stage cancelled before execution.";
+                        if (observation is null) ReportCoreStage(requestedStage, "Cancelled before execution");
                         else ShowCoreStage(observation);
                     }
                     return;
@@ -1329,8 +1408,12 @@ internal static class HardwareSourceExportDialog
                 }
             }
             catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
-            { if (!Retired()) status.Text = "Core project capture/run cancelled; current publication is unchanged."; }
-            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); }
+            {
+                if (!Retired() && stage is { } stopped) ReportCoreStage(stopped, "Cancelled");
+                else if (!Retired()) status.Text = "Core project capture/run cancelled; current publication is unchanged.";
+            }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException))
+            { if (!Retired()) ReportCoreStageError(stage, ex); }
             finally
             {
                 producerCancellation?.Dispose(); producerCancellation = null;
@@ -1368,7 +1451,8 @@ internal static class HardwareSourceExportDialog
                 data.SetText("Input: " + input + "\nRead root: " + workspaceRoot + "\nAdditional roots: " +
                     string.Join("; ", additionalRoots) + "\nExport folder: " + (destination ?? "not selected") +
                     "\nDestination validation: " + (destinationError ?? "no current error") + "\n" + exportOutcome +
-                    "\n" + status.Text + "\n\nExport history:\n" + string.Join("\n", operationHistory) +
+                    "\n" + status.Text + "\n" + coreStageActivity.Text +
+                    "\n\nExport history:\n" + string.Join("\n", operationHistory) +
                     "\n\n" + string.Join("\n\n", diagnosticLines));
                 Clipboard.SetContent(data); status.Text = "Diagnostics copied to clipboard.";
             }
@@ -1412,7 +1496,7 @@ internal static class HardwareSourceExportDialog
         });
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft coverage: ExplicitFilesOnly. Full project evaluation is unavailable on this passive route; compile items, conditions, ProjectReference closure, defines, generated sources and package references are not admitted.", TextWrapping = TextWrapping.Wrap });
-        header.Children.Add(new TextBlock { Text = "Core uses the root, intent, target and toolchain from the selected semantic context. Stage targets use the fixed pipeline route and require a pinned schedule input. For resume, select the original inputs and schedule constraints without a certificate. Project capture requires the pinned Linux SDK runtime.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "Core uses the root, intent, target and toolchain from the selected semantic context. Stage targets use the fixed pipeline route and require a pinned schedule input. To resume, select the original inputs and the saved Schedule or checkpoint. The resume uses the selected constraints and the saved certificate. Project capture requires the pinned Linux SDK runtime.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = RunPolicyPresentation.LegacyRoute(language) + "\n" +
             RunPolicyPresentation.ReaderOnly(language), TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
@@ -1426,10 +1510,9 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(compareForwarding);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
-        controls.Children.Add(coreStageResult);
-        controls.Children.Add(coreScheduleEvidence);
-        controls.Children.Add(saveCoreCheckpoint);
-        controls.Children.Add(saveCoreSchedule);
+        controls.Children.Add(coreStageActivity);
+        controls.Children.Add(completedStage);
+        controls.Children.Add(TwoButtons(saveCoreCheckpoint, saveCoreSchedule));
         controls.Children.Add(coreHlsAvailability);
         controls.Children.Add(runCoreProjectHls);
         controls.Children.Add(keepSnapshot);
@@ -1446,7 +1529,11 @@ internal static class HardwareSourceExportDialog
         ScrollViewer headerScroll = new ScrollViewer { Content = header, MaxHeight = 240, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Grid.SetRow(headerScroll, 0); body.Children.Add(headerScroll);
         Grid.SetRow(rows, 1); body.Children.Add(rows);
-        Grid.SetRow(controls, 2); body.Children.Add(controls);
+        ScrollViewer controlsScroll = new()
+        {
+            Content = controls, MaxHeight = 300, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        Grid.SetRow(controlsScroll, 2); body.Children.Add(controlsScroll);
         Grid.SetRow(results, 3); body.Children.Add(results);
         StackPanel footer = new StackPanel { Spacing = 6 };
         footer.Children.Add(TwoButtons(copyDiagnostics, copyResult));

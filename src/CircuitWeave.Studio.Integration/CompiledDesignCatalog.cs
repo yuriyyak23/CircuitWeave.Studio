@@ -18,8 +18,19 @@ public sealed record StudioCatalogArtifact(
 public sealed record StudioScheduledValue(string LogicalValueId, string OperationId, string HwirNode,
     int StartCycle, IReadOnlyList<string> ForwardingRegisters, string? SourceIdentity,
     string? SourcePath, int? SpanStart, int? SpanLength);
+public sealed record StudioScheduleResourceAssignment(string OperationId, string? ResourceId,
+    int? InstanceId, int StartCycle);
 public sealed record StudioScheduledLineage(string SemanticId, string BirId, string ArchitectureId,
-    IReadOnlyList<StudioScheduledValue> Values, bool DedicatedForwarding);
+    IReadOnlyList<StudioScheduledValue> Values, bool DedicatedForwarding)
+{
+    public IReadOnlyList<StudioScheduleResourceAssignment> ResourceAssignments { get; init; } =
+        Array.Empty<StudioScheduleResourceAssignment>();
+    public IReadOnlyDictionary<string, int> ResourceCapacities { get; init; } =
+        new Dictionary<string, int>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, int> ResourceIssueIntervals { get; init; } =
+        new Dictionary<string, int>(StringComparer.Ordinal);
+    public int? InitiationIntervalCycles { get; init; }
+}
 
 public sealed record StudioCompiledDesign(
     StudioCompiledDesignKey Key, string? RootId, string? ModuleName, string? TopModuleId,
@@ -30,6 +41,7 @@ public sealed record StudioCompiledDesign(
     public StudioScheduledLineage? Lineage { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
+    public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
 }
 
 // Immutable metadata projection of one already-loaded workspace. Nothing here

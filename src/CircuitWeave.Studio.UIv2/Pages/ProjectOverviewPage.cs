@@ -404,6 +404,48 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                             ).Padding(7)).Background(Theme.CardBackground).WithKey(root.RootId))
                         ).Padding(9)).Background(Theme.CardBackground)
                         : Empty(),
+                    Props.Session.DesignCatalog is { } catalog && catalog.Designs.Any(design => design.Lineage is not null)
+                        ? Border(VStack(5,
+                            TextBlock(T("Scheduled architecture")).Bold(),
+                            ForEach(catalog.Designs.Where(design => design.Lineage is not null), design => Border(VStack(4,
+                                TextBlock((design.RootId ?? design.Key.DesignId) + " · " + design.Status +
+                                    (design.ProfileId is null ? "" : " · " + design.ProfileId)).Bold(),
+                                TextBlock(T("Architecture") + ": " + (design.Lineage?.ArchitectureId ?? "unavailable") +
+                                    " · " + T("BIR") + ": " + (design.Lineage?.BirId ?? "unavailable")),
+                                TextBlock(T("Schedule") + ": " + (design.ScheduleSha256 ?? "not retained") +
+                                    " · " + T("latency") + ": " + (design.LatencyCycles?.ToString() ?? "—") +
+                                    " · II: " + (design.InitiationIntervalCycles?.ToString() ?? "—")).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                design.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } hwir &&
+                                session is { } accepted && !Props.Stale
+                                    ? Button(T("Open pinned HWIR"), () =>
+                                    {
+                                        StudioArtifactInspection? artifact = accepted.Artifacts.SingleOrDefault(a =>
+                                            a.Artifact.Id == hwir.ArtifactId &&
+                                            a.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.HardwareIr &&
+                                            string.Equals(a.ActualSha256, hwir.RawSha256, StringComparison.OrdinalIgnoreCase));
+                                        if (artifact is not null) Props.OpenArtifact(artifact);
+                                    })
+                                    : Empty(),
+                                design.Lineage is { } lineage
+                                    ? VStack(3,
+                                        TextBlock(T("Resource assignments")).Bold().FontSize(12),
+                                        lineage.ResourceAssignments.Count == 0
+                                            ? TextBlock(T("No validated schedule assignments are available.")).FontSize(11)
+                                            : ForEach(lineage.ResourceAssignments, assignment => TextBlock(
+                                                assignment.OperationId + " · cycle " + assignment.StartCycle +
+                                                (assignment.ResourceId is { } resource
+                                                    ? " · " + resource + "[" + assignment.InstanceId + "]"
+                                                    : "")).FontSize(11).WithKey(assignment.OperationId)),
+                                        ForEach(lineage.ResourceCapacities.OrderBy(item => item.Key),
+                                            capacity => TextBlock(T("Capacity") + " · " + capacity.Key + ": " +
+                                                capacity.Value + " · " + T("issue interval") + ": " +
+                                                lineage.ResourceIssueIntervals.GetValueOrDefault(capacity.Key, 0))
+                                                .FontSize(11).WithKey(capacity.Key))
+                                    )
+                                    : TextBlock(T("No retained schedule lineage is available.")).FontSize(11)
+                            ).Padding(8)).Background(Theme.CardBackground).WithKey(design.Key.DesignId))
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty(),
                     Props.Session.CSharpHlsProducerReceipt is { } producerReceipt
                         ? Border(VStack(3,
                             TextBlock(T("Core producer receipt · CandidateOnly")).Bold(),

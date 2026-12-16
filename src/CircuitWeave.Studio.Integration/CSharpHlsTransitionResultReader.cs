@@ -4,10 +4,17 @@ using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
-public enum StudioCSharpHlsTransitionProfile { ExplicitClocked, DirectPacked, Scheduled, Ram }
+public enum StudioCSharpHlsTransitionProfile { ExplicitClocked, DirectPacked, Scheduled, Ram, TransactionFsm }
 public enum StudioCSharpHlsTransitionPublicationStatus { Blocked, CandidateOnly }
 public enum StudioCSharpHlsTransitionEvidenceStatus { StdoutOnly, ProvenancePinsMatched }
 public enum StudioCSharpHlsTransitionRtlReport { NotRun, ManagedCandidateReported }
+
+// Typed diagnostic contract for a bounded, variable-latency Transaction FSM.
+// It is descriptive evidence only and never grants publication admission.
+public sealed record StudioCSharpHlsTransactionCompletionV1(
+    string Schema, string Kind, int MinimumCompletionEnabledEdges,
+    int MaximumCompletionEnabledEdges, string ClockDomain, string StartPolicy,
+    string CompletionSignal, string EnableSignal, string StallSemantics);
 
 // Independent run-context pins, never derived from the untrusted stdout/provenance.
 // CoreSnapshotSha256 is the Core semantic digest, not the HB snapshot digest.
@@ -33,6 +40,7 @@ public sealed record StudioCSharpHlsTransitionResultV1(
     StudioCSharpHlsTransitionRtlReport ManagedRtl, string? RtlSha256)
 {
     public StudioScheduledLineage? Lineage { get; internal init; }
+    public StudioCSharpHlsTransactionCompletionV1? TransactionCompletion { get; init; }
     public bool CanAdmitPublication => false;
     public string? ScheduleSha256 { get; init; }
     public int? LatencyCycles { get; init; }
@@ -79,11 +87,18 @@ public static class CSharpHlsTransitionResultReader
             }
             if (validated is null && expected.Profile == StudioCSharpHlsTransitionProfile.Ram)
                 throw new InvalidDataException("RAM requires a versioned candidate.");
+            if (expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm && validated is null)
+                throw new InvalidDataException("Transaction FSM requires a versioned candidate and pinned provenance.");
             if (validated is null) Fields(root, ["status", "code", "publication", "studioSnapshot", "snapshotDigest", "hwirSha256",
                 "requestSha256", "publicationStatus", "provenanceSha256", "rtlEmitted", "rtlSha256",
-                "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256");
+                "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256", thirdOptional: "transactionCompletion", fourthOptional: "transactionTiming", fifthOptional: "timingSemantics", sixthOptional: "completionSignal");
+            StudioCSharpHlsTransactionCompletionV1? transactionCompletion =
+                ReadTransactionCompletion(root, expected.Profile);
+            ValidateTransactionTiming(root, transactionCompletion, expected.Profile);
+            ValidateLegacyTiming(root, expected.Profile);
             bool scheduled = expected.Profile == StudioCSharpHlsTransitionProfile.Scheduled;
-            int latency = scheduled ? ReadScheduleLatency(expected) : 1;
+            int latency = scheduled ? ReadScheduleLatency(expected) :
+                transactionCompletion?.MaximumCompletionEnabledEdges ?? 1;
             string? constraints = root.TryGetProperty("constraintsSha256", out _) ? NullableHash(root, "constraintsSha256") : null;
             if (constraints is not null && (!scheduled || validated is null))
                 throw new InvalidDataException("Constraints require a validated scheduled inventory.");
@@ -129,7 +144,7 @@ public static class CSharpHlsTransitionResultReader
                     "companionSha256", "producerImageSha256", "producerSourceSnapshotSha256",
                     "captureReceiptSha256", "matchedPackedStateSha256", "profileId", "transition", "writes",
                     "latencyCycles", "initiationInterval", "hwirSha256", "validatorDigest",
-                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256");
+                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256", thirdOptional: "transactionCompletion", fourthOptional: "transactionTiming", fifthOptional: "timingSemantics", sixthOptional: "completionSignal");
                 Match(record.TryGetProperty("scheduleSha256", out _) ? NullableHash(record, "scheduleSha256") : null,
                     expected.ScheduleSha256, "provenance schedule");
                 Match(record.TryGetProperty("constraintsSha256", out _) ? NullableHash(record, "constraintsSha256") : null,
@@ -138,7 +153,9 @@ public static class CSharpHlsTransitionResultReader
                 Match(Text(record, "schema", 96), scheduled ? "circuitweave.csharp-hls-scheduled-candidate/v1" :
                     expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? "circuitweave.csharp-hls-ram-candidate/v1" : packed ? PackedSchema : ClockedSchema, "provenance schema");
                 Match(Text(record, "profileId", 96), scheduled ? "hwp-clocked-fixed-pipeline-v1" :
-                    expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? RamProfile : packed ? PackedProfile : ClockedProfile, "transition profile");
+                    expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? RamProfile :
+                    expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm ? TransactionFsmProfile :
+                    packed ? PackedProfile : ClockedProfile, "transition profile");
                 Match(Text(record, "status", 32), "CandidateOnly", "provenance status");
                 Match(Hash(record, "requestSha256"), request, "provenance request");
                 Match(Hash(record, "snapshotSha256"), snapshot, "provenance Core snapshot");
@@ -155,8 +172,15 @@ public static class CSharpHlsTransitionResultReader
                 Match(NullableText(record, "emitter", 96), emitted ? ManagedEmitter : null, "managed emitter");
                 Match(Text(record, "verification", 32), "NotRun", "verification");
                 RequireFalse(record, "independentlyVerified");
+                StudioCSharpHlsTransactionCompletionV1? provenanceCompletion =
+                    ReadTransactionCompletion(record, expected.Profile);
+                if (provenanceCompletion != transactionCompletion)
+                    throw new InvalidDataException("Transaction completion contract differs between stdout and provenance.");
+                ValidateTransactionTiming(record, provenanceCompletion, expected.Profile);
+                ValidateLegacyTiming(record, expected.Profile);
+                int expectedInitiationInterval = expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm ? latency : 1;
                 if (record.GetProperty("latencyCycles").GetInt32() != latency ||
-                    record.GetProperty("initiationInterval").GetInt32() != 1)
+                    record.GetProperty("initiationInterval").GetInt32() != expectedInitiationInterval)
                     throw new InvalidDataException("Unexpected transition timing claim.");
                 // Opaque semantic payloads: validate only the bounded structural
                 // containers. Core owns all clock/state/write semantics.
@@ -183,7 +207,9 @@ public static class CSharpHlsTransitionResultReader
             }
             return new(expected.Profile, publication, evidence, Sha(stdoutBytes), request, snapshot,
                 studioSnapshot, hwir, provenancePin, validator, rtlReport, rtl)
-                { ScheduleSha256 = expected.ScheduleSha256, LatencyCycles = provenance.IsEmpty ? null : latency };
+                { ScheduleSha256 = expected.ScheduleSha256,
+                    LatencyCycles = provenance.IsEmpty || expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm ? null : latency,
+                    TransactionCompletion = transactionCompletion };
         }
         catch (KeyNotFoundException ex) { throw new InvalidDataException("Missing required transition field.", ex); }
         catch (JsonException ex) { throw new InvalidDataException("Malformed transition JSON.", ex); }
@@ -193,6 +219,7 @@ public static class CSharpHlsTransitionResultReader
     }
 
     private const string RamProfile = "hwp-bounded-ram-1r1w-v1";
+    private const string TransactionFsmProfile = "hwp-clocked-transaction-fsm-v1";
 
     private static (string Provenance, string? Rtl) ReadClockedV1(JsonElement root, StudioCSharpHlsTransitionExpectedV1 expected)
     {
@@ -202,6 +229,7 @@ public static class CSharpHlsTransitionResultReader
             StudioCSharpHlsTransitionProfile.DirectPacked => PackedProfile,
             StudioCSharpHlsTransitionProfile.ExplicitClocked => ClockedProfile,
             StudioCSharpHlsTransitionProfile.Ram => RamProfile,
+            StudioCSharpHlsTransitionProfile.TransactionFsm => TransactionFsmProfile,
             _ => throw new InvalidDataException("Scheduled results require catalog validation.")
         }, "profile");
         Match(Text(root,"verification",32), "NotRun", "verification");
@@ -213,11 +241,13 @@ public static class CSharpHlsTransitionResultReader
         _ = Hash(root,"manifestSha256");
         foreach (string key in new[]{"scheduleSha256","constraintsSha256","producerReceipt","publicationEvidence","atomicReceipt","scheduledArchitecture"})
             if (root.GetProperty(key).ValueKind != JsonValueKind.Null) throw new InvalidDataException("Unexpected clocked extension.");
+        _ = ReadTransactionCompletion(root, expected.Profile);
         var pins = new Dictionary<string,string>(StringComparer.Ordinal);
         foreach (var row in root.GetProperty("artifacts").EnumerateArray())
             if (!pins.TryAdd(Text(row,"id",256),Hash(row,"sha256"))) throw new InvalidDataException("Duplicate artifact.");
         Match(pins["transition-design"],Hash(root,"hwirSha256"),"design");
-        if (expected.Profile == StudioCSharpHlsTransitionProfile.Ram) Match(pins["ram-transition"],expected.CompanionSha256,"RAM");
+        if (expected.Profile is StudioCSharpHlsTransitionProfile.Ram or StudioCSharpHlsTransitionProfile.TransactionFsm)
+            Match(pins["ram-transition"],expected.CompanionSha256,"RAM");
         if (expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked) Match(pins["packed-transition"],expected.CompanionSha256,"packed");
         return (pins["transition-provenance"],pins.GetValueOrDefault("transition-rtl"));
     }
@@ -411,12 +441,97 @@ public static class CSharpHlsTransitionResultReader
         new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false,
             AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
 
-    private static void Fields(JsonElement root, string[] fields, string? optionalField = null, string? secondOptional = null)
+    private static StudioCSharpHlsTransactionCompletionV1? ReadTransactionCompletion(
+        JsonElement root, StudioCSharpHlsTransitionProfile profile)
+    {
+        bool required = profile == StudioCSharpHlsTransitionProfile.TransactionFsm;
+        if (!root.TryGetProperty("transactionCompletion", out JsonElement value))
+        {
+            if (required) throw new InvalidDataException("Transaction FSM completion contract is missing.");
+            return null;
+        }
+        if (!required) throw new InvalidDataException("Transaction completion contract is only valid for the Transaction FSM profile.");
+        Fields(value, ["schema", "kind", "minimumCompletionEnabledEdges", "maximumCompletionEnabledEdges",
+            "clockDomain", "startPolicy", "completionSignal", "enableSignal", "stallSemantics"]);
+        int minimum = value.GetProperty("minimumCompletionEnabledEdges").GetInt32();
+        int maximum = value.GetProperty("maximumCompletionEnabledEdges").GetInt32();
+        if (minimum is < 1 || maximum is < 2 or > 65536 || minimum > maximum)
+            throw new InvalidDataException("Transaction completion bounds are outside the supported range.");
+        var contract = new StudioCSharpHlsTransactionCompletionV1(
+            Text(value, "schema", 96), Text(value, "kind", 32), minimum, maximum,
+            Text(value, "clockDomain", 128), Text(value, "startPolicy", 64),
+            Text(value, "completionSignal", 128), Text(value, "enableSignal", 128),
+            Text(value, "stallSemantics", 64));
+        Match(contract.Schema, "circuitweave.bounded-transaction-completion/v1", "transaction completion schema");
+        Match(contract.Kind, "BoundedVariable", "transaction completion kind");
+        Match(contract.StartPolicy, "AutomaticFromIdleOnEnabledEdge", "transaction start policy");
+        Match(contract.CompletionSignal, "out_valid", "transaction completion signal");
+        Match(contract.EnableSignal, "enable", "transaction enable signal");
+        Match(contract.StallSemantics, "HoldWhenDisabledResetDominates", "transaction stall semantics");
+        return contract;
+    }
+
+    private static void ValidateTransactionTiming(JsonElement root,
+        StudioCSharpHlsTransactionCompletionV1? completion, StudioCSharpHlsTransitionProfile profile)
+    {
+        bool required = profile == StudioCSharpHlsTransitionProfile.TransactionFsm;
+        if (!root.TryGetProperty("transactionTiming", out JsonElement timing))
+        {
+            if (required) throw new InvalidDataException("Transaction FSM timing authority is missing.");
+            return;
+        }
+        if (!required || completion is null)
+            throw new InvalidDataException("Transaction timing authority is only valid for the Transaction FSM profile.");
+        Fields(timing, ["minimumEnabledEdges", "maximumEnabledEdges", "clockPort", "enablePort",
+            "completionPort", "timingKind", "launchPolicy", "completionProtocol", "stallPolicy"]);
+        if (timing.GetProperty("minimumEnabledEdges").GetInt32() != completion.MinimumCompletionEnabledEdges ||
+            timing.GetProperty("maximumEnabledEdges").GetInt32() != completion.MaximumCompletionEnabledEdges)
+            throw new InvalidDataException("Transaction timing bounds differ from the completion contract.");
+        Match(Text(timing, "clockPort", 128), completion.ClockDomain, "transaction clock port");
+        Match(Text(timing, "enablePort", 128), completion.EnableSignal, "transaction enable port");
+        Match(Text(timing, "completionPort", 128), completion.CompletionSignal, "transaction completion port");
+        Match(Text(timing, "timingKind", 32), "BoundedVariable", "transaction timing kind");
+        Match(Text(timing, "launchPolicy", 64), "WhenIdleOnEnabledEdge", "transaction launch policy");
+        Match(Text(timing, "completionProtocol", 32), "RegisteredValid", "transaction completion protocol");
+        Match(Text(timing, "stallPolicy", 64), "HoldUnlessReset", "transaction stall policy");
+    }
+
+    private static void ValidateLegacyTiming(JsonElement root, StudioCSharpHlsTransitionProfile profile)
+    {
+        bool variable = profile == StudioCSharpHlsTransitionProfile.TransactionFsm;
+        bool hasSemantics = root.TryGetProperty("timingSemantics", out JsonElement semantics);
+        bool hasSignal = root.TryGetProperty("completionSignal", out JsonElement signal);
+        if (variable && (!hasSemantics || !hasSignal))
+            throw new InvalidDataException("Transaction FSM legacy timing fields are missing.");
+        if (!hasSemantics && !hasSignal)
+        {
+            return;
+        }
+        if (!hasSemantics || !hasSignal)
+            throw new InvalidDataException("Incomplete legacy transaction timing fields.");
+        if (variable)
+        {
+            if (semantics.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(semantics.GetString()) || semantics.GetString()!.Length > 512 ||
+                semantics.GetString()!.Any(char.IsControl))
+                throw new InvalidDataException("Invalid legacy transaction timing semantics.");
+            Match(signal.ValueKind == JsonValueKind.Null ? null : Text(root, "completionSignal", 128),
+                "out_valid", "legacy transaction completion signal");
+        }
+        else if (semantics.ValueKind != JsonValueKind.Null || signal.ValueKind != JsonValueKind.Null)
+            throw new InvalidDataException("Legacy transaction timing fields are only valid for the Transaction FSM profile.");
+    }
+
+    private static void Fields(JsonElement root, string[] fields, string? optionalField = null,
+        string? secondOptional = null, string? thirdOptional = null, string? fourthOptional = null,
+        string? fifthOptional = null, string? sixthOptional = null)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected transition object.");
         var missing = new HashSet<string>(fields, StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
-            if (!missing.Remove(property.Name) && property.Name != optionalField && property.Name != secondOptional)
+            if (!missing.Remove(property.Name) && property.Name != optionalField && property.Name != secondOptional &&
+                property.Name != thirdOptional && property.Name != fourthOptional && property.Name != fifthOptional &&
+                property.Name != sixthOptional)
                 throw new InvalidDataException("Unknown or duplicate transition field.");
         if (missing.Count != 0) throw new InvalidDataException("Missing transition field.");
     }

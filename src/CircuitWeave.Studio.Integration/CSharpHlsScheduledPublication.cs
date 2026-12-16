@@ -177,8 +177,38 @@ public sealed class CSharpHlsScheduledPublication
                 throw new InvalidDataException("Lineage storage policy differs from retained schedule.");
             var nodes = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
                 .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.GetProperty("kind").GetString(),StringComparer.Ordinal);
-            var assignments = scheduleDocument.RootElement.GetProperty("certificate").GetProperty("assignments").EnumerateArray()
-                .ToDictionary(a => a.GetProperty("operationId").GetString()!,StringComparer.Ordinal);
+            JsonElement certificate = scheduleDocument.RootElement.GetProperty("certificate");
+            var assignmentRows = certificate.GetProperty("assignments").EnumerateArray().ToArray();
+            var assignments = assignmentRows.ToDictionary(a => a.GetProperty("operationId").GetString()!,StringComparer.Ordinal);
+            var resourceAssignments = new List<StudioScheduleResourceAssignment>();
+            foreach (JsonElement assignment in assignmentRows)
+            {
+                string operationId = assignment.GetProperty("operationId").GetString()!;
+                string? resourceId = assignment.GetProperty("resourceId").ValueKind == JsonValueKind.Null
+                    ? null : assignment.GetProperty("resourceId").GetString();
+                int? instanceId = assignment.GetProperty("resourceInstance").ValueKind == JsonValueKind.Null
+                    ? null : assignment.GetProperty("resourceInstance").GetInt32();
+                int startCycle = assignment.GetProperty("startCycle").GetInt32();
+                if ((resourceId is null) != (instanceId is null) ||
+                    resourceId is { Length: 0 } || startCycle < 0)
+                    throw new InvalidDataException("Invalid retained schedule resource assignment.");
+                resourceAssignments.Add(new(operationId, resourceId, instanceId, startCycle));
+            }
+            var capacities = new Dictionary<string, int>(StringComparer.Ordinal);
+            var issueIntervals = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (JsonElement resource in scheduleDocument.RootElement.GetProperty("resources").EnumerateArray())
+            {
+                string id = resource.GetProperty("id").GetString()!;
+                int capacity = resource.GetProperty("capacity").GetInt32();
+                int issueInterval = resource.GetProperty("issueIntervalCycles").GetInt32();
+                if (string.IsNullOrWhiteSpace(id) || capacity < 1 || issueInterval < 1 || !capacities.TryAdd(id, capacity) ||
+                    !issueIntervals.TryAdd(id, issueInterval))
+                    throw new InvalidDataException("Invalid retained schedule resource capacity.");
+            }
+            if (resourceAssignments.Any(a => a.ResourceId is { } resource &&
+                (!capacities.TryGetValue(resource, out int capacity) ||
+                 a.InstanceId is not { } instance || instance < 0 || instance >= capacity)))
+                throw new InvalidDataException("Retained schedule resource instance is outside declared capacity.");
             var origins = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
                 .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.TryGetProperty("origin", out var o) ? o : default, StringComparer.Ordinal);
             var values = new List<StudioScheduledValue>();
@@ -215,7 +245,17 @@ public sealed class CSharpHlsScheduledPublication
                     mapped && origin.TryGetProperty("spanLength", out var length) ? length.GetInt32() : null));
             }
             if (assignments.Count != 0) throw new InvalidDataException("Incomplete scheduled lineage.");
-            result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly(),dedicated) };
+            JsonElement timing = resultRoot.GetProperty("scheduledArchitecture").GetProperty("timing");
+            int intervalCycles = timing.GetProperty("initiationInterval").GetInt32();
+            if (intervalCycles < 1)
+                throw new InvalidDataException("Invalid scheduled architecture initiation interval.");
+            result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly(),dedicated)
+            {
+                ResourceAssignments = resourceAssignments.AsReadOnly(),
+                ResourceCapacities = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(capacities),
+                ResourceIssueIntervals = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(issueIntervals),
+                InitiationIntervalCycles = intervalCycles
+            } };
         }
         var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };
