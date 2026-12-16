@@ -142,17 +142,18 @@ public sealed class CSharpHlsScheduledPublication
             .Where(row => row.GetProperty("rootId").GetString() == rootId).Take(2).ToArray();
         using JsonDocument resultEnvelope = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32 });
         JsonElement resultRoot = resultEnvelope.RootElement;
-        JsonElement[] selectedResponseRoots = resultRoot.GetProperty("roots").EnumerateArray()
+        bool versioned = IsCompilationResultV1(stdout);
+        JsonElement[] selectedResponseRoots = !versioned ? [] : resultRoot.GetProperty("roots").EnumerateArray()
             .Where(row => row.GetProperty("rootId").GetString() == rootId).Take(2).ToArray();
         if (indexRoot.GetProperty("defaultRootId").GetString() != rootId ||
             !Same(indexRoot.GetProperty("snapshotSha256").GetString(), expected.CoreSnapshotSha256) ||
             !Same(indexRoot.GetProperty("companionSha256").GetString(), expected.CompanionSha256) ||
-            !RootRowsMatch(indexRoot.GetProperty("roots"), resultRoot.GetProperty("roots")) ||
-            selectedIndexRoots.Length != 1 || selectedResponseRoots.Length != 1 ||
+            versioned && !RootRowsMatch(indexRoot.GetProperty("roots"), resultRoot.GetProperty("roots")) ||
+            selectedIndexRoots.Length != 1 || versioned && selectedResponseRoots.Length != 1 ||
             selectedIndexRoots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
             !Same(selectedIndexRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
-            selectedResponseRoots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
-            !Same(selectedResponseRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
+            versioned && selectedResponseRoots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
+            versioned && !Same(selectedResponseRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
             !Same(selectedIndexRoots[0].GetProperty("validatorDigest").GetString(), result.ValidatorDigest))
             throw new InvalidDataException("Schedule validator digest differs from the design index.");
         if (IsCompilationResultV1(stdout) && session.Artifacts.Any(a => a.Artifact.Id == "scheduled-lineage"))
@@ -193,7 +194,19 @@ public sealed class CSharpHlsScheduledPublication
                     nodes.GetValueOrDefault(node) is not ("op" or "mux" or "romRead") ||
                     registers.Any(r => nodes.GetValueOrDefault(r) != "register"))
                     throw new InvalidDataException("Unbound scheduled value.");
-                var origin = origins[node];
+                // Different logical operations can coalesce into a single physical representative.
+                var origin = value.TryGetProperty("logicalOrigin", out var source) ? source : origins[node];
+                if (origin.ValueKind == JsonValueKind.Object)
+                {
+                    string? path = origin.GetProperty("path").GetString();
+                    if (string.IsNullOrWhiteSpace(path) || !Digest(origin.GetProperty("identityDigest").GetString()) ||
+                        path.Length > 4096 || path.Any(char.IsControl) || path.Replace('\\','/').Split('/').Contains(".."))
+                        throw new InvalidDataException("Invalid scheduled logical source origin.");
+                    if (origin.TryGetProperty("spanStart", out var from) && from.ValueKind != JsonValueKind.Null &&
+                        (from.GetInt32() < 0 || !origin.TryGetProperty("spanLength",out var count) || count.GetInt32() < 1 ||
+                            session.CapturedSourceTexts.TryGetValue(path,out var text) && (long)from.GetInt32() + count.GetInt32() > text.Length))
+                        throw new InvalidDataException("Scheduled logical origin exceeds captured source.");
+                }
                 bool mapped = origin.ValueKind == JsonValueKind.Object;
                 values.Add(new(id, operation, node, assignment.GetProperty("startCycle").GetInt32(),
                     Array.AsReadOnly(registers), mapped ? origin.GetProperty("identityDigest").GetString() : null,

@@ -5,5 +5,6 @@
     <ProjectReference Include="../CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.WaveformViewers/CircuitWeave.Studio.WaveformViewers.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Export/CircuitWeave.Studio.Export.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
 </Project>

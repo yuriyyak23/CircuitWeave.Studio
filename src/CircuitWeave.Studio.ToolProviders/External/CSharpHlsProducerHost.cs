@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -417,6 +418,7 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public ReadOnlyMemory<byte> ProducerResponse { get; }
     public string? AtomicReceiptSha256 { get; }
     public CSharpHlsHostReceipt HostReceipt { get; }
+    public StudioCSharpHlsTransitionResultV1? TransitionResult { get; internal init; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
     public void KeepPublication()
@@ -1223,9 +1225,43 @@ public static partial class CSharpHlsProducerHost
             if (constraintsSha256 is not null)
                 await ValidatePublishedConstraintsDigestAsync(manifestPath, outputFiles,
                     constraintsSha256, cancellationToken).ConfigureAwait(false);
+            byte[]? validatedProvenanceBytes = null;
             if (managedCompilation is not null)
-                await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
+                validatedProvenanceBytes = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
                     managedCompilation.RootElement, cancellationToken).ConfigureAwait(false);
+            StudioCSharpHlsTransitionResultV1? transitionResult = null;
+            if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
+            {
+                JsonElement result = managedCompilation.RootElement;
+                using JsonDocument approved = JsonDocument.Parse(UnwrapTransition(preview.RequestBytes),
+                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                JsonElement companion = approved.RootElement.GetProperty("companion");
+                byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
+                using JsonDocument companionDocument = JsonDocument.Parse(companionBytes,
+                    new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                StudioCSharpHlsTransitionProfile transitionProfile = preview.ClockedProfile switch
+                {
+                    "hwp-clocked-sync-enable-v1" => StudioCSharpHlsTransitionProfile.ExplicitClocked,
+                    "hwp-packed-transition-v1" => StudioCSharpHlsTransitionProfile.DirectPacked,
+                    "hwp-bounded-ram-1r1w-v1" => StudioCSharpHlsTransitionProfile.Ram,
+                    _ => throw new InvalidDataException("Unsupported transition profile.")
+                };
+                string coreSnapshot = transitionProfile == StudioCSharpHlsTransitionProfile.ExplicitClocked
+                    ? companionDocument.RootElement.GetProperty("snapshotSha256").GetString()!
+                    : result.GetProperty("snapshotSha256").GetString()!;
+                byte[] provenanceBytes = validatedProvenanceBytes ??
+                    throw new InvalidDataException("Validated transition provenance bytes are missing.");
+                var expectedTransition = new StudioCSharpHlsTransitionExpectedV1(transitionProfile,
+                    preview.RequestSha256, coreSnapshot, companion.GetProperty("sha256").GetString()!,
+                    preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256,
+                    approved.RootElement.TryGetProperty("captureSha256", out JsonElement capture) && capture.ValueKind == JsonValueKind.String
+                        ? capture.GetString() : null,
+                    null, null, true)
+                { PackedCompanion = transitionProfile == StudioCSharpHlsTransitionProfile.DirectPacked
+                    ? companionBytes : ReadOnlyMemory<byte>.Empty };
+                transitionResult = CSharpHlsTransitionResultReader.Read(process.ExitCode,
+                    process.StandardOutput, provenanceBytes, expectedTransition);
+            }
             string producerIdentity = preview.ProducerIdentitySha256;
             string systemIdentity = preview.SystemIdentitySha256;
             CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
@@ -1246,7 +1282,7 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(runtimeRoot, recursive: true);
             Directory.Delete(inputRoot, recursive: true);
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
-                atomicReceiptSha256, hostReceipt);
+                atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult };
             success = true;
             return (run, null);
         }
@@ -1434,7 +1470,7 @@ public static partial class CSharpHlsProducerHost
             schema.GetString() == "circuitweave.csharp-hls-compilation-result/v1";
     }
 
-    private static async Task ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
+    private static async Task<byte[]> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
         IReadOnlyList<OutputFile> outputFiles, JsonElement result, CancellationToken token)
     {
         byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
@@ -1493,6 +1529,7 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Managed CompilationResult/v1 omits required candidate artifacts.");
 
         // A matching file inventory alone cannot bind the advertised root to its design.
+        byte[]? pinnedProvenanceBytes = null;
         async Task<JsonDocument> ReadPinnedAsync(string id)
         {
             var row = result.GetProperty("artifacts").EnumerateArray().Single(a => a.GetProperty("id").GetString() == id);
@@ -1506,6 +1543,7 @@ public static partial class CSharpHlsProducerHost
             await input.ReadExactlyAsync(content,token).ConfigureAwait(false);
             if (input.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(content)),artifactDigests[id]))
                 throw new InvalidDataException("Changed managed evidence.");
+            if (id == "transition-provenance") pinnedProvenanceBytes = content;
             return JsonDocument.Parse(content,new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         }
         using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
@@ -1534,6 +1572,7 @@ public static partial class CSharpHlsProducerHost
         foreach (string key in new[] { "rootId", "status", "code", "designArtifactId", "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
             if (!JsonElement.DeepEquals(reported[0].GetProperty(key), roots[0].GetProperty(key)))
                 throw new InvalidDataException("Managed root differs from design index.");
+        return pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned.");
     }
 
     private static async Task ValidatePublishedConstraintsDigestAsync(string manifestPath,

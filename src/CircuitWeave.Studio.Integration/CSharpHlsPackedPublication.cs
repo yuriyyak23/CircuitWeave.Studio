@@ -10,7 +10,6 @@ public sealed record CSharpHlsPackedRunPins(string ManifestSha256, string Reques
     public string? HostResponseSha256 { get; init; }
     public int HostExitCode { get; init; }
     public string? CaptureSha256 { get; init; }
-    public ReadOnlyMemory<byte> PackedCompanion { get; init; }
 }
 
 public static class CSharpHlsPackedPublication
@@ -25,10 +24,14 @@ public static class CSharpHlsPackedPublication
         }
         if (run is not null && !string.Equals(session.ProjectManifestSha256, run.ManifestSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Packed manifest differs from the approved run.");
+        byte[]? stdoutBytes = null;
         if (run is not null)
         {
-            if (run.HostResponse.IsEmpty || run.HostResponseSha256 is null ||
-                !string.Equals(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(run.HostResponse.Span)),
+            if (run.HostResponse.IsEmpty || run.HostResponse.Length > CSharpHlsTransitionResultReader.MaximumStdoutBytes ||
+                run.HostResponseSha256 is null)
+                throw new InvalidDataException("Packed host response is empty or exceeds its byte bound.");
+            stdoutBytes = run.HostResponse.ToArray();
+            if (!string.Equals(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stdoutBytes)),
                     run.HostResponseSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Packed host response differs from its pinned stdout bytes.");
         }
@@ -47,25 +50,32 @@ public static class CSharpHlsPackedPublication
         var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
         try
         {
+            byte[] companionBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, packed, 65536, companionPin);
+            byte[] provenanceBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
+                CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
+            using var companion = JsonDocument.Parse(companionBytes, options);
+            using var evidence = JsonDocument.Parse(provenanceBytes, options);
+            var record = evidence.RootElement;
             if (run is not null)
             {
-                byte[] companionBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, packed, 65536, companionPin);
-                byte[] provenanceBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
-                    CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
                 var expected = new StudioCSharpHlsTransitionExpectedV1(
                     StudioCSharpHlsTransitionProfile.DirectPacked, run.RequestSha256,
                     catalog.CoreSnapshotSha256!, companionPin, run.ProducerImageSha256,
                     run.ProducerSourceSnapshotSha256, run.CaptureSha256, null,
                     null, design.Rtl?.RawSha256 is not null)
-                { PackedCompanion = run.PackedCompanion.IsEmpty ? companionBytes : run.PackedCompanion };
-                _ = CSharpHlsTransitionResultReader.Read(run.HostExitCode, run.HostResponse.Span,
+                { PackedCompanion = companionBytes };
+                var result = CSharpHlsTransitionResultReader.Read(run.HostExitCode, stdoutBytes!,
                     provenanceBytes, expected);
+                using var responseDocument = JsonDocument.Parse(stdoutBytes!, options);
+                JsonElement responseRoot = responseDocument.RootElement;
+                if (responseRoot.ValueKind != JsonValueKind.Object ||
+                    responseRoot.GetProperty("schema").GetString() != "circuitweave.csharp-hls-compilation-result/v1" ||
+                    !Same(responseRoot, "manifestSha256", run.ManifestSha256) ||
+                    result.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
+                    !Same(responseRoot, "hwirSha256", hwirPin) ||
+                    !string.Equals(result.RtlSha256, design.Rtl?.RawSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Packed host response differs from the admitted publication.");
             }
-            using var companion = JsonDocument.Parse(
-                CSharpHlsVerifiedPublicationArtifact.Read(session, packed, 65536, companionPin), options);
-            using var evidence = JsonDocument.Parse(CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
-                CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!), options);
-            var record = evidence.RootElement;
             if (record.GetProperty("schema").GetString() != "circuitweave.csharp-hls-packed-transition-candidate/v1" ||
                 record.GetProperty("status").GetString() != "CandidateOnly" ||
                 !JsonElement.DeepEquals(companion.RootElement, record.GetProperty("transition")) ||
