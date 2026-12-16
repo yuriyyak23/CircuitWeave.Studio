@@ -2,6 +2,19 @@
 
 **Статус:** детализация существующего плана для review; не ADR, не новый реестр, не разрешение запуска. [08](08_EXECUTION_AND_ACCEPTANCE.md) — единственный backlog; [09](09_TRACEABILITY.md) — evidence; [Mode execution](../mode-activation/07_EXECUTION_AND_TRACEABILITY.md) — D/I/R и ownership. R0–R6, U0–U8, F0–F5, все 22 UI-ID и A0–A8 сохраняются. Ни один PASS не переносится между SHA/host/scope.
 
+## RF0 combined CI handoffs · 2026-12-15 UTC
+
+Base `e2b6b54a6d8a35432be6cdf6edc608873ad8d2cb` / tree `4b51f8127754f45fef83097759d6ba55dee27a42`. [09 evidence](09_TRACEABILITY.md#rf0-combined-ci-evidence--2026-12-15-utc). Combined Windows Passed, external partial at observation. Existing owner scopes unchanged.
+
+| Existing owner / scope | Next action |
+|---|---|
+| BASE / CI-01/03, NATIVE-01 | #331/#337/#352 Passed in combined Windows; #346 failure-path classification observed. Verify both exact-byte reader jobs and EXT15 separately. #354 draft graph/bindings; no duplicate registration. VCD 1GiB/timer and SnapshotIndex hard 8s budget need separate resource review. |
+| SHELL / LIFE-01/02/03 | #328 bounded drain present, #345 StopForShutdown and physical terminal delivery helpers present but root uses old calls. [Handoff #134](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/134#issuecomment-7720644681) for one serialized root writer; preserve #343 settings and current Tool Center. No competing root patch by BASE. |
+| CONTRACT / QA | #344 compile correction retained; Windows contracts Passed on combined master, paired execution/receipt authority still unestablished. Do not equate reader CI with actual mode grant. |
+| COORD | Compare new HEADs, exact retained blobs, actual CI logs; no PASS transfer, no full RF0 closure while production seam gaps and native NotRun. |
+
+Existing 08 backlog and D/I/R gates unchanged; no new authority.
+
 ## RF0 registered QA handoffs · 2026-12-14 UTC
 
 Base `f0aab5d4484bac02a3fa2cc109c544cc47e23d08` / tree `bd11f0dd140bbc8434d8fdf818579c30c0d8abc0`. [09 evidence](09_TRACEABILITY.md#rf0-registered-qa-evidence--2026-12-14-utc). #321/#325/#326 accepted; exact 5/5 retained. These are existing scope refinements, not new backlog or write authority.
