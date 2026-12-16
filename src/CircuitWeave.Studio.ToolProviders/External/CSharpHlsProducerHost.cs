@@ -975,7 +975,7 @@ public static partial class CSharpHlsProducerHost
             Directory.CreateDirectory(publicationRoot);
             Directory.CreateDirectory(Path.Combine(publicationRoot, "workspace"));
             bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is not null &&
-                preview.StopAfter is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl;
+                (preview.StopAfter is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl || preview.StopAfter is null && preview.ResumeCheckpoint is not null);
             string stageStoreRoot = Path.Combine(publicationRoot, "stages");
             if (exportCheckpoint || preview.ResumeCheckpoint is not null) Directory.CreateDirectory(stageStoreRoot);
             if (preview.ResumeCheckpoint is { } resumeCheckpoint)
@@ -1308,6 +1308,9 @@ public static partial class CSharpHlsProducerHost
                     preview.ProducerSourceSnapshotSha256, preview.ScheduleSha256, preview.ClockedProfile);
                 var result = managedCompilation.RootElement;
                 constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
+                if (preview.ResumeCheckpoint is not null && preview.StopAfter is null &&
+                    (constraintsSha256 is null || !EqualDigest(constraintsSha256, preview.ScheduleSha256!)))
+                    throw new InvalidDataException("Resumed publication changed the approved schedule constraints digest.");
                 guestPublication = result.GetProperty("publication").GetString();
             }
             if (guestPublication != "/output/workspace/studio.project.json")
