@@ -1,11 +1,61 @@
 using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
 using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
-internal static class RamArchitecturePresentation
+internal sealed record RamArchitecturePresentation(string Label, string Details, string Request,
+    string Snapshot, string? Bir, string Producer, string Runtime, string? Policy, int? Edges,
+    int? Units, int? Muxes, int? Registers)
 {
-    public static string Describe(CSharpHlsProducerRun run)
+    public static string DescribeInput(ReadOnlyMemory<byte> request)
+    {
+        var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 };
+        using var document = JsonDocument.Parse(request, options);
+        var root = document.RootElement;
+        if (root.GetProperty("profileId").GetString() != "hwp-bounded-ram-1r1w-v1")
+            throw new InvalidDataException("Choose a bounded RAM request.");
+        var companion = root.GetProperty("companion");
+        if (companion.GetProperty("base64").GetString() is not { Length: > 0 and <= 21848 } encoded)
+            throw new InvalidDataException("Invalid RAM descriptor size.");
+        var bytes = Convert.FromBase64String(encoded);
+        if (bytes.Length > 16384 || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)),
+            companion.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("RAM companion digest mismatch.");
+        using var descriptor = JsonDocument.Parse(bytes, options);
+        var row = descriptor.RootElement;
+        string Field(string key) => row.GetProperty(key).GetString() is { Length: > 0 and <= 4096 } value &&
+            !value.Any(char.IsControl) ? value : throw new InvalidDataException("Invalid RAM descriptor field " + key);
+        if (Field("schema") != "circuitweave.ram-transition/v1")
+            throw new InvalidDataException("Unsupported RAM descriptor.");
+        return $"{Field("assemblyName")} · {Field("sourcePath")}\nRoot symbol {Field("symbolSha256")}\nSource {Field("sourceSha256")}\nClock {Field("clockPort")} · read data {Field("readDataPort")}\nInitial image {Field("initialBytesSha256")}";
+    }
+
+    public static RamArchitecturePresentation Capture(CSharpHlsProducerRun run)
+    {
+        var result = run.TransitionResult ?? throw new InvalidDataException("Missing RAM transition result.");
+        var plan = run.RamArchitecture;
+        string? policy = plan is null ? null : plan.SharedOpcode ?? "dedicated";
+        var receipt = run.HostReceipt;
+        return new($"{policy ?? "RAM"} · HWIR {result.HwirSha256[..12]} · {receipt.StandardOutputSha256[..10]}",
+            Describe(run), result.RequestSha256, result.CoreSnapshotSha256, plan?.RamBirSha256,
+            receipt.ProducerImageSha256, receipt.ProducerIdentitySha256 + receipt.FirtoolRuntimeIdentitySha256 + receipt.SystemRuntimeIdentitySha256, policy,
+            result.TransactionCompletion?.MaximumCompletionEnabledEdges, plan?.Metrics.SharedUnits,
+            plan?.Metrics.OperandMuxes, plan?.Metrics.Registers);
+    }
+
+    public string Compare(IEnumerable<RamArchitecturePresentation> history)
+    {
+        if (Bir is null) return "No cyclic RAM allocation evidence for comparison.";
+        var rows = history.Where(x => x.Request == Request && x.Snapshot == Snapshot && x.Bir == Bir &&
+            x.Producer == Producer && x.Runtime == Runtime).ToArray();
+        if (rows.Length < 2) return "Run another allocation on this RAM request to compare Core HWIR counts.";
+        return "Same request and BIR · Core counts and completion bounds\n" +
+            string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} shared FU · {x.Muxes} mux · {x.Registers} registers"));
+    }
+
+    private static string Describe(CSharpHlsProducerRun run)
     {
         var result = run.TransitionResult ?? throw new InvalidDataException("Missing RAM transition result.");
         var text = new StringBuilder()

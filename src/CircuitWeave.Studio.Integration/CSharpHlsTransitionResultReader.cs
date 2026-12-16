@@ -96,7 +96,11 @@ public static class CSharpHlsTransitionResultReader
             StudioCSharpHlsTransactionCompletionV1? transactionCompletion =
                 ReadTransactionCompletion(root, expected.Profile);
             ValidateTransactionTiming(root, transactionCompletion, expected.Profile);
-            ValidateLegacyTiming(root, expected.Profile);
+            // CompilationResult/v1 carries transactionTiming and transactionCompletion.
+            // The ceiling explanation and completionSignal belong to pinned provenance.
+            if (validated is null || root.TryGetProperty("timingSemantics", out _) ||
+                root.TryGetProperty("completionSignal", out _))
+                ValidateLegacyTiming(root, expected.Profile);
             bool scheduled = expected.Profile == StudioCSharpHlsTransitionProfile.Scheduled;
             int latency = scheduled ? ReadScheduleLatency(expected) :
                 transactionCompletion?.MaximumCompletionEnabledEdges ?? 1;

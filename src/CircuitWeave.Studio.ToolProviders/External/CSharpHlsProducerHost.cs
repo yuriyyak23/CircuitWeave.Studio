@@ -2093,6 +2093,10 @@ public static partial class CSharpHlsProducerHost
                 designSha, artifactDigests.GetValueOrDefault("transition-rtl"), approvedOpcode);
             loop = CSharpHlsRamLoopReader.Read(ramBytes[ramIds[2]], plan, lineage,
                 result.GetProperty("transactionCompletion").GetProperty("maximumCompletionEnabledEdges").GetInt32());
+            using var boundDesign = await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024)
+                .ConfigureAwait(false);
+            CSharpHlsRamAllocationReader.BindHardware(architecture, loop,
+                boundDesign.RootElement.GetProperty("modules")[0], result.GetProperty("transactionCompletion"));
         }
         else if (approvedOpcode is not null || ramIds.Any(ids.Contains))
             throw new InvalidDataException("RAM allocation requires the approved transaction FSM profile.");

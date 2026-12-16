@@ -91,8 +91,13 @@ public static class CSharpHlsRamLoopReader
             1L + (witnessEdges - 1L) / phases * (phases + 3L * expanded) != maximumEnabledEdges)
             throw new InvalidDataException("RAM loop bound differs from the pinned transaction timing limit.");
         int iterations = loop.GetProperty("maximumIterations").GetInt32();
-        if (iterations < 1 || iterations > witnessEdges)
+        if (iterations < 0 || phases is < 2 or > 64 || 1L + (iterations + 1L) * phases != witnessEdges)
             throw new InvalidDataException("RAM loop iteration bound is outside the enabled-edge bound.");
+        var blocks = loop.GetProperty("phases").EnumerateArray().Select(p => Text(p, "block")).ToHashSet(StringComparer.Ordinal);
+        if (blocks.Count != phases || new[] { "entry", "header", "preheader", "latch" }.Any(key => !blocks.Contains(Text(loop, key))) ||
+            !loop.GetProperty("banks").EnumerateArray().Select(b => Text(b, "target")).SequenceEqual(
+                allocation.GetProperty("banks").EnumerateArray().Select(b => Text(b, "target")), StringComparer.Ordinal))
+            throw new InvalidDataException("RAM witness has incompatible block or bank membership.");
 
         string[] sharedUnits = certificate.GetProperty("sharedUnits").EnumerateArray()
             .Select(item => item.ValueKind == JsonValueKind.String ? item.GetString()! :

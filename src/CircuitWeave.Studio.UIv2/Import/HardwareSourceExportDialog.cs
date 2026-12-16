@@ -994,8 +994,24 @@ internal static class HardwareSourceExportDialog
                 await SaveCoreStageFileAsync(schedule.StageKey + ".cw-schedule", schedule.Bytes);
         });
         var ramDetails = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        var ramReport = new Expander { Header = "Last RAM candidate", Visibility = Visibility.Collapsed,
-            Content = new ScrollViewer { Content = ramDetails, MaxHeight = 320 } };
+        var ramVariants = new ComboBox { Header = "RAM candidates in this import", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var ramComparison = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var ramPanel = new StackPanel { Spacing = 6 };
+        ramPanel.Children.Add(ramVariants);
+        ramPanel.Children.Add(ramComparison);
+        ramPanel.Children.Add(new ScrollViewer { Content = ramDetails, MaxHeight = 320 });
+        var ramReport = new Expander { Header = "RAM architecture and loop evidence", Visibility = Visibility.Collapsed,
+            Content = ramPanel };
+        var ramHistory = new List<RamArchitecturePresentation>();
+        void SelectRamResult()
+        {
+            int index = ramVariants.SelectedIndex;
+            if ((uint)index >= (uint)ramHistory.Count) return;
+            var selectedRam = ramHistory[index];
+            ramDetails.Text = selectedRam.Details;
+            ramComparison.Text = selectedRam.Compare(ramHistory);
+        }
+        ramVariants.SelectionChanged += (_, _) => SelectRamResult();
         runRamRequest.Click += (_, _) => _ = RunProducerActionAsync(async () =>
         {
             if (sampleDirectory is null || !producerRouteAvailable || !coreHlsProfileFilesPresent) return;
@@ -1054,13 +1070,14 @@ internal static class HardwareSourceExportDialog
                 var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = bir || checkpoint is not null };
                 if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
+                string ramInput = RamArchitecturePresentation.DescribeInput(request);
                 var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode };
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
                 {
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
                         Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                            Text = $"{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : policy.SelectedItem)}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? "none"}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : policy.SelectedItem)}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? "none"}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
                     bool accepted = await ConfirmAsync(approval, actionToken);
                     if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
                     return accepted;
@@ -1072,7 +1089,18 @@ internal static class HardwareSourceExportDialog
                 if (outcome.Stage is { } observation) ShowCoreStage(observation);
                 else if (candidate is not null)
                 {
-                    ramDetails.Text = RamArchitecturePresentation.Describe(candidate);
+                    var entry = RamArchitecturePresentation.Capture(candidate);
+                    entry = entry with { Details = ramInput + "\n" + entry.Details };
+                    ramVariants.SelectedIndex = -1;
+                    ramHistory.Insert(0, entry);
+                    ramVariants.Items.Insert(0, entry.Label);
+                    if (ramHistory.Count > 8)
+                    {
+                        ramHistory.RemoveAt(8);
+                        ramVariants.Items.RemoveAt(8);
+                    }
+                    ramVariants.SelectedIndex = 0;
+                    SelectRamResult();
                     ramReport.Visibility = Visibility.Visible;
                     ramReport.IsExpanded = true;
                     coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";
