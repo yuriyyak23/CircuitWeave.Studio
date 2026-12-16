@@ -113,6 +113,21 @@ public sealed class CompiledDesignCatalog
                 index.Roots.Select(r => r.RootId).Distinct(StringComparer.Ordinal).Count() != index.Roots.Count)
                 throw new InvalidDataException("Catalog design index identity is invalid.");
             indexPin = RequiredArtifact(artifacts, CSharpHlsDesignIndexReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance);
+            bool packed = artifacts.ContainsKey("packed-transition");
+            if (packed)
+            {
+                var companion = RequiredArtifact(artifacts, "packed-transition", StudioArtifactKind.CandidateRunProvenance);
+                var provenance = RequiredArtifact(artifacts, "transition-provenance", StudioArtifactKind.CandidateRunProvenance);
+                if (indexPin.PinStatus != StudioCatalogArtifactPinStatus.Pinned ||
+                    companion.PinStatus != StudioCatalogArtifactPinStatus.Pinned ||
+                    provenance.PinStatus != StudioCatalogArtifactPinStatus.Pinned ||
+                    !string.Equals(companion.RawSha256, index.CompanionSha256, StringComparison.OrdinalIgnoreCase) ||
+                    index.Roots is not [var packedRoot] || packedRoot.HwirArtifactId != "transition-design" ||
+                    packedRoot.RootId != index.DefaultRootId ||
+                    packedRoot.RtlArtifactId is not (null or "transition-rtl") ||
+                    manifest.DefaultGraphArtifactId != packedRoot.HwirArtifactId)
+                    throw new InvalidDataException("Packed publication artifacts contradict the pinned design index.");
+            }
             foreach (var root in index.Roots)
             {
                 var status = root.Status switch
@@ -146,7 +161,8 @@ public sealed class CompiledDesignCatalog
                     retained.RawSha256 != scheduled.ScheduleSha256))
                     throw new InvalidDataException("Scheduled catalog pins no longer match the loaded candidate.");
                 designs.Add(new(Key(root.RootId), root.RootId, root.ModuleName, top,
-                    scheduled is null ? null : "hwp-clocked-fixed-pipeline-v1", status,
+                    scheduled is not null ? "hwp-clocked-fixed-pipeline-v1" :
+                        packed ? "hwp-packed-transition-v1" : null, status,
                     hwir, NormalizeOptionalDigest(root.CanonicalHwirSha256), rtl, root.RtlStatus, root.RtlMapping)
                     { ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles });
             }

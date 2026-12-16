@@ -12,7 +12,7 @@ internal sealed record WorkspaceLoadRequest(
     string Candidate, WorkspaceOpenKind Kind = WorkspaceOpenKind.Publication,
     string? ExpectedProjectId = null, bool OpenSources = false, bool OpenHwir = false,
     string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null,
-    CSharpHlsScheduledPublication? Scheduled = null);
+    CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -127,6 +127,8 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
+            CSharpHlsPackedPublication.ValidateArtifacts(session, request.Packed);
+            token.ThrowIfCancellationRequested();
             token.ThrowIfCancellationRequested();
             if (request.ExpectedProjectId is not null &&
                 !string.Equals(session.Project.ProjectId, request.ExpectedProjectId, StringComparison.Ordinal))

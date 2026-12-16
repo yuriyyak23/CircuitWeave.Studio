@@ -19,6 +19,7 @@ public sealed record StudioCSharpHlsTransitionExpectedV1(
 {
     public string? ScheduleSha256 { get; init; }
     public ReadOnlyMemory<byte> RetainedSchedule { get; init; }
+    public ReadOnlyMemory<byte> PackedCompanion { get; init; }
 }
 
 // This is a diagnostic observation, not a Studio producer receipt or a loaded
@@ -145,7 +146,18 @@ public static class CSharpHlsTransitionResultReader
                     scheduled && record.GetProperty("writes").GetArrayLength() != 0)
                     throw new InvalidDataException("Malformed transition provenance containers.");
                 if (packed)
-                    ValidatePackedDescriptor(record.GetProperty("transition"));
+                {
+                    JsonElement descriptor = record.GetProperty("transition");
+                    ValidatePackedDescriptor(descriptor);
+                    if (!expected.PackedCompanion.IsEmpty)
+                    {
+                        byte[] companion = Freeze(expected.PackedCompanion.Span, 65536);
+                        Match(Sha(companion), expected.CompanionSha256, "packed companion bytes");
+                        using var companionDocument = Parse(companion);
+                        if (!JsonElement.DeepEquals(descriptor, companionDocument.RootElement))
+                            throw new InvalidDataException("Packed provenance descriptor differs from the approved companion.");
+                    }
+                }
                 evidence = StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched;
             }
             return new(expected.Profile, publication, evidence, Sha(stdoutBytes), request, snapshot,

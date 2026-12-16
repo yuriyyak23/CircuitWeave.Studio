@@ -265,6 +265,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
     public string? ScheduleSha256 => Schedule?.Sha256;
+    public bool IsDirectPacked { get; internal init; }
     public byte[] CopyRequestBytes() => RequestBytes.ToArray();
     internal CSharpHlsProducerRuntimeProfile Profile { get; }
     internal YosysWslRuntimeProfile SystemProfile { get; }
@@ -461,6 +462,12 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
 
         byte[] frozenRequest = requestBytes.ToArray();
+        bool directPacked;
+        using (var requestDocument = JsonDocument.Parse(frozenRequest, new JsonDocumentOptions { MaxDepth = 64 }))
+            directPacked = requestDocument.RootElement.TryGetProperty("profileId", out var requestProfile) &&
+                requestProfile.GetString() == "hwp-packed-transition-v1";
+        if (directPacked && scheduled is not null)
+            throw new InvalidDataException("A packed transition cannot carry a scalar schedule.");
         if (scheduled is not null)
         {
             if (scheduled.Bytes.Length is < 1 or > 1024 * 1024)
@@ -512,13 +519,15 @@ public static partial class CSharpHlsProducerHost
             "closed-fs-v1", "output-v1"));
         if (scheduled is not null)
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
+        if (directPacked)
+            previewDigest = HashText($"{previewDigest}\npacked-transition\nCandidateOnly");
         DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
             systemProfile, system.IdentitySha256,
             firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
-            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled };
+            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, IsDirectPacked = directPacked };
     }
 
     /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
@@ -1017,6 +1026,8 @@ public static partial class CSharpHlsProducerHost
                 guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
                 if (schedule.EmitRtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             }
+            if (preview.IsDirectPacked)
+                guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             if (preview.ProjectCaptureReceipt is { } captureReceipt)
                 guestArgs.AddRange(["--source-display-root", captureReceipt.ProjectSourceRoot]);
             if (requiresGeneratorAttestation)
@@ -1073,7 +1084,7 @@ public static partial class CSharpHlsProducerHost
             byte[] receiptBytes = [];
             string? atomicReceiptSha256 = null;
             string? guestPublication;
-            if (preview.Schedule is null)
+            if (preview.Schedule is null && !preview.IsDirectPacked)
             {
                 (receiptBytes, guestPublication, atomicReceiptSha256) = ReadProducerResponse(process.StandardOutput);
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
@@ -1086,9 +1097,10 @@ public static partial class CSharpHlsProducerHost
                 if (result.GetProperty("status").GetString() != "CandidateOnly" ||
                     result.GetProperty("code").GetString() != "CWHLS0000" ||
                     result.GetProperty("scheduleSha256").GetString() != preview.ScheduleSha256 ||
+                    preview.IsDirectPacked && result.GetProperty("rtlSha256").GetString() is not { Length: 64 } ||
                     !string.Equals(result.GetProperty("requestSha256").GetString(), preview.RequestSha256,
                         StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Scheduled producer response differs from the approved run.");
+                    throw new InvalidDataException("Transition producer response differs from the approved run.");
                 guestPublication = result.GetProperty("publication").GetString();
             }
             if (guestPublication != "/output/workspace/studio.project.json")

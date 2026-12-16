@@ -28,7 +28,8 @@ internal static class HardwareSourceExportDialog
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
-        Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled = null)
+        Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled = null,
+        Func<string, CSharpHlsPackedRunPins, CancellationToken, Task<bool>>? openPacked = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -37,7 +38,7 @@ internal static class HardwareSourceExportDialog
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language, openScheduled);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language, openScheduled, openPacked);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -75,7 +76,8 @@ internal static class HardwareSourceExportDialog
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
-        Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled)
+        Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled,
+        Func<string, CSharpHlsPackedRunPins, CancellationToken, Task<bool>>? openPacked)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         var dispatcher = window.DispatcherQueue;
@@ -360,6 +362,21 @@ internal static class HardwareSourceExportDialog
             byte[] bytes = new byte[(int)stream.Length];
             await stream.ReadExactlyAsync(bytes, actionToken);
             return new(bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)), true);
+        }
+
+        async Task OpenPackedAsync(CSharpHlsProducerRun run, CancellationToken actionToken)
+        {
+            if (openPacked is null) throw new InvalidDataException("Missing packed workspace handoff.");
+            var host = run.HostReceipt;
+            string capture = host.GeneratorRouteReceipt?.AttachedCaptureSha256 ??
+                host.ProjectCaptureReceipt?.CaptureSha256 ?? throw new InvalidDataException("Missing packed project capture.");
+            VerifyProjectLineage(run, capture, host.RequestSha256);
+            var pins = new CSharpHlsPackedRunPins(host.ManifestSha256, host.RequestSha256,
+                host.ProducerImageSha256, host.ProducerSourceSnapshotSha256);
+            bool accepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
+                ct => openPacked(run.PublicationPath, pins, ct), actionToken, run.KeepPublication);
+            if (accepted) resultPath = run.PublicationPath;
+            status.Text = accepted ? "Packed RTL candidate opened." : "Packed publication was refused.";
         }
 
         async Task OpenScheduledAsync(CSharpHlsProducerRun run, byte[]? approvedRequest,
@@ -707,6 +724,7 @@ internal static class HardwareSourceExportDialog
                 string captureSha256 = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
                 CSharpHlsScheduledInput? scheduled = null;
                 byte[]? approvedRequest = null;
+                bool directPacked = false;
                 if (useSchedule.IsChecked == true)
                 {
                     scheduled = await PickScheduleAsync(actionToken);
@@ -717,7 +735,10 @@ internal static class HardwareSourceExportDialog
                     producerProfile, hostProfile, captureBytes, captureSha256, contextBytes, preview => OnUiAsync<bool>(async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
-                        string requestSummary = SummarizeCaptureAndContext(captureBytes, contextBytes);
+                        directPacked = preview.IsDirectPacked;
+                        string requestSummary = directPacked
+                            ? SummarizeRequest(preview.CopyRequestBytes()) + "\nPacked clocked RTL candidate"
+                            : SummarizeCaptureAndContext(captureBytes, contextBytes);
                         if (scheduled is not null)
                         {
                             approvedRequest = preview.CopyRequestBytes();
@@ -756,6 +777,11 @@ internal static class HardwareSourceExportDialog
                     if (scheduled is not null)
                     {
                         await OpenScheduledAsync(run, approvedRequest, scheduled, captureSha256, actionToken);
+                        return;
+                    }
+                    if (directPacked)
+                    {
+                        await OpenPackedAsync(run, actionToken);
                         return;
                     }
                     status.Text = "Validating the bounded receipt and one loader snapshot…";
@@ -921,6 +947,7 @@ internal static class HardwareSourceExportDialog
 
                 CSharpHlsScheduledInput? scheduled = null;
                 byte[]? approvedRequest = null;
+                bool directPacked = false;
                 if (useSchedule.IsChecked == true)
                 {
                     scheduled = await PickScheduleAsync(actionToken);
@@ -968,6 +995,9 @@ internal static class HardwareSourceExportDialog
                                 " · " + projectCaptureReceipt.TargetFramework + " / " + projectCaptureReceipt.Configuration +
                                 " · ProjectEvaluated · " + projectCaptureReceipt.CapturedSourceCount + " source(s)"
                             : "Frozen Core capture · semantic context v1";
+                        directPacked = preview.IsDirectPacked;
+                        if (directPacked)
+                            requestSummary += "\n" + SummarizeRequest(preview.CopyRequestBytes()) + "\nPacked clocked RTL candidate";
                         if (scheduled is not null)
                         {
                             approvedRequest = preview.CopyRequestBytes();
@@ -1048,6 +1078,11 @@ internal static class HardwareSourceExportDialog
                             throw new InvalidDataException("Missing scheduled project capture.");
                         VerifyProjectLineage(run, capturePin, host.RequestSha256);
                         await OpenScheduledAsync(run, approvedRequest, scheduled, capturePin, actionToken);
+                        return;
+                    }
+                    if (directPacked)
+                    {
+                        await OpenPackedAsync(run, actionToken);
                         return;
                     }
                     status.Text = "Validating the Core receipt and one loader snapshot…";

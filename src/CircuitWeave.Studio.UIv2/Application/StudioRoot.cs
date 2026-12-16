@@ -819,7 +819,8 @@ internal sealed class StudioRoot : Component
                         _rootOperations.ReportCleanupUnconfirmed();
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
                     }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
-                    (path, scheduled, openToken) => OpenAsync(new(path, OpenSources: true, Scheduled: scheduled), openToken));
+                    (path, scheduled, openToken) => OpenAsync(new(path, OpenSources: true, Scheduled: scheduled), openToken),
+                    (path, packed, openToken) => OpenAsync(new(path, OpenSources: true, Packed: packed), openToken));
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
