@@ -124,8 +124,7 @@ public sealed class CompiledDesignCatalog
                     !string.Equals(companion.RawSha256, index.CompanionSha256, StringComparison.OrdinalIgnoreCase) ||
                     index.Roots is not [var packedRoot] || packedRoot.HwirArtifactId != "transition-design" ||
                     packedRoot.RootId != index.DefaultRootId ||
-                    packedRoot.RtlArtifactId is not (null or "transition-rtl") ||
-                    manifest.DefaultGraphArtifactId != packedRoot.HwirArtifactId)
+                    packedRoot.RtlArtifactId is not (null or "transition-rtl"))
                     throw new InvalidDataException("Packed publication artifacts contradict the pinned design index.");
             }
             foreach (var root in index.Roots)
