@@ -171,6 +171,9 @@ public sealed class CSharpHlsScheduledPublication
                 throw new InvalidDataException("Scheduled lineage differs from pinned artifacts.");
             using var ir = JsonDocument.Parse(hardware, new JsonDocumentOptions { AllowDuplicateProperties = false });
             using var scheduleDocument = JsonDocument.Parse(retainedSchedule, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            bool dedicated = scheduleDocument.RootElement.TryGetProperty("dedicatedForwarding", out var policy) && policy.GetBoolean();
+            if (dedicated != (row.TryGetProperty("dedicatedForwarding", out var reported) && reported.GetBoolean()))
+                throw new InvalidDataException("Lineage storage policy differs from retained schedule.");
             var nodes = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
                 .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.GetProperty("kind").GetString(),StringComparer.Ordinal);
             var assignments = scheduleDocument.RootElement.GetProperty("certificate").GetProperty("assignments").EnumerateArray()
@@ -199,7 +202,7 @@ public sealed class CSharpHlsScheduledPublication
                     mapped && origin.TryGetProperty("spanLength", out var length) ? length.GetInt32() : null));
             }
             if (assignments.Count != 0) throw new InvalidDataException("Incomplete scheduled lineage.");
-            result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly()) };
+            result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly(),dedicated) };
         }
         var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };

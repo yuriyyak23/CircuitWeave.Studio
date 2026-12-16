@@ -19,7 +19,7 @@ public sealed record StudioScheduledValue(string LogicalValueId, string Operatio
     int StartCycle, IReadOnlyList<string> ForwardingRegisters, string? SourceIdentity,
     string? SourcePath, int? SpanStart, int? SpanLength);
 public sealed record StudioScheduledLineage(string SemanticId, string BirId, string ArchitectureId,
-    IReadOnlyList<StudioScheduledValue> Values);
+    IReadOnlyList<StudioScheduledValue> Values, bool DedicatedForwarding);
 
 public sealed record StudioCompiledDesign(
     StudioCompiledDesignKey Key, string? RootId, string? ModuleName, string? TopModuleId,

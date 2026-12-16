@@ -246,7 +246,8 @@ public static class CSharpHlsTransitionResultReader
         using var document = Parse(bytes);
         var root = document.RootElement;
         Fields(root, ["schema", "requestSha256", "moduleName", "clockPort", "resetPort", "enablePort",
-            "outputResetBits", "periodPicoseconds", "timing", "resources", "certificate"], "additionalResults");
+            "outputResetBits", "periodPicoseconds", "timing", "resources", "certificate"], "additionalResults", "dedicatedForwarding");
+        if (root.TryGetProperty("dedicatedForwarding", out var allocation)) _ = allocation.GetBoolean();
         if (root.TryGetProperty("additionalResults", out var extra))
         {
             if (extra.GetArrayLength() is < 1 or > 15)
