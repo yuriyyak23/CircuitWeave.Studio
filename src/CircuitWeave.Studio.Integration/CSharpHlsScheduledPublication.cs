@@ -95,10 +95,10 @@ public sealed class CSharpHlsScheduledPublication
         var provenance = Find("transition-provenance", StudioArtifactKind.CandidateRunProvenance);
         var bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
             CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
-        byte[] transitionStdout = IsCompilationResultV1(stdout)
-            ? ValidateCompilationResultV1(session, catalog, stdout, provenance)
-            : stdout;
-        var result = CSharpHlsTransitionResultReader.Read(0, transitionStdout, bytes, expected);
+        var result = IsCompilationResultV1(stdout)
+            ? CSharpHlsTransitionResultReader.ReadCore(0, stdout, bytes, expected,
+                ValidateCompilationResultV1(session, catalog, stdout, provenance))
+            : CSharpHlsTransitionResultReader.Read(0, stdout, bytes, expected);
         if (result.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
             result.EvidenceStatus != StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched ||
             design.Hwir?.ArtifactId != "transition-design" || !Same(design.Hwir.RawSha256, result.HwirSha256) ||
@@ -312,7 +312,7 @@ public sealed class CSharpHlsScheduledPublication
             schema.GetString() == "circuitweave.csharp-hls-compilation-result/v1";
     }
 
-    private byte[] ValidateCompilationResultV1(StudioWorkspaceSession session,
+    private (string Provenance, string? Rtl) ValidateCompilationResultV1(StudioWorkspaceSession session,
         CompiledDesignCatalog catalog, byte[] response, StudioArtifactInspection provenance)
     {
         using JsonDocument document = JsonDocument.Parse(response, new JsonDocumentOptions
@@ -388,14 +388,6 @@ public sealed class CSharpHlsScheduledPublication
                 (selectedRoots[0].GetProperty("rtlArtifactId").GetString() != "transition-rtl" ||
                  !Same(selectedRoots[0].GetProperty("rtlArtifactSha256").GetString(), rtlSha)))
             throw new InvalidDataException("Managed scheduled result root bindings differ from its pinned artifacts.");
-        return JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            status = Text(root, "status"), code = Text(root, "code"),
-            publication = Text(root, "publication"), studioSnapshot = Text(root, "studioSnapshot"),
-            snapshotDigest = Text(root, "snapshotSha256"), hwirSha256 = Text(root, "hwirSha256"),
-            requestSha256 = Text(root, "requestSha256"), publicationStatus = Text(root, "publicationStatus"),
-            provenanceSha256 = provenanceSha, rtlEmitted = rtlSha is not null, rtlSha256 = rtlSha,
-            independentlyVerified = false, scheduleSha256 = Text(root, "scheduleSha256")
-        });
+        return (provenanceSha, rtlSha);
     }
 }

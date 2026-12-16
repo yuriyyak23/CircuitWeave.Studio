@@ -55,6 +55,12 @@ public static class CSharpHlsTransitionResultReader
     public static StudioCSharpHlsTransitionResultV1 Read(
         int exitCode, ReadOnlySpan<byte> stdout, ReadOnlySpan<byte> provenance,
         StudioCSharpHlsTransitionExpectedV1 expected)
+        => ReadCore(exitCode, stdout, provenance, expected, null);
+
+    internal static StudioCSharpHlsTransitionResultV1 ReadCore(
+        int exitCode, ReadOnlySpan<byte> stdout, ReadOnlySpan<byte> provenance,
+        StudioCSharpHlsTransitionExpectedV1 expected,
+        (string Provenance, string? Rtl)? validated)
     {
         ArgumentNullException.ThrowIfNull(expected);
         if (exitCode != 0)
@@ -65,11 +71,14 @@ public static class CSharpHlsTransitionResultReader
             byte[] stdoutBytes = Freeze(stdout, MaximumStdoutBytes);
             using JsonDocument document = Parse(stdoutBytes);
             JsonElement root = document.RootElement;
-            Fields(root, ["status", "code", "publication", "studioSnapshot", "snapshotDigest", "hwirSha256",
+            if (validated is null) Fields(root, ["status", "code", "publication", "studioSnapshot", "snapshotDigest", "hwirSha256",
                 "requestSha256", "publicationStatus", "provenanceSha256", "rtlEmitted", "rtlSha256",
-                "independentlyVerified"], optionalField: "scheduleSha256");
+                "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256");
             bool scheduled = expected.Profile == StudioCSharpHlsTransitionProfile.Scheduled;
             int latency = scheduled ? ReadScheduleLatency(expected) : 1;
+            string? constraints = root.TryGetProperty("constraintsSha256", out _) ? NullableHash(root, "constraintsSha256") : null;
+            if (constraints is not null && (!scheduled || validated is null))
+                throw new InvalidDataException("Constraints require a validated scheduled inventory.");
             if (scheduled && provenance.IsEmpty)
                 throw new InvalidDataException("A scheduled result requires its pinned provenance.");
             Match(root.TryGetProperty("scheduleSha256", out _) ? NullableHash(root, "scheduleSha256") : null,
@@ -81,20 +90,20 @@ public static class CSharpHlsTransitionResultReader
             _ = Text(root, "publication", 4096);
             RequireFalse(root, "independentlyVerified");
             string request = Hash(root, "requestSha256");
-            string snapshot = Hash(root, "snapshotDigest");
+            string snapshot = Hash(root, validated is null ? "snapshotDigest" : "snapshotSha256");
             Match(request, expected.RequestSha256, "request");
             Match(snapshot, expected.CoreSnapshotSha256, "Core semantic snapshot");
             string studioSnapshot = Hash(root, "studioSnapshot");
             string hwir = Hash(root, "hwirSha256");
-            string provenancePin = Hash(root, "provenanceSha256");
+            string provenancePin = validated?.Provenance ?? Hash(root, "provenanceSha256");
             var publication = Text(root, "publicationStatus", 32) switch
             {
                 "Blocked" => StudioCSharpHlsTransitionPublicationStatus.Blocked,
                 "CandidateOnly" => StudioCSharpHlsTransitionPublicationStatus.CandidateOnly,
                 _ => throw new InvalidDataException("Unknown or promoted transition publication status.")
             };
-            bool emitted = root.GetProperty("rtlEmitted").GetBoolean();
-            string? rtl = NullableHash(root, "rtlSha256");
+            bool emitted = validated is null ? root.GetProperty("rtlEmitted").GetBoolean() : validated.Value.Rtl is not null;
+            string? rtl = validated is null ? NullableHash(root, "rtlSha256") : validated.Value.Rtl;
             if (emitted != (rtl is not null) || emitted != expected.ManagedRtlRequested)
                 throw new InvalidDataException("Transition managed RTL report contradicts the request or pin.");
             var rtlReport = emitted ? StudioCSharpHlsTransitionRtlReport.ManagedCandidateReported
@@ -112,9 +121,11 @@ public static class CSharpHlsTransitionResultReader
                     "companionSha256", "producerImageSha256", "producerSourceSnapshotSha256",
                     "captureReceiptSha256", "matchedPackedStateSha256", "profileId", "transition", "writes",
                     "latencyCycles", "initiationInterval", "hwirSha256", "validatorDigest",
-                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256");
+                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256");
                 Match(record.TryGetProperty("scheduleSha256", out _) ? NullableHash(record, "scheduleSha256") : null,
                     expected.ScheduleSha256, "provenance schedule");
+                Match(record.TryGetProperty("constraintsSha256", out _) ? NullableHash(record, "constraintsSha256") : null,
+                    constraints, "provenance constraints");
                 bool packed = expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked;
                 Match(Text(record, "schema", 96), scheduled ? "circuitweave.csharp-hls-scheduled-candidate/v1" :
                     packed ? PackedSchema : ClockedSchema, "provenance schema");
