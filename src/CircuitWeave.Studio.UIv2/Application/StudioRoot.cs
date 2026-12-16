@@ -53,13 +53,9 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _templateGate = new();
     private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ToolOperationCoordinator _toolOperations = new();
-    private long _toolProfileEpoch;
-    // The existing root owns the machine-local snapshot; the hook renders it.
-    private ToolProfileSnapshot _currentToolProfile = ToolProfileSnapshot.NotLoaded;
-    private PassiveToolInspectionPlan? _activeInspectionPlan;
-    private readonly PassiveToolAutoCheck _autoToolCheck = new();
-    // Render wake-up only, not a second operation state or ticket.
-    private long _inspectionReleaseVersion;
+    // Sole machine-local profile and batch presentation owner. Operation
+    // admission, cancellation and drain still belong to _toolOperations.
+    private readonly ToolCenterProfileOwner _toolCenter = new();
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
@@ -79,7 +75,6 @@ internal sealed class StudioRoot : Component
     private readonly SettingsPreferenceOwner _settings =
         new(StartupOptions.Preferences, (UiUserPreferences value, out string reason) =>
             UiPreferenceStore.TrySave(value, out reason));
-    private string? _selectedToolProfile;
     private AcceptedWorkspaceState _acceptedWorkspace = AcceptedWorkspaceState.Initial;
     // Pending load only; freshness lives exclusively in AcceptedWorkspaceState.
     private bool _suspendSelection;
@@ -94,15 +89,15 @@ internal sealed class StudioRoot : Component
         DocumentWorkspace docs = renderedWorkspace.Documents;
         bool stale = renderedWorkspace.IsStale;
         string? path = renderedWorkspace.Path;
-        (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(_currentToolProfile);
-        (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
+        (ToolCenterProfileState renderedTools, Action<ToolCenterProfileState>? setToolCenterState) =
+            UseState(_toolCenter.State);
+        ToolProfileSnapshot tools = renderedTools.Snapshot;
+        bool toolsLoading = renderedTools.Loading;
         (string? batchStatus, Action<string?>? setBatchStatus) = UseState<string?>(null);
-        (long inspectionReleaseVersion, Action<long>? setInspectionReleaseVersion) =
-            UseState(_inspectionReleaseVersion);
         (ToolOperationSnapshot toolOperations, Action<ToolOperationSnapshot>? setToolOperations) =
             UseState(_toolOperations.Snapshot);
         bool toolInspecting = toolOperations.Inspection.IsActive;
-        long toolProfileEpoch = _toolProfileEpoch;
+        long toolProfileEpoch = renderedTools.Epoch;
         long physicalContextEpoch = _physicalContextEpoch;
         (OperationState<PhysicalOperationKind> physicalOperation, Action<OperationState<PhysicalOperationKind>>? setPhysicalOperation) =
             UseState(_physicalLane.State);
@@ -178,7 +173,7 @@ internal sealed class StudioRoot : Component
             _acceptedWorkspace = next;
             // Observe the actual document transition even if rapid navigation
             // coalesces intermediate renders.
-            _autoToolCheck.Observe(ToolCenterVisible(next.Documents), _toolProfileEpoch);
+            _toolCenter.ObserveVisit(ToolCenterVisible(next.Documents));
             setAcceptedWorkspace(next);
         }
 
@@ -1215,28 +1210,21 @@ internal sealed class StudioRoot : Component
 
         // Tool setup is machine-local and independent of an accepted hardware publication.
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
-        void PublishTools(ToolProfileSnapshot next)
-        {
-            _currentToolProfile = next;
-            setTools(next);
-        }
+        void RenderToolCenter() => setToolCenterState(_toolCenter.State);
 
         async Task LoadToolsAsync(string? selectedProfile)
         {
             using var owned = _rootOperations.TryEnter("LoadToolsAsync");
             if (owned is null || _closing) return;
             InvalidatePublicationToolState();
-            _selectedToolProfile = selectedProfile;
-            _toolProfileEpoch++;
-            _autoToolCheck.Observe(ToolCenterVisible(_acceptedWorkspace.Documents), _toolProfileEpoch);
-            setBatchStatus(null);
-            _toolOperations.Cancel(ToolOperationKind.InspectPin, OperationCancelReason.ContextChanged);
-            PublishToolOperations();
             OperationTicket ticket;
             try { ticket = _toolSettingsGate.Begin(); }
             catch (ObjectDisposedException) { return; }
-            setToolsLoading(true);
-            PublishTools(PassiveToolProfile.MarkStale(_currentToolProfile));
+            long epoch = _toolCenter.BeginRefresh(selectedProfile, ToolCenterVisible(_acceptedWorkspace.Documents));
+            setBatchStatus(null);
+            _toolOperations.Cancel(ToolOperationKind.InspectPin, OperationCancelReason.ContextChanged);
+            PublishToolOperations();
+            RenderToolCenter();
             try
             {
                 // Tool Center keeps the large nextpnr Python-tree recapture out of
@@ -1245,7 +1233,7 @@ internal sealed class StudioRoot : Component
                 ExternalToolStartupSettings settings =
                     await Task.Run(() => ExternalToolStartupSettingsLoader.LoadForToolCenterAsync(
                         AppContext.BaseDirectory, selectedProfile, ticket.Token), ticket.Token);
-                if (!_toolSettingsGate.IsCurrent(ticket)) return;
+                if (_closing || !_toolSettingsGate.IsCurrent(ticket)) return;
                 // File.Exists conflates ACL/path failures with a missing file. An
                 // inaccessible or malformed profile must be Blocked, not NotFound.
                 bool existsOrRefused = true;
@@ -1254,21 +1242,24 @@ internal sealed class StudioRoot : Component
                 catch (DirectoryNotFoundException) { existsOrRefused = false; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     System.Security.SecurityException or ArgumentException or NotSupportedException) { }
-                PublishTools(PassiveToolProfile.FromSettings(settings, existsOrRefused));
+                if (_toolCenter.TryCompleteRefresh(epoch, PassiveToolProfile.FromSettings(settings, existsOrRefused)))
+                    RenderToolCenter();
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                 System.Security.SecurityException or ArgumentException or InvalidDataException or
                 NotSupportedException or System.Text.Json.JsonException)
             {
-                if (_toolSettingsGate.IsCurrent(ticket))
-                    PublishTools(new ToolProfileSnapshot(null, ToolReadiness.Blocked,
+                if (!_closing && _toolSettingsGate.IsCurrent(ticket) &&
+                    _toolCenter.TryCompleteRefresh(epoch, new ToolProfileSnapshot(null, ToolReadiness.Blocked,
                         "TOOL_SETTINGS_REFUSED_" + ex.GetType().Name, [],
-                        "Read-only local setup failed; no tool was launched."));
+                        "Read-only local setup failed; no tool was launched.")))
+                    RenderToolCenter();
             }
             finally
             {
-                if (_toolSettingsGate.IsCurrent(ticket)) setToolsLoading(false);
+                if (!_closing && _toolSettingsGate.IsCurrent(ticket) && _toolCenter.TryEndRefresh(epoch))
+                    RenderToolCenter();
             }
         }
 
@@ -1586,10 +1577,9 @@ internal sealed class StudioRoot : Component
 
         bool PublicationToolCurrent() => DocumentsCurrent() &&
             !_acceptedWorkspace.IsStale && physicalContextEpoch == _physicalContextEpoch &&
-            toolProfileEpoch == _toolProfileEpoch;
+            toolProfileEpoch == _toolCenter.State.Epoch;
 
-        bool InspectionCurrent() => !_closing && toolProfileEpoch == _toolProfileEpoch &&
-            ReferenceEquals(tools, _currentToolProfile);
+        bool InspectionCurrent() => !_closing && _toolCenter.Matches(toolProfileEpoch, tools);
 
         async Task<ToolOperationDelivery<TResult>> RunToolAsync<TResult>(
             ToolOperationKind kind, string subject, Func<CancellationToken, Task<TResult>> run,
@@ -1610,7 +1600,8 @@ internal sealed class StudioRoot : Component
 
         async Task InspectToolAsync(string id)
         {
-            if (toolsLoading || !InspectionCurrent() || !_toolOperations.CanStart(ToolOperationKind.InspectPin) ||
+            if (toolsLoading || !InspectionCurrent() || _toolCenter.HasActiveBatch ||
+                !_toolOperations.CanStart(ToolOperationKind.InspectPin) ||
                 !_toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) ||
                 tools.Readiness != ToolReadiness.Configured) return;
             ToolProfileSnapshot expected = tools;
@@ -1626,44 +1617,41 @@ internal sealed class StudioRoot : Component
             var delivery = await RunToolAsync(ToolOperationKind.InspectPin, id,
                 token => DeclaredExecutableInspector.InspectPinnedAsync(pin.ExecutablePath, pin.ExecutableSha256, token),
                 _ => ToolRunStatus.CompletedUnqualified, InspectionCurrent);
-            if (!delivery.Current) return;
+            if (!delivery.Current || !InspectionCurrent()) return;
             if (delivery.Result is { } binary && delivery.Outcome == ToolRunStatus.CompletedUnqualified)
-                PublishTools(PassiveToolProfile.RecordInspection(expected, id, binary));
-            else if (delivery.Outcome != ToolRunStatus.Cancelled)
-                PublishTools(PassiveToolProfile.RefuseInspection(expected, id,
+            {
+                if (_toolCenter.TryRecordInspection(toolProfileEpoch, expected, id, binary))
+                    RenderToolCenter();
+            }
+            else if (delivery.Outcome != ToolRunStatus.Cancelled &&
+                _toolCenter.TryRefuseInspection(toolProfileEpoch, expected, id,
                     delivery.Error is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
-                    "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
+                    "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"))
+                RenderToolCenter();
         }
 
         bool CanCheckAll() => !toolsLoading && InspectionCurrent() &&
             _toolOperations.CanStart(ToolOperationKind.InspectPin) &&
             _toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) &&
-            PassiveToolInspectionPlan.Create(tools) is not null;
+            _toolCenter.CanPlan(toolProfileEpoch, tools);
 
         // Only the foreground Tool Center initiates automatic local reads.
         // A hidden profile refresh will be checked on the next foreground visit.
         static bool ToolCenterVisible(DocumentWorkspace documents) =>
             documents.Active == WorkbenchView.Tools && documents.ActiveArtifact is null;
 
-        bool CanAutoCheck() => _activeInspectionPlan is null &&
-            DocumentsCurrent() && ToolCenterVisible(docs) &&
+        bool CanAutoCheck() => DocumentsCurrent() && ToolCenterVisible(docs) &&
             ToolCenterVisible(_acceptedWorkspace.Documents) && CanCheckAll() &&
             // Automatic observation must not cancel an ongoing RTL action.
             !_toolOperations.Snapshot.Verible.IsActive && !_toolOperations.Snapshot.Iverilog.IsActive;
 
         async Task InspectAllToolsAsync(bool automatic = false)
         {
-            if (_activeInspectionPlan is not null || !CanCheckAll() ||
-                (automatic && !CanAutoCheck())) return;
-            var plan = PassiveToolInspectionPlan.Create(tools);
+            if (!CanCheckAll() || (automatic && !CanAutoCheck())) return;
+            var plan = _toolCenter.TryBeginBatch(toolProfileEpoch, tools,
+                ToolCenterVisible(_acceptedWorkspace.Documents), automatic);
             if (plan is null) return;
-            // Manual Check all also consumes this visit's automatic opportunity;
-            // an explicit retry is never blocked by the one-shot policy.
-            if (!_autoToolCheck.TryClaim(ToolCenterVisible(_acceptedWorkspace.Documents),
-                _toolProfileEpoch, eligible: true) && automatic) return;
-            _activeInspectionPlan = plan;
-            int reported = 0;
-            bool OwnsPlan() => InspectionCurrent() && ReferenceEquals(_activeInspectionPlan, plan);
+            bool OwnsPlan() => !_closing && _toolCenter.OwnsBatch(toolProfileEpoch, plan);
             try
             {
                 // Same conflict invalidation and same existing inspection lane as Inspect SHA.
@@ -1682,8 +1670,7 @@ internal sealed class StudioRoot : Component
                     {
                         if (!OwnsPlan() ||
                             _toolOperations.Snapshot.Inspection.Phase != OperationPhase.Running ||
-                            !plan.AcceptsProgress(_currentToolProfile, update)) return;
-                        reported++;
+                            !_toolCenter.TryReport(toolProfileEpoch, plan, update, out int reported)) return;
                         setBatchStatus($"Passive check: {reported}/{plan.Entries.Count} reported");
                     });
                 });
@@ -1698,12 +1685,12 @@ internal sealed class StudioRoot : Component
                     return;
                 }
                 if (delivery.Outcome == ToolRunStatus.CompletedUnqualified && delivery.Result is { } result &&
-                    ReferenceEquals(result.Plan, plan) && result.IsCurrent(_currentToolProfile))
+                    _toolCenter.TryApplyBatch(toolProfileEpoch, plan, result))
                 {
                     // Finish progress before publishing the replacement snapshot.
                     setBatchStatus((result.DeadlineExpired ? "Passive check deadline · " : "Passive check finished · ") +
                         $"{result.Completed}/{plan.Entries.Count} observed · approval NotRun");
-                    PublishTools(PassiveToolInspectionBatch.ApplyCurrent(_currentToolProfile, result));
+                    RenderToolCenter();
                 }
                 else
                     setBatchStatus(delivery.Outcome == ToolRunStatus.Cancelled
@@ -1712,19 +1699,16 @@ internal sealed class StudioRoot : Component
             }
             finally
             {
-                if (ReferenceEquals(_activeInspectionPlan, plan))
-                {
-                    _activeInspectionPlan = null;
-                    // Terminal notification can precede this finally. Wake the
-                    // effect after release so a new profile cannot lose its turn.
-                    if (!_closing) setInspectionReleaseVersion(++_inspectionReleaseVersion);
-                }
+                // The exact old plan must release even after profile replacement.
+                // Terminal notification may precede finally, so render the release.
+                if (_toolCenter.ReleaseBatch(plan) && !_closing) RenderToolCenter();
             }
         }
 
         async Task InspectNextpnrVersionAsync(string id)
         {
-            if (toolsLoading || !InspectionCurrent() || !_toolOperations.CanStart(ToolOperationKind.InspectVersion) ||
+            if (toolsLoading || !InspectionCurrent() || _toolCenter.HasActiveBatch ||
+                !_toolOperations.CanStart(ToolOperationKind.InspectVersion) ||
                 tools.Readiness != ToolReadiness.Configured ||
                 !string.Equals(id, NextpnrIce40VersionProbe.ProviderId, StringComparison.OrdinalIgnoreCase) ||
                 tools.CurrentSettings?.Profile is not { NextpnrIce40Runtime: not null } profile)
@@ -2259,14 +2243,14 @@ internal sealed class StudioRoot : Component
         string automaticInspectionKey = $"{ToolCenterVisible(docs)}:{docs.Revision}:{toolProfileEpoch}:" +
             $"{toolsLoading}:{tools.Readiness}:{tools.Pins.Count}:{toolOperations.Inspection.RunId}:" +
             $"{toolOperations.Inspection.Phase}:{toolOperations.Verible.Phase}:{toolOperations.Iverilog.Phase}:" +
-            $"{inspectionReleaseVersion}:{_autoToolCheck.VisitVersion}";
+            $"{renderedTools.ReleaseVersion}:{_toolCenter.VisitVersion}";
         UseEffect(() =>
         {
             if (!_closing && DocumentsCurrent() &&
                 ToolCenterVisible(docs) == ToolCenterVisible(_acceptedWorkspace.Documents) &&
-                toolProfileEpoch == _toolProfileEpoch)
+                toolProfileEpoch == _toolCenter.State.Epoch)
             {
-                _autoToolCheck.Observe(ToolCenterVisible(_acceptedWorkspace.Documents), toolProfileEpoch);
+                _toolCenter.ObserveVisit(ToolCenterVisible(_acceptedWorkspace.Documents));
                 if (CanAutoCheck()) _ = InspectAllToolsAsync(automatic: true);
             }
             return () => { };
@@ -2493,7 +2477,7 @@ internal sealed class StudioRoot : Component
             () => _ = BrowseTemplateDestinationAsync(),
             () => _ = CreateTemplateAsync(), CancelImportTemplate, SaveImportTemplate,
             tools, toolsLoading, toolInspecting, () => _ = BrowseToolsAsync(),
-            () => _ = LoadToolsAsync(_selectedToolProfile),
+            () => _ = LoadToolsAsync(_toolCenter.State.SelectedProfile),
             id => _ = InspectToolAsync(id), CancelToolInspection,
             id => _ = InspectNextpnrVersionAsync(id),
             physicalOperation.CanStart && !_closing ? (artifactId, top, analysisMode) => _ = RunPhysicalYosysAsync(artifactId, top, analysisMode) : null,

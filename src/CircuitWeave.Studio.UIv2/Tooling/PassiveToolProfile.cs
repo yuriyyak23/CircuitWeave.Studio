@@ -248,6 +248,126 @@ internal sealed class PassiveToolAutoCheck
     }
 }
 
+/// <summary>One immutable presentation state for profile epoch, loading,
+/// snapshot and refresh/release wake-ups. Not operation or approval authority.</summary>
+internal sealed record ToolCenterProfileState(ToolProfileSnapshot Snapshot, long Epoch = 0,
+    bool Loading = false, string? SelectedProfile = null, long ReleaseVersion = 0);
+
+/// <summary>UI-thread owner of the machine-local profile and passive batch
+/// presentation. The existing ProjectLoadGate and ToolOperationCoordinator
+/// still own actual request admission, cancellation, dispatch and drain.
+/// No I/O, task scheduling, timers, provider launch or approval here.</summary>
+internal sealed class ToolCenterProfileOwner
+{
+    private readonly PassiveToolAutoCheck _automatic = new();
+    private PassiveToolInspectionPlan? _activePlan;
+    private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
+
+    internal ToolCenterProfileState State { get; private set; } = new(ToolProfileSnapshot.NotLoaded);
+    internal bool HasActiveBatch => _activePlan is not null;
+    internal long VisitVersion => _automatic.VisitVersion;
+
+    internal void ObserveVisit(bool visible) => _automatic.Observe(visible, State.Epoch);
+
+    internal long BeginRefresh(string? selectedProfile, bool visible)
+    {
+        State = State with
+        {
+            Epoch = State.Epoch + 1,
+            Loading = true,
+            SelectedProfile = selectedProfile,
+            Snapshot = PassiveToolProfile.MarkStale(State.Snapshot)
+        };
+        // Do not release an old batch; its operation still owns the lane
+        // until its exact finally, even though its observations are stale.
+        ObserveVisit(visible);
+        return State.Epoch;
+    }
+
+    internal bool TryCompleteRefresh(long epoch, ToolProfileSnapshot snapshot)
+    {
+        if (epoch != State.Epoch || !State.Loading || snapshot.Readiness == ToolReadiness.Stale)
+            return false;
+        State = State with { Snapshot = snapshot, Loading = false };
+        return true;
+    }
+
+    internal bool TryEndRefresh(long epoch)
+    {
+        if (epoch != State.Epoch || !State.Loading) return false;
+        State = State with { Loading = false };
+        return true;
+    }
+
+    internal bool Matches(long epoch, ToolProfileSnapshot snapshot) =>
+        epoch == State.Epoch && !State.Loading && ReferenceEquals(snapshot, State.Snapshot);
+
+    internal bool CanPlan(long epoch, ToolProfileSnapshot snapshot) =>
+        !HasActiveBatch && Matches(epoch, snapshot) && PassiveToolInspectionPlan.Create(snapshot) is not null;
+
+    // Caller has already checked the live operation lane and foreground
+    // eligibility. Manual retry can consume, but does not require, auto claim.
+    internal PassiveToolInspectionPlan? TryBeginBatch(long epoch, ToolProfileSnapshot snapshot,
+        bool visible, bool automatic)
+    {
+        if (HasActiveBatch || !Matches(epoch, snapshot)) return null;
+        var plan = PassiveToolInspectionPlan.Create(snapshot);
+        if (plan is null) return null;
+        if (!_automatic.TryClaim(visible, epoch, eligible: true) && automatic) return null;
+        _activePlan = plan;
+        _reported.Clear();
+        return plan;
+    }
+
+    internal bool OwnsBatch(long epoch, PassiveToolInspectionPlan plan) =>
+        ReferenceEquals(_activePlan, plan) && Matches(epoch, plan.Snapshot);
+
+    internal bool TryReport(long epoch, PassiveToolInspectionPlan plan,
+        PassiveToolInspectionProgress progress, out int reported)
+    {
+        bool accepted = OwnsBatch(epoch, plan) && plan.AcceptsProgress(State.Snapshot, progress) &&
+            _reported.Add(progress.Diagnostic.Id);
+        reported = _reported.Count;
+        return accepted;
+    }
+
+    internal bool TryApplyBatch(long epoch, PassiveToolInspectionPlan plan, PassiveToolInspectionResult result)
+    {
+        if (!OwnsBatch(epoch, plan) || !ReferenceEquals(result.Plan, plan) ||
+            result.Cancelled || !result.IsCurrent(State.Snapshot)) return false;
+        State = State with { Snapshot = PassiveToolInspectionBatch.ApplyCurrent(State.Snapshot, result) };
+        return true;
+    }
+
+    internal bool ReleaseBatch(PassiveToolInspectionPlan plan)
+    {
+        if (!ReferenceEquals(_activePlan, plan)) return false;
+        _activePlan = null;
+        _reported.Clear();
+        State = State with { ReleaseVersion = State.ReleaseVersion + 1 };
+        return true;
+    }
+
+    internal bool TryRecordInspection(long epoch, ToolProfileSnapshot snapshot, string id,
+        DeclaredExecutableObservation observation)
+    {
+        if (HasActiveBatch || !Matches(epoch, snapshot)) return false;
+        var next = PassiveToolProfile.RecordInspection(snapshot, id, observation);
+        if (ReferenceEquals(snapshot, next)) return false;
+        State = State with { Snapshot = next };
+        return true;
+    }
+
+    internal bool TryRefuseInspection(long epoch, ToolProfileSnapshot snapshot, string id, string reason)
+    {
+        if (HasActiveBatch || !Matches(epoch, snapshot)) return false;
+        var next = PassiveToolProfile.RefuseInspection(snapshot, id, reason);
+        if (ReferenceEquals(snapshot, next)) return false;
+        State = State with { Snapshot = next };
+        return true;
+    }
+}
+
 /// <summary>Immutable exact-snapshot work request. The existing SHELL operation owner owns admission,
 /// deduplication, epoch, dispatcher, cancellation and drain. This is not a second coordinator.</summary>
 internal sealed class PassiveToolInspectionPlan
