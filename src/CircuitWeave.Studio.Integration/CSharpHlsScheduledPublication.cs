@@ -175,6 +175,8 @@ public sealed class CSharpHlsScheduledPublication
                 .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.GetProperty("kind").GetString(),StringComparer.Ordinal);
             var assignments = scheduleDocument.RootElement.GetProperty("certificate").GetProperty("assignments").EnumerateArray()
                 .ToDictionary(a => a.GetProperty("operationId").GetString()!,StringComparer.Ordinal);
+            var origins = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
+                .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.TryGetProperty("origin", out var o) ? o : default, StringComparer.Ordinal);
             var values = new List<StudioScheduledValue>();
             var logical = new HashSet<string>(StringComparer.Ordinal);
             foreach (var value in row.GetProperty("values").EnumerateArray())
@@ -188,7 +190,13 @@ public sealed class CSharpHlsScheduledPublication
                     nodes.GetValueOrDefault(node) is not ("op" or "mux" or "romRead") ||
                     registers.Any(r => nodes.GetValueOrDefault(r) != "register"))
                     throw new InvalidDataException("Unbound scheduled value.");
-                values.Add(new(id,operation,node,assignment.GetProperty("startCycle").GetInt32(),Array.AsReadOnly(registers)));
+                var origin = origins[node];
+                bool mapped = origin.ValueKind == JsonValueKind.Object;
+                values.Add(new(id, operation, node, assignment.GetProperty("startCycle").GetInt32(),
+                    Array.AsReadOnly(registers), mapped ? origin.GetProperty("identityDigest").GetString() : null,
+                    mapped ? origin.GetProperty("path").GetString() : null,
+                    mapped && origin.TryGetProperty("spanStart", out var start) ? start.GetInt32() : null,
+                    mapped && origin.TryGetProperty("spanLength", out var length) ? length.GetInt32() : null));
             }
             if (assignments.Count != 0) throw new InvalidDataException("Incomplete scheduled lineage.");
             result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly()) };

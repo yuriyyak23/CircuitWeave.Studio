@@ -16,7 +16,8 @@ public sealed record StudioCatalogArtifact(
     string? RawSha256, long? ByteLength, string? MediaType);
 
 public sealed record StudioScheduledValue(string LogicalValueId, string OperationId, string HwirNode,
-    int StartCycle, IReadOnlyList<string> ForwardingRegisters);
+    int StartCycle, IReadOnlyList<string> ForwardingRegisters, string? SourceIdentity,
+    string? SourcePath, int? SpanStart, int? SpanLength);
 public sealed record StudioScheduledLineage(string SemanticId, string BirId, string ArchitectureId,
     IReadOnlyList<StudioScheduledValue> Values);
 
