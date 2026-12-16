@@ -14,7 +14,8 @@ public sealed class CSharpHlsScheduledPublication
     private readonly string manifest;
     private readonly string requestToolchain;
     private readonly Dictionary<string,int> additionalPorts = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (int[] Inputs, int Output)> rootInterfaces = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ((int Width, string Signedness)[] Inputs,
+        (int Width, string Signedness) Output)> rootInterfaces = new(StringComparer.Ordinal);
     private readonly int primaryWidth;
 
     public CSharpHlsScheduledPublication(ReadOnlyMemory<byte> request, string requestSha256,
@@ -114,10 +115,10 @@ public sealed class CSharpHlsScheduledPublication
                 throw new InvalidDataException("Scheduled artifact belongs to another snapshot.");
             return CSharpHlsVerifiedPublicationArtifact.Read(session, row, limit, sha);
         }
-        Read("retained-schedule", StudioArtifactKind.CandidateRunProvenance, expected.ScheduleSha256!, 1024 * 1024);
+        byte[] retainedSchedule = Read("retained-schedule", StudioArtifactKind.CandidateRunProvenance, expected.ScheduleSha256!, 1024 * 1024);
         var hardware = Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
         if (IsCompilationResultV1(stdout))
-            ValidateScheduledArchitecture(stdout, hardware);
+            ValidateScheduledArchitecture(stdout, hardware, retainedSchedule);
         if (additionalPorts.Count != 0)
         {
             using var hwir = JsonDocument.Parse(hardware, new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -136,8 +137,23 @@ public sealed class CSharpHlsScheduledPublication
             Read("transition-rtl", StudioArtifactKind.SystemVerilog, rtl, 32 * 1024 * 1024);
         using var indexBytes = JsonDocument.Parse(Read(index.ArtifactId, StudioArtifactKind.CandidateRunProvenance,
             index.RawSha256!, 1024 * 1024));
-        if (!Same(indexBytes.RootElement.GetProperty("roots")[0].GetProperty("validatorDigest").GetString(),
-                result.ValidatorDigest))
+        JsonElement indexRoot = indexBytes.RootElement;
+        JsonElement[] selectedIndexRoots = indexRoot.GetProperty("roots").EnumerateArray()
+            .Where(row => row.GetProperty("rootId").GetString() == rootId).Take(2).ToArray();
+        using JsonDocument resultEnvelope = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement resultRoot = resultEnvelope.RootElement;
+        JsonElement[] selectedResponseRoots = resultRoot.GetProperty("roots").EnumerateArray()
+            .Where(row => row.GetProperty("rootId").GetString() == rootId).Take(2).ToArray();
+        if (indexRoot.GetProperty("defaultRootId").GetString() != rootId ||
+            !Same(indexRoot.GetProperty("snapshotSha256").GetString(), expected.CoreSnapshotSha256) ||
+            !Same(indexRoot.GetProperty("companionSha256").GetString(), expected.CompanionSha256) ||
+            !RootRowsMatch(indexRoot.GetProperty("roots"), resultRoot.GetProperty("roots")) ||
+            selectedIndexRoots.Length != 1 || selectedResponseRoots.Length != 1 ||
+            selectedIndexRoots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
+            !Same(selectedIndexRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
+            selectedResponseRoots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
+            !Same(selectedResponseRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
+            !Same(selectedIndexRoots[0].GetProperty("validatorDigest").GetString(), result.ValidatorDigest))
             throw new InvalidDataException("Schedule validator digest differs from the design index.");
         var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };
@@ -147,43 +163,113 @@ public sealed class CSharpHlsScheduledPublication
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private static int ParameterWidth(string type) => type switch
+    private static string? ArtifactSha(JsonElement artifacts, string id)
     {
-        "bool" or "System.Boolean" => 1,
-        "byte" or "sbyte" or "System.Byte" or "System.SByte" => 8,
-        "short" or "ushort" or "System.Int16" or "System.UInt16" => 16,
-        "int" or "uint" or "System.Int32" or "System.UInt32" => 32,
-        "long" or "ulong" or "System.Int64" or "System.UInt64" => 64,
-        _ => 0
-    };
-
-    private static (int[] Inputs, int Output) RootInterface(JsonElement root)
-    {
-        int[] inputs = root.GetProperty("parameterTypes").EnumerateArray()
-            .Select(parameter => ParameterWidth(parameter.GetString() ?? "")).ToArray();
-        if (inputs.Any(width => width == 0))
-            throw new InvalidDataException("Scheduled root has an unsupported scalar formal type.");
-        return (inputs, root.GetProperty("resultWidth").GetInt32());
+        JsonElement[] matches = artifacts.EnumerateArray()
+            .Where(row => row.TryGetProperty("id", out JsonElement value) && value.GetString() == id)
+            .Take(2).ToArray();
+        return matches.Length == 1 && matches[0].TryGetProperty("sha256", out JsonElement sha) &&
+            sha.ValueKind == JsonValueKind.String ? sha.GetString() : null;
     }
 
-    private void ValidateScheduledArchitecture(byte[] response, byte[] hardware)
+    private static bool RootRowsMatch(JsonElement indexRoots, JsonElement resultRoots)
+    {
+        if (indexRoots.ValueKind != JsonValueKind.Array || resultRoots.ValueKind != JsonValueKind.Array ||
+            indexRoots.GetArrayLength() != resultRoots.GetArrayLength()) return false;
+        var responseById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (JsonElement row in resultRoots.EnumerateArray())
+            if (!row.TryGetProperty("rootId", out JsonElement id) || id.GetString() is not { } key ||
+                !responseById.TryAdd(key, row)) return false;
+        foreach (JsonElement row in indexRoots.EnumerateArray())
+        {
+            if (!row.TryGetProperty("rootId", out JsonElement id) || id.GetString() is not { } key ||
+                !responseById.TryGetValue(key, out JsonElement result)) return false;
+            foreach (string field in new[] { "status", "code", "symbolIdentitySha256", "designArtifactId",
+                         "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
+            {
+                if (!row.TryGetProperty(field, out JsonElement expectedValue) ||
+                    !result.TryGetProperty(field, out JsonElement actualValue) ||
+                    !JsonElement.DeepEquals(expectedValue, actualValue)) return false;
+            }
+        }
+        return responseById.Count == indexRoots.GetArrayLength();
+    }
+
+    private static (int Width, string Signedness) ScalarType(string type)
+    {
+        type = type.StartsWith("global::", StringComparison.Ordinal) ? type[8..] : type;
+        return type switch
+        {
+            "bool" or "System.Boolean" => (1, "Unsigned"),
+            "byte" or "System.Byte" => (8, "Unsigned"),
+            "sbyte" or "System.SByte" => (8, "Signed"),
+            "ushort" or "System.UInt16" => (16, "Unsigned"),
+            "short" or "System.Int16" => (16, "Signed"),
+            "uint" or "System.UInt32" => (32, "Unsigned"),
+            "int" or "System.Int32" => (32, "Signed"),
+            "ulong" or "System.UInt64" => (64, "Unsigned"),
+            "long" or "System.Int64" => (64, "Signed"),
+            _ => (0, "")
+        };
+    }
+
+    private static ((int Width, string Signedness)[] Inputs, (int Width, string Signedness) Output) RootInterface(JsonElement root)
+    {
+        var inputs = root.GetProperty("parameterTypes").EnumerateArray()
+            .Select(parameter => ScalarType(parameter.GetString() ?? "")).ToArray();
+        var output = ScalarType(root.GetProperty("returnType").GetString() ?? "");
+        if (inputs.Any(type => type.Width == 0) || output.Width == 0 ||
+            output.Width != root.GetProperty("resultWidth").GetInt32())
+            throw new InvalidDataException("Scheduled root has an unsupported scalar formal type.");
+        return (inputs, output);
+    }
+
+    private static bool PortContractMatches(JsonElement binding, JsonElement port) =>
+        JsonElement.DeepEquals(binding.GetProperty("direction"), port.GetProperty("direction")) &&
+        JsonElement.DeepEquals(binding.GetProperty("type"), port.GetProperty("type")) &&
+        JsonElement.DeepEquals(binding.GetProperty("kind"), port.GetProperty("kind")) &&
+        ((!binding.TryGetProperty("clockDomain", out JsonElement bindingDomain) &&
+          !port.TryGetProperty("clockDomain", out _)) ||
+         binding.TryGetProperty("clockDomain", out bindingDomain) && port.TryGetProperty("clockDomain", out JsonElement portDomain) &&
+          JsonElement.DeepEquals(bindingDomain, portDomain));
+
+    private static bool ScalarPortTypeMatches(JsonElement contract, (int Width, string Signedness) expected)
+    {
+        if (!contract.TryGetProperty("type", out JsonElement type) ||
+            type.GetProperty("width").GetInt32() != expected.Width ||
+            !type.TryGetProperty("fourState", out JsonElement fourState) || fourState.ValueKind != JsonValueKind.False ||
+            !type.TryGetProperty("signedness", out JsonElement signedness)) return false;
+        string actual = signedness.ValueKind == JsonValueKind.String ? signedness.GetString() ?? "" :
+            signedness.ValueKind == JsonValueKind.Number && signedness.TryGetInt32(out int value) ? value switch
+            { 0 => "Unsigned", 1 => "Signed", _ => "Mixed" } : "";
+        return actual == expected.Signedness;
+    }
+
+    private void ValidateScheduledArchitecture(byte[] response, byte[] hardware, byte[] retainedSchedule)
     {
         using JsonDocument result = JsonDocument.Parse(response, new JsonDocumentOptions { MaxDepth = 32 });
         using JsonDocument hwir = JsonDocument.Parse(hardware, new JsonDocumentOptions { MaxDepth = 32 });
+        using JsonDocument retained = JsonDocument.Parse(retainedSchedule, new JsonDocumentOptions { MaxDepth = 32 });
         if (!result.RootElement.TryGetProperty("scheduledArchitecture", out JsonElement architecture) ||
             architecture.ValueKind != JsonValueKind.Object || !architecture.TryGetProperty("roots", out JsonElement rootRows) ||
             rootRows.ValueKind != JsonValueKind.Array || rootRows.GetArrayLength() != rootInterfaces.Count ||
-            hwir.RootElement.GetProperty("modules").GetArrayLength() != 1)
+            hwir.RootElement.GetProperty("modules").GetArrayLength() != 1 ||
+            !Same(architecture.GetProperty("problemDigest").GetString(),
+                retained.RootElement.GetProperty("certificate").GetProperty("problemDigest").GetString()) ||
+            architecture.GetProperty("periodPicoseconds").GetInt64() !=
+                retained.RootElement.GetProperty("periodPicoseconds").GetInt64() ||
+            !JsonElement.DeepEquals(architecture.GetProperty("timing"),
+                hwir.RootElement.GetProperty("modules")[0].GetProperty("contract").GetProperty("timing")))
             throw new InvalidDataException("Scheduled architecture root bindings are missing or incomplete.");
         JsonElement module = hwir.RootElement.GetProperty("modules")[0];
         var inputPorts = module.GetProperty("ports").EnumerateArray()
             .Where(port => port.GetProperty("direction").GetString() == "Input")
             .ToDictionary(port => port.GetProperty("name").GetString()!,
-                port => port.GetProperty("type").GetProperty("width").GetInt32(), StringComparer.Ordinal);
+                port => port, StringComparer.Ordinal);
         var outputPorts = module.GetProperty("ports").EnumerateArray()
             .Where(port => port.GetProperty("direction").GetString() == "Output")
             .ToDictionary(port => port.GetProperty("name").GetString()!,
-                port => port.GetProperty("type").GetProperty("width").GetInt32(), StringComparer.Ordinal);
+                port => port, StringComparer.Ordinal);
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (JsonElement row in rootRows.EnumerateArray())
         {
@@ -196,18 +282,25 @@ public sealed class CSharpHlsScheduledPublication
             foreach (var (input, ordinal) in inputs.EnumerateArray().Select((value, index) => (value, index)))
             {
                 string name = input.GetProperty("name").GetString() ?? "";
-                int width = input.GetProperty("type").GetProperty("width").GetInt32();
-                if (width != expectedRoot.Inputs[ordinal] || !inputPorts.TryGetValue(name, out int actualWidth) || actualWidth != width)
+                if (!ScalarPortTypeMatches(input, expectedRoot.Inputs[ordinal]) ||
+                    !inputPorts.TryGetValue(name, out JsonElement actualInput) || !PortContractMatches(input, actualInput))
                     throw new InvalidDataException("Scheduled root input binding differs from its ordered formal type or HWIR port.");
             }
             string outputName = output.GetProperty("name").GetString() ?? "";
-            int outputWidth = output.GetProperty("type").GetProperty("width").GetInt32();
-            if (outputWidth != expectedRoot.Output || !outputPorts.TryGetValue(outputName, out int actualOutputWidth) ||
-                actualOutputWidth != outputWidth || additionalPorts.TryGetValue(outputName, out int expectedWidth) && expectedWidth != outputWidth)
+            if (!ScalarPortTypeMatches(output, expectedRoot.Output) ||
+                !outputPorts.TryGetValue(outputName, out JsonElement actualOutput) || !PortContractMatches(output, actualOutput) ||
+                additionalPorts.TryGetValue(outputName, out int expectedWidth) && expectedWidth != expectedRoot.Output.Width)
                 throw new InvalidDataException("Scheduled root output binding differs from its companion or HWIR port.");
         }
         if (!seen.SetEquals(rootInterfaces.Keys))
             throw new InvalidDataException("Scheduled architecture omits a root from the approved schedule.");
+        HashSet<string> expectedOutputs = new(additionalPorts.Keys, StringComparer.Ordinal);
+        JsonElement primaryBinding = rootRows.EnumerateArray().Single(row => row.GetProperty("rootId").GetString() == rootId);
+        string primaryOutput = primaryBinding.GetProperty("output").GetProperty("name").GetString()!;
+        if (outputPorts.Count != additionalPorts.Count + 1 || !outputPorts.ContainsKey(primaryOutput) ||
+            additionalPorts.Keys.Any(name => !outputPorts.ContainsKey(name)) ||
+            additionalPorts.Keys.Contains(primaryOutput, StringComparer.Ordinal))
+            throw new InvalidDataException("Scheduled root output names differ from the retained result bindings and HWIR interface.");
     }
 
     private static bool IsCompilationResultV1(byte[] response)
@@ -240,6 +333,7 @@ public sealed class CSharpHlsScheduledPublication
             !Same(Text(root, "producerImageSha256"), expected.ProducerImageSha256) ||
             !Same(Text(root, "producerSourceSnapshotSha256"), expected.ProducerSourceSnapshotSha256) ||
             !Same(Text(root, "scheduleSha256"), expected.ScheduleSha256) ||
+            Text(root, "defaultRootId") != rootId ||
             Text(root, "publicationStatus") != "CandidateOnly" ||
             !root.TryGetProperty("toolchain", out JsonElement toolchain) || toolchain.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("producerReceipt", out JsonElement receipt) || receipt.ValueKind != JsonValueKind.Null ||
@@ -282,6 +376,8 @@ public sealed class CSharpHlsScheduledPublication
                     .GetProperty("sha256").GetString() != constraintsSha) ||
             expected.ManagedRtlRequested != (rtlSha is not null))
             throw new InvalidDataException("Managed scheduled result inventory omits or contradicts required artifacts.");
+        if (!Same(Text(root, "hwirSha256"), ArtifactSha(artifacts, "transition-design")))
+            throw new InvalidDataException("Managed scheduled result HWIR digest differs from the transition-design artifact.");
         JsonElement[] selectedRoots = root.GetProperty("roots").EnumerateArray()
             .Where(row => row.GetProperty("rootId").GetString() == rootId).Take(2).ToArray();
         string? designSha = ArtifactSha(artifacts, "transition-design");

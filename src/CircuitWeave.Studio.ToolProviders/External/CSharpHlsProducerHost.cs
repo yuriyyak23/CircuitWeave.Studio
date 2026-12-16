@@ -872,6 +872,7 @@ public static partial class CSharpHlsProducerHost
         string stageRoot = preview.StageRoot;
         List<PinnedRuntimeLease> leases = new();
         bool success = false;
+        JsonDocument? managedCompilation = null;
         if (!preview.TryBegin(approval)) throw new UnauthorizedAccessException("One-use C# HLS approval is invalid, stale, or already consumed.");
         try
         {
@@ -1088,7 +1089,6 @@ public static partial class CSharpHlsProducerHost
             byte[] receiptBytes = [];
             string? atomicReceiptSha256 = null;
             string? constraintsSha256 = null;
-            JsonDocument? managedCompilation = null;
             string? guestPublication;
             if (preview.Schedule is null && !preview.IsDirectPacked)
             {
