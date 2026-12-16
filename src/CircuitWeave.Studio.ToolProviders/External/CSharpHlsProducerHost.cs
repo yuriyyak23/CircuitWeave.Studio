@@ -547,7 +547,7 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
         if (clockedProfile is not null)
             previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
-        if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}`ncompare-forwarding`nboth");
+        if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
         if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
         DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
@@ -1156,6 +1156,14 @@ public static partial class CSharpHlsProducerHost
                 string? Optional(string name, bool required) => required ? Pin(name) : row.GetProperty(name).ValueKind == JsonValueKind.Null
                     ? null : throw new InvalidDataException("Unrequested stage artifact.");
                 using var selected = JsonDocument.Parse(preview.Schedule!.Bytes,new JsonDocumentOptions { AllowDuplicateProperties = false });
+                if (requested is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
+                {
+                    var supplied = selected.RootElement.GetProperty("certificate");
+                    if (supplied.ValueKind != JsonValueKind.Object || !JsonElement.DeepEquals(supplied, row.GetProperty("certificate")))
+                        throw new InvalidDataException("Stage result did not use the approved schedule.");
+                }
+                else if (row.GetProperty("certificate").ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException("Unexpected schedule claim before scheduling.");
                 bool dedicated = selected.RootElement.TryGetProperty("dedicatedForwarding",out var forward) && forward.GetBoolean();
                 int? registers = requested is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl ? row.GetProperty("forwardingRegisters").GetInt32() : null;
                 if (row.GetProperty("dedicatedForwarding").GetBoolean() != dedicated || registers is < 0 or > 4096)
@@ -1518,6 +1526,8 @@ public static partial class CSharpHlsProducerHost
             roots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
             roots[0].GetProperty("designArtifactSha256").GetString() != designSha ||
             roots[0].GetProperty("validatorDigest").GetString() != proof.GetProperty("validatorDigest").GetString() ||
+            roots[0].GetProperty("rtlArtifactSha256").GetString() != artifactDigests.GetValueOrDefault("transition-rtl") ||
+            roots[0].GetProperty("rtlArtifactId").GetString() != (ids.Contains("transition-rtl") ? "transition-rtl" : null) ||
             proof.GetProperty("rtlSha256").GetString() != artifactDigests.GetValueOrDefault("transition-rtl") ||
             proof.GetProperty("verification").GetString() != "NotRun" || proof.GetProperty("independentlyVerified").GetBoolean())
             throw new InvalidDataException("Managed root, RTL or validation pins disagree.");

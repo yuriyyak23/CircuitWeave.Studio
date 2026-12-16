@@ -10,7 +10,6 @@ public sealed record CSharpHlsPackedRunPins(string ManifestSha256, string Reques
     public string? HostResponseSha256 { get; init; }
     public int HostExitCode { get; init; }
     public string? CaptureSha256 { get; init; }
-    public string? CaptureReceiptBytesSha256 { get; init; }
     public ReadOnlyMemory<byte> PackedCompanion { get; init; }
 }
 
@@ -56,7 +55,7 @@ public static class CSharpHlsPackedPublication
                 var expected = new StudioCSharpHlsTransitionExpectedV1(
                     StudioCSharpHlsTransitionProfile.DirectPacked, run.RequestSha256,
                     catalog.CoreSnapshotSha256!, companionPin, run.ProducerImageSha256,
-                    run.ProducerSourceSnapshotSha256, run.CaptureSha256, run.CaptureReceiptBytesSha256,
+                    run.ProducerSourceSnapshotSha256, run.CaptureSha256, null,
                     null, design.Rtl?.RawSha256 is not null)
                 { PackedCompanion = run.PackedCompanion.IsEmpty ? companionBytes : run.PackedCompanion };
                 _ = CSharpHlsTransitionResultReader.Read(run.HostExitCode, run.HostResponse.Span,

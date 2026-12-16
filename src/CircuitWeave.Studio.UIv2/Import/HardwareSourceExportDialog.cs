@@ -372,14 +372,6 @@ internal static class HardwareSourceExportDialog
                 host.ProjectCaptureReceipt?.CaptureSha256 ?? throw new InvalidDataException("Missing packed project capture.");
             VerifyProjectLineage(run, capture, host.RequestSha256);
             byte[] response = run.ProducerResponse.ToArray();
-            string? captureReceiptBytesSha256;
-            if (host.GeneratorRouteReceiptBytes is { Length: > 0 } routeBytes)
-                captureReceiptBytesSha256 = Convert.ToHexStringLower(SHA256.HashData(routeBytes));
-            else if (host.ProjectCaptureReceipt is { } captureReceipt)
-                captureReceiptBytesSha256 = Convert.ToHexStringLower(SHA256.HashData(
-                    JsonSerializer.SerializeToUtf8Bytes(captureReceipt,
-                        new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false })));
-            else captureReceiptBytesSha256 = null;
             var pins = new CSharpHlsPackedRunPins(host.ManifestSha256, host.RequestSha256,
                 host.ProducerImageSha256, host.ProducerSourceSnapshotSha256)
             {
@@ -387,7 +379,6 @@ internal static class HardwareSourceExportDialog
                 HostResponseSha256 = host.StandardOutputSha256,
                 HostExitCode = host.ExitCode,
                 CaptureSha256 = capture,
-                CaptureReceiptBytesSha256 = captureReceiptBytesSha256
             };
             bool accepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
                 ct => openPacked(run.PublicationPath, pins, ct), actionToken, run.KeepPublication);
