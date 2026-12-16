@@ -15,12 +15,24 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
     public CSharpHlsStopStage? StopAfter { get; init; }
     public bool CompareForwarding { get; init; }
     public CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
+    public bool RetainSchedule { get; init; }
+    public CSharpHlsStoredSchedule? ResumeSchedule { get; init; }
 }
 public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
+public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
+public sealed record CSharpHlsStageKey(string Stage, string Sha256, IReadOnlyList<string> Dependencies);
+public sealed record CSharpHlsScheduleAssignment(string OperationId, int StartCycle, string? ResourceId, int? ResourceInstance);
+public sealed record CSharpHlsScheduleEvidence(string ProblemSha256, IReadOnlyList<CSharpHlsScheduleAssignment> Assignments);
 public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid Invocation, string RequestSha256,
     string SnapshotSha256, string SemanticId, string BirId, string? ArchitectureId, string? HwirSha256,
     string? RtlSha256, string StdoutSha256, string ApprovalNonce)
 {
+    public IReadOnlyList<CSharpHlsStageKey> StageKeys { get; internal init; } = [];
+    public string? ScheduleInputSha256 { get; internal init; }
+    public string? ResumedCheckpointSha256 { get; internal init; }
+    public string? ResumedScheduleKey { get; internal init; }
+    public CSharpHlsStoredSchedule? StoredSchedule { get; internal init; }
+    public CSharpHlsScheduleEvidence? ScheduleEvidence { get; internal init; }
     public string? CheckpointSha256 { get; internal init; }
     public byte[]? CheckpointBytes { get; internal init; }
     public bool DedicatedForwarding { get; internal init; }
@@ -445,6 +457,7 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
 /// <summary>Runs a pinned Core producer in the existing WSL cgroup host and a closed bubblewrap filesystem.</summary>
 public static partial class CSharpHlsProducerHost
 {
+    public const int MaximumStoredScheduleBytes = 256 * 1024;
     public const int MaximumRequestBytes = 384 * 1024 * 1024;
     public const int MaximumSemanticContextBytes = 12 * 1024 * 1024;
     public const int MaximumOutputBytesPerStream = 512 * 1024;
@@ -515,17 +528,27 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Stage-only RTL intent is inconsistent.");
             if (scheduled.CompareForwarding && scheduled.StopAfter is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl))
                 throw new InvalidDataException("Comparison requires an HWIR or RTL stop.");
+            if ((scheduled.RetainSchedule || scheduled.ResumeSchedule is not null) &&
+                (scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
+                 scheduled.ResumeCheckpoint is not null || scheduled.CompareForwarding))
+                throw new InvalidDataException("Use the schedule store with a single Schedule, HWIR or RTL stage run.");
+            if (scheduled.ResumeSchedule is { } saved)
+            {
+                RequireScheduleConstraints(scheduleDocument.RootElement);
+                if (saved.Bytes.Length is < 1 or > MaximumStoredScheduleBytes)
+                    throw new InvalidDataException("Schedule entry exceeds the Core store limit.");
+                byte[] retained = saved.Bytes.ToArray();
+                string key = saved.StageKey.ToLowerInvariant();
+                ReadStoredSchedule(retained, key);
+                scheduled = scheduled with { ResumeSchedule = new(key, retained) };
+            }
             if (scheduled.ResumeCheckpoint is { } resume)
             {
                 if (!profile.EnableStageCheckpoints ||
                     scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
                     scheduled.CompareForwarding || resume.Bytes.Length is < 1 or > 64 * 1024 * 1024)
                     throw new InvalidDataException("Checkpoint resume requires a bounded Schedule, HWIR, or RTL stage without comparison.");
-                JsonElement scheduleRoot = scheduleDocument.RootElement;
-                bool hasNullCertificate = !scheduleRoot.TryGetProperty("certificate", out JsonElement inputCertificate) ||
-                    inputCertificate.ValueKind == JsonValueKind.Null;
-                if (scheduleRoot.GetProperty("schema").GetString() != "circuitweave.schedule-constraints/v1" || !hasNullCertificate)
-                    throw new InvalidDataException("Checkpoint resume requires schedule constraints with a null certificate.");
+                RequireScheduleConstraints(scheduleDocument.RootElement);
                 byte[] resumeBytes = resume.Bytes.ToArray();
                 string resumeSha = Convert.ToHexString(SHA256.HashData(resumeBytes));
                 if (!EqualDigest(resumeSha, resume.Sha256))
@@ -575,6 +598,10 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
         if (scheduled?.ResumeCheckpoint is { } resumeCheckpoint)
             previewDigest = HashText($"{previewDigest}\nresume-stage-v1\n{resumeCheckpoint.Sha256}");
+        if (scheduled?.RetainSchedule == true)
+            previewDigest = HashText($"{previewDigest}\nschedule-store-v1");
+        if (scheduled?.ResumeSchedule is { } resumeSchedule)
+            previewDigest = HashText($"{previewDigest}\nresume-schedule-v1\n{resumeSchedule.StageKey}\n{Convert.ToHexStringLower(SHA256.HashData(resumeSchedule.Bytes.Span))}");
         if (clockedProfile is not null)
             previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
@@ -986,6 +1013,12 @@ public static partial class CSharpHlsProducerHost
                 await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, resumeCheckpoint.Sha256.ToLowerInvariant() + ".cw-stage"),
                     resumeCheckpoint.Bytes, cancellationToken).ConfigureAwait(false);
             }
+            bool useScheduleStore = preview.Schedule is { RetainSchedule: true } || preview.Schedule?.ResumeSchedule is not null;
+            string scheduleStoreRoot = Path.Combine(publicationRoot, "schedules");
+            if (useScheduleStore) Directory.CreateDirectory(scheduleStoreRoot);
+            if (preview.Schedule?.ResumeSchedule is { } retainedSchedule)
+                await File.WriteAllBytesAsync(Path.Combine(scheduleStoreRoot, retainedSchedule.StageKey + ".cw-schedule"),
+                    retainedSchedule.Bytes, cancellationToken).ConfigureAwait(false);
             await CopyPinnedFilesAsync(preview.Profile.RuntimeDirectory, coreRoot, producer.Files,
                 cancellationToken).ConfigureAwait(false);
             await CopyHashPinnedFilesAsync(system.RuntimeDirectory, runtimeRoot,
@@ -1122,6 +1155,9 @@ public static partial class CSharpHlsProducerHost
             if (segmentedSnapshot) guestArgs.AddRange(["--snapshot-input", "/input/snapshot.json"]);
             if (exportCheckpoint || preview.ResumeCheckpoint is not null) guestArgs.AddRange(["--stage-store", "/output/stages"]);
             if (preview.ResumeCheckpoint is { } resume) guestArgs.AddRange(["--resume-stage", resume.Sha256.ToLowerInvariant()]);
+            if (useScheduleStore) guestArgs.AddRange(["--schedule-store", "/output/schedules"]);
+            if (preview.Schedule?.ResumeSchedule is { } savedSchedule)
+                guestArgs.AddRange(["--resume-schedule", savedSchedule.StageKey]);
             if (preview.StopAfter is { } terminal) guestArgs.AddRange(["--stop-after", terminal.ToString().ToLowerInvariant()]);
             else guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.Schedule is { } schedule)
@@ -1158,6 +1194,9 @@ public static partial class CSharpHlsProducerHost
                 ["WINDIR"] = systemRoot,
                 ["PATH"] = Path.Combine(systemRoot, "System32")
             };
+            var writableOutputs = new List<string> { workspaceWsl };
+            if (exportCheckpoint) writableOutputs.Add(stageStoreWsl);
+            if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
             ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                 processRunner ?? new BoundedProcessRunner(), wslExe, preview.Profile.Distribution,
                 systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, guestArgs, stageRoot,
@@ -1172,7 +1211,7 @@ public static partial class CSharpHlsProducerHost
                     "core/" + Entrypoint, "host/cw-run-nobody-bind-data",
                     preview.Profile.FirtoolWslPath.TrimStart('/')
                 }).ToArray(), shellDashWsl: "/usr/bin/dash",
-                writableOutputDirectoriesWsl: exportCheckpoint ? [workspaceWsl, stageStoreWsl] : [workspaceWsl])
+                writableOutputDirectoriesWsl: writableOutputs.ToArray())
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
@@ -1212,15 +1251,20 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Stage report differs from the approved request.");
                 string? Optional(string name, bool required) => required ? Pin(name) : row.GetProperty(name).ValueKind == JsonValueKind.Null
                     ? null : throw new InvalidDataException("Unrequested stage artifact.");
+                string? architectureId = Optional("architectureId", requested != CSharpHlsStopStage.Bir);
+                var stageKeys = ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"),
+                    requested, architectureId);
                 using var selected = JsonDocument.Parse(preview.Schedule!.Bytes,new JsonDocumentOptions { AllowDuplicateProperties = false });
+                CSharpHlsScheduleEvidence? certificateEvidence = null;
                 if (requested is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
                 {
-                    var supplied = selected.RootElement.GetProperty("certificate");
                     JsonElement returnedCertificate = row.GetProperty("certificate");
                     if (returnedCertificate.ValueKind != JsonValueKind.Object ||
-                        (preview.ResumeCheckpoint is null &&
-                         (supplied.ValueKind != JsonValueKind.Object || !JsonElement.DeepEquals(supplied, returnedCertificate))))
+                        (preview.ResumeCheckpoint is null && preview.Schedule.ResumeSchedule is null &&
+                         (!selected.RootElement.TryGetProperty("certificate", out var supplied) ||
+                          supplied.ValueKind != JsonValueKind.Object || !JsonElement.DeepEquals(supplied, returnedCertificate))))
                         throw new InvalidDataException("Stage result did not use the approved schedule.");
+                    certificateEvidence = ReadScheduleEvidence(returnedCertificate, JsonNamingPolicy.CamelCase);
                 }
                 else if (row.GetProperty("certificate").ValueKind != JsonValueKind.Null)
                     throw new InvalidDataException("Unexpected schedule claim before scheduling.");
@@ -1237,15 +1281,7 @@ public static partial class CSharpHlsProducerHost
                     alternative = new(other.GetProperty("invocation").GetGuid(),OtherPin("architectureId"),
                         other.GetProperty("dedicatedForwarding").GetBoolean(),other.GetProperty("forwardingRegisters").GetInt32(),
                         OtherPin("hwirSha256"),requested == CSharpHlsStopStage.Rtl ? OtherPin("rtlSha256") : null);
-                    var keys = row.GetProperty("stages").GetProperty("keys");
-                    if (keys.GetArrayLength() != (requested == CSharpHlsStopStage.Rtl ? 6 : 5) ||
-                        keys[3].GetProperty("step").GetInt32() != 3 ||
-                        !EqualDigest(OtherPin("scheduleSha256"), keys[3].GetProperty("digest").GetString()!) ||
-                        !EqualDigest(Pin("architectureId"), keys[2].GetProperty("digest").GetString()!) ||
-                        !keys[3].GetProperty("dependencies").EnumerateArray().Select(x => x.GetString())
-                            .SequenceEqual(new[] { keys[1].GetProperty("digest").GetString() }) ||
-                        !keys[4].GetProperty("dependencies").EnumerateArray().Select(x => x.GetString())
-                            .SequenceEqual(new[] { Pin("architectureId"), OtherPin("scheduleSha256") }) ||
+                    if (!EqualDigest(OtherPin("scheduleSha256"), stageKeys[3].Sha256) ||
                         alternative.Invocation == Guid.Empty || alternative.Invocation == row.GetProperty("invocation").GetGuid() ||
                         alternative.DedicatedForwarding == dedicated || alternative.ForwardingRegisters is < 0 or > 4096 ||
                         EqualDigest(alternative.ArchitectureId,Pin("architectureId")) ||
@@ -1254,6 +1290,28 @@ public static partial class CSharpHlsProducerHost
                 }
                 else if (row.GetProperty("alternative").ValueKind != JsonValueKind.Null)
                     throw new InvalidDataException("Unexpected alternative architecture.");
+                CSharpHlsStoredSchedule? storedSchedule = null;
+                if (useScheduleStore)
+                {
+                    CSharpHlsStageKey scheduleKey = stageKeys[3];
+                    if (preview.Schedule.ResumeSchedule is { } expected && expected.StageKey != scheduleKey.Sha256)
+                        throw new InvalidDataException("Reopened Schedule returned a different stage key.");
+                    string path = Path.Combine(scheduleStoreRoot, scheduleKey.Sha256 + ".cw-schedule");
+                    SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
+                    await using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    if (file.Length is < 1 or > MaximumStoredScheduleBytes)
+                        throw new InvalidDataException("Schedule entry exceeds the Core store limit.");
+                    byte[] bytes = new byte[(int)file.Length];
+                    await file.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+                    if (file.ReadByte() != -1 || (preview.Schedule.ResumeSchedule is { } saved &&
+                        !bytes.AsSpan().SequenceEqual(saved.Bytes.Span)))
+                        throw new InvalidDataException("Schedule store entry changed.");
+                    CSharpHlsScheduleEvidence storedEvidence = ReadStoredSchedule(bytes, scheduleKey.Sha256, stageKeys[1].Sha256);
+                    if (certificateEvidence is null || storedEvidence.ProblemSha256 != certificateEvidence.ProblemSha256 ||
+                        !storedEvidence.Assignments.SequenceEqual(certificateEvidence.Assignments))
+                        throw new InvalidDataException("Stored schedule certificate differs from the stage report.");
+                    storedSchedule = new(scheduleKey.Sha256, bytes);
+                }
                 string? checkpointSha = null;
                 byte[]? checkpoint = null;
                 if (exportCheckpoint)
@@ -1284,10 +1342,14 @@ public static partial class CSharpHlsProducerHost
                         throw new InvalidDataException("Compiler stage checkpoint digest differs from its report.");
                 }
                 return (null,new CSharpHlsStageObservation(requested, row.GetProperty("invocation").GetGuid(),Pin("requestSha256"),Pin("snapshotSha256"),
-                    Pin("semanticId"),Pin("birId"),Optional("architectureId", requested != CSharpHlsStopStage.Bir),
+                    Pin("semanticId"),Pin("birId"),architectureId,
                     Optional("hwirSha256", requested is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
                     Optional("rtlSha256",requested == CSharpHlsStopStage.Rtl),process.CapturedStdoutSha256,approval.Nonce) { DedicatedForwarding = dedicated, ForwardingRegisters = registers, Alternative = alternative,
-                    CheckpointSha256 = checkpointSha, CheckpointBytes = checkpoint });
+                    CheckpointSha256 = checkpointSha, CheckpointBytes = checkpoint,
+                    ScheduleInputSha256 = preview.ScheduleSha256, StageKeys = stageKeys,
+                    ResumedCheckpointSha256 = preview.ResumeCheckpoint?.Sha256,
+                    ResumedScheduleKey = preview.Schedule.ResumeSchedule?.StageKey, StoredSchedule = storedSchedule,
+                    ScheduleEvidence = certificateEvidence });
             }
             byte[] receiptBytes = [];
             string? atomicReceiptSha256 = null;
@@ -1498,6 +1560,92 @@ public static partial class CSharpHlsProducerHost
             !Regex.IsMatch(value, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant))
             throw new InvalidDataException("Scheduled producer response has an invalid input constraints digest.");
         return value;
+    }
+
+    private static void RequireScheduleConstraints(JsonElement schedule)
+    {
+        if (schedule.GetProperty("schema").GetString() != "circuitweave.schedule-constraints/v1" ||
+            (schedule.TryGetProperty("certificate", out JsonElement certificate) && certificate.ValueKind != JsonValueKind.Null))
+            throw new InvalidDataException("Resume requires schedule constraints without a certificate.");
+    }
+
+    private static CSharpHlsScheduleEvidence ReadStoredSchedule(ReadOnlyMemory<byte> bytes, string key, string? birKey = null)
+    {
+        if (bytes.Length is < 1 or > MaximumStoredScheduleBytes ||
+            key.Length != 64 || !key.All(char.IsAsciiHexDigitLower))
+            throw new InvalidDataException("Expected a bounded schedule entry with a canonical stage key.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        {
+            MaxDepth = 12, AllowDuplicateProperties = false
+        });
+        JsonElement row = document.RootElement;
+        if (row.GetProperty("Schema").GetString() != "circuitweave.schedule-stage/v1" ||
+            row.GetProperty("Key").GetString() != key ||
+            row.GetProperty("Bir").GetString() is not { Length: 64 } bir ||
+            !bir.All(char.IsAsciiHexDigitLower) || (birKey is not null && bir != birKey) ||
+            row.GetProperty("Certificate").ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Schedule store entry does not match its stage identity.");
+        return ReadScheduleEvidence(row.GetProperty("Certificate"), naming: null);
+    }
+
+    private static CSharpHlsScheduleEvidence ReadScheduleEvidence(JsonElement certificate, JsonNamingPolicy? naming)
+    {
+        string Name(string property) => naming?.ConvertName(property) ?? property;
+        if (certificate.GetProperty(Name("ProblemDigest")).GetString() is not { Length: 64 } problem ||
+            !problem.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Invalid schedule certificate problem digest.");
+        JsonElement assignments = certificate.GetProperty(Name("Assignments"));
+        if (assignments.ValueKind != JsonValueKind.Array || assignments.GetArrayLength() is < 1 or > 128)
+            throw new InvalidDataException("Invalid schedule certificate assignment count.");
+        var result = new List<CSharpHlsScheduleAssignment>(assignments.GetArrayLength());
+        var operationIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement row in assignments.EnumerateArray())
+        {
+            if (row.GetProperty(Name("OperationId")).GetString() is not { Length: > 0 } operation ||
+                !operationIds.Add(operation))
+                throw new InvalidDataException("Duplicate or missing scheduled operation identity.");
+            int cycle = row.GetProperty(Name("StartCycle")).GetInt32();
+            string? resource = row.GetProperty(Name("ResourceId")).GetString();
+            JsonElement instance = row.GetProperty(Name("ResourceInstance"));
+            result.Add(new(operation, cycle, resource, instance.ValueKind == JsonValueKind.Null ? null : instance.GetInt32()));
+        }
+        return new(problem, result.AsReadOnly());
+    }
+
+    private static IReadOnlyList<CSharpHlsStageKey> ReadApprovedStageKeys(JsonElement rows,
+        CSharpHlsStopStage terminal, string? architectureId)
+    {
+        string[] names = ["Semantic", "BIR", "Architecture", "Schedule", "HWIR", "RTL"];
+        int[][] parents = [[], [0], [1], [1], [2, 3], [4]];
+        int count = terminal switch
+        {
+            CSharpHlsStopStage.Bir => 2,
+            CSharpHlsStopStage.Architecture => 3,
+            CSharpHlsStopStage.Schedule => 4,
+            CSharpHlsStopStage.Hwir => 5,
+            CSharpHlsStopStage.Rtl => 6,
+            _ => throw new InvalidDataException("Unknown terminal compiler stage.")
+        };
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != count)
+            throw new InvalidDataException("Compiler stage graph differs from the requested terminal stage.");
+
+        var keys = new CSharpHlsStageKey[count];
+        for (int index = 0; index < count; index++)
+        {
+            JsonElement row = rows[index];
+            if (row.GetProperty("step").GetInt32() != index ||
+                row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Unexpected compiler stage key.");
+
+            string[] expected = parents[index].Select(parent => keys[parent].Sha256).ToArray();
+            if (!row.GetProperty("dependencies").EnumerateArray().Select(value => value.GetString())
+                .SequenceEqual(expected, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("Compiler stage graph has inconsistent dependencies.");
+            keys[index] = new(names[index], digest, Array.AsReadOnly(expected));
+        }
+        if (architectureId is not null && !EqualDigest(architectureId, keys[2].Sha256))
+            throw new InvalidDataException("Architecture identity differs from its stage key.");
+        return Array.AsReadOnly(keys);
     }
 
     private static JsonDocument ReadManagedCompilationResultResponse(byte[] stdout,

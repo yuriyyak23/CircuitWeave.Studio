@@ -1,6 +1,6 @@
 # Studio current status · Strategy 4.0
 
-Updated 2026-12-16 from permitted Studio production sources at local revision `c1e107247e490195d5478adc76a9cee25c0977ad` (local `master`). Full prior receipts and dated audit details remain in [status history](STATUS-HISTORY-2026-12-16.md). Historical evidence applies only to its recorded revisions and inputs.
+Updated 2026-12-16 from permitted Studio production sources at local revision `244a832ef90dc56524cea6db3eb94d3a808c9148` (local `master`). Full prior receipts and dated audit details remain in [status history](STATUS-HISTORY-2026-12-16.md). Historical evidence applies only to its recorded revisions and inputs.
 
 ## Confirmed production mechanisms
 
@@ -10,6 +10,8 @@ Updated 2026-12-16 from permitted Studio production sources at local revision `c
 - Core produces `circuitweave.csharp-hls-compilation-result/v1`. The scheduled Host-to-Integration path parses this result in `CSharpHlsScheduledPublication.Bind`: it checks request/snapshot/manifest/image/source/schedule identities, the approved toolchain, the complete artifact inventory against the loaded publication and captured bytes, root/HWIR bindings, retained schedule and timing architecture. The managed scheduled candidate explicitly requires `policy=NotEstablished`, `verification=NotRun`, `independentlyVerified=false`, and null producer/publication/atomic receipts; acceptance is candidate publication admission, not an assertion of independent verification.
 - Scalar `--result-format compilation-v1` support is separate from the scheduled binding above. Its full live consumer run and accepted Catalog admission have not been demonstrated by this status.
 - Workspace handoff retains the last accepted publication when candidate opening fails or is cancelled.
+- UIv2 capture and project routes use HardwareSourceExportDialog → CSharpHlsBuildCoordinator → CSharpHlsProducerHost. The dialog can stop after BIR, Architecture, Schedule, HWIR, or RTL. The Host approves pinned inputs and calls Core --stop-after. Successful stage observations expose the returned stage DAG and physical IDs. Forwarding comparison is available for supported scheduled stages.
+- Schedule checkpoints use Core --schedule-store and --resume-schedule. UIv2 saves a .cw-schedule checkpoint after Schedule and can reopen it with the exact request and null-certificate constraints to continue Schedule, HWIR, or RTL. Stage checkpoints remain a separate --stage-store / --resume-stage path. Approval pins schedule entry bytes and stage key, which Core verifies on resume. These flows do not populate saved variants in Catalog or connect project pin replacement lifecycle.
 
 ## Open Strategy 4 work
 
@@ -18,7 +20,7 @@ Updated 2026-12-16 from permitted Studio production sources at local revision `c
 - ARCH-01/02 and DEV-10/11/23. Carry per-root input/output bindings and certificate-backed effective latency, II, and resource assignments through UIv2.
 - AD-04/05. Consume typed Architecture Model data for storage, memory, resources, interfaces, and hierarchy.
 - DEV-12/21. Complete Host-constraint integration into cyclic scheduling and verify fail-closed behavior across profiles. The scheduled publication reader currently validates retained schedule identity, timing, ordered root interfaces and HWIR ports; broader profile coverage and runtime evidence remain open.
-- AD-06/07. Reuse content-addressed workspace artifacts with stage dependency invalidation.
+- AD-06/07. Reuse content-addressed workspace artifacts with stage dependency invalidation. UIv2 can save and reopen Schedule and stage checkpoints through the Host, but persisted workspace DAG/catalog variant discovery and project retention pin replacement are not connected.
 - DEV-14–18/22. Expose hierarchy and semantic-to-hardware navigation from accepted metadata.
 - Complete the unchanged Actual8080 ADC route through signed generator observation, common compilation, RTL, and accepted UIv2 publication.
 - Complete RAM admission, explicit Prototype isolation receipt handling, and remaining operation cancellation/cleanup. Scheduled CompilationResult/v1 source admission is implemented as described above; a live run and runtime acceptance remain unverified.
@@ -49,4 +51,8 @@ OpenROAD executable/process integration and UIv2 simulation-action integration w
 
 ## Packed reset reader source recheck · 2026-12-16
 
-At current raw `master` ref pointer `c1e107247e490195d5478adc76a9cee25c0977ad`, the allowed `CircuitWeave.Studio.Integration/CSharpHlsRequestEnvelopeReader.cs` uses `RespectRequiredConstructorParameters = true`, distinguishes absent `resetBits` from explicit `null`, requires a nonempty exact-width shared reset for v1, and explicit-null shared reset plus complete per-register controls for v2/v3. Existing bounded fixtures document positive v1/v2/v3 and refusals for wrong width and contradictory reset data. This is source/fixture evidence only; Studio reader runtime remains `NotRun`. `CircuitWeave.Studio.WinUI` was not inspected or used.
+At current raw `master` ref pointer `244a832ef90dc56524cea6db3eb94d3a808c9148`, the allowed `CircuitWeave.Studio.Integration/CSharpHlsRequestEnvelopeReader.cs` uses `RespectRequiredConstructorParameters = true`, distinguishes absent `resetBits` from explicit `null`, requires a nonempty exact-width shared reset for v1, and explicit-null shared reset plus complete per-register controls for v2/v3. Existing bounded fixtures document positive v1/v2/v3 and refusals for wrong width and contradictory reset data. This is source/fixture evidence only; Studio reader runtime remains `NotRun`. `CircuitWeave.Studio.WinUI` was not inspected or used.
+
+## UIv2 compilation stage and schedule workflow · 2026-12-16
+
+At Studio 244a832ef90dc56524cea6db3eb94d3a808c9148 and Core 87ad2d6c4c2735407ab3a0fdfd9a48ab4dc4851b, the ordinary non-WinUI HardwareSourceExportDialog selects a stage and calls CSharpHlsBuildCoordinator.BuildStageAsync; the shared coordinator prepares capture/project input, obtains one-use approval, and reaches Host RunStageAsync / Core --stop-after. The success result reports stage outputs and physical IDs. For Schedule, UI saves and reopens .cw-schedule through --schedule-store / --resume-schedule with exact request identity and null-certificate constraints; --stage-store / --resume-stage remain a separate checkpoint path. Approval binds schedule bytes and stage key, which Core rechecks. Optional forwarding comparison is available. This is source-level integration. The .NET build attempt did not start twice because Windows could not allocate process resources. Tests, host execution, durable recovery and project retention have not been verified. Project pin replacement and Catalog saved-variant discovery remain unconnected. WinUI was not inspected.
