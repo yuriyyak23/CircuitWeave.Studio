@@ -1,0 +1,131 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.Integration;
+
+/// <summary>Diagnostic projection of a Core loop witness. This does not independently verify HWIR semantics.</summary>
+public sealed record StudioRamLoopWitness(
+    string BirSha256,
+    string RequestSha256,
+    string SnapshotSha256,
+    string HwirSha256,
+    string? RtlSha256,
+    int MaximumIterations,
+    int MaximumEnabledEdges,
+    string CompareNode,
+    string InductionRegister,
+    string IncrementNode,
+    string CompletionEdge,
+    string Clock,
+    string Enable,
+    IReadOnlyList<string> SharedUnits)
+{
+    public const string EvidenceBoundary = "Pinned Core diagnostic witness; independent loop, allocation, HWIR and RTL semantic verification has not been performed by Studio.";
+}
+
+public static class CSharpHlsRamLoopReader
+{
+    private const string WitnessSchema = "circuitweave.ram-loop-bound/v1";
+    private const string AllocationSchema = "circuitweave.ram-allocation/v1";
+    private const string LineageSchema = "circuitweave.ram-architecture-lineage/v1";
+    private const int MaximumBytes = 1024 * 1024;
+
+    public static StudioRamLoopWitness Read(ReadOnlyMemory<byte> witnessBytes,
+        ReadOnlyMemory<byte> allocationBytes, ReadOnlyMemory<byte> lineageBytes, int maximumEnabledEdges)
+    {
+        if (witnessBytes.Length is < 1 or > MaximumBytes || allocationBytes.Length is < 1 or > MaximumBytes ||
+            lineageBytes.Length is < 1 or > MaximumBytes || maximumEnabledEdges < 1)
+            throw new InvalidDataException("RAM loop witness inputs exceed the diagnostic reader bounds.");
+
+        using var witnessDoc = JsonDocument.Parse(witnessBytes, Options);
+        using var allocationDoc = JsonDocument.Parse(allocationBytes, Options);
+        using var lineageDoc = JsonDocument.Parse(lineageBytes, Options);
+        JsonElement witness = witnessDoc.RootElement;
+        JsonElement certificate = witness.GetProperty("certificate");
+        JsonElement allocationRoot = allocationDoc.RootElement;
+        JsonElement lineage = lineageDoc.RootElement;
+        RequireSchema(certificate, "schema", WitnessSchema);
+        RequireSchema(allocationRoot, "schema", AllocationSchema);
+        RequireSchema(lineage, "schema", LineageSchema);
+
+        JsonElement loop = certificate.GetProperty("loop");
+        JsonElement architecture = certificate.GetProperty("architecture");
+        string bir = Pin(loop, "birSha256");
+        string request = Pin(certificate, "requestSha256");
+        string snapshot = Pin(certificate, "snapshotSha256");
+        string hwir = Pin(certificate, "hwirSha256");
+        string? rtl = OptionalPin(certificate, "rtlSha256");
+        string allocationPin = Pin(witness, "allocationSha256");
+        string lineagePin = Pin(witness, "architectureLineageSha256");
+        if (!Equal(allocationPin, Hash(allocationBytes.Span)) || !Equal(lineagePin, Hash(lineageBytes.Span)))
+            throw new InvalidDataException("RAM loop witness does not pin the supplied allocation and architecture lineage bytes.");
+        Match(Pin(allocationRoot, "requestSha256"), request, "request");
+        Match(Pin(allocationRoot, "snapshotSha256"), snapshot, "snapshot");
+        Match(Pin(allocationRoot, "hwirSha256"), hwir, "HWIR");
+        Match(Pin(lineage, "requestSha256"), request, "request");
+        Match(Pin(lineage, "snapshotSha256"), snapshot, "snapshot");
+        Match(Pin(lineage, "hwirSha256"), hwir, "HWIR");
+        Match(Pin(lineage, "ramBirSha256"), bir, "RAM BIR");
+        Match(OptionalPin(lineage, "rtlSha256"), rtl, "RTL");
+
+        JsonElement allocation = allocationRoot.GetProperty("allocation");
+        JsonElement metrics = allocationRoot.GetProperty("metrics");
+        if (allocation.ValueKind != JsonValueKind.Object || metrics.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("RAM allocation plan or metrics are malformed.");
+        Match(Pin(allocation, "birSha256"), bir, "RAM BIR");
+        Match(Pin(metrics, "birSha256"), bir, "RAM BIR");
+        Match(Pin(metrics, "hwirSha256"), hwir, "HWIR");
+        if (!JsonElement.DeepEquals(architecture, metrics) ||
+            !JsonElement.DeepEquals(loop.GetProperty("phases"), allocation.GetProperty("phases")) ||
+            metrics.GetProperty("sharedOpcode").GetString() != lineage.GetProperty("sharedOpcode").GetString())
+            throw new InvalidDataException("RAM control witness has different metrics, phases or opcode.");
+        Match(OptionalPin(allocationRoot, "rtlSha256"), rtl, "allocation RTL");
+        int witnessEdges = loop.GetProperty("maximumEnabledEdges").GetInt32();
+        int phases = allocation.GetProperty("phases").GetArrayLength();
+        int expanded = allocation.GetProperty("units").EnumerateArray()
+            .Where(unit => unit.TryGetProperty("timing", out var timing) && timing.ValueKind == JsonValueKind.Object)
+            .SelectMany(unit => unit.GetProperty("uses").EnumerateArray())
+            .Select(use => use.GetProperty("phase").GetInt32()).Distinct().Count();
+        // RamAllocationPlan.MaximumEnabledEdges expands each multi-cycle phase once.
+        if (phases < 1 || witnessEdges < 1 ||
+            1L + (witnessEdges - 1L) / phases * (phases + 3L * expanded) != maximumEnabledEdges)
+            throw new InvalidDataException("RAM loop bound differs from the pinned transaction timing limit.");
+        int iterations = loop.GetProperty("maximumIterations").GetInt32();
+        if (iterations < 1 || iterations > witnessEdges)
+            throw new InvalidDataException("RAM loop iteration bound is outside the enabled-edge bound.");
+
+        string[] sharedUnits = certificate.GetProperty("sharedUnits").EnumerateArray()
+            .Select(item => item.ValueKind == JsonValueKind.String ? item.GetString()! :
+                throw new InvalidDataException("RAM loop shared unit identity is malformed."))
+            .ToArray();
+        if (sharedUnits.Any(string.IsNullOrWhiteSpace) || sharedUnits.Distinct(StringComparer.Ordinal).Count() != sharedUnits.Length)
+            throw new InvalidDataException("RAM loop shared unit identities are empty or duplicated.");
+
+        if (!sharedUnits.SequenceEqual(allocation.GetProperty("units").EnumerateArray()
+                .Select(unit => unit.GetProperty("id").GetString()).Order(StringComparer.Ordinal), StringComparer.Ordinal))
+            throw new InvalidDataException("Loop witness shared units differ from the RAM plan.");
+        return new(bir, request, snapshot, hwir, rtl, iterations, maximumEnabledEdges,
+            Text(certificate, "compareNode"), Text(certificate, "inductionRegister"),
+            Text(certificate, "incrementNode"), Text(certificate, "completionEdge"),
+            Text(certificate, "clock"), Text(certificate, "enable"), Array.AsReadOnly(sharedUnits));
+    }
+
+    private static readonly JsonDocumentOptions Options = new() { MaxDepth = 32, AllowDuplicateProperties = false };
+    private static void RequireSchema(JsonElement row, string field, string expected)
+    { if (Text(row, field) != expected) throw new InvalidDataException("Unsupported RAM lineage schema."); }
+    private static string Text(JsonElement row, string field) => row.GetProperty(field).GetString() is { Length: > 0 } value
+        ? value : throw new InvalidDataException("Malformed RAM loop witness field " + field + ".");
+    private static string Pin(JsonElement row, string field) => IsDigest(Text(row, field))
+        ? Text(row, field) : throw new InvalidDataException("Malformed RAM loop pin " + field + ".");
+    private static string? OptionalPin(JsonElement row, string field)
+    {
+        if (!row.TryGetProperty(field, out JsonElement value) || value.ValueKind == JsonValueKind.Null) return null;
+        string pin = value.GetString() ?? throw new InvalidDataException("Malformed optional RAM loop pin " + field + ".");
+        return IsDigest(pin) ? pin : throw new InvalidDataException("Malformed optional RAM loop pin " + field + ".");
+    }
+    private static bool IsDigest(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
+    private static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private static bool Equal(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static void Match(string? actual, string? expected, string label)
+    { if (!Equal(actual, expected)) throw new InvalidDataException("RAM loop " + label + " identity mismatch."); }
+}

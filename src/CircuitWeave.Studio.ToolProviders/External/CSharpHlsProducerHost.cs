@@ -10,6 +10,14 @@ using CircuitWeave.Studio.Integration;
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 public enum CSharpHlsStopStage { Bir, Architecture, Schedule, Hwir, Rtl }
+public sealed class CSharpHlsBackendException(StudioCSharpHlsBackendFailure failure)
+    : Exception($"BackendFailed · invocation {failure.Invocation}\nRequest {failure.RequestSha256}\n" +
+        $"Reported snapshot {failure.SnapshotSha256}\nHWIR digest only · {failure.HwirSha256 ?? "unavailable"}\n" +
+        $"Checkpoint digest · {failure.CheckpointSha256 ?? "unavailable"}\nPublication and verification · NotRun\n" +
+        string.Join("\n", failure.DiagnosticSummary.Take(6)))
+{
+    public StudioCSharpHlsBackendFailure Failure { get; } = failure;
+}
 public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl)
 {
     public CSharpHlsStopStage? StopAfter { get; init; }
@@ -19,7 +27,10 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
     public CSharpHlsStoredSchedule? ResumeSchedule { get; init; }
 }
 /// <summary>RAM semantic BIR checkpoint control, independent of scalar schedule input.</summary>
-public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null);
+public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null)
+{
+    public string? SharedOpcode { get; init; }
+}
 public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStageKey(string Stage, string Sha256, IReadOnlyList<string> Dependencies);
@@ -448,6 +459,8 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public string? AtomicReceiptSha256 { get; }
     public CSharpHlsHostReceipt HostReceipt { get; }
     public StudioCSharpHlsTransitionResultV1? TransitionResult { get; internal init; }
+    public StudioRamArchitecture? RamArchitecture { get; internal init; }
+    public StudioRamLoopWitness? RamLoop { get; internal init; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
     public void KeepPublication()
@@ -523,8 +536,11 @@ public static partial class CSharpHlsProducerHost
         bool directPacked = clockedProfile == "hwp-packed-transition-v1";
         if (memoryBir is not null)
         {
+            if (memoryBir.SharedOpcode is not (null or "add" or "mul" or "add,mul" or "mul3") ||
+                memoryBir.StopAfterBir && memoryBir.SharedOpcode is not null)
+                throw new InvalidDataException("Select a supported sharing policy only for RAM compilation after BIR.");
             if (clockedProfile != "hwp-bounded-ram-1r1w-v1" || scheduled is not null ||
-                !profile.EnableStageCheckpoints)
+                (memoryBir.StopAfterBir || memoryBir.ResumeCheckpoint is not null) && !profile.EnableStageCheckpoints)
                 throw new InvalidDataException("Memory BIR checkpoint controls require an enabled RAM profile and an independent stage or resume request.");
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
             {
@@ -629,6 +645,7 @@ public static partial class CSharpHlsProducerHost
         if (memoryBir is not null)
         {
             previewDigest = HashText($"{previewDigest}\nmemory-bir-stage-v1\n{memoryBir.StopAfterBir}");
+            previewDigest = HashText($"{previewDigest}\nram-allocation-v1\n{memoryBir.SharedOpcode ?? "dedicated"}");
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
                 previewDigest = HashText($"{previewDigest}\nresume-memory-bir-v1\n{memoryResume.Sha256}");
         }
@@ -1200,6 +1217,8 @@ public static partial class CSharpHlsProducerHost
                 guestArgs.AddRange(["--resume-schedule", savedSchedule.StageKey]);
             if (preview.StopAfter is { } terminal) guestArgs.AddRange(["--stop-after", terminal.ToString().ToLowerInvariant()]);
             else guestArgs.AddRange(["--result-format", "compilation-v1"]);
+            if (preview.MemoryBir?.SharedOpcode is { } opcode)
+                guestArgs.AddRange(["--architecture", "temporal", "--architecture-unit", opcode]);
             if (preview.Schedule is { } schedule)
             {
                 guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
@@ -1258,6 +1277,20 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Core producer exceeded the bounded stdout/stderr capture limit.");
             if (process.ExitCode != 0)
             {
+                if ((preview.ClockedProfile is not null || preview.Schedule is not null) &&
+                    EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)), process.CapturedStdoutSha256))
+                {
+                    using var approvedFailure = JsonDocument.Parse(UnwrapTransition(preview.RequestBytes),
+                        new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                    var descriptor = approvedFailure.RootElement.GetProperty("companion");
+                    using var payload = JsonDocument.Parse(Convert.FromBase64String(descriptor.GetProperty("base64").GetString()!),
+                        new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                    string? snapshotPin = payload.RootElement.TryGetProperty("snapshotSha256", out var snapshotField)
+                        ? snapshotField.GetString() : null;
+                    if (CSharpHlsBackendFailureReader.TryRead(process.ExitCode, process.StandardOutput,
+                        preview.RequestSha256, snapshotPin) is { } failure)
+                        throw new CSharpHlsBackendException(failure);
+                }
                 string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
                 if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
                 throw new InvalidDataException("Core producer refused or failed (exit " +
@@ -1494,12 +1527,12 @@ public static partial class CSharpHlsProducerHost
             if (constraintsSha256 is not null)
                 await ValidatePublishedConstraintsDigestAsync(manifestPath, outputFiles,
                     constraintsSha256, cancellationToken).ConfigureAwait(false);
-            byte[]? validatedProvenanceBytes = null;
+            ManagedEvidence? validatedEvidence = null;
             if (managedCompilation is not null)
-                validatedProvenanceBytes = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
+                validatedEvidence = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
                     managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken,
                     preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
-                    preview.MemoryBir?.ResumeCheckpoint).ConfigureAwait(false);
+                    preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode).ConfigureAwait(false);
             StudioCSharpHlsTransitionResultV1? transitionResult = null;
             if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
             {
@@ -1522,7 +1555,7 @@ public static partial class CSharpHlsProducerHost
                 string coreSnapshot = transitionProfile == StudioCSharpHlsTransitionProfile.ExplicitClocked
                     ? companionDocument.RootElement.GetProperty("snapshotSha256").GetString()!
                     : result.GetProperty("snapshotSha256").GetString()!;
-                byte[] provenanceBytes = validatedProvenanceBytes ??
+                byte[] provenanceBytes = validatedEvidence?.Provenance ??
                     throw new InvalidDataException("Validated transition provenance bytes are missing.");
                 var expectedTransition = new StudioCSharpHlsTransitionExpectedV1(transitionProfile,
                     preview.RequestSha256, coreSnapshot, companion.GetProperty("sha256").GetString()!,
@@ -1556,7 +1589,8 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(runtimeRoot, recursive: true);
             Directory.Delete(inputRoot, recursive: true);
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
-                atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult };
+                atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
+                    RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop };
             success = true;
             return (run, null);
         }
@@ -1860,10 +1894,12 @@ public static partial class CSharpHlsProducerHost
         catch { document.Dispose(); throw; }
     }
 
-    private static async Task<byte[]> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
+    private sealed record ManagedEvidence(byte[] Provenance, StudioRamArchitecture? Architecture, StudioRamLoopWitness? Loop);
+
+    private static async Task<ManagedEvidence> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
         IReadOnlyList<OutputFile> outputFiles, JsonElement result, byte[] approvedRequestBytes,
         string? clockedProfile, CancellationToken token, CSharpHlsScheduledInput? approvedResume = null,
-        CSharpHlsStageCheckpoint? approvedMemoryBirResume = null)
+        CSharpHlsStageCheckpoint? approvedMemoryBirResume = null, string? approvedOpcode = null)
     {
         byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(manifestBytes)), result.GetProperty("manifestSha256").GetString()!) ||
@@ -1924,6 +1960,7 @@ public static partial class CSharpHlsProducerHost
 
         // A matching file inventory alone cannot bind the advertised root to its design.
         byte[]? pinnedProvenanceBytes = null;
+        var ramBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         async Task<JsonDocument> ReadPinnedAsync(string id, string expectedKind = "CandidateRunProvenance",
             long maximumBytes = 2 * 1024 * 1024)
         {
@@ -1939,6 +1976,7 @@ public static partial class CSharpHlsProducerHost
             if (input.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(content)),artifactDigests[id]))
                 throw new InvalidDataException("Changed managed evidence.");
             if (id == "transition-provenance") pinnedProvenanceBytes = content;
+            if (id is "ram-loop-bound" or "ram-allocation" or "ram-architecture-lineage") ramBytes.Add(id, content);
             return JsonDocument.Parse(content,new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         }
         if (approvedResume is not null)
@@ -2038,7 +2076,28 @@ public static partial class CSharpHlsProducerHost
         foreach (string key in new[] { "rootId", "status", "code", "designArtifactId", "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
             if (!JsonElement.DeepEquals(reported[0].GetProperty(key), roots[0].GetProperty(key)))
                 throw new InvalidDataException("Managed root differs from design index.");
-        return pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned.");
+        StudioRamArchitecture? architecture = null;
+        StudioRamLoopWitness? loop = null;
+        string[] ramIds = ["ram-allocation", "ram-architecture-lineage", "ram-loop-bound"];
+        if (transactionFsm)
+        {
+            if (!ramIds.All(ids.Contains))
+                throw new InvalidDataException("Missing RAM allocation, architecture lineage or loop witness.");
+            foreach (string id in ramIds)
+            {
+                using var pinned = await ReadPinnedAsync(id).ConfigureAwait(false);
+            }
+            byte[] plan = ramBytes[ramIds[0]], lineage = ramBytes[ramIds[1]];
+            architecture = CSharpHlsRamAllocationReader.Read(plan, lineage,
+                result.GetProperty("requestSha256").GetString()!, result.GetProperty("snapshotSha256").GetString()!,
+                designSha, artifactDigests.GetValueOrDefault("transition-rtl"), approvedOpcode);
+            loop = CSharpHlsRamLoopReader.Read(ramBytes[ramIds[2]], plan, lineage,
+                result.GetProperty("transactionCompletion").GetProperty("maximumCompletionEnabledEdges").GetInt32());
+        }
+        else if (approvedOpcode is not null || ramIds.Any(ids.Contains))
+            throw new InvalidDataException("RAM allocation requires the approved transaction FSM profile.");
+        return new(pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned."),
+            architecture, loop);
     }
 
     private static void ValidateTransactionCompletionHwir(JsonElement design, JsonElement completion)

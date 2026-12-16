@@ -147,6 +147,8 @@ internal static class HardwareSourceExportDialog
             coreTarget.Items.Add(stage);
         coreTarget.SelectedIndex = 0;
         CheckBox resumeCoreStage = new() { Content = "Resume from saved Schedule or checkpoint" };
+        Button runRamRequest = new() { Content = "Run RAM architecture request…", IsEnabled = false };
+        AutomationProperties.SetHelpText(runRamRequest, producerRouteReason);
         CheckBox compareForwarding = new() { Content = "Compare forwarding allocation" };
         TextBlock coreStageActivity = new() { TextWrapping = TextWrapping.Wrap };
         TextBlock coreStageResult = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -214,6 +216,7 @@ internal static class HardwareSourceExportDialog
             cancelBridge.IsEnabled = busy && bridgeCancellation is { IsCancellationRequested: false } && !closing;
             cancelCoreHls.IsEnabled = busy && producerCancellation is { IsCancellationRequested: false } && !closing;
             runCoreHls.IsEnabled = producerRouteAvailable && !busy && coreHlsProfileFilesPresent;
+            runRamRequest.IsEnabled = producerRouteAvailable && !busy && coreHlsProfileFilesPresent;
             runCoreProjectHls.IsEnabled = producerRouteAvailable && !busy && coreProjectCaptureAvailable;
             reuseCapture.IsEnabled = runCoreProjectHls.IsEnabled && projectSnapshot.CaptureSha256 is not null;
             keepSnapshot.IsEnabled = !busy;
@@ -990,6 +993,98 @@ internal static class HardwareSourceExportDialog
             if (lastCoreStage?.StoredSchedule is { } schedule)
                 await SaveCoreStageFileAsync(schedule.StageKey + ".cw-schedule", schedule.Bytes);
         });
+        var ramDetails = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var ramReport = new Expander { Header = "Last RAM candidate", Visibility = Visibility.Collapsed,
+            Content = new ScrollViewer { Content = ramDetails, MaxHeight = 320 } };
+        runRamRequest.Click += (_, _) => _ = RunProducerActionAsync(async () =>
+        {
+            if (sampleDirectory is null || !producerRouteAvailable || !coreHlsProfileFilesPresent) return;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            producerCancellation = lifetime;
+            CancellationToken actionToken = lifetime.Token;
+            UpdateExportState();
+            try
+            {
+                async Task<byte[]?> PickAsync(string extension, int limit)
+                {
+                    var picker = new FileOpenPicker(window.AppWindow.Id);
+                    picker.FileTypeFilter.Add(extension);
+                    string? path = (await picker.PickSingleFileAsync())?.Path;
+                    if (path is null || Retired()) return null;
+                    await using var inputStream = File.OpenRead(path);
+                    if (inputStream.Length < 1 || inputStream.Length > limit)
+                        throw new InvalidDataException("RAM input exceeds its size limit or is empty.");
+                    byte[] data = new byte[checked((int)inputStream.Length)];
+                    await inputStream.ReadExactlyAsync(data, actionToken);
+                    if (inputStream.ReadByte() != -1 || extension == ".cw-stage" &&
+                        !string.Equals(Path.GetFileNameWithoutExtension(path), Convert.ToHexString(SHA256.HashData(data)), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("RAM input changed or checkpoint digest differs from its filename.");
+                    return data;
+                }
+                var target = new ComboBox { Header = "RAM target" };
+                target.Items.Add("Candidate publication with RTL");
+                target.Items.Add("BIR checkpoint");
+                target.SelectedIndex = 0;
+                var policy = new ComboBox { Header = "Physical allocation" };
+                string?[] opcodes = [null, "add", "mul", "add,mul", "mul3"];
+                foreach (string label in new[] { "Dedicated", "Shared ADD", "Shared MUL", "Shared ADD and MUL", "Multi-cycle MUL" })
+                    policy.Items.Add(label);
+                policy.SelectedIndex = 0;
+                target.SelectionChanged += (_, _) => policy.IsEnabled = target.SelectedIndex == 0;
+                var resume = new CheckBox { Content = "Resume a pinned BIR checkpoint (.cw-stage)" };
+                var options = new StackPanel { Spacing = 8 };
+                options.Children.Add(target);
+                options.Children.Add(policy);
+                options.Children.Add(resume);
+                options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                    Text = "Choose a prepared RAM request JSON. Sharing requires a compatible cyclic FSM. Candidate diagnostics stay in this import session." });
+                if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                    Title = "RAM architecture", Content = options, PrimaryButtonText = "Choose request", CloseButtonText = "Cancel" }, actionToken)) return;
+                bool bir = target.SelectedIndex == 1;
+                string? opcode = bir ? null : opcodes[policy.SelectedIndex];
+                if (await PickAsync(".json", CSharpHlsProducerHost.MaximumRequestBytes) is not { } request) return;
+                CSharpHlsStageCheckpoint? checkpoint = null;
+                if (resume.IsChecked == true)
+                {
+                    if (await PickAsync(".cw-stage", 64 * 1024 * 1024) is not { } bytes) return;
+                    checkpoint = new(Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes);
+                }
+                var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
+                var external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
+                var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = bir || checkpoint is not null };
+                if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
+                var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode };
+                Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
+                {
+                    var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
+                        Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
+                            Text = $"{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : policy.SelectedItem)}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? "none"}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                    bool accepted = await ConfirmAsync(approval, actionToken);
+                    if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
+                    return accepted;
+                });
+                coreStageActivity.Text = "RAM · Preparing approved inputs";
+                var outcome = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
+                await using var candidate = outcome.Run;
+                if (Retired()) return;
+                if (outcome.Stage is { } observation) ShowCoreStage(observation);
+                else if (candidate is not null)
+                {
+                    ramDetails.Text = RamArchitecturePresentation.Describe(candidate);
+                    ramReport.Visibility = Visibility.Visible;
+                    ramReport.IsExpanded = true;
+                    coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";
+                }
+                else coreStageActivity.Text = "RAM · Cancelled before execution";
+            }
+            catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
+            { if (!Retired()) coreStageActivity.Text = "RAM · Cancelled"; }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException))
+            { if (!Retired()) { coreStageActivity.Text = "RAM · " + ex.Message; ShowError(ex); } }
+            finally { producerCancellation = null; if (!Retired()) UpdateExportState(); }
+        });
         runCoreHls.Click += (_, _) => _ = RunProducerActionAsync(async () =>
         {
             if (sampleDirectory is null || !coreHlsProfileFilesPresent) return;
@@ -1593,6 +1688,8 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(compareForwarding);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
+        controls.Children.Add(runRamRequest);
+        controls.Children.Add(ramReport);
         controls.Children.Add(coreStageActivity);
         controls.Children.Add(completedStage);
         controls.Children.Add(TwoButtons(saveCoreCheckpoint, saveCoreSchedule));
