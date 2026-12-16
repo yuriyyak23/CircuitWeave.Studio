@@ -4,7 +4,15 @@ using CircuitWeave.Studio.Contracts;
 namespace CircuitWeave.Studio.Integration;
 
 public sealed record CSharpHlsPackedRunPins(string ManifestSha256, string RequestSha256,
-    string ProducerImageSha256, string ProducerSourceSnapshotSha256);
+    string ProducerImageSha256, string ProducerSourceSnapshotSha256)
+{
+    public ReadOnlyMemory<byte> HostResponse { get; init; }
+    public string? HostResponseSha256 { get; init; }
+    public int HostExitCode { get; init; }
+    public string? CaptureSha256 { get; init; }
+    public string? CaptureReceiptBytesSha256 { get; init; }
+    public ReadOnlyMemory<byte> PackedCompanion { get; init; }
+}
 
 public static class CSharpHlsPackedPublication
 {
@@ -18,6 +26,13 @@ public static class CSharpHlsPackedPublication
         }
         if (run is not null && !string.Equals(session.ProjectManifestSha256, run.ManifestSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Packed manifest differs from the approved run.");
+        if (run is not null)
+        {
+            if (run.HostResponse.IsEmpty || run.HostResponseSha256 is null ||
+                !string.Equals(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(run.HostResponse.Span)),
+                    run.HostResponseSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Packed host response differs from its pinned stdout bytes.");
+        }
 
         var catalog = CompiledDesignCatalog.Project(session);
         if (catalog is null || catalog.Designs is not [var design] ||
@@ -33,6 +48,20 @@ public static class CSharpHlsPackedPublication
         var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
         try
         {
+            if (run is not null)
+            {
+                byte[] companionBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, packed, 65536, companionPin);
+                byte[] provenanceBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
+                    CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
+                var expected = new StudioCSharpHlsTransitionExpectedV1(
+                    StudioCSharpHlsTransitionProfile.DirectPacked, run.RequestSha256,
+                    catalog.CoreSnapshotSha256!, companionPin, run.ProducerImageSha256,
+                    run.ProducerSourceSnapshotSha256, run.CaptureSha256, run.CaptureReceiptBytesSha256,
+                    null, design.Rtl?.RawSha256 is not null)
+                { PackedCompanion = run.PackedCompanion.IsEmpty ? companionBytes : run.PackedCompanion };
+                _ = CSharpHlsTransitionResultReader.Read(run.HostExitCode, run.HostResponse.Span,
+                    provenanceBytes, expected);
+            }
             using var companion = JsonDocument.Parse(
                 CSharpHlsVerifiedPublicationArtifact.Read(session, packed, 65536, companionPin), options);
             using var evidence = JsonDocument.Parse(CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,

@@ -8,7 +8,22 @@ using CircuitWeave.Studio.ToolProviders;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
-public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl);
+public enum CSharpHlsStopStage { Bir, Architecture, Schedule, Hwir, Rtl }
+public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl)
+{
+    public CSharpHlsStopStage? StopAfter { get; init; }
+    public bool CompareForwarding { get; init; }
+}
+public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid Invocation, string RequestSha256,
+    string SnapshotSha256, string SemanticId, string BirId, string? ArchitectureId, string? HwirSha256,
+    string? RtlSha256, string StdoutSha256, string ApprovalNonce)
+{
+    public bool DedicatedForwarding { get; internal init; }
+    public int? ForwardingRegisters { get; internal init; }
+    public CSharpHlsForwardingAlternative? Alternative { get; internal init; }
+}
+public sealed record CSharpHlsForwardingAlternative(Guid Invocation, string ArchitectureId, bool DedicatedForwarding,
+    int ForwardingRegisters, string HwirSha256, string? RtlSha256);
 
 /// <summary>Machine-local pins for one self-contained Linux Core producer and its RTL tool.</summary>
 public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string RuntimeDirectory,
@@ -265,6 +280,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
     public string? ScheduleSha256 => Schedule?.Sha256;
+    public CSharpHlsStopStage? StopAfter => Schedule?.StopAfter;
     public bool IsDirectPacked { get; internal init; }
     public string? ClockedProfile { get; internal init; }
     public byte[] CopyRequestBytes() => RequestBytes.ToArray();
@@ -486,7 +502,11 @@ public static partial class CSharpHlsProducerHost
             if (!string.Equals(scheduleDocument.RootElement.GetProperty("requestSha256").GetString(),
                     Convert.ToHexString(SHA256.HashData(frozenRequest)), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule belongs to another request.");
-            scheduled = new(frozenSchedule, pin, scheduled.EmitRtl);
+            if (scheduled.StopAfter is { } stop && (!Enum.IsDefined(stop) || scheduled.EmitRtl != (stop == CSharpHlsStopStage.Rtl)))
+                throw new InvalidDataException("Stage-only RTL intent is inconsistent.");
+            if (scheduled.CompareForwarding && scheduled.StopAfter is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl))
+                throw new InvalidDataException("Comparison requires an HWIR or RTL stop.");
+            scheduled = scheduled with { Bytes = frozenSchedule, Sha256 = pin };
         }
         ValidateLegacyRequestVersion(semanticRequest);
 
@@ -527,6 +547,8 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
         if (clockedProfile is not null)
             previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
+        if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}`ncompare-forwarding`nboth");
+        if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
         DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
@@ -875,6 +897,21 @@ public static partial class CSharpHlsProducerHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
+        if (preview.StopAfter is not null) throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
+        return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Publication!;
+    }
+
+    public static async Task<CSharpHlsStageObservation> RunStageAsync(CSharpHlsProducerRunPreview preview,
+        CSharpHlsRunApproval approval, IToolProcessRunner? processRunner = null, CancellationToken cancellationToken = default)
+    {
+        if (preview.StopAfter is null) throw new InvalidOperationException("A stage preview is required.");
+        return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Observation!;
+    }
+
+    private static async Task<(CSharpHlsProducerRun? Publication, CSharpHlsStageObservation? Observation)> ExecuteApprovedAsync(
+        CSharpHlsProducerRunPreview preview, CSharpHlsRunApproval approval, IToolProcessRunner? processRunner,
+        CancellationToken cancellationToken)
+    {
         string stageRoot = preview.StageRoot;
         List<PinnedRuntimeLease> leases = new();
         bool success = false;
@@ -1028,10 +1065,12 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
-            guestArgs.AddRange(["--result-format", "compilation-v1"]);
+            if (preview.StopAfter is { } terminal) guestArgs.AddRange(["--stop-after", terminal.ToString().ToLowerInvariant()]);
+            else guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.Schedule is { } schedule)
             {
                 guestArgs.AddRange(["--schedule", "/input/schedule.json", "--schedule-sha256", schedule.Sha256]);
+                if (schedule.CompareForwarding) guestArgs.AddRange(["--compare-forwarding", "both"]);
                 if (schedule.EmitRtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             }
             if (preview.ClockedProfile is not null)
@@ -1089,6 +1128,60 @@ public static partial class CSharpHlsProducerHost
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
             }
 
+            if (preview.StopAfter is { } requested)
+            {
+                if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot,"workspace")).Any())
+                    throw new InvalidDataException("Stage-only run wrote a publication.");
+                using var report = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                var row = report.RootElement;
+                string Pin(string field) => row.GetProperty(field).GetString() is { Length: 64 } s && s.All(Uri.IsHexDigit)
+                    ? s : throw new InvalidDataException("Invalid compiler stage pin.");
+                using var approvedRequest = JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                var approvedCompanion = approvedRequest.RootElement.GetProperty("companion");
+                byte[] companionBytes = Convert.FromBase64String(approvedCompanion.GetProperty("base64").GetString()!);
+                using var companionDoc = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                if (!EqualDigest(Pin("scheduleInputSha256"),preview.ScheduleSha256!) ||
+                    !EqualDigest(Pin("producerImageSha256"),preview.ProducerImageSha256) ||
+                    !EqualDigest(Pin("producerSourceSnapshotSha256"),preview.ProducerSourceSnapshotSha256) ||
+                    !EqualDigest(Pin("companionSha256"),approvedCompanion.GetProperty("sha256").GetString()!) ||
+                    !EqualDigest(Pin("companionSha256"),Convert.ToHexString(SHA256.HashData(companionBytes))) ||
+                    !EqualDigest(Pin("snapshotSha256"),companionDoc.RootElement.GetProperty("snapshotSha256").GetString()!) ||
+                    row.GetProperty("invocation").GetGuid() == Guid.Empty ||
+                    row.GetProperty("schema").GetString() != "circuitweave.compiler-stage-result/v1" ||
+                    row.GetProperty("stage").GetString() != requested.ToString() || row.GetProperty("status").GetString() != "CandidateOnly" ||
+                    row.GetProperty("publication").GetString() != "NotRun" || row.GetProperty("verification").GetString() != "NotRun" ||
+                    row.GetProperty("independentlyVerified").GetBoolean() || !EqualDigest(Pin("requestSha256"),preview.RequestSha256) ||
+                    !EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)),process.CapturedStdoutSha256))
+                    throw new InvalidDataException("Stage report differs from the approved request.");
+                string? Optional(string name, bool required) => required ? Pin(name) : row.GetProperty(name).ValueKind == JsonValueKind.Null
+                    ? null : throw new InvalidDataException("Unrequested stage artifact.");
+                using var selected = JsonDocument.Parse(preview.Schedule!.Bytes,new JsonDocumentOptions { AllowDuplicateProperties = false });
+                bool dedicated = selected.RootElement.TryGetProperty("dedicatedForwarding",out var forward) && forward.GetBoolean();
+                int? registers = requested is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl ? row.GetProperty("forwardingRegisters").GetInt32() : null;
+                if (row.GetProperty("dedicatedForwarding").GetBoolean() != dedicated || registers is < 0 or > 4096)
+                    throw new InvalidDataException("Invalid primary forwarding allocation.");
+                CSharpHlsForwardingAlternative? alternative = null;
+                if (preview.Schedule.CompareForwarding)
+                {
+                    var other = row.GetProperty("alternative");
+                    string OtherPin(string key) => other.GetProperty(key).GetString() is { Length: 64 } s && s.All(Uri.IsHexDigit)
+                        ? s : throw new InvalidDataException("Invalid alternative pin.");
+                    alternative = new(other.GetProperty("invocation").GetGuid(),OtherPin("architectureId"),
+                        other.GetProperty("dedicatedForwarding").GetBoolean(),other.GetProperty("forwardingRegisters").GetInt32(),
+                        OtherPin("hwirSha256"),requested == CSharpHlsStopStage.Rtl ? OtherPin("rtlSha256") : null);
+                    if (alternative.Invocation == Guid.Empty || alternative.Invocation == row.GetProperty("invocation").GetGuid() ||
+                        alternative.DedicatedForwarding == dedicated || alternative.ForwardingRegisters is < 0 or > 4096 ||
+                        EqualDigest(alternative.ArchitectureId,Pin("architectureId")) ||
+                        requested != CSharpHlsStopStage.Rtl && other.GetProperty("rtlSha256").ValueKind != JsonValueKind.Null)
+                        throw new InvalidDataException("Inconsistent storage comparison.");
+                }
+                else if (row.GetProperty("alternative").ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException("Unexpected alternative architecture.");
+                return (null,new CSharpHlsStageObservation(requested, row.GetProperty("invocation").GetGuid(),Pin("requestSha256"),Pin("snapshotSha256"),
+                    Pin("semanticId"),Pin("birId"),Optional("architectureId", requested != CSharpHlsStopStage.Bir),
+                    Optional("hwirSha256", requested is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
+                    Optional("rtlSha256",requested == CSharpHlsStopStage.Rtl),process.CapturedStdoutSha256,approval.Nonce) { DedicatedForwarding = dedicated, ForwardingRegisters = registers, Alternative = alternative });
+            }
             byte[] receiptBytes = [];
             string? atomicReceiptSha256 = null;
             string? constraintsSha256 = null;
@@ -1101,25 +1194,12 @@ public static partial class CSharpHlsProducerHost
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                     preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
             }
-            else if (IsCompilationResultV1(process.StandardOutput))
+            else
             {
                 managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
                     UnwrapTransition(preview.RequestBytes), preview.RequestSha256, preview.ProducerImageSha256,
                     preview.ProducerSourceSnapshotSha256, preview.ScheduleSha256, preview.ClockedProfile);
                 var result = managedCompilation.RootElement;
-                constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
-                guestPublication = result.GetProperty("publication").GetString();
-            }
-            else
-            {
-                using var response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
-                var result = response.RootElement;
-                if (result.TryGetProperty("schema",out _) || result.GetProperty("status").GetString() != "CandidateOnly" ||
-                    result.GetProperty("code").GetString() != "CWHLS0000" ||
-                    result.GetProperty("scheduleSha256").GetString() != preview.ScheduleSha256 ||
-                    preview.ClockedProfile is not null && (!preview.IsDirectPacked || result.GetProperty("rtlSha256").GetString() is not { Length: 64 }) ||
-                    !EqualDigest(result.GetProperty("requestSha256").GetString() ?? "", preview.RequestSha256))
-                    throw new InvalidDataException("Legacy transition response differs from the approved run.");
                 constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
                 guestPublication = result.GetProperty("publication").GetString();
             }
@@ -1160,7 +1240,7 @@ public static partial class CSharpHlsProducerHost
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt);
             success = true;
-            return run;
+            return (run, null);
         }
         finally
         {
@@ -1298,6 +1378,8 @@ public static partial class CSharpHlsProducerHost
             byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
             using JsonDocument companionDocument = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16 });
             bool descriptor = clockedProfile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1";
+            if (clockedProfile is not null and not ("hwp-clocked-sync-enable-v1" or "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1"))
+                throw new InvalidDataException("Unsupported explicit clocked profile.");
             string? expectedSnapshot = descriptor ? null : companionDocument.RootElement.GetProperty("snapshotSha256").GetString();
             if (!EqualDigest(Convert.ToHexString(SHA256.HashData(companionBytes)), Text(companion,"sha256") ?? "") ||
                 !descriptor && expectedSnapshot is null ||
@@ -1380,12 +1462,19 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Managed CompilationResult/v1 artifact is not the manifest artifact with the same identity.");
             artifactDigests.Add(id, sha);
         }
-        if (ids.Count == 0 || !ids.Contains("transition-provenance") || !ids.Contains("transition-design") ||
+        string profileId = result.GetProperty("profileId").GetString() ?? "";
+        if (profileId is not ("hwp-clocked-fixed-pipeline-v1" or "hwp-clocked-sync-enable-v1" or
+            "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1") ||
+            ids.Count == 0 || !ids.Contains("transition-provenance") || !ids.Contains("transition-design") ||
             (result.GetProperty("scheduleSha256").ValueKind == JsonValueKind.String) != ids.Contains("retained-schedule") ||
             !ids.Contains("csharp-hls-design-index") ||
+            profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" &&
+                (ids.Contains("retained-schedule") || ids.Contains("schedule-constraints")) ||
             !ids.Contains("retained-schedule") && (!ids.Contains("transition-rtl") || ids.Contains("schedule-constraints")) ||
-            result.GetProperty("profileId").GetString() == "hwp-packed-transition-v1" && (!artifactDigests.TryGetValue("packed-transition",out var packed) || !EqualDigest(packed,result.GetProperty("companionSha256").GetString()!)) ||
-            result.GetProperty("profileId").GetString() == "hwp-bounded-ram-1r1w-v1" && (!artifactDigests.TryGetValue("ram-transition",out var ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!)) ||
+            profileId == "hwp-packed-transition-v1" && (!artifactDigests.TryGetValue("packed-transition",out var packed) || !EqualDigest(packed,result.GetProperty("companionSha256").GetString()!) || ids.Contains("ram-transition")) ||
+            profileId == "hwp-bounded-ram-1r1w-v1" && (!artifactDigests.TryGetValue("ram-transition",out var ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!) || ids.Contains("packed-transition")) ||
+            profileId is not "hwp-packed-transition-v1" && ids.Contains("packed-transition") ||
+            profileId is not "hwp-bounded-ram-1r1w-v1" && ids.Contains("ram-transition") ||
             !artifactDigests.TryGetValue("transition-design", out string? designSha) ||
             !EqualDigest(designSha, result.GetProperty("hwirSha256").GetString()!) ||
             manifestDocument.RootElement.GetProperty("artifacts").GetArrayLength() != ids.Count ||
@@ -1393,7 +1482,48 @@ public static partial class CSharpHlsProducerHost
             result.TryGetProperty("constraintsSha256", out JsonElement constraints) && constraints.ValueKind == JsonValueKind.String &&
                 (!artifactDigests.TryGetValue("schedule-constraints", out string? constraintsArtifactSha) ||
                  !EqualDigest(constraintsArtifactSha, constraints.GetString()!)))
-            throw new InvalidDataException("Managed scheduled CompilationResult/v1 omits required candidate artifacts.");
+            throw new InvalidDataException("Managed CompilationResult/v1 omits required candidate artifacts.");
+
+        // A matching file inventory alone cannot bind the advertised root to its design.
+        async Task<JsonDocument> ReadPinnedAsync(string id)
+        {
+            var row = result.GetProperty("artifacts").EnumerateArray().Single(a => a.GetProperty("id").GetString() == id);
+            if (row.GetProperty("kind").GetString() != "CandidateRunProvenance" || row.GetProperty("byteLength").GetInt64() > 2 * 1024 * 1024)
+                throw new InvalidDataException("Unexpected managed evidence kind or size.");
+            string file = Path.Combine(Path.GetDirectoryName(manifestPath)!, row.GetProperty("relativePath").GetString()!);
+            SafeToolPaths.CheckComponentsNoLinks(file, directory: false);
+            await using var input = new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous);
+            if (input.Length != row.GetProperty("byteLength").GetInt64()) throw new InvalidDataException("Changed managed evidence size.");
+            byte[] content = new byte[(int)input.Length];
+            await input.ReadExactlyAsync(content,token).ConfigureAwait(false);
+            if (input.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(content)),artifactDigests[id]))
+                throw new InvalidDataException("Changed managed evidence.");
+            return JsonDocument.Parse(content,new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        }
+        using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
+        using var evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
+        var proof = evidence.RootElement;
+        foreach (string key in new[] { "profileId", "requestSha256", "snapshotSha256", "companionSha256", "captureSha256",
+            "producerImageSha256", "producerSourceSnapshotSha256", "hwirSha256", "scheduleSha256", "constraintsSha256" })
+            if (!JsonElement.DeepEquals(result.GetProperty(key), proof.GetProperty(key)))
+                throw new InvalidDataException("Managed provenance differs from the compilation result.");
+        var indexed = index.RootElement;
+        foreach (string key in new[] { "snapshotSha256", "companionSha256", "defaultRootId" })
+            if (!JsonElement.DeepEquals(result.GetProperty(key), indexed.GetProperty(key)))
+                throw new InvalidDataException("Managed design index identity mismatch.");
+        var roots = indexed.GetProperty("roots");
+        var reported = result.GetProperty("roots");
+        if (roots.GetArrayLength() != 1 || reported.GetArrayLength() != 1 ||
+            roots[0].GetProperty("rootId").GetString() != indexed.GetProperty("defaultRootId").GetString() ||
+            roots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
+            roots[0].GetProperty("designArtifactSha256").GetString() != designSha ||
+            roots[0].GetProperty("validatorDigest").GetString() != proof.GetProperty("validatorDigest").GetString() ||
+            proof.GetProperty("rtlSha256").GetString() != artifactDigests.GetValueOrDefault("transition-rtl") ||
+            proof.GetProperty("verification").GetString() != "NotRun" || proof.GetProperty("independentlyVerified").GetBoolean())
+            throw new InvalidDataException("Managed root, RTL or validation pins disagree.");
+        foreach (string key in new[] { "rootId", "status", "code", "designArtifactId", "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
+            if (!JsonElement.DeepEquals(reported[0].GetProperty(key), roots[0].GetProperty(key)))
+                throw new InvalidDataException("Managed root differs from design index.");
     }
 
     private static async Task ValidatePublishedConstraintsDigestAsync(string manifestPath,
