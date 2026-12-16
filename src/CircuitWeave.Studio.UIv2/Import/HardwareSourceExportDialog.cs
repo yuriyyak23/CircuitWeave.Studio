@@ -142,6 +142,10 @@ internal static class HardwareSourceExportDialog
         CheckBox useSchedule = new() { Content = "Use retained schedule and emit clocked RTL for this capture",
             IsEnabled = openScheduled is not null && coreHlsProfileFilesPresent };
         Button runCoreProjectHls = new Button { Content = "Capture project and build Core C# HLS…", IsEnabled = false };
+        var projectSnapshot = new CSharpHlsBuildCoordinator.ProjectSnapshot();
+        CheckBox reuseCapture = new() { Content = "Reuse the last captured project for another root (ignore disk changes)",
+            IsEnabled = false };
+        CheckBox keepSnapshot = new() { Content = "Keep import open to compile another root" };
         Button cancelCoreHls = new Button { Content = "Cancel Core run", IsEnabled = false };
         TextBlock coreHlsAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
         TextBlock coreProjectCaptureAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -168,6 +172,9 @@ internal static class HardwareSourceExportDialog
             cancelCoreHls.IsEnabled = busy && producerCancellation is { IsCancellationRequested: false } && !closing;
             runCoreHls.IsEnabled = producerRouteAvailable && !busy && coreHlsProfileFilesPresent;
             runCoreProjectHls.IsEnabled = producerRouteAvailable && !busy && coreProjectCaptureAvailable;
+            reuseCapture.IsEnabled = runCoreProjectHls.IsEnabled && projectSnapshot.CaptureSha256 is not null;
+            keepSnapshot.IsEnabled = !busy;
+            useSchedule.IsEnabled = !busy && openScheduled is not null && coreHlsProfileFilesPresent;
             coreHlsAvailability.Text = !producerRouteAvailable ? producerRouteReason : coreHlsProfileFilesPresent
                 ? "Core HLS host profiles found. Runtime pins and isolation are validated before one-use approval."
                 : "Core producer unavailable: machine-local Core host profile or external-tool sandbox profile is missing.";
@@ -384,8 +391,7 @@ internal static class HardwareSourceExportDialog
             resultText.Text = "Scheduled HWIR and RTL candidate · " + scheduled.Sha256;
             status.Text = "Scheduled candidate opened in the design catalog.";
             operationHistory.Add(status.Text + " " + resultPath);
-            if (!Retired()) closeAfterAction = true;
-
+            if (!Retired() && keepSnapshot.IsChecked != true) closeAfterAction = true;
         }
         void RefreshPlannedOutput()
         {
@@ -920,7 +926,9 @@ internal static class HardwareSourceExportDialog
                     scheduled = await PickScheduleAsync(actionToken);
                     if (scheduled is null) return;
                 }
-                status.Text = "Preparing the bounded project snapshot and pinned evaluator preview…";
+                bool replay = reuseCapture.IsChecked == true;
+                status.Text = replay ? "Reusing frozen project " + projectSnapshot.CaptureSha256 :
+                    "Preparing the bounded project snapshot and pinned evaluator preview…";
                 CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedProjectCaptureAndProduceAsync(
                     producerProfile, hostProfile, local.ToCaptureRuntimeProfile(), workspaceRoot,
                     relativeProject, targetFramework, configuration, contextBytes,
@@ -965,6 +973,7 @@ internal static class HardwareSourceExportDialog
                             approvedRequest = preview.CopyRequestBytes();
                             requestSummary += "\nScheduled clocked RTL candidate · schedule SHA-256 " + preview.ScheduleSha256;
                         }
+                        if (replay) requestSummary += "\nFrozen project replay. Changes on disk are excluded.";
                         string generatorSummary = preview.GeneratorRouteReceipt is { } generatorReceipt
                             ? "\nGenerator observation: " + generatorReceipt.GeneratedSourceCount +
                                 (generatorReceipt.ZeroOutputObserved ? " generated sources (zero-output result)" : " generated source(s)") +
@@ -1021,7 +1030,8 @@ internal static class HardwareSourceExportDialog
                         };
                         return await ConfirmAsync(routeApproval, actionToken)
                             ? routePreview.ApproveOnce() : null;
-                    }), requestedMode: requestedMode, scheduled: scheduled);
+                    }), requestedMode: requestedMode, scheduled: scheduled, snapshot: projectSnapshot,
+                    reuseSnapshot: replay);
                 if (run is null)
                 {
                     if (!Retired()) status.Text = "Core project capture, generator route or producer cancelled; current publication is unchanged.";
@@ -1095,7 +1105,7 @@ internal static class HardwareSourceExportDialog
                         ? "Core project capture, signed generator observation (StructuralOnly / NotEstablished) and producer publication accepted through StudioWorkspaceLoader."
                         : "Core project capture and producer publication accepted through StudioWorkspaceLoader.";
                     operationHistory.Add(status.Text + " " + resultPath);
-                    if (!Retired()) closeAfterAction = true;
+                    if (!Retired() && keepSnapshot.IsChecked != true) closeAfterAction = true;
                 }
             }
             catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
@@ -1195,6 +1205,8 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
         controls.Children.Add(coreHlsAvailability);
         controls.Children.Add(runCoreProjectHls);
+        controls.Children.Add(keepSnapshot);
+        controls.Children.Add(reuseCapture);
         controls.Children.Add(coreProjectCaptureAvailability);
         controls.Children.Add(destinationText); controls.Children.Add(exportHint); controls.Children.Add(resultText);
 

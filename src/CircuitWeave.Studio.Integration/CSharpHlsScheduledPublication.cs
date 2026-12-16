@@ -12,6 +12,8 @@ public sealed class CSharpHlsScheduledPublication
     private readonly string rootId;
     private readonly byte[] stdout;
     private readonly string manifest;
+    private readonly Dictionary<string,int> additionalPorts = new(StringComparer.Ordinal);
+    private readonly int primaryWidth;
 
     public CSharpHlsScheduledPublication(ReadOnlyMemory<byte> request, string requestSha256,
         string captureSha256, string imageSha256, string sourceSha256, ReadOnlyMemory<byte> schedule,
@@ -40,18 +42,40 @@ public sealed class CSharpHlsScheduledPublication
         var envelope = CSharpHlsRequestEnvelopeReader.Read(request,
             new(StudioCSharpHlsCaptureRequestForm.Scalar, pin, companionPin, snapshot));
         rootId = envelope.SelectedRootId ?? throw new InvalidDataException("Scheduled root is not uniquely bound.");
+        var roots = payload.RootElement.GetProperty("roots").EnumerateArray()
+            .ToDictionary(r => r.GetProperty("rootId").GetString()!, StringComparer.Ordinal);
+        var primary = roots[rootId];
+        primaryWidth = primary.GetProperty("resultWidth").GetInt32();
+        byte[] frozen = schedule.ToArray();
+        using var retained = JsonDocument.Parse(frozen, new JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
+        if (retained.RootElement.TryGetProperty("additionalResults", out var results))
+        {
+            var selected = new HashSet<string>(StringComparer.Ordinal) { rootId };
+            if (results.GetArrayLength() is < 1 or > 15) throw new InvalidDataException("Invalid result count.");
+            foreach (var row in results.EnumerateArray())
+            {
+                string id = row.GetProperty("rootId").GetString() ?? throw new InvalidDataException("Missing root.");
+                if (!selected.Add(id) || !roots.TryGetValue(id, out var companionRoot) ||
+                    !JsonElement.DeepEquals(companionRoot.GetProperty("parameterTypes"), primary.GetProperty("parameterTypes")) ||
+                    row.GetProperty("resetBits").GetString()?.Length != companionRoot.GetProperty("resultWidth").GetInt32() ||
+                    row.GetProperty("outputPort").GetString() is not { Length: > 0 } port ||
+                    !additionalPorts.TryAdd(port, companionRoot.GetProperty("resultWidth").GetInt32()))
+                    throw new InvalidDataException("Additional scheduled result contradicts the captured companion set.");
+            }
+        }
         expected = new(StudioCSharpHlsTransitionProfile.Scheduled, pin, snapshot, companionPin,
             imageSha256.ToLowerInvariant(), sourceSha256.ToLowerInvariant(), captureSha256.ToLowerInvariant(),
             null, null, emitRtl)
         {
-            RetainedSchedule = schedule.ToArray(), ScheduleSha256 = scheduleSha256.ToLowerInvariant()
+            RetainedSchedule = frozen, ScheduleSha256 = scheduleSha256.ToLowerInvariant()
         };
     }
 
     public StudioWorkspaceSession Bind(StudioWorkspaceSession session)
     {
         var catalog = session.DesignCatalog ?? CompiledDesignCatalog.Project(session);
-        if (catalog is null || !Same(session.ProjectManifestSha256, manifest) ||
+        if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
+            catalog is null || !Same(session.ProjectManifestSha256, manifest) ||
             !Same(catalog.ManifestSha256, manifest) || catalog.DesignIndexArtifact is not { } index ||
             catalog.Designs is not [var design] || design.RootId != rootId || design.Key != catalog.DefaultDesign ||
             !Same(catalog.CoreSnapshotSha256, expected.CoreSnapshotSha256) ||
@@ -84,7 +108,21 @@ public sealed class CSharpHlsScheduledPublication
             return CSharpHlsVerifiedPublicationArtifact.Read(session, row, limit, sha);
         }
         Read("retained-schedule", StudioArtifactKind.CandidateRunProvenance, expected.ScheduleSha256!, 1024 * 1024);
-        Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
+        var hardware = Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
+        if (additionalPorts.Count != 0)
+        {
+            using var hwir = JsonDocument.Parse(hardware, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var modules = hwir.RootElement.GetProperty("modules");
+            if (modules.GetArrayLength() != 1) throw new InvalidDataException("Expected one scheduled module.");
+            var outputs = modules[0].GetProperty("ports").EnumerateArray()
+                .Where(p => p.GetProperty("direction").GetString() == "Output")
+                .ToDictionary(p => p.GetProperty("name").GetString()!,
+                    p => p.GetProperty("type").GetProperty("width").GetInt32(), StringComparer.Ordinal);
+            if (!outputs.Remove("out_valid", out int validWidth) || validWidth != 1 ||
+                additionalPorts.Any(p => !outputs.Remove(p.Key, out int width) || width != p.Value) ||
+                outputs.Count != 1 || outputs.Values.Single() != primaryWidth)
+                throw new InvalidDataException("Scheduled HWIR output ports differ from the approved result bindings.");
+        }
         if (result.RtlSha256 is { } rtl)
             Read("transition-rtl", StudioArtifactKind.SystemVerilog, rtl, 32 * 1024 * 1024);
         using var indexBytes = JsonDocument.Parse(Read(index.ArtifactId, StudioArtifactKind.CandidateRunProvenance,

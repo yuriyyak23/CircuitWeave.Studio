@@ -183,7 +183,22 @@ public static class CSharpHlsTransitionResultReader
         using var document = Parse(bytes);
         var root = document.RootElement;
         Fields(root, ["schema", "requestSha256", "moduleName", "clockPort", "resetPort", "enablePort",
-            "outputResetBits", "periodPicoseconds", "timing", "resources", "certificate"]);
+            "outputResetBits", "periodPicoseconds", "timing", "resources", "certificate"], "additionalResults");
+        if (root.TryGetProperty("additionalResults", out var extra))
+        {
+            if (extra.GetArrayLength() is < 1 or > 15)
+                throw new InvalidDataException("Invalid scheduled result count.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var ports = new HashSet<string>(StringComparer.Ordinal) { "out_valid" };
+            foreach (var row in extra.EnumerateArray())
+            {
+                Fields(row, ["rootId", "outputPort", "resetBits"]);
+                string port = Text(row, "outputPort", 128);
+                if (!ids.Add(Text(row, "rootId", 128)) || !PortName(port) || !ports.Add(port) ||
+                    Text(row, "resetBits", 64).Any(bit => bit is not ('0' or '1')))
+                    throw new InvalidDataException("Invalid additional scheduled result.");
+            }
+        }
         Match(Text(root, "schema", 96), "circuitweave.retained-schedule/v1", "schedule schema");
         Match(Hash(root, "requestSha256"), expected.RequestSha256, "scheduled request");
         var certificate = root.GetProperty("certificate");
