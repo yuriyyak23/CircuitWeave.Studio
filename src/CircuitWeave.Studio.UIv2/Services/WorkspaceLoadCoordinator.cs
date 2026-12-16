@@ -12,7 +12,8 @@ internal sealed record WorkspaceLoadRequest(
     string Candidate, WorkspaceOpenKind Kind = WorkspaceOpenKind.Publication,
     string? ExpectedProjectId = null, bool OpenSources = false, bool OpenHwir = false,
     string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null,
-    CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null);
+    CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null,
+    StudioSavedScheduledVariant? ExpectedScheduledVariant = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -79,7 +80,8 @@ internal sealed class WorkspaceLoadCoordinator(
     Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>> openPublication,
     Func<string, string, ReadOnlyMemory<byte>, CancellationToken, Task<ProducerPublicationLoad>> openProducerPublication,
     Func<StudioWorkspaceSession, CancellationToken, Task<BindingMatrixSnapshot>> readBindings,
-    Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null)
+    Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null,
+    Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null)
 {
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
@@ -127,9 +129,36 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
+            if (request.Scheduled is null && request.Packed is null && request.ProducerReceiptBytes is null &&
+                readScheduledReopen is not null)
+            {
+                CSharpHlsScheduledPublication? saved = await readScheduledReopen(session, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (saved is not null)
+                {
+                    session = saved.Bind(session);
+                    if (session.DesignCatalog?.Designs.Any(design => design.Lineage is not null) != true)
+                        return WorkspaceLoadResult.Refused("Saved scheduled publication has no bound architecture variant.",
+                            observedPublication: observed);
+                }
+                else if (session.CSharpHlsDesignIndex is not null && session.Artifacts.Any(artifact =>
+                    artifact.Artifact.Id == "retained-schedule" &&
+                    artifact.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
+                {
+                    return WorkspaceLoadResult.Refused("No trusted local recovery record for this scheduled publication. Open it through an approved Core run.",
+                        observedPublication: observed);
+                }
+            }
             CSharpHlsPackedPublication.ValidateArtifacts(session, request.Packed);
             token.ThrowIfCancellationRequested();
-            token.ThrowIfCancellationRequested();
+            if (request.ExpectedScheduledVariant is { Design: var requested } &&
+                (session.DesignCatalog?.Find(requested.Key) is not { } selected ||
+                 selected.Lineage is null || selected.Lineage.ArchitectureId != requested.Lineage?.ArchitectureId ||
+                 selected.ScheduleSha256 != requested.ScheduleSha256 ||
+                 selected.Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned } ||
+                 selected.Hwir.RawSha256 != requested.Hwir?.RawSha256))
+                return WorkspaceLoadResult.Refused("The saved scheduled variant changed. Refresh the variant list.",
+                    observedPublication: observed);
             if (request.ExpectedProjectId is not null &&
                 !string.Equals(session.Project.ProjectId, request.ExpectedProjectId, StringComparison.Ordinal))
                 return WorkspaceLoadResult.Refused("Repository sample identity changed · accepted snapshot retained.",

@@ -604,7 +604,24 @@ internal static class HardwareSourceExportDialog
             }
             resultPath = run.PublicationPath;
             resultText.Text = "Scheduled HWIR and RTL candidate · " + scheduled.Sha256;
-            status.Text = "Scheduled candidate opened in the design catalog.";
+            try
+            {
+                await ScheduledPublicationReopenStore.SaveAsync(run.PublicationPath, (stream, token) =>
+                    CSharpHlsScheduledReopen.WriteAsync(stream, approvedRequest, host.RequestSha256,
+                        captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
+                        scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
+                        run.ProducerResponse, host.StandardOutputSha256, host.ManifestSha256, token),
+                    CancellationToken.None);
+                status.Text = "Scheduled candidate opened in the design catalog and saved for reopening.";
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException or System.Security.SecurityException or JsonException)
+            {
+                status.Text = "Scheduled candidate opened. Saving recovery context failed · " + error.Message;
+                diagnosticLines.Add(error.ToString());
+                operationHistory.Add(status.Text + " " + resultPath);
+                return;
+            }
             operationHistory.Add(status.Text + " " + resultPath);
             if (!Retired() && keepSnapshot.IsChecked != true) closeAfterAction = true;
         }

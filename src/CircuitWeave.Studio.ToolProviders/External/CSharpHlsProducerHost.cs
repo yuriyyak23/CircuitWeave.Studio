@@ -18,6 +18,8 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
     public bool RetainSchedule { get; init; }
     public CSharpHlsStoredSchedule? ResumeSchedule { get; init; }
 }
+/// <summary>RAM semantic BIR checkpoint control, independent of scalar schedule input.</summary>
+public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null);
 public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStageKey(string Stage, string Sha256, IReadOnlyList<string> Dependencies);
@@ -40,6 +42,8 @@ public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid In
     public CSharpHlsScheduleEvidence? ScheduleEvidence { get; internal init; }
     public string? CheckpointSha256 { get; internal init; }
     public byte[]? CheckpointBytes { get; internal init; }
+    public string? MemoryBirCheckpointSha256 { get; internal init; }
+    public byte[]? MemoryBirCheckpointBytes { get; internal init; }
     public bool DedicatedForwarding { get; internal init; }
     public int? ForwardingRegisters { get; internal init; }
     public CSharpHlsForwardingAlternative? Alternative { get; internal init; }
@@ -303,9 +307,10 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal string StageRoot { get; }
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
+    internal CSharpHlsMemoryBirInput? MemoryBir { get; init; }
     internal CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
     public string? ScheduleSha256 => Schedule?.Sha256;
-    public CSharpHlsStopStage? StopAfter => Schedule?.StopAfter;
+    public CSharpHlsStopStage? StopAfter => MemoryBir?.StopAfterBir == true ? CSharpHlsStopStage.Bir : Schedule?.StopAfter;
     public bool IsDirectPacked { get; internal init; }
     public string? ClockedProfile { get; internal init; }
     public byte[] CopyRequestBytes() => RequestBytes.ToArray();
@@ -494,7 +499,8 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile,
         ReadOnlyMemory<byte> requestBytes, CancellationToken cancellationToken = default,
         CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null,
-        CSharpHlsGeneratorRouteRun? generatorRouteRun = null, CSharpHlsScheduledInput? scheduled = null)
+        CSharpHlsGeneratorRouteRun? generatorRouteRun = null, CSharpHlsScheduledInput? scheduled = null,
+        CSharpHlsMemoryBirInput? memoryBir = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(systemProfile);
@@ -515,6 +521,22 @@ public static partial class CSharpHlsProducerHost
                 profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? profileId : null;
         }
         bool directPacked = clockedProfile == "hwp-packed-transition-v1";
+        if (memoryBir is not null)
+        {
+            if (clockedProfile != "hwp-bounded-ram-1r1w-v1" || scheduled is not null ||
+                !profile.EnableStageCheckpoints)
+                throw new InvalidDataException("Memory BIR checkpoint controls require an enabled RAM profile and an independent stage or resume request.");
+            if (memoryBir.ResumeCheckpoint is { } memoryResume)
+            {
+                if (memoryResume.Bytes.Length is < 1 or > 64 * 1024 * 1024)
+                    throw new InvalidDataException("Memory BIR checkpoint exceeds the 64 MiB bound.");
+                byte[] frozen = memoryResume.Bytes.ToArray();
+                string actual = Convert.ToHexString(SHA256.HashData(frozen));
+                if (!EqualDigest(actual, memoryResume.Sha256))
+                    throw new InvalidDataException("Memory BIR checkpoint bytes differ from the selected SHA-256.");
+                memoryBir = memoryBir with { ResumeCheckpoint = new(actual.ToLowerInvariant(), frozen) };
+            }
+        }
         if (clockedProfile is not null && scheduled is not null)
             throw new InvalidDataException("A clocked transition cannot carry a scalar schedule.");
         if (scheduled is not null)
@@ -604,6 +626,12 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
         if (scheduled?.ResumeCheckpoint is { } resumeCheckpoint)
             previewDigest = HashText($"{previewDigest}\nresume-stage-v1\n{resumeCheckpoint.Sha256}");
+        if (memoryBir is not null)
+        {
+            previewDigest = HashText($"{previewDigest}\nmemory-bir-stage-v1\n{memoryBir.StopAfterBir}");
+            if (memoryBir.ResumeCheckpoint is { } memoryResume)
+                previewDigest = HashText($"{previewDigest}\nresume-memory-bir-v1\n{memoryResume.Sha256}");
+        }
         if (scheduled?.RetainSchedule == true)
             previewDigest = HashText($"{previewDigest}\nschedule-store-v1");
         if (scheduled?.ResumeSchedule is { } resumeSchedule)
@@ -618,7 +646,9 @@ public static partial class CSharpHlsProducerHost
             systemProfile, system.IdentitySha256,
             firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
-            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, ResumeCheckpoint = scheduled?.ResumeCheckpoint, IsDirectPacked = directPacked, ClockedProfile = clockedProfile };
+            generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, MemoryBir = memoryBir,
+                ResumeCheckpoint = memoryBir?.ResumeCheckpoint ?? scheduled?.ResumeCheckpoint,
+                IsDirectPacked = directPacked, ClockedProfile = clockedProfile };
     }
 
     /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
@@ -1010,11 +1040,13 @@ public static partial class CSharpHlsProducerHost
             Directory.CreateDirectory(Path.Combine(publicationRoot, "workspace"));
             bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is not null &&
                 (preview.StopAfter is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl || preview.StopAfter is null && preview.ResumeCheckpoint is not null);
+            bool exportMemoryBirCheckpoint = preview.MemoryBir is { StopAfterBir: true };
             string stageStoreRoot = Path.Combine(publicationRoot, "stages");
-            if (exportCheckpoint || preview.ResumeCheckpoint is not null) Directory.CreateDirectory(stageStoreRoot);
+            if (exportCheckpoint || exportMemoryBirCheckpoint || preview.ResumeCheckpoint is not null) Directory.CreateDirectory(stageStoreRoot);
             if (preview.ResumeCheckpoint is { } resumeCheckpoint)
             {
                 if (!preview.Profile.EnableStageCheckpoints ||
+                    preview.MemoryBir is null &&
                     (preview.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
                      preview.StopAfter is not null))
                     throw new InvalidDataException("Checkpoint resume is not enabled for this profile and stage.");
@@ -1161,7 +1193,7 @@ public static partial class CSharpHlsProducerHost
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
             if (segmentedSnapshot) guestArgs.AddRange(["--snapshot-input", "/input/snapshot.json"]);
-            if (exportCheckpoint || preview.ResumeCheckpoint is not null) guestArgs.AddRange(["--stage-store", "/output/stages"]);
+            if (exportCheckpoint || exportMemoryBirCheckpoint || preview.ResumeCheckpoint is not null) guestArgs.AddRange(["--stage-store", "/output/stages"]);
             if (preview.ResumeCheckpoint is { } resume) guestArgs.AddRange(["--resume-stage", resume.Sha256.ToLowerInvariant()]);
             if (useScheduleStore) guestArgs.AddRange(["--schedule-store", "/output/schedules"]);
             if (preview.Schedule?.ResumeSchedule is { } savedSchedule)
@@ -1174,7 +1206,7 @@ public static partial class CSharpHlsProducerHost
                 if (schedule.CompareForwarding) guestArgs.AddRange(["--compare-forwarding", "both"]);
                 if (schedule.EmitRtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             }
-            if (preview.ClockedProfile is not null)
+            if (preview.ClockedProfile is not null && preview.StopAfter is null)
                 guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             if (preview.ProjectCaptureReceipt is { } captureReceipt)
                 guestArgs.AddRange(["--source-display-root", captureReceipt.ProjectSourceRoot]);
@@ -1203,7 +1235,7 @@ public static partial class CSharpHlsProducerHost
                 ["PATH"] = Path.Combine(systemRoot, "System32")
             };
             var writableOutputs = new List<string> { workspaceWsl };
-            if (exportCheckpoint) writableOutputs.Add(stageStoreWsl);
+            if (exportCheckpoint || exportMemoryBirCheckpoint || preview.ResumeCheckpoint is not null) writableOutputs.Add(stageStoreWsl);
             if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
             ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                 processRunner ?? new BoundedProcessRunner(), wslExe, preview.Profile.Distribution,
@@ -1238,6 +1270,58 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Stage-only run wrote a publication.");
                 using var report = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
                 var row = report.RootElement;
+                if (preview.MemoryBir is { StopAfterBir: true })
+                {
+                    if (requested != CSharpHlsStopStage.Bir || row.ValueKind != JsonValueKind.Object ||
+                        row.GetProperty("schema").GetString() != "circuitweave.memory-bir-stage-result/v1" ||
+                        row.GetProperty("stage").GetString() != "Bir" || row.GetProperty("status").GetString() != "CandidateOnly" ||
+                        row.GetProperty("publication").GetString() != "NotRun" || row.GetProperty("verification").GetString() != "NotRun" ||
+                        row.GetProperty("independentlyVerified").GetBoolean() || row.GetProperty("invocation").GetGuid() == Guid.Empty ||
+                        !EqualDigest(row.GetProperty("requestSha256").GetString()!, preview.RequestSha256) ||
+                        !EqualDigest(row.GetProperty("producerImageSha256").GetString()!, preview.ProducerImageSha256) ||
+                        !EqualDigest(row.GetProperty("producerSourceSnapshotSha256").GetString()!, preview.ProducerSourceSnapshotSha256) ||
+                        !EqualDigest(row.GetProperty("companionSha256").GetString()!, ReadMemoryBirCompanionSha256(preview.RequestBytes)) ||
+                        !EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)), process.CapturedStdoutSha256))
+                        throw new InvalidDataException("Memory BIR stage report differs from the approved RAM request.");
+                    string memorySnapshot = row.GetProperty("snapshotSha256").GetString() ?? "";
+                    if (memorySnapshot.Length != 64 || !memorySnapshot.All(Uri.IsHexDigit))
+                        throw new InvalidDataException("Memory BIR stage snapshot pin is malformed.");
+                    JsonElement keys = row.GetProperty("stages").GetProperty("keys");
+                    IReadOnlyList<CSharpHlsStageKey> memoryKeys = ReadMemoryBirStageKeys(keys);
+                    string checkpointDigest = row.GetProperty("checkpointSha256").GetString() ?? "";
+                    if (checkpointDigest.Length != 64 || !checkpointDigest.All(Uri.IsHexDigit) ||
+                        preview.ResumeCheckpoint is { } expectedMemory && !EqualDigest(checkpointDigest, expectedMemory.Sha256))
+                        throw new InvalidDataException("Memory BIR checkpoint does not match its approved identity.");
+                    string checkpointFile = Path.GetFullPath(Path.Combine(stageStoreRoot, checkpointDigest.ToLowerInvariant() + ".cw-stage"));
+                    string memoryStagePrefix = Path.GetFullPath(stageStoreRoot) + Path.DirectorySeparatorChar;
+                    SafeToolPaths.CheckComponentsNoLinks(checkpointFile, directory: false);
+                    FileAttributes memoryAttributes = File.GetAttributes(checkpointFile);
+                    if (!checkpointFile.StartsWith(memoryStagePrefix, StringComparison.OrdinalIgnoreCase) ||
+                        (memoryAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                        throw new InvalidDataException("Memory BIR checkpoint is outside the isolated stage store.");
+                    await using FileStream memoryStream = new(checkpointFile, FileMode.Open, FileAccess.Read,
+                        FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    if (memoryStream.Length is < 1 or > 64L * 1024 * 1024)
+                        throw new InvalidDataException("Memory BIR checkpoint exceeds its 64 MiB bound.");
+                    byte[] memoryBytes = new byte[checked((int)memoryStream.Length)];
+                    await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
+                    if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
+                        throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
+                    return (null, new CSharpHlsStageObservation(CSharpHlsStopStage.Bir,
+                        row.GetProperty("invocation").GetGuid(), preview.RequestSha256, memorySnapshot,
+                        memoryKeys[0].Sha256, memoryKeys[1].Sha256, null, null, null,
+                        process.CapturedStdoutSha256, approval.Nonce)
+                    {
+                        StageKeys = memoryKeys, ProducerImageSha256 = preview.ProducerImageSha256,
+                        ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
+                        ProducerRuntimeIdentitySha256 = producer.IdentitySha256,
+                        FirtoolRuntimeIdentitySha256 = firtoolRuntime.IdentitySha256,
+                        ResumedCheckpointSha256 = preview.ResumeCheckpoint?.Sha256,
+                        CheckpointSha256 = checkpointDigest.ToLowerInvariant(), CheckpointBytes = memoryBytes,
+                        MemoryBirCheckpointSha256 = checkpointDigest.ToLowerInvariant(),
+                        MemoryBirCheckpointBytes = memoryBytes
+                    });
+                }
                 string Pin(string field) => row.GetProperty(field).GetString() is { Length: 64 } s && s.All(Uri.IsHexDigit)
                     ? s : throw new InvalidDataException("Invalid compiler stage pin.");
                 using var approvedRequest = JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
@@ -1382,7 +1466,7 @@ public static partial class CSharpHlsProducerHost
                     preview.ProducerSourceSnapshotSha256, preview.ResumeCheckpoint is null ? preview.ScheduleSha256 : null, preview.ClockedProfile);
                 var result = managedCompilation.RootElement;
                 constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
-                if (preview.ResumeCheckpoint is not null && preview.StopAfter is null &&
+                if (preview.Schedule?.ResumeCheckpoint is not null && preview.StopAfter is null &&
                     (constraintsSha256 is null || !EqualDigest(constraintsSha256, preview.ScheduleSha256!)))
                     throw new InvalidDataException("Resumed publication changed the approved schedule constraints digest.");
                 guestPublication = result.GetProperty("publication").GetString();
@@ -1402,7 +1486,9 @@ public static partial class CSharpHlsProducerHost
             byte[]? validatedProvenanceBytes = null;
             if (managedCompilation is not null)
                 validatedProvenanceBytes = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
-                    managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken, preview.ResumeCheckpoint is null ? null : preview.Schedule).ConfigureAwait(false);
+                    managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken,
+                    preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
+                    preview.MemoryBir?.ResumeCheckpoint).ConfigureAwait(false);
             StudioCSharpHlsTransitionResultV1? transitionResult = null;
             if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
             {
@@ -1434,7 +1520,8 @@ public static partial class CSharpHlsProducerHost
                         ? capture.GetString() : null,
                     null, null, true)
                 { PackedCompanion = transitionProfile == StudioCSharpHlsTransitionProfile.DirectPacked
-                    ? companionBytes : ReadOnlyMemory<byte>.Empty };
+                    ? companionBytes : ReadOnlyMemory<byte>.Empty,
+                    MemoryBirCheckpointSha256 = preview.MemoryBir?.ResumeCheckpoint?.Sha256 };
                 transitionResult = CSharpHlsTransitionResultReader.Read(process.ExitCode,
                     process.StandardOutput, provenanceBytes, expectedTransition);
             }
@@ -1662,6 +1749,39 @@ public static partial class CSharpHlsProducerHost
         return Array.AsReadOnly(keys);
     }
 
+    private static string ReadMemoryBirCompanionSha256(ReadOnlyMemory<byte> requestBytes)
+    {
+        using JsonDocument request = JsonDocument.Parse(UnwrapTransition(requestBytes.ToArray()),
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        JsonElement companion = request.RootElement.GetProperty("companion");
+        byte[] bytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
+        string actual = Convert.ToHexString(SHA256.HashData(bytes));
+        if (!EqualDigest(actual, companion.GetProperty("sha256").GetString()!))
+            throw new InvalidDataException("RAM companion bytes differ from their request pin.");
+        return actual;
+    }
+
+    private static IReadOnlyList<CSharpHlsStageKey> ReadMemoryBirStageKeys(JsonElement rows)
+    {
+        string[] names = ["Semantic", "BIR"];
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != names.Length)
+            throw new InvalidDataException("Memory BIR stage DAG must contain exactly Semantic and BIR.");
+        var keys = new CSharpHlsStageKey[names.Length];
+        for (int index = 0; index < names.Length; index++)
+        {
+            JsonElement row = rows[index];
+            if (row.GetProperty("step").GetInt32() != index ||
+                row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Memory BIR stage key is malformed.");
+            string[] expected = index == 0 ? [] : [keys[0].Sha256];
+            if (!row.GetProperty("dependencies").EnumerateArray().Select(value => value.GetString())
+                .SequenceEqual(expected, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("Memory BIR DAG dependencies differ from Semantic → BIR.");
+            keys[index] = new(names[index], digest, Array.AsReadOnly(expected));
+        }
+        return Array.AsReadOnly(keys);
+    }
+
     private static JsonDocument ReadManagedCompilationResultResponse(byte[] stdout,
         ReadOnlySpan<byte> requestBytes, string expectedRequestSha256, string expectedImageSha256,
         string expectedSourceSha256, string? expectedScheduleSha256, string? clockedProfile = null)
@@ -1730,7 +1850,8 @@ public static partial class CSharpHlsProducerHost
 
     private static async Task<byte[]> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
         IReadOnlyList<OutputFile> outputFiles, JsonElement result, byte[] approvedRequestBytes,
-        string? clockedProfile, CancellationToken token, CSharpHlsScheduledInput? approvedResume = null)
+        string? clockedProfile, CancellationToken token, CSharpHlsScheduledInput? approvedResume = null,
+        CSharpHlsStageCheckpoint? approvedMemoryBirResume = null)
     {
         byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(manifestBytes)), result.GetProperty("manifestSha256").GetString()!) ||
@@ -1854,6 +1975,11 @@ public static partial class CSharpHlsProducerHost
                 result.GetProperty("transactionCompletion"));
         }
         var proof = evidence.RootElement;
+        if (approvedMemoryBirResume is not null &&
+            (!proof.TryGetProperty("memoryBirCheckpointSha256", out JsonElement memoryCheckpoint) ||
+             memoryCheckpoint.ValueKind != JsonValueKind.String ||
+             !EqualDigest(memoryCheckpoint.GetString()!, approvedMemoryBirResume.Sha256)))
+            throw new InvalidDataException("Published transition provenance differs from the resumed Memory BIR checkpoint.");
         if (clockedProfile is "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-sync-enable-v1")
         {
             JsonElement approvedTransition;

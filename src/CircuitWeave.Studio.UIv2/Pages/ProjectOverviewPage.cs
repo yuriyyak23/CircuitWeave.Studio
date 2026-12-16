@@ -4,6 +4,7 @@ using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -24,11 +25,24 @@ internal sealed record OverviewProps(StudioWorkspaceSession? Session,
     Action<StudioCSharpHlsRoot>? OpenCSharpHlsRtlEndpoint = null,
     Action? ImportCSharp = null, IReadOnlyList<string>? RecentPublications = null,
     Action<string>? OpenRecentPublication = null, ToolProfileSnapshot? ToolProfile = null,
-    bool ToolsLoading = false);
+    bool ToolsLoading = false,
+    Action<StudioCompiledDesignKey, string>? SelectScheduledHwirNode = null,
+    IReadOnlyList<StudioSavedScheduledVariant>? SavedScheduledVariants = null,
+    string? SavedScheduledVariantsStatus = null,
+    Action? DiscoverScheduledVariants = null,
+    Action<StudioSavedScheduledVariant>? OpenScheduledVariant = null);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
 {
+    private static string VariantCycles(int? cycles, int? current)
+    {
+        if (cycles is null) return "—";
+        if (current is null || current == cycles) return cycles.Value.ToString();
+        long delta = (long)cycles.Value - current.Value;
+        return $"{cycles} ({delta:+0;-0} Δ)";
+    }
+
     private string? _lastFocusedIdentity;
     private long _focusRequestGeneration;
     private long _userInputGeneration;
@@ -440,10 +454,76 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                             capacity => TextBlock(T("Capacity") + " · " + capacity.Key + ": " +
                                                 capacity.Value + " · " + T("issue interval") + ": " +
                                                 lineage.ResourceIssueIntervals.GetValueOrDefault(capacity.Key, 0))
-                                                .FontSize(11).WithKey(capacity.Key))
+                                                .FontSize(11).WithKey(capacity.Key)),
+                                        TextBlock(T("Scheduled values")).Bold().FontSize(12),
+                                        ForEach(lineage.Values, value => VStack(3,
+                                            TextBlock(value.OperationId + " · " + T("HWIR node") + " " + value.HwirNode +
+                                                " · cycle " + value.StartCycle).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                            value.SourcePath is { } source
+                                                ? TextBlock(source + (value.SpanStart is { } offset
+                                                    ? " · " + T("source offset") + " " + offset : ""))
+                                                    .FontSize(11).TextWrapping(TextWrapping.Wrap)
+                                                : Empty(),
+                                            value.ForwardingRegisters.Count > 0
+                                                ? TextBlock(T("Forwarding registers") + " · " + string.Join(", ", value.ForwardingRegisters))
+                                                    .FontSize(11).TextWrapping(TextWrapping.Wrap)
+                                                : Empty(),
+                                            Props.SelectScheduledHwirNode is { } selectScheduledHwirNode && !Props.Stale
+                                                ? Button(T("Select HWIR node"), () => selectScheduledHwirNode(design.Key, value.LogicalValueId))
+                                                    .AutomationName(T("Select HWIR node") + " " + value.HwirNode)
+                                                : Empty()).WithKey(value.LogicalValueId))
                                     )
                                     : TextBlock(T("No retained schedule lineage is available.")).FontSize(11)
                             ).Padding(8)).Background(Theme.CardBackground).WithKey(design.Key.DesignId))
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty(),
+                    Props.Session.DesignCatalog?.Designs.Any(design => design.Lineage is not null) == true
+                        ? Border(VStack(5,
+                            TextBlock(T("Saved architecture variants")).Bold(),
+                            TextBlock(Props.SavedScheduledVariantsStatus ?? T("Find saved variants of this root to compare them."))
+                                .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            Props.DiscoverScheduledVariants is { } discover
+                                ? Button(T("Refresh saved variants"), discover).IsEnabled(!Props.Stale)
+                                : Empty(),
+                            Props.SavedScheduledVariants is not { Count: > 0 } savedVariants
+                                ? Empty()
+                                : ForEach(savedVariants, saved => Border(VStack(4,
+                                    TextBlock((saved.Design.RootId ?? saved.Design.Key.DesignId) +
+                                        (saved.IsCurrent ? " · " + T("current") : " · " + T("saved")) +
+                                        " · " + saved.Design.Status).Bold(),
+                                    TextBlock(T("Architecture") + ": " + (saved.Design.Lineage?.ArchitectureId ?? "—") +
+                                        " · " + T("profile") + ": " + (saved.Design.ProfileId ?? "—")).FontSize(11),
+                                    TextBlock(T("Schedule") + ": " + (saved.Design.ScheduleSha256 ?? "—") +
+                                        " · " + T("latency") + ": " + VariantCycles(saved.Design.LatencyCycles,
+                                            savedVariants.FirstOrDefault(item => item.IsCurrent && item.Design.RootId == saved.Design.RootId)
+                                                ?.Design.LatencyCycles) +
+                                        " · II: " + VariantCycles(saved.Design.InitiationIntervalCycles,
+                                            savedVariants.FirstOrDefault(item => item.IsCurrent && item.Design.RootId == saved.Design.RootId)
+                                                ?.Design.InitiationIntervalCycles))
+                                        .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                    saved.Design.Lineage is { } variantLineage
+                                        ? VStack(3, TextBlock(variantLineage.DedicatedForwarding
+                                                ? T("Dedicated forwarding") : T("Streaming forwarding")).FontSize(11),
+                                            ForEach(variantLineage.ResourceCapacities.OrderBy(item => item.Key), item =>
+                                        {
+                                            var assigned = variantLineage.ResourceAssignments
+                                                .Where(assignment => assignment.ResourceId == item.Key).ToArray();
+                                            int instances = assigned.Select(assignment => assignment.InstanceId).Distinct().Count();
+                                            return TextBlock(item.Key + " · " + T("assigned instances") + " " + instances +
+                                                "/" + item.Value + " · " + T("assignments") + " " + assigned.Length +
+                                                " · " + T("issue interval") + " " +
+                                                variantLineage.ResourceIssueIntervals[item.Key])
+                                                .FontSize(11).TextWrapping(TextWrapping.Wrap).WithKey(item.Key);
+                                        }))
+                                        : Empty(),
+                                    Props.OpenScheduledVariant is { } openVariant && !saved.IsCurrent && !Props.Stale
+                                        ? Button(T("Open saved variant"), () => openVariant(saved))
+                                            .IsEnabled(saved.Design.Hwir?.PinStatus == StudioCatalogArtifactPinStatus.Pinned)
+                                            .AutomationName(T("Open saved variant for ") +
+                                                (saved.Design.RootId ?? saved.Design.Key.DesignId))
+                                        : Empty()
+                                ).Padding(7)).Background(Theme.CardBackground)
+                                    .WithKey(saved.Design.Key.ManifestSha256 + ":" + saved.Design.Key.DesignId))
                         ).Padding(9)).Background(Theme.CardBackground)
                         : Empty(),
                     Props.Session.CSharpHlsProducerReceipt is { } producerReceipt

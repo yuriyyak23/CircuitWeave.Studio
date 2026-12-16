@@ -14,6 +14,7 @@ using CircuitWeave.Studio.UIv2.Settings;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Rtl;
+using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 
@@ -71,7 +72,11 @@ internal static class WorkspaceRouter
         OperationState<PhysicalOperationKind>? physicalOperation = null,
         Action? importCSharp = null, IReadOnlyList<string>? recentPublications = null,
         Action<string>? openRecentPublication = null, Action? inspectAllTools = null,
-        string? passiveBatchStatus = null) => view switch
+        string? passiveBatchStatus = null,
+        Action<StudioCompiledDesignKey, string>? selectScheduledHwirNode = null,
+        IReadOnlyList<StudioSavedScheduledVariant>? savedScheduledVariants = null,
+        string? savedScheduledVariantsStatus = null, Action? discoverScheduledVariants = null,
+        Action<StudioSavedScheduledVariant>? openScheduledVariant = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -81,8 +86,11 @@ internal static class WorkspaceRouter
                 OpenCSharpHlsSource: openCSharpHlsSource,
                 OpenCSharpHlsHwirEndpoint: openCSharpHlsHwirEndpoint,
                 OpenCSharpHlsRtlEndpoint: openCSharpHlsRtlEndpoint,
+                SelectScheduledHwirNode: selectScheduledHwirNode,
                 ImportCSharp: importCSharp, RecentPublications: recentPublications,
-                OpenRecentPublication: openRecentPublication, ToolProfile: toolProfile, ToolsLoading: toolsLoading)),
+                OpenRecentPublication: openRecentPublication, ToolProfile: toolProfile, ToolsLoading: toolsLoading,
+                SavedScheduledVariants: savedScheduledVariants, SavedScheduledVariantsStatus: savedScheduledVariantsStatus,
+                DiscoverScheduledVariants: discoverScheduledVariants, OpenScheduledVariant: openScheduledVariant)),
         WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,

@@ -25,6 +25,7 @@ public sealed record StudioCSharpHlsTransitionExpectedV1(
     bool ManagedRtlRequested)
 {
     public string? ScheduleSha256 { get; init; }
+    public string? MemoryBirCheckpointSha256 { get; init; }
     public ReadOnlyMemory<byte> RetainedSchedule { get; init; }
     public ReadOnlyMemory<byte> PackedCompanion { get; init; }
 }
@@ -144,7 +145,7 @@ public static class CSharpHlsTransitionResultReader
                     "companionSha256", "producerImageSha256", "producerSourceSnapshotSha256",
                     "captureReceiptSha256", "matchedPackedStateSha256", "profileId", "transition", "writes",
                     "latencyCycles", "initiationInterval", "hwirSha256", "validatorDigest",
-                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256", thirdOptional: "transactionCompletion", fourthOptional: "transactionTiming", fifthOptional: "timingSemantics", sixthOptional: "completionSignal");
+                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256", secondOptional: "constraintsSha256", thirdOptional: "transactionCompletion", fourthOptional: "transactionTiming", fifthOptional: "timingSemantics", sixthOptional: "completionSignal", seventhOptional: "memoryBirCheckpointSha256");
                 Match(record.TryGetProperty("scheduleSha256", out _) ? NullableHash(record, "scheduleSha256") : null,
                     expected.ScheduleSha256, "provenance schedule");
                 Match(record.TryGetProperty("constraintsSha256", out _) ? NullableHash(record, "constraintsSha256") : null,
@@ -167,6 +168,18 @@ public static class CSharpHlsTransitionResultReader
                 Match(NullableHash(record, "captureReceiptSha256"), expected.CaptureReceiptBytesSha256, "capture receipt bytes");
                 Match(NullableHash(record, "matchedPackedStateSha256"), expected.PackedStateSelectionBytesSha256, "packed-state selection bytes");
                 Match(Hash(record, "hwirSha256"), hwir, "provenance HWIR");
+                bool memoryProfile = expected.Profile is StudioCSharpHlsTransitionProfile.Ram or StudioCSharpHlsTransitionProfile.TransactionFsm;
+                bool hasMemoryBirCheckpoint = record.TryGetProperty("memoryBirCheckpointSha256", out _);
+                if (hasMemoryBirCheckpoint && !memoryProfile)
+                    throw new InvalidDataException("Memory BIR checkpoint pin is only valid for RAM and Transaction FSM profiles.");
+                if (hasMemoryBirCheckpoint)
+                {
+                    string memoryBirCheckpointSha256 = Hash(record, "memoryBirCheckpointSha256");
+                    if (expected.MemoryBirCheckpointSha256 is not null)
+                        Match(memoryBirCheckpointSha256, expected.MemoryBirCheckpointSha256, "memory BIR checkpoint");
+                }
+                else if (expected.MemoryBirCheckpointSha256 is not null)
+                    throw new InvalidDataException("Expected memory BIR checkpoint pin is missing from provenance.");
                 validator = Hash(record, "validatorDigest");
                 Match(NullableHash(record, "rtlSha256"), rtl, "provenance RTL");
                 Match(Text(record, "rtl", 32), emitted ? "CandidateOnly" : "NotRun", "managed RTL status");
@@ -262,13 +275,16 @@ public static class CSharpHlsTransitionResultReader
             !Digest(expected.CompanionSha256) || !Digest(expected.ProducerImageSha256) ||
             !Digest(expected.ProducerSourceSnapshotSha256) ||
             !OptionalDigest(expected.CaptureSha256) || !OptionalDigest(expected.CaptureReceiptBytesSha256) ||
+            !OptionalDigest(expected.MemoryBirCheckpointSha256) ||
             !OptionalDigest(expected.PackedStateSelectionBytesSha256) ||
             (expected.CaptureReceiptBytesSha256 is not null && expected.CaptureSha256 is null) ||
             (expected.Profile == StudioCSharpHlsTransitionProfile.Scheduled
                 ? !Digest(expected.ScheduleSha256) || expected.RetainedSchedule.IsEmpty
                 : expected.ScheduleSha256 is not null || !expected.RetainedSchedule.IsEmpty) ||
             (expected.Profile != StudioCSharpHlsTransitionProfile.ExplicitClocked &&
-                expected.PackedStateSelectionBytesSha256 is not null))
+                expected.PackedStateSelectionBytesSha256 is not null) ||
+            (expected.Profile is not (StudioCSharpHlsTransitionProfile.Ram or StudioCSharpHlsTransitionProfile.TransactionFsm) &&
+                expected.MemoryBirCheckpointSha256 is not null))
             throw new InvalidDataException("Transition expected context is invalid.");
     }
 
@@ -448,7 +464,7 @@ public static class CSharpHlsTransitionResultReader
         JsonElement root, StudioCSharpHlsTransitionProfile profile)
     {
         bool required = profile == StudioCSharpHlsTransitionProfile.TransactionFsm;
-        if (!root.TryGetProperty("transactionCompletion", out JsonElement value))
+        if (!root.TryGetProperty("transactionCompletion", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
         {
             if (required) throw new InvalidDataException("Transaction FSM completion contract is missing.");
             return null;
@@ -527,14 +543,14 @@ public static class CSharpHlsTransitionResultReader
 
     private static void Fields(JsonElement root, string[] fields, string? optionalField = null,
         string? secondOptional = null, string? thirdOptional = null, string? fourthOptional = null,
-        string? fifthOptional = null, string? sixthOptional = null)
+        string? fifthOptional = null, string? sixthOptional = null, string? seventhOptional = null)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected transition object.");
         var missing = new HashSet<string>(fields, StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
             if (!missing.Remove(property.Name) && property.Name != optionalField && property.Name != secondOptional &&
                 property.Name != thirdOptional && property.Name != fourthOptional && property.Name != fifthOptional &&
-                property.Name != sixthOptional)
+                property.Name != sixthOptional && property.Name != seventhOptional)
                 throw new InvalidDataException("Unknown or duplicate transition field.");
         if (missing.Count != 0) throw new InvalidDataException("Missing transition field.");
     }

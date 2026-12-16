@@ -144,6 +144,8 @@ internal sealed class StudioRoot : Component
         (ComparisonInventory? compareInventory, Action<ComparisonInventory?>? setCompareInventory) =
             UseState<ComparisonInventory?>(null);
         (bool comparisonBusy, Action<bool>? setComparisonBusy) = UseState(false);
+        var (variantDiscovery, setVariantDiscovery) =
+            UseState<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedScheduledVariant> Entries, string Status)?>(null);
         (bool previewComparison, Action<bool>? setPreviewComparison) = UseState(false);
         (string comparisonStatus, Action<string>? setComparisonStatus) =
             UseState("Pin the current admitted project, then independently validate the secondary.");
@@ -194,6 +196,48 @@ internal sealed class StudioRoot : Component
 
         bool CanUseCurrentPublication() => DocumentsCurrent() &&
             !_suspendSelection && !_acceptedWorkspace.IsStale;
+
+        async Task DiscoverScheduledVariantsAsync()
+        {
+            if (!CanUseCurrentPublication() || workspace is not { } current) return;
+            using var owned = _rootOperations.TryEnter("saved-scheduled-variants", exclusive: true);
+            if (owned is null) return;
+            setVariantDiscovery((current, [], "Checking saved publications…"));
+            try
+            {
+                IReadOnlyList<string> indexed = await ScheduledPublicationReopenStore.ReadSavedPathsAsync(owned.Token);
+                var paths = preferences.Recent.Concat(indexed).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(SavedScheduledVariants.MaximumPublicationPaths).ToArray();
+                IReadOnlyList<StudioSavedScheduledVariant> entries = await SavedScheduledVariants.DiscoverAsync(
+                    current, paths, _gateway.OpenAsync, owned.Token);
+                if (!owned.Token.IsCancellationRequested && CanUseCurrentPublication())
+                    setVariantDiscovery((current, entries, entries.Count > 1
+                        ? $"{entries.Count} compatible variants" : "No other compatible saved variants found."));
+            }
+            catch (OperationCanceledException) when (owned.Token.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                if (CanUseCurrentPublication())
+                    setVariantDiscovery((current, [], "Saved variant discovery failed · " + error.Message));
+            }
+        }
+
+        async Task OpenScheduledVariantAsync(StudioSavedScheduledVariant variant)
+        {
+            if (!CanUseCurrentPublication() || variant.IsCurrent ||
+                variantDiscovery is not { } discovery || !ReferenceEquals(discovery.Session, workspace) ||
+                !discovery.Entries.Contains(variant))
+                return;
+            if (!await OpenAsync(new(variant.PublicationPath, ExpectedScheduledVariant: variant)) ||
+                _closing || _acceptedWorkspace.IsStale || _acceptedWorkspace.Session is not { } accepted ||
+                accepted.DesignCatalog?.Find(variant.Design.Key) is not { } selected)
+                return;
+            var entries = discovery.Entries.Select(entry => entry.Design.Key == selected.Key
+                ? entry with { Design = selected, IsCurrent = true }
+                : entry with { IsCurrent = false }).ToArray();
+            setVariantDiscovery((accepted, entries, $"{entries.Length} compatible variants"));
+        }
 
         // A cleanup callback failure cannot roll back accepted state or skip
         // independent cleanup actions. LIFE-01 owns cancellation internals.
@@ -1113,7 +1157,8 @@ internal sealed class StudioRoot : Component
                 // Retain A's watcher, tools, bindings, tabs and selections
                 // during preparation. Pending state blocks new incompatible launches.
                 var coordinator = new WorkspaceLoadCoordinator(
-                    _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync);
+                    _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
+                    readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync);
                 WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
                     _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
                 observedPublication = outcome.ObservedPublication;
@@ -2291,7 +2336,7 @@ internal sealed class StudioRoot : Component
                 }
                 if (mappedNodeId is not null && selected.Value.Graph.Nodes.Count(node => node.Id == mappedNodeId) != 1)
                 {
-                    setMessage("REFUSED: exact HWIR output node is not unique in the selected root · previous snapshot retained.");
+                    setMessage("REFUSED: exact HWIR node is missing or ambiguous in the selected root · previous snapshot retained.");
                     return;
                 }
                 BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
@@ -2397,6 +2442,32 @@ internal sealed class StudioRoot : Component
             Open(WorkbenchView.Sources);
             setMessage("Opened exact mapped captured source · " + location.SourcePath + ":" +
                 location.SourceLine + ":" + location.SourceColumn + " · HWIR and RTL remain CandidateOnly.");
+        }
+
+        void SelectScheduledHwirNode(StudioCompiledDesignKey requestedDesign, string logicalValueId)
+        {
+            if (!CanUseCurrentPublication() || stale || workspace is not { } current ||
+                current.DesignCatalog is not { } catalog ||
+                catalog.Find(requestedDesign) is not { } design ||
+                design.RootId is not { } rootId || design.TopModuleId is not { } topModule || design.Hwir is not
+                    { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } catalogSha } catalogHwir ||
+                current.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root => root.RootId == rootId) is not
+                    { Status: "CandidateHwirPublished", HwirArtifactId: { } indexedArtifactId,
+                      HwirSha256: { } indexedSha } ||
+                !string.Equals(catalogHwir.ArtifactId, indexedArtifactId, StringComparison.Ordinal) ||
+                !string.Equals(catalogSha, indexedSha, StringComparison.OrdinalIgnoreCase) ||
+                design.Lineage is not { } lineage)
+                return;
+
+            StudioScheduledValue? value = lineage.Values.SingleOrDefault(item =>
+                string.Equals(item.LogicalValueId, logicalValueId, StringComparison.Ordinal));
+            const string modulePrefix = "module:";
+            if (value is null || !topModule.StartsWith(modulePrefix, StringComparison.Ordinal) ||
+                topModule.Length == modulePrefix.Length)
+                return;
+
+            string graphNodeId = $"hwir:{topModule[modulePrefix.Length..]}:{value.HwirNode}";
+            _ = SelectCSharpHlsRootAsync(rootId, graphNodeId);
         }
 
         void OpenCSharpHlsHwirEndpoint(StudioCSharpHlsRoot requestedRoot)
@@ -2523,6 +2594,13 @@ internal sealed class StudioRoot : Component
             openCSharpHlsSource: OpenCSharpHlsSource,
             openCSharpHlsHwirEndpoint: OpenCSharpHlsHwirEndpoint,
             openCSharpHlsRtlEndpoint: root => _ = OpenCSharpHlsRtlEndpointAsync(root),
+            selectScheduledHwirNode: SelectScheduledHwirNode,
+            savedScheduledVariants: variantDiscovery is { } available && ReferenceEquals(available.Session, workspace)
+                ? available.Entries : null,
+            savedScheduledVariantsStatus: variantDiscovery is { } discovery && ReferenceEquals(discovery.Session, workspace)
+                ? discovery.Status : null,
+            discoverScheduledVariants: () => _ = DiscoverScheduledVariantsAsync(),
+            openScheduledVariant: variant => _ = OpenScheduledVariantAsync(variant),
             inspectAllTools: CanCheckAll() ? () => _ = InspectAllToolsAsync() : null,
             passiveBatchStatus: batchStatus,
             preparePhysical: hint =>
