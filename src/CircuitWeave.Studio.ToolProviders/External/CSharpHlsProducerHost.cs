@@ -1308,13 +1308,16 @@ public static partial class CSharpHlsProducerHost
     {
         if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Core compilation result exceeds its byte bound.");
-        using JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-        }
-        catch (JsonException ex) { throw new InvalidDataException("Core compilation result is malformed or has duplicate fields.", ex); }
+        using JsonDocument document = ParseDocument(stdout);
         JsonElement root = document.RootElement;
+        static JsonDocument ParseDocument(byte[] json)
+        {
+            try
+            {
+                return JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            }
+            catch (JsonException ex) { throw new InvalidDataException("Core compilation result is malformed or has duplicate fields.", ex); }
+        }
         static string? Text(JsonElement obj, string name) => obj.TryGetProperty(name, out JsonElement value) &&
             value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         if (root.ValueKind != JsonValueKind.Object || Text(root, "schema") != "circuitweave.csharp-hls-compilation-result/v1" ||
