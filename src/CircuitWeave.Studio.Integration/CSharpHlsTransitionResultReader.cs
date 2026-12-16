@@ -151,6 +151,7 @@ public static class CSharpHlsTransitionResultReader
                     constraints, "provenance constraints");
                 bool packed = expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked;
                 Match(Text(record, "schema", 96), scheduled ? "circuitweave.csharp-hls-scheduled-candidate/v1" :
+                    expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm ? "circuitweave.csharp-hls-ram-transaction-fsm-candidate/v1" :
                     expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? "circuitweave.csharp-hls-ram-candidate/v1" : packed ? PackedSchema : ClockedSchema, "provenance schema");
                 Match(Text(record, "profileId", 96), scheduled ? "hwp-clocked-fixed-pipeline-v1" :
                     expected.Profile == StudioCSharpHlsTransitionProfile.Ram ? RamProfile :
@@ -188,7 +189,9 @@ public static class CSharpHlsTransitionResultReader
                     record.GetProperty("writes").ValueKind != JsonValueKind.Array ||
                     scheduled && record.GetProperty("writes").GetArrayLength() != 0)
                     throw new InvalidDataException("Malformed transition provenance containers.");
-                if (expected.Profile == StudioCSharpHlsTransitionProfile.Ram && (record.GetProperty("writes").GetArrayLength() != 0 || Text(record.GetProperty("transition"), "schema", 96) != "circuitweave.ram-transition/v1"))
+                if ((expected.Profile is StudioCSharpHlsTransitionProfile.Ram or StudioCSharpHlsTransitionProfile.TransactionFsm) &&
+                    (record.GetProperty("writes").GetArrayLength() != 0 ||
+                     Text(record.GetProperty("transition"), "schema", 96) != "circuitweave.ram-transition/v1"))
                     throw new InvalidDataException("Invalid RAM transition.");
                 if (packed)
                 {

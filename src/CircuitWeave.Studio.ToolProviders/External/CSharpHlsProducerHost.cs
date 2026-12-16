@@ -1413,11 +1413,13 @@ public static partial class CSharpHlsProducerHost
                 byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
                 using JsonDocument companionDocument = JsonDocument.Parse(companionBytes,
                     new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
-                StudioCSharpHlsTransitionProfile transitionProfile = preview.ClockedProfile switch
+                string outputProfile = result.GetProperty("profileId").GetString() ?? "";
+                StudioCSharpHlsTransitionProfile transitionProfile = outputProfile switch
                 {
                     "hwp-clocked-sync-enable-v1" => StudioCSharpHlsTransitionProfile.ExplicitClocked,
                     "hwp-packed-transition-v1" => StudioCSharpHlsTransitionProfile.DirectPacked,
                     "hwp-bounded-ram-1r1w-v1" => StudioCSharpHlsTransitionProfile.Ram,
+                    "hwp-clocked-transaction-fsm-v1" => StudioCSharpHlsTransitionProfile.TransactionFsm,
                     _ => throw new InvalidDataException("Unsupported transition profile.")
                 };
                 string coreSnapshot = transitionProfile == StudioCSharpHlsTransitionProfile.ExplicitClocked
@@ -1764,18 +1766,20 @@ public static partial class CSharpHlsProducerHost
             artifactDigests.Add(id, sha);
         }
         string profileId = result.GetProperty("profileId").GetString() ?? "";
+        bool transactionFsm = profileId == "hwp-clocked-transaction-fsm-v1";
         if (profileId is not ("hwp-clocked-fixed-pipeline-v1" or "hwp-clocked-sync-enable-v1" or
-            "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1") ||
+            "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1") ||
+            transactionFsm && clockedProfile != "hwp-bounded-ram-1r1w-v1" ||
             ids.Count == 0 || !ids.Contains("transition-provenance") || !ids.Contains("transition-design") ||
             (result.GetProperty("scheduleSha256").ValueKind == JsonValueKind.String) != ids.Contains("retained-schedule") ||
             !ids.Contains("csharp-hls-design-index") ||
-            profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" &&
+            profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1" &&
                 (ids.Contains("retained-schedule") || ids.Contains("schedule-constraints")) ||
             !ids.Contains("retained-schedule") && (!ids.Contains("transition-rtl") || ids.Contains("schedule-constraints")) ||
             profileId == "hwp-packed-transition-v1" && (!artifactDigests.TryGetValue("packed-transition",out var packed) || !EqualDigest(packed,result.GetProperty("companionSha256").GetString()!) || ids.Contains("ram-transition")) ||
-            profileId == "hwp-bounded-ram-1r1w-v1" && (!artifactDigests.TryGetValue("ram-transition",out var ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!) || ids.Contains("packed-transition")) ||
+            profileId is "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1" && (!artifactDigests.TryGetValue("ram-transition",out var ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!) || ids.Contains("packed-transition")) ||
             profileId is not "hwp-packed-transition-v1" && ids.Contains("packed-transition") ||
-            profileId is not "hwp-bounded-ram-1r1w-v1" && ids.Contains("ram-transition") ||
+            profileId is not ("hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1") && ids.Contains("ram-transition") ||
             !artifactDigests.TryGetValue("transition-design", out string? designSha) ||
             !EqualDigest(designSha, result.GetProperty("hwirSha256").GetString()!) ||
             manifestDocument.RootElement.GetProperty("artifacts").GetArrayLength() != ids.Count ||
@@ -1787,10 +1791,11 @@ public static partial class CSharpHlsProducerHost
 
         // A matching file inventory alone cannot bind the advertised root to its design.
         byte[]? pinnedProvenanceBytes = null;
-        async Task<JsonDocument> ReadPinnedAsync(string id)
+        async Task<JsonDocument> ReadPinnedAsync(string id, string expectedKind = "CandidateRunProvenance",
+            long maximumBytes = 2 * 1024 * 1024)
         {
             var row = result.GetProperty("artifacts").EnumerateArray().Single(a => a.GetProperty("id").GetString() == id);
-            if (row.GetProperty("kind").GetString() != "CandidateRunProvenance" || row.GetProperty("byteLength").GetInt64() > 2 * 1024 * 1024)
+            if (row.GetProperty("kind").GetString() != expectedKind || row.GetProperty("byteLength").GetInt64() > maximumBytes)
                 throw new InvalidDataException("Unexpected managed evidence kind or size.");
             string file = Path.Combine(Path.GetDirectoryName(manifestPath)!, row.GetProperty("relativePath").GetString()!);
             SafeToolPaths.CheckComponentsNoLinks(file, directory: false);
@@ -1841,6 +1846,13 @@ public static partial class CSharpHlsProducerHost
         }
         using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
         using var evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
+        if (transactionFsm)
+        {
+            using JsonDocument design = await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024)
+                .ConfigureAwait(false);
+            ValidateTransactionCompletionHwir(design.RootElement,
+                result.GetProperty("transactionCompletion"));
+        }
         var proof = evidence.RootElement;
         if (clockedProfile is "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-sync-enable-v1")
         {
@@ -1889,6 +1901,64 @@ public static partial class CSharpHlsProducerHost
             if (!JsonElement.DeepEquals(reported[0].GetProperty(key), roots[0].GetProperty(key)))
                 throw new InvalidDataException("Managed root differs from design index.");
         return pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned.");
+    }
+
+    private static void ValidateTransactionCompletionHwir(JsonElement design, JsonElement completion)
+    {
+        static string String(JsonElement value, string name) => value.TryGetProperty(name, out JsonElement field) &&
+            field.ValueKind == JsonValueKind.String ? field.GetString()! :
+            throw new InvalidDataException("Transaction FSM completion or HWIR field is missing: " + name);
+        static int Integer(JsonElement value, string name) => value.TryGetProperty(name, out JsonElement field) &&
+            field.TryGetInt32(out int number) ? number :
+            throw new InvalidDataException("Transaction FSM completion or HWIR field is not an integer: " + name);
+        if (completion.ValueKind != JsonValueKind.Object ||
+            String(completion, "schema") != "circuitweave.bounded-transaction-completion/v1" ||
+            String(completion, "kind") != "BoundedVariable" ||
+            String(completion, "startPolicy") != "AutomaticFromIdleOnEnabledEdge" ||
+            String(completion, "completionSignal") != "out_valid" ||
+            String(completion, "enableSignal") != "enable" ||
+            String(completion, "stallSemantics") != "HoldWhenDisabledResetDominates")
+            throw new InvalidDataException("Transaction FSM completion contract is unsupported.");
+        int minimum = Integer(completion, "minimumCompletionEnabledEdges");
+        int maximum = Integer(completion, "maximumCompletionEnabledEdges");
+        string clock = String(completion, "clockDomain");
+        if (minimum is < 1 || maximum is < 2 or > 65536 || minimum > maximum || clock.Length is < 1 or > 128 ||
+            String(design, "domain") != "CircuitWeave/HWIR/canonical/v1" ||
+            String(design, "schemaVersion") != "hwir/v0.1" ||
+            String(design.GetProperty("toolchain"), "hardwareLanguageProfile") != "hwp-clocked-transaction-fsm-v1")
+            throw new InvalidDataException("Transaction FSM bounds or canonical HWIR identity is malformed.");
+        JsonElement modules = design.GetProperty("modules");
+        if (modules.ValueKind != JsonValueKind.Array || modules.GetArrayLength() != 1)
+            throw new InvalidDataException("Transaction FSM HWIR must contain one canonical module.");
+        JsonElement module = modules[0];
+        if (String(design, "topModule") != String(module, "name"))
+            throw new InvalidDataException("Transaction FSM HWIR top module identity is inconsistent.");
+        JsonElement timing = module.GetProperty("contract").GetProperty("timing");
+        if (Integer(timing, "latencyCycles") != maximum ||
+            Integer(timing, "initiationInterval") != maximum || String(timing, "clockDomain") != clock)
+            throw new InvalidDataException("Transaction FSM HWIR timing differs from its bounded completion contract.");
+        bool Port(JsonElement ports, string name, string direction, bool clockPort = false)
+        {
+            if (ports.ValueKind != JsonValueKind.Array) return false;
+            foreach (JsonElement port in ports.EnumerateArray())
+            {
+                if (String(port, "name") != name || String(port, "direction") != direction ||
+                    Integer(port.GetProperty("type"), "width") != 1)
+                    continue;
+                if (!clockPort || String(port, "kind") == "Clock") return true;
+            }
+            return false;
+        }
+        JsonElement modulePorts = module.GetProperty("ports");
+        JsonElement contractPorts = module.GetProperty("contract").GetProperty("ports");
+        JsonElement clockDomains = module.GetProperty("clockDomains");
+        bool domainBound = clockDomains.ValueKind == JsonValueKind.Array && clockDomains.EnumerateArray().Any(domain =>
+            String(domain, "name") == clock && String(domain, "edge") == "Rising");
+        if (!Port(modulePorts, clock, "Input", clockPort: true) ||
+            !Port(modulePorts, "enable", "Input") || !Port(modulePorts, "out_valid", "Output") ||
+            !Port(contractPorts, clock, "Input", clockPort: true) ||
+            !Port(contractPorts, "enable", "Input") || !Port(contractPorts, "out_valid", "Output") || !domainBound)
+            throw new InvalidDataException("Transaction FSM HWIR ports or clock domain disagree with its completion contract.");
     }
 
     private static async Task ValidatePublishedConstraintsDigestAsync(string manifestPath,
