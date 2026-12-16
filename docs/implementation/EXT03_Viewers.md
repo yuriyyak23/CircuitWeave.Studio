@@ -1,7 +1,7 @@
 # EXT03 — waveform viewer scoped handoff / snapshot-bound selection
 
 > **Current reading guide (2026-11-23):** UIv2 supports bounded embedded VCD preview and a separate prepare-only GTKWave preview followed by an explicit **Open in GTKWave…** action. The handoff is bound to the current accepted session/revision, unique admitted VCD ID/SHA and inspected executable/runtime identity, and uses the existing one-use host. Passive page open does not launch GTKWave. Native action, lifecycle and accessibility acceptance remain open; opening a viewer does not establish trace fidelity. Operator-selected local files and the bundled sample remain separately labeled.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 **Current integration recheck · 2026-11-23:** `EXT03.Viewers` passed 26 hermetic cases and the UIv2 contract smoke passed 1,048 checks. The first uses a fake runner; the second is a pure contract smoke. Neither invokes installed GTKWave or observes native keyboard/UIA/DPI behavior. Native acceptance is tracked separately in [technical debt](../technical-debt/TODO.md#uiv2-td-05--gtkwave-handoff-in-uiv2-simulation).
 

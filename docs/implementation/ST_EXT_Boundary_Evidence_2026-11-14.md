@@ -1,6 +1,6 @@
 # Boundary evidence: свежая проверка, 2026-11-14
 
-Источник: текущая Windows-копия; отсутствие commit identity для этого содержимого означает, что результаты нельзя приписывать remote SHA. Профиль `%LOCALAPPDATA%\CircuitWeaveStudio\external-tools.local.json`; секреты или содержимое пользовательского проекта в probes не использовались. .NET SDK `11.0.100`. Ограничения и будущая модель — [threat model](../roadmap/external-tools-isolation-evidence/THREAT_MODEL.md).
+Источник: текущая Windows-копия; отсутствие commit identity для этого содержимого означает, что результаты нельзя приписывать remote SHA. Профиль `%LOCALAPPDATA%\CircuitWeaveStudio\external-tools.local.json`; секреты или содержимое пользовательского проекта в probes не использовались. .NET SDK `11.0.100`. Ограничения и будущая модель — [Текущее состояние](../current/STATUS.md).
 
 Из корня проекта, PowerShell (сборка текущих исходников, без restore):
 

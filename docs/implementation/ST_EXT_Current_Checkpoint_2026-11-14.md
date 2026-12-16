@@ -1,8 +1,8 @@
 # External tools: исторический локальный checkpoint, 14–15 ноября 2026
 
 > Исторический журнал наблюдений, а не текущий статус установки, CI или UI.
-> Актуальные границы и очередь: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md)
-> и [integration queue](../roadmap/External_Tools_Integration_Queue.md).
+> Актуальные границы и очередь: [Текущее состояние](../current/STATUS.md)
+> и [Текущее состояние](../current/STATUS.md).
 > Proof/evidence выполняется отдельно; source execution Slang/Yosys остаётся Blocked.
 
 ## 2026-11-15 · IP Providers discoverability and CSR accessibility

@@ -6,7 +6,7 @@ Studio can inspect selected, existing Yosys `write_json` artifacts as
 read-only structural data. Production Yosys source execution is **Blocked**
 for single- and multi-file inputs, including through the approved runner.
 The separate version probe requires explicit approval and matching executable,
-runtime and version pins. See the [isolation roadmap](../roadmap/external-tools-isolation-evidence/README.md)
+runtime and version pins. See the [Текущее состояние](../current/STATUS.md)
 for the source-execution gate and its outside-stage read counterexamples.
 
 ## Read-only inspection and handoff

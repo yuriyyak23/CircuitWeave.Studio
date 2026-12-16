@@ -8,7 +8,7 @@ approval and exact pins. A successful version probe is an unqualified
 observation and leaves the source gate closed.
 
 AppContainer research reproduced reads outside the selected source stage.
-The separate [isolation roadmap](../roadmap/external-tools-isolation-evidence/README.md)
+The separate [Текущее состояние](../current/STATUS.md)
 defines the qualification gate. Probe results and limitations belong in
 [boundary evidence](ST_EXT_Boundary_Evidence_2026-11-14.md).
 

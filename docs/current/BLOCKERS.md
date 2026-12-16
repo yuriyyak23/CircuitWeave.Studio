@@ -16,4 +16,4 @@
 
 Предыдущие ошибки packaging, конкретные test counts и номера PR сохраняются как исторические сведения. Их текущая воспроизводимость этим документом не установлена.
 
-[STATUS](STATUS.md) · [План](../roadmap/STUDIO_CORE_REFACTORING_ROADMAP.md)
+[STATUS](STATUS.md) · [Текущее состояние](STATUS.md)

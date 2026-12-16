@@ -1,7 +1,7 @@
 # EXT-05 — WaveCrux offline bus transaction handoff (2026-11-11)
 
 > **Current reading guide (2026-11-16):** WaveCrux is a separate project; Studio provides an offline CSV candidate import, not an installed decoder or automatic process execution.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 ## Windows candidate UI with pinned VCD (2026-11-12)
 

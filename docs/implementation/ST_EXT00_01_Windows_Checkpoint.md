@@ -58,7 +58,7 @@ nonzero with a permission-denied message naming the private executable copy.
 Its cause was not determined; the experimental adapter was removed and no
 CIRCT action was registered in Studio. This is not a CIRCT backend run or a
 proof of RTL. The local producer's scalar candidate emitter has a different
-Linux-only release/hash requirement; see [producer-side notes](../roadmap/CIRCUITWEAVE_COMPILER_TODO.md).
+Linux-only release/hash requirement; see [Текущее состояние](../current/STATUS.md).
 
 **FuseSoC runtime follow-up:** the primary development venv reports Python
 3.15.2, installed `fusesoc` 2.4.7 and `simplesat` 0.9.2 via package metadata,

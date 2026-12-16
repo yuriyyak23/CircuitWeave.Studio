@@ -1,7 +1,7 @@
 # EXT09 — Offline WebView2 security host (ST-EXT-07)
 
 > **Current reading guide (2026-11-16):** Offline web security work is scoped; production WinUI web-viewer launch remains Blocked. Do not infer current CI or package qualification from historical local runs.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 **Status: scoped security implementation; WinUI/ROHD production launch BLOCKED.**
 **Original EXT09 base:** Studio `main` `0cd294196861c8ca58afab57adacd3f81d2e3956` (merged PRs #42 and #43). **Post-merge audit base:** `bfdee9cb56144db1c0d786f54dcd88991a8eaf49`.

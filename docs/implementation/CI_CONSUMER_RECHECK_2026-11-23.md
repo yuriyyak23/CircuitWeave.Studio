@@ -65,7 +65,7 @@ The accessibility provider returned a tree for the full window. Keyboard Tab sho
 
 ## Remaining gates
 
-Hosted CI for this exact commit, a producer publication from the current Core SHA, and native opening/UI acceptance of that publication remain unavailable. S08 physical execution remains blocked on the owner contract and reviewed input broker described in the [External Tools queue](../roadmap/External_Tools_Integration_Queue.md). UIA/Narrator, High Contrast, DPI and GUI performance remain `NotRun` in [technical debt](../technical-debt/TODO.md).
+Hosted CI for this exact commit, a producer publication from the current Core SHA, and native opening/UI acceptance of that publication remain unavailable. S08 physical execution remains blocked on the owner contract and reviewed input broker described in the [Текущее состояние](../current/STATUS.md). UIA/Narrator, High Contrast, DPI and GUI performance remain `NotRun` in [technical debt](../technical-debt/TODO.md).
 
 ### Follow-up: newest Core publications · 2026-11-23
 

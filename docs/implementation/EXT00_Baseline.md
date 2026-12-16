@@ -116,9 +116,9 @@ The final command is a template only and requires an operator-created host manif
 
 ## Upstream read-only references
 
-- [Studio external-tools roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md)
+- [Текущее состояние](../current/STATUS.md)
 - [Studio provider architecture](../architecture/PROVIDERS.md)
-- [Producer plan](../roadmap/CIRCUITWEAVE_COMPILER_TODO.md) and upstream [CircuitWeave](https://github.com/yuriyyak23/CircuitWeave) (read-only).
+- [Текущее состояние](../current/STATUS.md) and upstream [CircuitWeave](https://github.com/yuriyyak23/CircuitWeave) (read-only).
 - [Existing S17 executor security](../../src/CircuitWeave.Studio.ToolProviders/SECURITY.md)
 - [Windows App SDK](https://learn.microsoft.com/windows/apps/windows-app-sdk/) · [SPDX](https://spdx.org/licenses/) · [GitHub setup-dotnet](https://github.com/actions/setup-dotnet)
 

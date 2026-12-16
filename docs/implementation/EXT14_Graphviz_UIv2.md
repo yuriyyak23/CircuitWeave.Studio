@@ -24,4 +24,4 @@ Only a sanitizer-approved candidate is displayed as a result. Raw Graphviz outpu
 
 - Real Graphviz render, because no installation was explicitly selected and SHA-inspected during this iteration.
 - Native UIA/Narrator, keyboard/focus, High Contrast and DPI acceptance.
-- S08 physical design remains blocked on reviewed Core-owned bounded publication/input bindings and a reviewed handle-pinned broker with isolation, quotas, cancellation and cleanup. No OpenROAD/STA/DRC/LVS process was launched. See [External Tools queue](../roadmap/External_Tools_Integration_Queue.md) and [UI technical debt](../technical-debt/TODO.md).
+- S08 physical design remains blocked on reviewed Core-owned bounded publication/input bindings and a reviewed handle-pinned broker with isolation, quotas, cancellation and cleanup. No OpenROAD/STA/DRC/LVS process was launched. See [Текущее состояние](../current/STATUS.md) and [UI technical debt](../technical-debt/TODO.md).

@@ -1,7 +1,7 @@
 # EXT12 — Cross-repository producer ↔ Studio interoperability
 
 > **Current reading guide (2026-11-16):** Producer bundles are accepted as bounded structural data; successful import and hashes do not establish C#↔HWIR↔RTL or formal equivalence.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 ## Local Windows producer check (2026-11-12)
 

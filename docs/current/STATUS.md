@@ -1,32 +1,33 @@
 # Studio current status · Strategy 4.0
 
-Updated 2026-12-16 from permitted Studio production sources at local revision `d8e5619f8763ed7e4de60d788bfc266f93591688`. Full prior receipts and dated audit details remain in [status history](STATUS-HISTORY-2026-12-16.md). Historical evidence applies only to its recorded revisions and inputs.
+Updated 2026-12-16 from permitted Studio production sources at local revision `c1e107247e490195d5478adc76a9cee25c0977ad` (local `master`). Full prior receipts and dated audit details remain in [status history](STATUS-HISTORY-2026-12-16.md). Historical evidence applies only to its recorded revisions and inputs.
 
 ## Confirmed production mechanisms
 
 - Packed request parsing accepts v1/v2/v3 and validates reset/control fields, nested paths, receiver domain, and return port.
 - Transition result reader checks packed/clocked candidate descriptors and artifact pins. The diagnostic reader currently sets `CanAdmitPublication = false`.
 - CompiledDesignCatalog creates an immutable projection from the published manifest, design index, and pinned inventory.
-- Core produces `circuitweave.csharp-hls-compilation-result/v1`; scalar response now includes `producerReceipt` and `atomicReceipt` (atomic receipt v5; publication evidence v3). UIv2 `CSharpHlsProducerHost` has an opt-in `--result-format compilation-v1` branch that parses the wrapper, validates toolchain receipt and atomic receipt pointer, and checks artifact bytes against the pointer. This branch is integration work in progress: no live run or accepted Catalog admission is verified.
+- Core produces `circuitweave.csharp-hls-compilation-result/v1`. The scheduled Host-to-Integration path parses this result in `CSharpHlsScheduledPublication.Bind`: it checks request/snapshot/manifest/image/source/schedule identities, the approved toolchain, the complete artifact inventory against the loaded publication and captured bytes, root/HWIR bindings, retained schedule and timing architecture. The managed scheduled candidate explicitly requires `policy=NotEstablished`, `verification=NotRun`, `independentlyVerified=false`, and null producer/publication/atomic receipts; acceptance is candidate publication admission, not an assertion of independent verification.
+- Scalar `--result-format compilation-v1` support is separate from the scheduled binding above. Its full live consumer run and accepted Catalog admission have not been demonstrated by this status.
 - Workspace handoff retains the last accepted publication when candidate opening fails or is cancelled.
 
 ## Open Strategy 4 work
 
-- AD-01/DEV-04/05. Complete scalar opt-in `compilation-v1` integration: validate receipt schema/identity/policy and all evidence pins, then connect a strict reader to Host and Catalog admission. Verify atomic receipt v5/publication evidence v3 compatibility end to end.
+- AD-01/DEV-04/05. Complete scalar opt-in `compilation-v1` integration, including strict receipt schema, identity, policy and evidence-pin checks, and verify atomic receipt/publication-evidence compatibility end to end.
 - AD-02/DEV-24. Route all hardware profiles through reusable Core services and one orchestration path, keeping legacy formats at the boundary.
 - ARCH-01/02 and DEV-10/11/23. Carry per-root input/output bindings and certificate-backed effective latency, II, and resource assignments through UIv2.
 - AD-04/05. Consume typed Architecture Model data for storage, memory, resources, interfaces, and hierarchy.
-- DEV-12/21. Connect Host constraints to cyclic scheduling and fail-closed admission.
+- DEV-12/21. Complete Host-constraint integration into cyclic scheduling and verify fail-closed behavior across profiles. The scheduled publication reader currently validates retained schedule identity, timing, ordered root interfaces and HWIR ports; broader profile coverage and runtime evidence remain open.
 - AD-06/07. Reuse content-addressed workspace artifacts with stage dependency invalidation.
 - DEV-14–18/22. Expose hierarchy and semantic-to-hardware navigation from accepted metadata.
 - Complete the unchanged Actual8080 ADC route through signed generator observation, common compilation, RTL, and accepted UIv2 publication.
-- Complete RAM/scheduled admission, explicit Prototype isolation receipt handling, and remaining operation cancellation/cleanup.
+- Complete RAM admission, explicit Prototype isolation receipt handling, and remaining operation cancellation/cleanup. Scheduled CompilationResult/v1 source admission is implemented as described above; a live run and runtime acceptance remain unverified.
 
 ## Verification state
 
-Packed reader and immutable Catalog projection are implemented. Their historical smoke receipts are linked in [status history](STATUS-HISTORY-2026-12-16.md). No live verification of the new scalar `compilation-v1` branch is recorded. Current-revision full stateful compilation, unified-result consumption/admission, RAM/scheduled admission, ADC-to-RTL publication, and independent RTL equivalence are not established by this status. Check the [test queue](../TEST_TODO.md) and [blockers](BLOCKERS.md) for active evidence requirements.
+Packed reader and immutable Catalog projection are implemented. Their historical smoke receipts are linked in [status history](STATUS-HISTORY-2026-12-16.md). Scheduled CompilationResult/v1 consumption and admission are present in source, but no live run or runtime acceptance is recorded. Scalar consumer verification, RAM admission, current-revision full stateful compilation, ADC-to-RTL publication, and independent RTL equivalence are not established by this status. Check the [test queue](../../../CircuitWeave-main/docs/TEST_TODO.md) and [blockers](BLOCKERS.md) for active evidence requirements.
 
-[Strategy 4.0 roadmap](../roadmap/README.md) · [Shared CircuitWeave roadmap](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/README.md)
+[Strategy 4.0 execution packages](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/07_EXECUTION_PACKAGES.md) · [Shared CircuitWeave plan](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/README.md)
 
 ## Current packed-reset fixture recheck · 2026-12-16
 
@@ -45,3 +46,7 @@ At Studio ref `c942e290ffbb4cf3874916c5e5f86a2cc5cdd490`, the штатный UIv
 Shared external-tool implementation resides in `src/CircuitWeave.Studio.ToolProviders`. `ApprovedToolExecutor` applies one linked time budget across executable and output hashing/process execution; `BoundedProcessRunner` uses fixed argv without a shell, bounded concurrent pipe draining, cancellation/timeout mapping, and process-tree cleanup. Non-WinUI `ToolProviders.Smoke/PipeLifecycleSmoke.cs` source covers output-before-input, direct cancellation, timeout, and child cleanup. These fixtures were not executed at the current ref: host and smoke runs are `NotRun` because Windows could not start additional .NET processes due to system resource exhaustion. Opt-in Yosys/Icarus probes also remain `NotRun`.
 
 OpenROAD executable/process integration and UIv2 simulation-action integration were not found in the reviewed non-WinUI source; receipt-verification/replay helpers do not establish an actual tool run. Mark these integration claims `NotEstablished`, owner Studio lifecycle. `CircuitWeave.Studio.WinUI` was not inspected or run.
+
+## Packed reset reader source recheck · 2026-12-16
+
+At current raw `master` ref pointer `c1e107247e490195d5478adc76a9cee25c0977ad`, the allowed `CircuitWeave.Studio.Integration/CSharpHlsRequestEnvelopeReader.cs` uses `RespectRequiredConstructorParameters = true`, distinguishes absent `resetBits` from explicit `null`, requires a nonempty exact-width shared reset for v1, and explicit-null shared reset plus complete per-register controls for v2/v3. Existing bounded fixtures document positive v1/v2/v3 and refusals for wrong width and contradictory reset data. This is source/fixture evidence only; Studio reader runtime remains `NotRun`. `CircuitWeave.Studio.WinUI` was not inspected or used.

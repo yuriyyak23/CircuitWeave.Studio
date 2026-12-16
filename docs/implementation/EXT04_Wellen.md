@@ -1,7 +1,7 @@
 # EXT04 — isolated wellen waveform reader feasibility (DRAFT)
 
 > **Current reading guide (2026-11-16):** wellen is a Rust library, not an installed viewer or launch capability. The observations below are feasibility and fixture history; native VCD fallback remains available.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 ## Local ROHD fixture comparison (2026-11-12)
 

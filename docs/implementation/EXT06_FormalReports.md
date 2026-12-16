@@ -1,7 +1,7 @@
 # EXT06 — bounded native formal report and witness reader
 
 > **Current reading guide (2026-11-17):** Native report intake and manifest-bound candidate handoff are read-only. Producer status and report contents remain unqualified and do not establish formal proof.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 ## 2026-11-17 picker state regression coverage
 

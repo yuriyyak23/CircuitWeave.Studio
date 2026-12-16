@@ -12,7 +12,7 @@ Keep result levels separate: structural analysis is `StructuralOnly`; tool outpu
 
 ## Current Studio status
 
-The HybridCPU sample is a manual candidate experiment and remains `CompletedUnqualified / Unmapped`; its RTL is not producer output. The current C# HLS retained replay is `CandidateOnly`, source→RTL `Unmapped`, producer-time verification `NotRun`, and target qualification `NotEstablished`. M0 fresh 8080 capture is blocked on the approved HardwareBridge import/effects contract. See [Studio STATUS](../current/STATUS.md), [owner blockers](../current/BLOCKERS.md), [Core STATUS](../../../CircuitWeave-main/docs/current/STATUS.md), and the [C# HLS roadmap](../roadmap/general-csharp-hls-import/README.md).
+The HybridCPU sample is a manual candidate experiment and remains `CompletedUnqualified / Unmapped`; its RTL is not producer output. The current C# HLS retained replay is `CandidateOnly`, source→RTL `Unmapped`, producer-time verification `NotRun`, and target qualification `NotEstablished`. M0 fresh 8080 capture is blocked on the approved HardwareBridge import/effects contract. See [Studio STATUS](../current/STATUS.md), [owner blockers](../current/BLOCKERS.md), [Core STATUS](../../../CircuitWeave-main/docs/current/STATUS.md), and the [Текущее состояние](../current/STATUS.md).
 
 ## Retained sample evidence
 

@@ -46,8 +46,8 @@ Graphviz version and candidate rendering are routed through the host when its
 executable and runtime are pinned. UX11 exercises the wrapper with a fake runner;
 no installed Graphviz render was established. Native interaction, accessibility
 and cancellation acceptance remain open. For current scope and pending work see
-[adoption roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and
-[refactor plan](../roadmap/External_Tools_Refactor_Plan.md). Historical checks
+[Текущее состояние](../current/STATUS.md) and
+[Текущее состояние](../current/STATUS.md). Historical checks
 below describe their own dates and do not establish current installation or CI.
 
 Relocation check (2026-11-16): the user moved the unchanged WinUIv2 source tree
@@ -739,7 +739,7 @@ unqualified, and the DLL map is not complete loader closure or source-isolation
 evidence; compile and simulation remain Blocked pending the separate
 independent evidence plan. Native picker, keyboard, accessibility and remaining
 viewer handoff lifecycle acceptance remain open; see the dated
-[integration queue](../roadmap/External_Tools_Integration_Queue.md).
+[Текущее состояние](../current/STATUS.md).
 
 Native Verilator passive inspection — 2026-11-15: in the modernized Tool Center,
 the current accepted workspace and loaded operator profile were visible. The
@@ -1299,7 +1299,7 @@ The assist-reservation publication (`studio.project.json`, SHA-256 `2B59475BFB7F
 
 The compile-only Icarus host stages one exact admitted `.sv` artifact and applies AppContainer ACLs to the copied input/runtime trees. The shared AppContainer boundary is known to permit reads from some external files whose ACL grants `ALL APPLICATION PACKAGES`; Icarus active SystemVerilog `` `include`` directives could therefore escape the single-file stage. `IverilogSyntaxCheck` now lexically rejects active include directives before staging/runner invocation. It ignores comments and quoted string literals to avoid simple false positives. Closed single-file sources remain on the existing explicit, pinned, bounded compile-only path; include closures are unavailable until all include bytes are admitted and the isolated host proves no outside read.
 
-EXT10 fake-runner smoke passed **92 assertions**, including an absolute outside-include refusal before the runner and comment/string non-trigger cases. UIv2 now also disables the action and shows the closure reason before user approval; its policy test covers an exact manifest-bound source with an active include. UIv2 pure smoke passed **1,102 checks**. This is a conservative source policy regression, not a live Icarus filesystem-boundary probe: no EDA binary ran. Real compile/native UI remain `NotRun`. The [Icarus usage guide](https://steveicarus.github.io/iverilog/usage/simulation.html) documents `include` as textual preprocessing and notes that the current working directory is normally searched; the [IVLPP flags reference](https://steveicarus.github.io/iverilog/usage/ivlpp_flags.html) describes include expansion/search behavior. See the [tool integration queue](../roadmap/External_Tools_Integration_Queue.md#icarus-include-closure-gate--2026-11-24).
+EXT10 fake-runner smoke passed **92 assertions**, including an absolute outside-include refusal before the runner and comment/string non-trigger cases. UIv2 now also disables the action and shows the closure reason before user approval; its policy test covers an exact manifest-bound source with an active include. UIv2 pure smoke passed **1,102 checks**. This is a conservative source policy regression, not a live Icarus filesystem-boundary probe: no EDA binary ran. Real compile/native UI remain `NotRun`. The [Icarus usage guide](https://steveicarus.github.io/iverilog/usage/simulation.html) documents `include` as textual preprocessing and notes that the current working directory is normally searched; the [IVLPP flags reference](https://steveicarus.github.io/iverilog/usage/ivlpp_flags.html) describes include expansion/search behavior. See the [Текущее состояние](../current/STATUS.md).
 
 ## Exact Core RTL Icarus source-policy replay · 2026-11-24
 

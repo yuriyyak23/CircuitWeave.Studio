@@ -1,7 +1,7 @@
 # EXT07 — read-only IP catalog / CSR fixture candidate consumer
 
 > **Current reading guide (2026-11-16):** WinUI3v2 exposes bounded read-only IP/CSR and declaration inspections. Files and declarations do not authorize resolvers, generators, downloads or hooks.
-> Current adoption and pending acceptance: [roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md) and [integration queue](../roadmap/External_Tools_Integration_Queue.md). Dated entries below retain their historical scope.
+> Current adoption and pending acceptance: [Текущее состояние](../current/STATUS.md) and [Текущее состояние](../current/STATUS.md). Dated entries below retain their historical scope.
 
 ## Bender selected-file observation (2026-11-14)
 
@@ -253,7 +253,7 @@ This is **not** a qualified IP importer, production producer adapter, source-fil
 ## Source baseline and dependencies
 
 - Studio `main` at implementation start: `0cd294196861c8ca58afab57adacd3f81d2e3956`, after merged [#42](https://github.com/yuriyyak23/CircuitWeave-Studio/pull/42) and [#43](https://github.com/yuriyyak23/CircuitWeave-Studio/pull/43).
-- Read before edits: `External/IpAndBuildViewContracts.cs`, `docs/architecture/FORMATS_AND_EVIDENCE.md`, the [Studio external-tools roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md), [provider plan](../architecture/PROVIDERS.md), and [producer roadmap](https://github.com/yuriyyak23/CircuitWeave/blob/main/docs/roadmap/09_External_Tool_Adoption_2026-11-10.md).
+- Read before edits: `External/IpAndBuildViewContracts.cs`, `docs/architecture/FORMATS_AND_EVIDENCE.md`, the [Текущее состояние](../current/STATUS.md), [provider plan](../architecture/PROVIDERS.md), and [producer roadmap](https://github.com/yuriyyak23/CircuitWeave/blob/main/docs/roadmap/09_External_Tool_Adoption_2026-11-10.md).
 - The producer contract is not merged. `cwstudio.ipcatalog/v1` is **not accepted** until an independently reviewed producer version, immutable manifest identity and cross-repo tests exist. The only accepted schema is `cwstudio.ipcatalog.fixture/v1` with `ExternalIpBuildArtifact.Role = ip-catalog-fixture`.
 
 ## Implemented projection (not qualification)

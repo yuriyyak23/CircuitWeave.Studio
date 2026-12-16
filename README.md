@@ -162,5 +162,5 @@ Large logs, proofs, captured inputs and tool outputs may be retained outside Git
 
 - [Current status and verification](docs/current/STATUS.md) and [open owner tasks](docs/current/BLOCKERS.md)
 - [Whitebook](docs/whitebook/README.md), [project interfaces](docs/architecture/INTERFACES.md) and [security model](docs/architecture/SECURITY_AND_UI.md)
-- [Studio and Core refactoring roadmap](docs/roadmap/STUDIO_CORE_REFACTORING_ROADMAP.md), [roadmap index](docs/roadmap/README.md) and [architecture decisions](docs/adr/README.md)
+- [Текущее состояние](docs/current/STATUS.md), [Текущее состояние](docs/current/STATUS.md) and [architecture decisions](docs/adr/README.md)
 - [Source and license policy](docs/sources/README.md), [contributing](CONTRIBUTING.md) and [GPL-3.0 license](LICENSE)
