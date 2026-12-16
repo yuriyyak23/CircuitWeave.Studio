@@ -32,6 +32,7 @@ public sealed record StudioCSharpHlsTransitionResultV1(
     string HwirSha256, string ProvenanceSha256, string? ValidatorDigest,
     StudioCSharpHlsTransitionRtlReport ManagedRtl, string? RtlSha256)
 {
+    public StudioScheduledLineage? Lineage { get; internal init; }
     public bool CanAdmitPublication => false;
     public string? ScheduleSha256 { get; init; }
     public int? LatencyCycles { get; init; }

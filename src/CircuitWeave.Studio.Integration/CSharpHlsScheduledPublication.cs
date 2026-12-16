@@ -155,6 +155,44 @@ public sealed class CSharpHlsScheduledPublication
             !Same(selectedResponseRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
             !Same(selectedIndexRoots[0].GetProperty("validatorDigest").GetString(), result.ValidatorDigest))
             throw new InvalidDataException("Schedule validator digest differs from the design index.");
+        if (IsCompilationResultV1(stdout) && session.Artifacts.Any(a => a.Artifact.Id == "scheduled-lineage"))
+        {
+            var pin = ArtifactSha(resultRoot.GetProperty("artifacts"), "scheduled-lineage");
+            if (!Digest(pin)) throw new InvalidDataException("Missing scheduled lineage pin.");
+            using var lineage = JsonDocument.Parse(Read("scheduled-lineage", StudioArtifactKind.CandidateRunProvenance,
+                pin!, 2 * 1024 * 1024), new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var row = lineage.RootElement;
+            string Pin(string name) => row.GetProperty(name).GetString() is { } value && Digest(value)
+                ? value : throw new InvalidDataException("Invalid lineage identity.");
+            if (row.GetProperty("schema").GetString() != "circuitweave.scheduled-lineage/v1" ||
+                !Same(Pin("requestSha256"), expected.RequestSha256) || !Same(Pin("hwirSha256"), result.HwirSha256) ||
+                !Same(Pin("evidenceSha256"), result.ProvenanceSha256) || !Same(Pin("scheduleSha256"), expected.ScheduleSha256) ||
+                !string.Equals(row.GetProperty("rtlSha256").GetString(),result.RtlSha256,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Scheduled lineage differs from pinned artifacts.");
+            using var ir = JsonDocument.Parse(hardware, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            using var scheduleDocument = JsonDocument.Parse(retainedSchedule, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var nodes = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
+                .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.GetProperty("kind").GetString(),StringComparer.Ordinal);
+            var assignments = scheduleDocument.RootElement.GetProperty("certificate").GetProperty("assignments").EnumerateArray()
+                .ToDictionary(a => a.GetProperty("operationId").GetString()!,StringComparer.Ordinal);
+            var values = new List<StudioScheduledValue>();
+            var logical = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var value in row.GetProperty("values").EnumerateArray())
+            {
+                string operation = value.GetProperty("operationId").GetString()!;
+                string node = value.GetProperty("hwirNode").GetString()!;
+                string id = value.GetProperty("logicalValueId").GetString()!;
+                var registers = value.GetProperty("forwardingRegisters").EnumerateArray().Select(r => r.GetString()!).ToArray();
+                if (!Digest(id) || !logical.Add(id) || !assignments.Remove(operation, out var assignment) ||
+                    !JsonElement.DeepEquals(assignment,value.GetProperty("assignment")) ||
+                    nodes.GetValueOrDefault(node) is not ("op" or "mux" or "romRead") ||
+                    registers.Any(r => nodes.GetValueOrDefault(r) != "register"))
+                    throw new InvalidDataException("Unbound scheduled value.");
+                values.Add(new(id,operation,node,assignment.GetProperty("startCycle").GetInt32(),Array.AsReadOnly(registers)));
+            }
+            if (assignments.Count != 0) throw new InvalidDataException("Incomplete scheduled lineage.");
+            result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly()) };
+        }
         var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };
     }

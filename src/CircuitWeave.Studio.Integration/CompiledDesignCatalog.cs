@@ -15,12 +15,18 @@ public sealed record StudioCatalogArtifact(
     string ArtifactId, StudioArtifactKind Kind, StudioCatalogArtifactPinStatus PinStatus,
     string? RawSha256, long? ByteLength, string? MediaType);
 
+public sealed record StudioScheduledValue(string LogicalValueId, string OperationId, string HwirNode,
+    int StartCycle, IReadOnlyList<string> ForwardingRegisters);
+public sealed record StudioScheduledLineage(string SemanticId, string BirId, string ArchitectureId,
+    IReadOnlyList<StudioScheduledValue> Values);
+
 public sealed record StudioCompiledDesign(
     StudioCompiledDesignKey Key, string? RootId, string? ModuleName, string? TopModuleId,
     string? ProfileId, StudioCompiledDesignStatus Status,
     StudioCatalogArtifact? Hwir, string? CanonicalHwirSha256,
     StudioCatalogArtifact? Rtl, string? RtlStatus, string? RtlMapping)
 {
+    public StudioScheduledLineage? Lineage { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
 }
@@ -163,7 +169,7 @@ public sealed class CompiledDesignCatalog
                     scheduled is not null ? "hwp-clocked-fixed-pipeline-v1" :
                         packed ? "hwp-packed-transition-v1" : null, status,
                     hwir, NormalizeOptionalDigest(root.CanonicalHwirSha256), rtl, root.RtlStatus, root.RtlMapping)
-                    { ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles });
+                    { Lineage = scheduled?.Lineage, ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles });
             }
             var selected = designs.SingleOrDefault(d => d.Key.DesignId == index.DefaultRootId);
             if (selected is null || selected.Status != StudioCompiledDesignStatus.CandidateHwirPublished)
