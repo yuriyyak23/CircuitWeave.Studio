@@ -545,9 +545,10 @@ public static partial class CSharpHlsProducerHost
             if (scheduled.ResumeCheckpoint is { } resume)
             {
                 if (!profile.EnableStageCheckpoints ||
-                    scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
+                    (scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
+                     scheduled.StopAfter is not null) ||
                     scheduled.CompareForwarding || resume.Bytes.Length is < 1 or > 64 * 1024 * 1024)
-                    throw new InvalidDataException("Checkpoint resume requires a bounded Schedule, HWIR, or RTL stage without comparison.");
+                    throw new InvalidDataException("Checkpoint resume requires a bounded Schedule, HWIR, RTL or publication run without comparison.");
                 RequireScheduleConstraints(scheduleDocument.RootElement);
                 byte[] resumeBytes = resume.Bytes.ToArray();
                 string resumeSha = Convert.ToHexString(SHA256.HashData(resumeBytes));
@@ -954,7 +955,8 @@ public static partial class CSharpHlsProducerHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        if (preview.StopAfter is not null) throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
+        if (preview.StopAfter is not null && preview.ResumeCheckpoint is null)
+            throw new InvalidOperationException("Use RunStageAsync for a stage preview.");
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken).ConfigureAwait(false)).Publication!;
     }
 
@@ -1007,8 +1009,9 @@ public static partial class CSharpHlsProducerHost
             if (exportCheckpoint || preview.ResumeCheckpoint is not null) Directory.CreateDirectory(stageStoreRoot);
             if (preview.ResumeCheckpoint is { } resumeCheckpoint)
             {
-                if (!preview.Profile.EnableStageCheckpoints || preview.StopAfter is not
-                    (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl))
+                if (!preview.Profile.EnableStageCheckpoints ||
+                    (preview.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
+                     preview.StopAfter is not null))
                     throw new InvalidDataException("Checkpoint resume is not enabled for this profile and stage.");
                 await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, resumeCheckpoint.Sha256.ToLowerInvariant() + ".cw-stage"),
                     resumeCheckpoint.Bytes, cancellationToken).ConfigureAwait(false);
