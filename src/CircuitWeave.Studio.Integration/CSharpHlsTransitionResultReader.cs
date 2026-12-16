@@ -222,16 +222,33 @@ public static class CSharpHlsTransitionResultReader
             root.GetProperty("resources").GetArrayLength() is < 1 or > 32 ||
             assignments.GetArrayLength() is < 1 or > 128)
             throw new InvalidDataException("Invalid fixed schedule bounds.");
-        var operations = new HashSet<string>(StringComparer.Ordinal);
-        int latency = 0;
-        foreach (var assignment in assignments.EnumerateArray())
+        var timingBySignature = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (JsonElement timing in root.GetProperty("timing").EnumerateArray())
+        {
+            Fields(timing, ["signature", "resultLatencyCycles", "combinationalDelayPicoseconds",
+                "resourceModelKnown", "requiredResourceId", "resourceOccupancyCycles"]);
+            string signature = Text(timing, "signature", 512);
+            int resultLatency = timing.GetProperty("resultLatencyCycles").GetInt32();
+            if (resultLatency is < 0 or > 1_000_000 ||
+                timing.GetProperty("combinationalDelayPicoseconds").GetInt64() < 0 ||
+                !timing.GetProperty("resourceModelKnown").GetBoolean() ||
+                !timingBySignature.TryAdd(signature, resultLatency))
+                throw new InvalidDataException("Invalid or duplicate schedule timing binding.");
+        }
+        var starts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (JsonElement assignment in assignments.EnumerateArray())
         {
             int start = assignment.GetProperty("startCycle").GetInt32();
-            if (start is < 0 or >= 64 || !operations.Add(Text(assignment, "operationId", 512)))
+            string operationId = Text(assignment, "operationId", 512);
+            if (start is < 0 or >= 64 || !starts.TryAdd(operationId, start))
                 throw new InvalidDataException("Invalid fixed pipeline assignment.");
-            latency = Math.Max(latency, start + 1);
+            if (!operationId.StartsWith("op_", StringComparison.Ordinal))
+                throw new InvalidDataException("Schedule operation identity is malformed.");
         }
-        return latency;
+        // Core assigns operation IDs from a digest of the behavioral projection.
+        // Retained timing rows are keyed by signature, so the certificate cannot
+        // associate a row with an operation without the original projection.
+        return starts.Values.Max() + 1;
     }
 
     private static void ValidatePackedDescriptor(JsonElement descriptor)
