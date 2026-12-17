@@ -64,8 +64,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     internal const string SchemaId = "circuitweave.ram-structural-exploration/v1";
     public sealed record LoopWitness(string BirSha256, string Entry, string Header, string Latch, string Preheader,
         string InductionPhi, string InitialValue, string Increment, string Compare, int? BoundInput,
-        int MaximumIterations, int MaximumEnabledEdges, ImmutableArray<Phase> Phases, ImmutableArray<LoopBank> Banks);
-    public sealed record Phase(string Block, [property: JsonPropertyName("phase")] int PhaseNumber, string? TrueTarget, string? FalseTarget);
+        int MaximumIterations, int MaximumEnabledEdges, ImmutableArray<StudioRamControlPhase> Phases, ImmutableArray<LoopBank> Banks);
     public sealed record LoopBank(string Target, int HeaderVersion, int PreheaderVersion, int LatchVersion, int ReadCount, int WriteCount);
     public sealed record Bank(string Target, string BackingRegion, int Ordinal, int Offset, int Elements,
         int InitialVersion, ImmutableArray<Access> Accesses);
@@ -73,19 +72,15 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     public sealed record Field(string Target, int Ordinal, int Width, bool Signed, ulong InitialBits);
     public sealed record Metric(string Name, string Unit);
     public sealed record Front(ImmutableArray<string> Objectives, string Direction, ImmutableArray<string> Selections);
-    public sealed record Counts(string BirSha256, string HwirSha256, string? SharedOpcode,
-        int Operations, int SharedUnits, int OperandMuxes, int Registers);
     public sealed record Variant(string Selection, string BirCheckpointSha256, string BirSha256,
         string ArchitectureCheckpointSha256, string HwirCheckpointSha256, string HwirSha256,
-        Counts Metrics, int LogicalMaximumEnabledEdges, int PhysicalMaximumEnabledEdges, string? RtlSha256);
+        StudioRamMetrics Metrics, int LogicalMaximumEnabledEdges, int PhysicalMaximumEnabledEdges, string? RtlSha256);
     public sealed record Bounds(int MinimumEnabledEdges, int MaximumEnabledEdges, string ClockPort, string EnablePort,
         string CompletionPort, int TimingKind, int LaunchPolicy, int CompletionProtocol, int StallPolicy);
     public sealed record Pool(string? Opcode, int Width, bool Signed, int Capacity, int PeakConcurrentIssues, ImmutableArray<string> ChannelIds);
-    public sealed record UnitTiming(int ResultLatency, int Occupancy, int IssueInterval);
-    public sealed record Reservation(string UnitId, int Capacity, UnitTiming Timing, int? StructuralMinimumIntraTransactionIssueGapEnabledEdges);
-    public sealed record Row(string Selection, Counts Metrics, int HwirNodes, int Muxes, int PhysicalPhases,
+    public sealed record Row(string Selection, StudioRamMetrics Metrics, int HwirNodes, int Muxes, int PhysicalPhases,
         StudioRamBudget PhysicalOperators, Bounds Timing, int DeclaredInitiationIntervalCeilingEnabledEdges,
-        ImmutableArray<Pool> ChannelPools, ImmutableArray<Reservation> UnitReservations);
+        ImmutableArray<Pool> ChannelPools, ImmutableArray<StudioRamUnitReservation> UnitReservations);
     public sealed record Refusal(string Selection, string Reason, StudioRamBudget? Required,
         StudioRamBudget? Available, string ReasonCode, bool IsLowerBound);
 

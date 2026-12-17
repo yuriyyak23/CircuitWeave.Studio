@@ -273,7 +273,13 @@ internal sealed class StudioRoot : Component
                     throw new InvalidOperationException("Studio window is unavailable.");
                 var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token);
                 if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
-                    saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256)
+                    saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256 ||
+                    saved.Architecture.HwirSha256 != variant.Design.RamArchitecture.HwirSha256 ||
+                    saved.Architecture.ArchitectureCheckpointSha256 != variant.Design.RamArchitecture.ArchitectureCheckpointSha256 ||
+                    saved.Architecture.HwirCheckpointSha256 != variant.Design.RamArchitecture.HwirCheckpointSha256 ||
+                    saved.Architecture.RequestSha256 != variant.Design.RamArchitecture.RequestSha256 ||
+                    saved.Architecture.SnapshotSha256 != variant.Design.RamArchitecture.SnapshotSha256 ||
+                    !string.Equals(saved.BirCheckpointSha256, variant.Design.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The RAM variant changed. Refresh before resuming.");
                 if (!CanUseCurrentPublication()) return;
                 var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
@@ -293,14 +299,17 @@ internal sealed class StudioRoot : Component
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true };
-                var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint) { SharedOpcode = requested.Policy };
-                var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request, intent,
-                    async preview =>
-                    {
+                var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
+                    { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget };
+                var mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
+                async Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview)
+                {
                         token.ThrowIfCancellationRequested();
                         if (!CanUseCurrentPublication()) return false;
                         if (!string.Equals(preview.ProducerImageSha256, saved.Receipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
                             !string.Equals(preview.ProducerSourceSnapshotSha256, saved.Receipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(preview.SystemIdentitySha256, saved.Receipt.SystemRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(preview.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                             !string.Equals(preview.ProducerIdentitySha256, saved.Receipt.ProducerIdentitySha256, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("The saved variant requires its pinned Core producer.");
                         var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
@@ -313,15 +322,47 @@ internal sealed class StudioRoot : Component
                             {
                                 TextWrapping = TextWrapping.Wrap,
                                 Text = $"Root {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
-                                    $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.SharedOpcode ?? "dedicated"}\n" +
+                                    $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
                                     $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
-                                    $"Isolation {preview.Boundary}\nTarget · Candidate publication with RTL"
+                                    $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
+                                    (intent.Search is null ? "Target · Candidate publication with RTL" :
+                                        $"Check Core capabilities and explore HWIR including base policies · budget {intent.Budget?.Argument() ?? "none"} · no publication")
                             }
                         };
                         using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
                         return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
                             !token.IsCancellationRequested && CanUseCurrentPublication();
-                    }, token, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode));
+                }
+                if (intent.Search is not null)
+                {
+                    var exploration = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(profile, host, inputs.Request,
+                        intent, ApproveRamAsync, token, mode);
+                    token.ThrowIfCancellationRequested();
+                    if (exploration is null || !CanUseCurrentPublication()) return;
+                    if (exploration.Report.BirSha256 != saved.Architecture.RamBirSha256 ||
+                        exploration.Report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
+                        throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
+                    var report = new Microsoft.UI.Xaml.Controls.ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Core structural exploration · " + exploration.Report.Status,
+                        Content = new Microsoft.UI.Xaml.Controls.ScrollViewer
+                        {
+                            MaxHeight = 480,
+                            Content = new Microsoft.UI.Xaml.Controls.TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                                Text = RamArchitecturePresentation.DescribeSearch(exploration)
+                            }
+                        },
+                        CloseButtonText = "Close"
+                    };
+                    using var hide = token.Register(() => window.DispatcherQueue.TryEnqueue(() => report.Hide()));
+                    await report.ShowAsync();
+                    return;
+                }
+                var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
+                    intent, ApproveRamAsync, token, mode);
                 await using var run = runResult.Run;
                 if (run is null || !CanUseCurrentPublication()) return;
                 if (run.RamArchitecture is not { } rebuilt || run.RamLoop is null ||

@@ -23,7 +23,28 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
-    internal static async Task<(bool Accepted, string? Policy)> SelectRamResumePolicyAsync(
+    private static (StudioRamSearch Search, StudioRamBudget? Budget) ParseSearch(string ranges, string limits)
+    {
+        StudioRamSearch search;
+        StudioRamBudget? budget = null;
+        static int Count(string value) => int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int result) ? result :
+            throw new InvalidDataException("Expected nonnegative integer counts.");
+        if (ranges.Split(',') is not [var add, var mul] ||
+            add.Split('-') is not [var a, var b] || mul.Split('-') is not [var m, var n])
+            throw new InvalidDataException("Enter two capacity ranges, for example 1-2,1-2.");
+        search = new(Count(a), Count(b), Count(m), Count(n), true);
+        if (!string.IsNullOrWhiteSpace(limits))
+        {
+            if (limits.Split(',') is not [var x, var y])
+                throw new InvalidDataException("Enter both operator budgets, for example 4,2.");
+            budget = new(Count(x), Count(y));
+        }
+        search.Validate(budget);
+        return (search, budget);
+    }
+
+    internal static async Task<(bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget)> SelectRamResumePolicyAsync(
         Window window, string? currentPolicy, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -34,21 +55,34 @@ internal static class HardwareSourceExportDialog
             MaxLength = 64,
             Description = "Use dedicated, add, mul, add,mul, mul3 or a concrete capacity such as add2,mul2."
         };
+        var explore = new CheckBox { Content = "Explore structural variants · HWIR only" };
+        var ranges = new TextBox { Header = "ADD min-max, MUL min-max", Text = "1-2,1-2", MaxLength = 48, IsEnabled = false };
+        var limits = new TextBox { Header = "Optional HWIR ADD,MUL operator budgets", PlaceholderText = "4,2", MaxLength = 21, IsEnabled = false };
+        explore.Click += (_, _) =>
+        {
+            ranges.IsEnabled = limits.IsEnabled = explore.IsChecked == true;
+            input.IsEnabled = !ranges.IsEnabled;
+        };
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
             Title = "Choose a RAM implementation for this BIR",
-            Content = input,
+            Content = new StackPanel { Spacing = 8, Children = { input, explore, ranges, limits } },
             PrimaryButtonText = "Review compilation",
             CloseButtonText = "Cancel"
         };
         using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
-            return (false, null);
+            return (false, null, null, null);
+        if (explore.IsChecked == true)
+        {
+            var (search, budget) = ParseSearch(ranges.Text, limits.Text);
+            return (true, null, search, budget);
+        }
         string? policy = input.Text == "dedicated" ? null : input.Text;
         if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(policy))
             throw new InvalidDataException("Unsupported concrete RAM allocation policy.");
-        return (true, policy);
+        return (true, policy, null, null);
     }
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
@@ -1185,20 +1219,7 @@ internal static class HardwareSourceExportDialog
                 StudioRamBudget? budget = null;
                 if (batch)
                 {
-                    static int Count(string value) => int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
-                        System.Globalization.CultureInfo.InvariantCulture, out int result) ? result :
-                        throw new InvalidDataException("Expected nonnegative integer counts.");
-                    if (ranges.Text.Split(',') is not [var add, var mul] ||
-                        add.Split('-') is not [var a, var b] || mul.Split('-') is not [var m, var n])
-                        throw new InvalidDataException("Enter two capacity ranges, for example 1-2,1-2.");
-                    search = new(Count(a), Count(b), Count(m), Count(n), true);
-                    if (!string.IsNullOrWhiteSpace(limits.Text))
-                    {
-                        if (limits.Text.Split(',') is not [var x, var y])
-                            throw new InvalidDataException("Enter both operator budgets, for example 4,2.");
-                        budget = new(Count(x), Count(y));
-                    }
-                    search.Validate(budget);
+                    (search, budget) = ParseSearch(ranges.Text, limits.Text);
                 }
                 bool retainBir = !bir && !batch && saveVariant.IsChecked == true;
                 string? opcode = bir || batch ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
@@ -1220,7 +1241,7 @@ internal static class HardwareSourceExportDialog
                 var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir,
                     Search = search, Budget = budget };
                 string allocation = search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
-                    $"dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
+                    $"Check Core capabilities, then explore dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
                 {
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,

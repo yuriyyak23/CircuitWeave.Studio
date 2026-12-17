@@ -20,6 +20,12 @@ internal static class RamCatalogPage
 
         IEnumerable<string> lines = stage switch
         {
+            1 => [$"Request {ram.RequestSha256}", $"Reported snapshot {ram.SnapshotSha256}", $"BIR {ram.RamBirSha256}"],
+            6 => [$"HWIR {ram.HwirSha256}", $"Declared completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}",
+                "Simulation results require separate trace evidence."],
+            7 => [$"BIR {ram.RamBirSha256} → HWIR {ram.HwirSha256}",
+                "The loop bound is a compiler witness. No independent verification is supplied by this candidate."],
+            8 => [$"HWIR {ram.HwirSha256}", "Structural operator counts and declared bounds provide no target timing or area evidence."],
             2 => new[] { $"BIR {ram.RamBirSha256}", $"Allocation · {ram.Strategy} · {ram.SharedOpcode ?? "dedicated"}" }
                 .Concat(ram.Allocation.Banks.Select(bank => $"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements"))
                 .Concat(ram.Allocation.ChannelPools?.Select(pool =>
@@ -60,13 +66,13 @@ internal static class RamCatalogPage
             (displayed.Length > 256 ? "\nShowing the first 256 entries." : "");
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             ScrollView(VStack(4,
-                TextBlock($"RAM · {design.RootId} · CandidateOnly · Verification NotRun").Bold(),
+                TextBlock($"RAM publication · {design.RootId} · CandidateOnly · Verification NotRun").Bold(),
                 stage == 4 && discover is not null ? HStack(6,
                     Button("Find saved RAM variants", () => discover(false)),
                     Button("Search another folder…", () => discover(true))) : Empty(),
                 stage == 4 && discoveryStatus is not null ? TextBlock(discoveryStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
                 stage == 4 && resumeVariant is not null && currentEntry.RecordPath is not null
-                    ? Button("Resume current variant from BIR…", () => resumeVariant(currentEntry)) : Empty(),
+                    ? Button("Explore or resume current BIR…", () => resumeVariant(currentEntry)) : Empty(),
                 TextBlock(details).TextWrapping(TextWrapping.Wrap),
                 compatible.Length > 1 ? VStack(4,
                     TextBlock("Compatible variants · CandidateOnly").Bold(),

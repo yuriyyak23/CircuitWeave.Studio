@@ -15,7 +15,10 @@ public sealed record StudioCompiledDesignKey(string ProjectId, string ManifestSh
 public sealed record StudioPhysicalVariantIdentity(string RootId, string ProfileId, string BirId,
     string? ArchitectureId, string? ScheduleId, string HwirSha256, string? RtlSha256,
     string? RequestSha256, string? SnapshotSha256, string? RuntimeIdentity, string? SemanticId,
-    string? Selection);
+    string? Selection)
+{
+    public string? HwirCheckpointSha256 { get; init; }
+}
 
 public sealed record StudioCatalogArtifact(
     string ArtifactId, StudioArtifactKind Kind, StudioCatalogArtifactPinStatus PinStatus,
@@ -64,7 +67,8 @@ public sealed record StudioCompiledDesign(
             if (RamArchitecture is { } ram && RamRuntimeIdentity is { } runtime)
                 return new(RootId, ProfileId, ram.RamBirSha256.ToLowerInvariant(),
                     ram.ArchitectureCheckpointSha256?.ToLowerInvariant(), null, hwir, Rtl?.RawSha256,
-                    ram.RequestSha256, ram.SnapshotSha256, runtime, null, ram.SharedOpcode ?? "dedicated");
+                    ram.RequestSha256, ram.SnapshotSha256, runtime, null, ram.SharedOpcode ?? "dedicated")
+                    { HwirCheckpointSha256 = ram.HwirCheckpointSha256?.ToLowerInvariant() };
             return Lineage is { } scheduled
                 ? new(RootId, ProfileId, scheduled.BirId, scheduled.ArchitectureId, ScheduleSha256,
                     hwir, Rtl?.RawSha256, null, null, null, scheduled.SemanticId, null)
@@ -113,7 +117,9 @@ public sealed class CompiledDesignCatalog
         string runtimeIdentity, string? birCheckpointSha256 = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-        if (!Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
+        if (string.IsNullOrWhiteSpace(runtimeIdentity) || !Digest(architecture.RequestSha256) ||
+            !Digest(architecture.SnapshotSha256) || !Digest(architecture.RamBirSha256) ||
+            !Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
             !Same(architecture.RequestSha256, result.RequestSha256) || !Same(loop.RequestSha256, result.RequestSha256) ||
             !Same(architecture.SnapshotSha256, result.CoreSnapshotSha256) || !Same(loop.SnapshotSha256, result.CoreSnapshotSha256) ||
             !Same(architecture.RtlSha256, result.RtlSha256) || !Same(loop.RtlSha256, result.RtlSha256) ||
@@ -140,10 +146,23 @@ public sealed class CompiledDesignCatalog
     }
 
     public static bool CanCompareRam(StudioCompiledDesign left, StudioCompiledDesign right) =>
-        left.RamArchitecture is { } a && right.RamArchitecture is { } b &&
-        left.RootId == right.RootId && a.Profile == b.Profile && a.RequestSha256 == b.RequestSha256 &&
-        a.SnapshotSha256 == b.SnapshotSha256 && a.RamBirSha256 == b.RamBirSha256 &&
-        left.RamRuntimeIdentity is { } runtime && runtime == right.RamRuntimeIdentity;
+        RamComparisonBlocker(left, right) is null;
+
+    // A shared BIR alone does not establish equal initial storage or an equivalent input contract.
+    public static string? RamComparisonBlocker(StudioCompiledDesign left, StudioCompiledDesign right)
+    {
+        if (left.PhysicalVariant is not { } a || right.PhysicalVariant is not { } b ||
+            left.RamArchitecture is null || right.RamArchitecture is null)
+            return "missing pinned RAM candidate";
+        if (a.RootId != b.RootId) return "different root";
+        if (a.ProfileId != b.ProfileId) return "different profile";
+        if (a.BirId != b.BirId) return "different BIR";
+        if (!string.Equals(a.SnapshotSha256, b.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
+            return "different snapshot";
+        if (!string.Equals(a.RequestSha256, b.RequestSha256, StringComparison.OrdinalIgnoreCase))
+            return "same BIR, different request without input equivalence evidence";
+        return a.RuntimeIdentity == b.RuntimeIdentity ? null : "different runtime or toolchain";
+    }
 
     public StudioCompiledDesign? Find(StudioCompiledDesignKey key) =>
         key.ProjectId == ProjectId && key.ManifestSha256 == ManifestSha256

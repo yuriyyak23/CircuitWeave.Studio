@@ -45,6 +45,7 @@ internal static class SavedRamVariants
         List<StudioSavedRamVariant> designs = [new(Path.Combine(activePackage, "variant.cw-ram"), revalidated)];
         int checkedPackages = 0, refused = 0, inspected = 0;
         bool limited = false;
+        Dictionary<string, int> incompatible = new(StringComparer.Ordinal);
         foreach (string package in Directory.EnumerateDirectories(directory))
         {
             token.ThrowIfCancellationRequested();
@@ -70,10 +71,15 @@ internal static class SavedRamVariants
                 string record = Path.Combine(package, "variant.cw-ram");
                 var bound = await BindAsync(load.Value, record, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (bound.DesignCatalog is { DefaultDesign: { } foundKey } loaded &&
-                    loaded.Find(foundKey) is { } found &&
-                    CompiledDesignCatalog.CanCompareRam(baseline, found) &&
-                    found.PhysicalVariant is { } physical &&
+                if (bound.DesignCatalog is not { DefaultDesign: { } foundKey } loaded ||
+                    loaded.Find(foundKey) is not { } found)
+                    throw new InvalidDataException("RAM package has no admitted default design.");
+                if (CompiledDesignCatalog.RamComparisonBlocker(baseline, found) is { } reason)
+                {
+                    incompatible[reason] = incompatible.GetValueOrDefault(reason) + 1;
+                    continue;
+                }
+                if (found.PhysicalVariant is { } physical &&
                     !designs.Any(item => item.Design.PhysicalVariant == physical))
                     designs.Add(new(record, found));
             }
@@ -87,6 +93,9 @@ internal static class SavedRamVariants
         string status = designs.Count == 1 ? "No other compatible RAM variants found." :
             $"{designs.Count} compatible RAM variants, including the current design.";
         if (refused > 0) status += $" Unreadable or refused packages: {refused}.";
+        foreach (var (reason, count) in incompatible)
+            status += $" Excluded {count} ({reason}).";
+        token.ThrowIfCancellationRequested();
         if (limited) status += " Search limit reached.";
         return (designs.AsReadOnly(), status);
     }

@@ -151,6 +151,9 @@ internal sealed class WorkspaceLoadCoordinator(
             {
                 if (request.Scheduled is not null || request.Packed is not null || request.ProducerReceiptBytes is not null)
                     return WorkspaceLoadResult.Refused("Conflicting RAM publication context.");
+                if (request.ExpectedScheduledVariant is not null || session.Artifacts.Any(a =>
+                    a.Artifact.Id == "retained-schedule" && a.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
+                    return WorkspaceLoadResult.Refused("RAM publication also claims scheduled lineage.", observedPublication: observed);
                 string manifestPath = Path.GetFullPath(publication);
                 string package = Path.GetDirectoryName(Path.GetDirectoryName(manifestPath)!)!;
                 ramRecord ??= Path.Combine(package, "variant.cw-ram");
@@ -161,14 +164,15 @@ internal sealed class WorkspaceLoadCoordinator(
                     return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
                 session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
             }
+            token.ThrowIfCancellationRequested();
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
                 (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||
                  expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
                  !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,
                      StringComparison.OrdinalIgnoreCase)))
                 return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.");
-            if (request.Scheduled is null && request.Packed is null && request.ProducerReceiptBytes is null &&
-                readScheduledReopen is not null)
+            if (ramRecord is null && request.Scheduled is null && request.Packed is null &&
+                request.ProducerReceiptBytes is null && readScheduledReopen is not null)
             {
                 CSharpHlsScheduledPublication? saved = await readScheduledReopen(session, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();

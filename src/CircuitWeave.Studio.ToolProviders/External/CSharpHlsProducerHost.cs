@@ -337,8 +337,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal CSharpHlsProducerRuntimeProfile Profile { get; }
     internal YosysWslRuntimeProfile SystemProfile { get; }
     internal string PreviewDigest { get; }
-    internal string SystemIdentitySha256 { get; }
-    internal string FirtoolRuntimeIdentitySha256 { get; }
+    public string SystemIdentitySha256 { get; }
+    public string FirtoolRuntimeIdentitySha256 { get; }
     public string RequestSha256 { get; }
     public string ProducerIdentitySha256 { get; }
     public string ProducerImageSha256 { get; }
@@ -1225,8 +1225,6 @@ public static partial class CSharpHlsProducerHost
                 "--proc", "/proc", "--dev", "/dev",
                 "--ro-bind", systemWsl, "/runtime",
                 "--ro-bind", systemWsl + "/" + LoaderRelative, "/lib64/ld-linux-x86-64.so.2",
-                "--ro-bind", inputWsl, "/input",
-                "--bind", outputWsl, "/output",
                 "--setenv", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1",
                 "--setenv", "LD_LIBRARY_PATH", firtoolLibraryPath,
                 "--setenv", "HOME", "/tmp",
@@ -1293,10 +1291,12 @@ public static partial class CSharpHlsProducerHost
             var writableOutputs = new List<string> { workspaceWsl };
             if (useStageStore) writableOutputs.Add(stageStoreWsl);
             if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
-            ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
-                processRunner ?? new BoundedProcessRunner(), wslExe, preview.Profile.Distribution,
-                systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, guestArgs, stageRoot,
-                environment, MaximumOutputBytesPerStream, TimeSpan.FromMinutes(2), cancellationToken,
+            var runner = processRunner ?? new BoundedProcessRunner();
+            Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery) =>
+                WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
+                systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, arguments, stageRoot,
+                environment, discovery ? 4096 : MaximumOutputBytesPerStream,
+                discovery ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(2), cancellationToken,
                 memoryLimitBytes: 4L * 1024 * 1024 * 1024,
                 shellLoaderWsl: "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
                 shellLibraryWsl: "/usr/lib/x86_64-linux-gnu",
@@ -1307,8 +1307,23 @@ public static partial class CSharpHlsProducerHost
                     "core/" + Entrypoint, "host/cw-run-nobody-bind-data",
                     preview.Profile.FirtoolWslPath.TrimStart('/')
                 }).ToArray(), shellDashWsl: "/usr/bin/dash",
-                writableOutputDirectoriesWsl: writableOutputs.ToArray())
-                .ConfigureAwait(false);
+                writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray());
+
+            if (preview.MemoryBir?.Search is not null)
+            {
+                // Probe the very same leased image, without mounting the request or writable stage store.
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "ram-structural-v1"]);
+                var capabilities = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (capabilities.ExitCode != 0 || capabilities.OutputTruncated ||
+                    !EqualDigest(Convert.ToHexString(SHA256.HashData(capabilities.StandardOutput)), capabilities.CapturedStdoutSha256))
+                    throw new InvalidDataException("Unsupported · pinned Core did not supply bounded ram-structural-v1 capabilities.");
+                _ = StudioRamStructuralCapabilities.Read(capabilities.StandardOutput);
+            }
+            guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
+                ["--ro-bind", inputWsl, "/input", "--bind", outputWsl, "/output"]);
+            ToolProcessResult process = await InvokeCoreAsync(guestArgs, false).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
                 throw new InvalidDataException("Core producer exceeded the bounded stdout/stderr capture limit.");
@@ -1561,7 +1576,8 @@ public static partial class CSharpHlsProducerHost
             {
                 (receiptBytes, guestPublication, atomicReceiptSha256) = ReadCompilationResultResponse(process.StandardOutput,
                     preview.RequestSha256, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256,
-                    preview.Profile.SourceSnapshotSha256);
+                    preview.Profile.SourceSnapshotSha256 ??
+                        throw new InvalidDataException("CompilationResult requires a pinned producer source snapshot."));
                 ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                     preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
             }

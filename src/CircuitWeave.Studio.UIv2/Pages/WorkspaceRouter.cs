@@ -98,10 +98,10 @@ internal static class WorkspaceRouter
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,
                 cancelImportTemplate, saveImportTemplate)),
-        WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
+        WorkbenchView.Sources => RamCatalogPage.Wrap(session, stale, 1, Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
                 sourceEditor, saveSourceEditor, language))
-            .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
         WorkbenchView.Bindings => RamCatalogPage.Wrap(session, stale, 2, Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
@@ -125,14 +125,14 @@ internal static class WorkspaceRouter
                 ":verible:" + (VeribleActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable") +
                 ":format:" + (VeribleActionPolicy.FormatProfileIdentity(toolProfile) ?? "unavailable") +
                 ":iverilog:" + (IverilogActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable"))),
-        WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
+        WorkbenchView.Simulation => RamCatalogPage.Wrap(session, stale, 6, Microsoft.UI.Reactor.Factories.Component<
             SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode,
                 toolProfile, toolsLoading, prepareGtkWave, openGtkWave))
-            .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
-        WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
+            .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+        WorkbenchView.Verification => RamCatalogPage.Wrap(session, stale, 7, Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,
-                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline)),
-        WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
+                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline))),
+        WorkbenchView.Physical => RamCatalogPage.Wrap(session, stale, 8, Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,
                 ToolProfile: toolProfile, ToolsLoading: toolsLoading,
                 Language: language, InspectNextpnrVersion: inspectNextpnrVersion,
@@ -147,7 +147,7 @@ internal static class WorkspaceRouter
                 PowerResult: physicalPowerResult, CancelPower: cancelPhysicalPower,
                 RunOpenSta: runPhysicalOpenSta, OpenStaRunning: physicalOpenStaRunning,
                 OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta, Handoff: physicalHint, Operation: physicalOperation))
-            .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,
