@@ -96,9 +96,15 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!Enum.IsDefined(request.Kind))
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
-            if (request.Scheduled is not null &&
-                (request.Kind != WorkspaceOpenKind.Publication || request.ProducerReceiptBytes is not null))
-                return WorkspaceLoadResult.Refused("Conflicting scheduled publication context.");
+            int publicationContexts = (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
+                (request.ProducerReceiptBytes is null ? 0 : 1) + (request.ExpectedScheduledVariant is null ? 0 : 1) +
+                (request.ExpectedRamVariant is null ? 0 : 1);
+            if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication))
+                return WorkspaceLoadResult.Refused("Conflicting publication admission context.");
+            if (request.ExpectedScheduledVariant is { } expectedScheduled &&
+                !string.Equals(Path.GetFullPath(request.Candidate), Path.GetFullPath(expectedScheduled.PublicationPath),
+                    StringComparison.OrdinalIgnoreCase))
+                return WorkspaceLoadResult.Refused("Choose the scheduled publication from the comparison again.");
             if ((request.ProducerReceiptBytes is null) != (request.ProducerRequestSha256 is null))
                 return WorkspaceLoadResult.Refused("Core C# HLS request digest and receipt must be supplied together.");
 

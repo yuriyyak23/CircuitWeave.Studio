@@ -884,7 +884,7 @@ public static partial class CSharpHlsProducerHost
         ReadOnlyMemory<byte> semanticContextBytes)
     {
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
-            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         using JsonDocument context = JsonDocument.Parse(semanticContextBytes,
             new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement captureRoot = capture.RootElement;
@@ -990,7 +990,7 @@ public static partial class CSharpHlsProducerHost
             route.Receipt.Schema != CSharpHlsGeneratorRouteHost.ReceiptSchema || route.Receipt.Status != "Ready")
             throw new InvalidDataException("Core generator route receipt, project capture receipt, producer identity or final request bytes do not agree.");
 
-        using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
         if (!request.RootElement.TryGetProperty("captureSha256", out JsonElement capture) ||
             capture.ValueKind != JsonValueKind.String ||
             !EqualDigest(capture.GetString() ?? "", route.Receipt.AttachedCaptureSha256))
@@ -1889,7 +1889,7 @@ public static partial class CSharpHlsProducerHost
         try
         {
             JsonElement root = document.RootElement;
-            using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+            using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
             static string? Text(JsonElement obj, string name) => obj.TryGetProperty(name, out JsonElement value) &&
                 value.ValueKind == JsonValueKind.String ? value.GetString() : null;
             JsonElement companion = request.RootElement.GetProperty("companion");
@@ -2391,7 +2391,7 @@ public static partial class CSharpHlsProducerHost
         string? expectedProducerImageSha256 = null, string? expectedSourceSnapshotSha256 = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
         using JsonDocument receipt = JsonDocument.Parse(receiptBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
         JsonElement requestRoot = request.RootElement;
         JsonElement receiptRoot = receipt.RootElement;
@@ -2549,7 +2549,7 @@ public static partial class CSharpHlsProducerHost
         if (requestBytes.Length is < 1 or > MaximumRequestBytes)
             throw new InvalidDataException("Core request is empty or exceeds its byte bound.");
         using JsonDocument document = JsonDocument.Parse(requestBytes,
-            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement root = document.RootElement;
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
         ValidateIncomingProperties(root, version == 17);
@@ -2647,7 +2647,7 @@ public static partial class CSharpHlsProducerHost
 
     internal static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
     {
-        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
         JsonElement root = document.RootElement;
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
         if (version < 9) return false;
