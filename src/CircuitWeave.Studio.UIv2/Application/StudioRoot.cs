@@ -284,11 +284,13 @@ internal sealed class StudioRoot : Component
                     retained = await CSharpHlsProducerHost.ReadRamResumeInputsAsync(record, saved, checkpointPath, token);
                 }
                 var inputs = retained.Value;
+                var requested = await HardwareSourceExportDialog.SelectRamResumePolicyAsync(window, saved.Architecture.SharedOpcode, token);
+                if (!requested.Accepted || !CanUseCurrentPublication()) return;
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true };
-                var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint) { SharedOpcode = saved.Architecture.SharedOpcode };
+                var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint) { SharedOpcode = requested.Policy };
                 var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request, intent,
                     async preview =>
                     {
@@ -325,14 +327,15 @@ internal sealed class StudioRoot : Component
                     !string.Equals(run.HostReceipt.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                     rebuilt.SnapshotSha256 != saved.Architecture.SnapshotSha256 ||
                     rebuilt.RamBirSha256 != saved.Architecture.RamBirSha256 ||
-                    !System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(rebuilt.Allocation).AsSpan().SequenceEqual(
-                        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(saved.Architecture.Allocation)))
-                    throw new InvalidDataException("The resumed candidate differs from the saved BIR or allocation.");
+                    rebuilt.SharedOpcode != requested.Policy ||
+                    requested.Policy == saved.Architecture.SharedOpcode && rebuilt.HwirSha256 != saved.Architecture.HwirSha256)
+                    throw new InvalidDataException("The resumed candidate differs from the retained BIR, requested allocation, or expected reproducible HWIR.");
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
                 await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
                     token, retainBir: inputs.Checkpoint);
-                if (CanUseCurrentPublication()) setMessage("Resumed RAM candidate saved · " + destination);
+                if (CanUseCurrentPublication()) await OpenAsync(
+                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -1372,8 +1375,9 @@ internal sealed class StudioRoot : Component
                     if (accepted.DesignCatalog is { DefaultDesign: { } ramKey } catalog &&
                         catalog.Find(ramKey) is { RamArchitecture: not null } ramDesign)
                     {
-                        _openedRamVariants.RemoveAll(item => item.Design.Key == ramDesign.Key);
-                        _openedRamVariants.Insert(0, new(null, ramDesign));
+                        string package = Path.GetDirectoryName(Path.GetDirectoryName(accepted.ProjectPath)!)!;
+                        _openedRamVariants.RemoveAll(item => item.Design.PhysicalVariant == ramDesign.PhysicalVariant);
+                        _openedRamVariants.Insert(0, new(Path.Combine(package, "variant.cw-ram"), ramDesign));
                         if (_openedRamVariants.Count > 8) _openedRamVariants.RemoveAt(8);
                     }
                     PublishAccepted(nextAccepted);

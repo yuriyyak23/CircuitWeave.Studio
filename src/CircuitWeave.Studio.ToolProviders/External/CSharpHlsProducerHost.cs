@@ -35,6 +35,7 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null)
 {
     public string? SharedOpcode { get; init; }
+    public bool RetainBir { get; init; }
 }
 public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
@@ -466,6 +467,7 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public StudioCSharpHlsTransitionResultV1? TransitionResult { get; internal init; }
     public StudioRamArchitecture? RamArchitecture { get; internal init; }
     public StudioRamLoopWitness? RamLoop { get; internal init; }
+    internal CSharpHlsStageCheckpoint? RetainedRamBir { get; init; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
     public void KeepPublication()
@@ -542,10 +544,10 @@ public static partial class CSharpHlsProducerHost
         if (memoryBir is not null)
         {
             if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(memoryBir.SharedOpcode) ||
-                memoryBir.StopAfterBir && memoryBir.SharedOpcode is not null)
+                memoryBir.StopAfterBir && (memoryBir.SharedOpcode is not null || memoryBir.RetainBir))
                 throw new InvalidDataException("RAM compilation after BIR requires a concrete physical policy. Capacity search is unavailable on this Host route.");
             if (clockedProfile != "hwp-bounded-ram-1r1w-v1" || scheduled is not null ||
-                (memoryBir.StopAfterBir || memoryBir.ResumeCheckpoint is not null) && !profile.EnableStageCheckpoints)
+                (memoryBir.StopAfterBir || memoryBir.RetainBir || memoryBir.ResumeCheckpoint is not null) && !profile.EnableStageCheckpoints)
                 throw new InvalidDataException("Memory BIR checkpoint controls require an enabled RAM profile and an independent stage or resume request.");
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
             {
@@ -651,6 +653,8 @@ public static partial class CSharpHlsProducerHost
         {
             previewDigest = HashText($"{previewDigest}\nmemory-bir-stage-v1\n{memoryBir.StopAfterBir}");
             previewDigest = HashText($"{previewDigest}\nram-allocation-v1\n{memoryBir.SharedOpcode ?? "dedicated"}");
+            if (memoryBir.RetainBir)
+                previewDigest = HashText($"{previewDigest}\nretain-memory-bir-v1");
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
                 previewDigest = HashText($"{previewDigest}\nresume-memory-bir-v1\n{memoryResume.Sha256}");
         }
@@ -1063,8 +1067,10 @@ public static partial class CSharpHlsProducerHost
             bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is not null &&
                 (preview.StopAfter is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl || preview.StopAfter is null && preview.ResumeCheckpoint is not null);
             bool exportMemoryBirCheckpoint = preview.MemoryBir is { StopAfterBir: true };
+            bool useStageStore = exportCheckpoint || exportMemoryBirCheckpoint ||
+                preview.ResumeCheckpoint is not null || preview.MemoryBir?.RetainBir == true;
             string stageStoreRoot = Path.Combine(publicationRoot, "stages");
-            if (exportCheckpoint || exportMemoryBirCheckpoint || preview.ResumeCheckpoint is not null) Directory.CreateDirectory(stageStoreRoot);
+            if (useStageStore) Directory.CreateDirectory(stageStoreRoot);
             if (preview.ResumeCheckpoint is { } resumeCheckpoint)
             {
                 if (!preview.Profile.EnableStageCheckpoints ||
@@ -1215,7 +1221,7 @@ public static partial class CSharpHlsProducerHost
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
             if (segmentedSnapshot) guestArgs.AddRange(["--snapshot-input", "/input/snapshot.json"]);
-            if (exportCheckpoint || exportMemoryBirCheckpoint || preview.ResumeCheckpoint is not null) guestArgs.AddRange(["--stage-store", "/output/stages"]);
+            if (useStageStore) guestArgs.AddRange(["--stage-store", "/output/stages"]);
             if (preview.ResumeCheckpoint is { } resume) guestArgs.AddRange(["--resume-stage", resume.Sha256.ToLowerInvariant()]);
             if (useScheduleStore) guestArgs.AddRange(["--schedule-store", "/output/schedules"]);
             if (preview.Schedule?.ResumeSchedule is { } savedSchedule)
@@ -1259,7 +1265,7 @@ public static partial class CSharpHlsProducerHost
                 ["PATH"] = Path.Combine(systemRoot, "System32")
             };
             var writableOutputs = new List<string> { workspaceWsl };
-            if (exportCheckpoint || exportMemoryBirCheckpoint || preview.ResumeCheckpoint is not null) writableOutputs.Add(stageStoreWsl);
+            if (useStageStore) writableOutputs.Add(stageStoreWsl);
             if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
             ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                 processRunner ?? new BoundedProcessRunner(), wslExe, preview.Profile.Distribution,
@@ -1292,8 +1298,7 @@ public static partial class CSharpHlsProducerHost
                     {
                         IReadOnlyList<CSharpHlsPartialRamStage>? stages = null;
                         string? partialDiagnostic = null;
-                        if (failure.PartialStages is { } partial && preview.MemoryBir is { } memory &&
-                            preview.ResumeCheckpoint is not null)
+                        if (failure.PartialStages is { } partial && preview.MemoryBir is { } memory && useStageStore)
                         {
                             try
                             {
@@ -1552,6 +1557,20 @@ public static partial class CSharpHlsProducerHost
                     preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
                     preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode).ConfigureAwait(false);
             StudioCSharpHlsTransitionResultV1? transitionResult = null;
+            CSharpHlsStageCheckpoint? retainedRamBir = null;
+            if (preview.MemoryBir?.RetainBir == true &&
+                validatedEvidence is { Architecture: not null } ramEvidence)
+            {
+                using var provenance = JsonDocument.Parse(ramEvidence.Provenance, PartialStageJson);
+                string checkpoint = provenance.RootElement.GetProperty("memoryBirCheckpointSha256").GetString() ?? "";
+                if (checkpoint.Length != 64 || !checkpoint.All(char.IsAsciiHexDigitLower) ||
+                    ramEvidence.Architecture.ArchitectureCheckpointSha256 is not { } architecturePin ||
+                    ramEvidence.Architecture.HwirCheckpointSha256 is not { } hwirPin ||
+                    EqualDigest(checkpoint, architecturePin) || EqualDigest(checkpoint, hwirPin))
+                    throw new InvalidDataException("Retained RAM result requires distinct BIR, Architecture and HWIR checkpoint pins.");
+                retainedRamBir = await ReadMemoryBirCheckpointAsync(
+                    Path.Combine(stageStoreRoot, checkpoint + ".cw-stage"), checkpoint, cancellationToken).ConfigureAwait(false);
+            }
             if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
             {
                 JsonElement result = managedCompilation.RootElement;
@@ -1583,7 +1602,7 @@ public static partial class CSharpHlsProducerHost
                     null, null, true)
                 { PackedCompanion = transitionProfile == StudioCSharpHlsTransitionProfile.DirectPacked
                     ? companionBytes : ReadOnlyMemory<byte>.Empty,
-                    MemoryBirCheckpointSha256 = preview.MemoryBir?.ResumeCheckpoint?.Sha256 };
+                    MemoryBirCheckpointSha256 = retainedRamBir?.Sha256 ?? preview.MemoryBir?.ResumeCheckpoint?.Sha256 };
                 transitionResult = CSharpHlsTransitionResultReader.Read(process.ExitCode,
                     process.StandardOutput, provenanceBytes, expectedTransition);
             }
@@ -1608,7 +1627,8 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(inputRoot, recursive: true);
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
-                    RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop };
+                    RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
+                    RetainedRamBir = retainedRamBir };
             success = true;
             return (run, null);
         }

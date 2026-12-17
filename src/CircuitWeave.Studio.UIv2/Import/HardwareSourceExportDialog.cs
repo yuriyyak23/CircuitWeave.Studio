@@ -23,6 +23,34 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
+    internal static async Task<(bool Accepted, string? Policy)> SelectRamResumePolicyAsync(
+        Window window, string? currentPolicy, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var input = new TextBox
+        {
+            Header = "Physical allocation policy",
+            Text = currentPolicy ?? "dedicated",
+            MaxLength = 64,
+            Description = "Use dedicated, add, mul, add,mul, mul3 or a concrete capacity such as add2,mul2."
+        };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+            Title = "Choose a RAM implementation for this BIR",
+            Content = input,
+            PrimaryButtonText = "Review compilation",
+            CloseButtonText = "Cancel"
+        };
+        using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
+            return (false, null);
+        string? policy = input.Text == "dedicated" ? null : input.Text;
+        if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(policy))
+            throw new InvalidDataException("Unsupported concrete RAM allocation policy.");
+        return (true, policy);
+    }
+
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
@@ -1118,6 +1146,7 @@ internal static class HardwareSourceExportDialog
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                     Title = "RAM architecture", Content = options, PrimaryButtonText = "Choose request", CloseButtonText = "Cancel" }, actionToken)) return;
                 bool bir = target.SelectedIndex == 1;
+                bool retainBir = !bir && saveVariant.IsChecked == true;
                 string? opcode = bir ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
                 if (!bir && policy.SelectedIndex == opcodes.Length && StudioRamChannelCapacity.Parse(opcode) is null)
                     throw new InvalidDataException("Enter concrete positive ADD and MUL capacities in the form add2,mul2.");
@@ -1131,16 +1160,16 @@ internal static class HardwareSourceExportDialog
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 var external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
                 var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
-                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = bir || checkpoint is not null };
+                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = bir || retainBir || checkpoint is not null };
                 if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
                 string ramInput = RamArchitecturePresentation.DescribeInput(request);
-                var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode };
+                var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir };
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
                 {
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
                         Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : opcode ?? "dedicated")}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? "none"}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : opcode ?? "dedicated")}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
                     bool accepted = await ConfirmAsync(approval, actionToken);
                     if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
                     return accepted;

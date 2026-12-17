@@ -22,6 +22,8 @@ public static partial class CSharpHlsProducerHost
     {
         if (run.RamArchitecture is not { } architecture || run.RamLoop is null)
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
+        retainBir ??= run.RetainedRamBir;
+        checkpoint ??= retainBir?.Sha256;
         destination = SafeToolPaths.RequireCanonicalAbsolute(destination);
         string parent = Path.GetDirectoryName(destination) ?? throw new InvalidDataException("Choose a catalog directory.");
         SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
@@ -84,6 +86,22 @@ public static partial class CSharpHlsProducerHost
         if (pin.Length != 64 || !pin.All(Uri.IsHexDigit))
             throw new InvalidDataException("Malformed retained RAM BIR checkpoint digest.");
         return Path.Combine(Path.GetDirectoryName(recordPath)!, pin.ToLowerInvariant() + ".cw-stage");
+    }
+
+    private static async Task<CSharpHlsStageCheckpoint> ReadMemoryBirCheckpointAsync(string path, string digest,
+        CancellationToken token)
+    {
+        byte[] bytes = await ReadRamCatalogFileAsync(path, 64 * 1024 * 1024, token).ConfigureAwait(false);
+        if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), digest))
+            throw new InvalidDataException("Retained RAM BIR bytes differ from their checkpoint pin.");
+        using var document = JsonDocument.Parse(bytes, PartialStageJson);
+        var entry = document.RootElement;
+        if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
+            throw new InvalidDataException("Unsupported RAM BIR checkpoint schema.");
+        _ = ReadMemoryBirStageKeys(entry.GetProperty("Graph").GetProperty("Keys"), "Step", "Digest", "Dependencies");
+        _ = ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? "");
+        token.ThrowIfCancellationRequested();
+        return new(digest.ToLowerInvariant(), bytes);
     }
 
     public static async Task<(ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint)?>
