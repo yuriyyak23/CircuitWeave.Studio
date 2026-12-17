@@ -5,8 +5,6 @@
     <ProjectReference Include="../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="CircuitWeave.Visualization">
-      <HintPath>..\..\..\CircuitWeave-HB-Core-87d4a39\src\CircuitWeave.Visualization\obj\Debug\net11.0\ref\CircuitWeave.Visualization.dll</HintPath>
-    </Reference>
+    <ProjectReference Include="../../../CircuitWeave-HB-Core-87d4a39/src/CircuitWeave.Visualization/CircuitWeave.Visualization.csproj" />
   </ItemGroup>
 </Project>
