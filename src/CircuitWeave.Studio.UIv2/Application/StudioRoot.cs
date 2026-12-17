@@ -1348,9 +1348,9 @@ internal sealed class StudioRoot : Component
                 outcome = outcome.AtDelivery(OwnsLoad(), loadToken);
                 if (outcome.Status != WorkspaceLoadStatus.Prepared || outcome.Prepared is not { } prepared)
                     return ReportUnprepared(outcome);
-                if (request.ExpectedRamVariant is not null && _acceptedWorkspace.IsStale)
+                if ((request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null) && _acceptedWorkspace.IsStale)
                     return ReportUnprepared(WorkspaceLoadResult.Refused(
-                        "The current RAM publication changed. Reload it before switching variants."));
+                        "The current publication changed. Reload it before switching variants."));
 
                 StudioWorkspaceSession accepted = prepared.Session;
                 BindingMatrixSnapshot projection = prepared.Bindings;
