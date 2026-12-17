@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Services;
 
@@ -110,6 +111,12 @@ internal sealed class WorkspaceLoadCoordinator(
 
             token.ThrowIfCancellationRequested();
             string publication = solution?.Publication ?? request.Candidate;
+            string? ramRecord = null;
+            if (Path.GetExtension(publication).Equals(".cw-ram", StringComparison.OrdinalIgnoreCase))
+            {
+                ramRecord = Path.GetFullPath(publication);
+                publication = Path.Combine(Path.GetDirectoryName(ramRecord)!, "publication", "studio.project.json");
+            }
             StudioLoadResult<StudioWorkspaceSession> response;
             if (request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest)
             {
@@ -129,6 +136,21 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
+            if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or "ram-architecture-lineage"))
+            {
+                if (request.Scheduled is not null || request.Packed is not null || request.ProducerReceiptBytes is not null)
+                    return WorkspaceLoadResult.Refused("Conflicting RAM publication context.");
+                string manifestPath = Path.GetFullPath(publication);
+                string package = Path.GetDirectoryName(Path.GetDirectoryName(manifestPath)!)!;
+                ramRecord ??= Path.Combine(package, "variant.cw-ram");
+                if (!string.Equals(manifestPath, Path.Combine(Path.GetDirectoryName(ramRecord)!,
+                    "publication", "studio.project.json"), StringComparison.OrdinalIgnoreCase))
+                    return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
+                var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
+                var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
+                session = session with { DesignCatalog = catalog.BindRamCandidate(ram.Receipt.ManifestSha256,
+                    ram.RootId, ram.Result, ram.Architecture, ram.Loop) };
+            }
             if (request.Scheduled is null && request.Packed is null && request.ProducerReceiptBytes is null &&
                 readScheduledReopen is not null)
             {

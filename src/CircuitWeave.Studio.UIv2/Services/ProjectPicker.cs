@@ -128,10 +128,12 @@ internal static class ProjectPicker
                      throw new InvalidOperationException("UIv2 main window is not ready.");
         FileOpenPicker picker = new FileOpenPicker(window.AppWindow.Id);
         picker.FileTypeFilter.Add(".json");
+        picker.FileTypeFilter.Add(".cw-ram");
         string? path = (await picker.PickSingleFileAsync())?.Path;
         if (path is null) return null;
-        if (!Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Only studio.project.json can be opened.");
+        if (!Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase) &&
+            !Path.GetExtension(path).Equals(".cw-ram", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose studio.project.json or a saved .cw-ram variant.");
         return path;
     }
 }

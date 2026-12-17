@@ -39,6 +39,9 @@ public sealed record StudioCompiledDesign(
     StudioCatalogArtifact? Rtl, string? RtlStatus, string? RtlMapping)
 {
     public StudioScheduledLineage? Lineage { get; internal init; }
+    public StudioRamArchitecture? RamArchitecture { get; internal init; }
+    public StudioRamLoopWitness? RamLoop { get; internal init; }
+    public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -78,6 +81,28 @@ public sealed class CompiledDesignCatalog
     public IReadOnlyList<StudioCatalogArtifact> PublicationArtifacts { get; }
     public bool CanAuthorizeExecution => false;
     public const string EvidenceBoundary = "Load-time metadata and byte pins only; no current file, semantic, execution, target or independent qualification claim.";
+
+    public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
+        StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop)
+    {
+        static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        if (!Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
+            result.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
+            result.TransactionCompletion is not { } completion ||
+            Designs is not [var design] || design.Key != DefaultDesign || design.RootId != rootId ||
+            (design.ProfileId is not null && design.ProfileId != architecture.Profile) ||
+            design.Status != StudioCompiledDesignStatus.CandidateHwirPublished ||
+            design.Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned } hwir ||
+            !Same(hwir.RawSha256, result.HwirSha256) || !Same(architecture.HwirSha256, result.HwirSha256) ||
+            !Same(loop.HwirSha256, result.HwirSha256) || !Same(architecture.RamBirSha256, loop.BirSha256) ||
+            !Same(design.Rtl?.RawSha256, result.RtlSha256))
+            throw new InvalidDataException("RAM candidate differs from the loaded design catalog.");
+        return new(ProjectId, ManifestSha256, ManifestSchema, Kind, PreviewGraphSnapshotId, PreviewGraphTopModuleId,
+            DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
+            Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
+                RamLoop = loop, RamCompletion = completion } }),
+            PublicationArtifacts);
+    }
 
     public StudioCompiledDesign? Find(StudioCompiledDesignKey key) =>
         key.ProjectId == ProjectId && key.ManifestSha256 == ManifestSha256

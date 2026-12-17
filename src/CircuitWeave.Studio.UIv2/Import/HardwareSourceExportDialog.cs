@@ -994,7 +994,7 @@ internal static class HardwareSourceExportDialog
                 await SaveCoreStageFileAsync(schedule.StageKey + ".cw-schedule", schedule.Bytes);
         });
         var ramDetails = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        var ramVariants = new ComboBox { Header = "RAM candidates in this import", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var ramVariants = new ComboBox { Header = "RAM variant catalog", HorizontalAlignment = HorizontalAlignment.Stretch };
         var ramComparison = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var ramPanel = new StackPanel { Spacing = 6 };
         ramPanel.Children.Add(ramVariants);
@@ -1012,6 +1012,35 @@ internal static class HardwareSourceExportDialog
             ramComparison.Text = selectedRam.Compare(ramHistory);
         }
         ramVariants.SelectionChanged += (_, _) => SelectRamResult();
+        void AddRamResult(RamArchitecturePresentation entry)
+        {
+            ramVariants.SelectedIndex = -1;
+            ramHistory.Insert(0, entry);
+            ramVariants.Items.Insert(0, entry.Label);
+            if (ramHistory.Count > 8)
+            {
+                ramHistory.RemoveAt(8);
+                ramVariants.Items.RemoveAt(8);
+            }
+            ramVariants.SelectedIndex = 0;
+            SelectRamResult();
+            ramReport.Visibility = Visibility.Visible;
+            ramReport.IsExpanded = true;
+        }
+        var openRamVariant = new Button { Content = "Open saved RAM variant…" };
+        openRamVariant.Click += (_, _) => _ = RunActionAsync(async () =>
+        {
+            var picker = new FileOpenPicker(window.AppWindow.Id);
+            picker.FileTypeFilter.Add(".cw-ram");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null || Retired()) return;
+            var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(file.Path, token);
+            if (!Retired())
+            {
+                var entry = RamArchitecturePresentation.Capture(saved.Result, saved.Architecture, saved.Loop, saved.Receipt);
+                AddRamResult(entry with { Details = $"Root {saved.RootId}\n{entry.Details}" });
+            }
+        });
         runRamRequest.Click += (_, _) => _ = RunProducerActionAsync(async () =>
         {
             if (sampleDirectory is null || !producerRouteAvailable || !coreHlsProfileFilesPresent) return;
@@ -1052,6 +1081,8 @@ internal static class HardwareSourceExportDialog
                 options.Children.Add(target);
                 options.Children.Add(policy);
                 options.Children.Add(resume);
+                var saveVariant = new CheckBox { Content = "Save cyclic RAM variant after compilation" };
+                options.Children.Add(saveVariant);
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
                     Text = "Choose a prepared RAM request JSON. Sharing requires a compatible cyclic FSM. Candidate diagnostics stay in this import session." });
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -1091,18 +1122,19 @@ internal static class HardwareSourceExportDialog
                 {
                     var entry = RamArchitecturePresentation.Capture(candidate);
                     entry = entry with { Details = ramInput + "\n" + entry.Details };
-                    ramVariants.SelectedIndex = -1;
-                    ramHistory.Insert(0, entry);
-                    ramVariants.Items.Insert(0, entry.Label);
-                    if (ramHistory.Count > 8)
+                    AddRamResult(entry);
+                    if (saveVariant.IsChecked == true && candidate.RamArchitecture is not null)
                     {
-                        ramHistory.RemoveAt(8);
-                        ramVariants.Items.RemoveAt(8);
+                        var picker = new FolderPicker(window.AppWindow.Id);
+                        var folder = await picker.PickSingleFolderAsync();
+                        if (folder is not null && !Retired())
+                        {
+                            string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
+                            await CSharpHlsProducerHost.SaveRamVariantAsync(Path.Combine(folder.Path, "ram-" + id),
+                                candidate, request, checkpoint?.Sha256, actionToken);
+                            status.Text = "Saved RAM variant · " + id;
+                        }
                     }
-                    ramVariants.SelectedIndex = 0;
-                    SelectRamResult();
-                    ramReport.Visibility = Visibility.Visible;
-                    ramReport.IsExpanded = true;
                     coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";
                 }
                 else coreStageActivity.Text = "RAM · Cancelled before execution";
@@ -1717,6 +1749,7 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(compareForwarding);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
         controls.Children.Add(runRamRequest);
+        controls.Children.Add(openRamVariant);
         controls.Children.Add(ramReport);
         controls.Children.Add(coreStageActivity);
         controls.Children.Add(completedStage);

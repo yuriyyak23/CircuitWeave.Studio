@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Security.Cryptography;
 using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
@@ -33,13 +34,15 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     }
 
     public static RamArchitecturePresentation Capture(CSharpHlsProducerRun run)
+        => Capture(run.TransitionResult ?? throw new InvalidDataException("Missing RAM transition result."),
+            run.RamArchitecture, run.RamLoop, run.HostReceipt);
+
+    public static RamArchitecturePresentation Capture(StudioCSharpHlsTransitionResultV1 result,
+        StudioRamArchitecture? plan, StudioRamLoopWitness? loop, CSharpHlsHostReceipt receipt)
     {
-        var result = run.TransitionResult ?? throw new InvalidDataException("Missing RAM transition result.");
-        var plan = run.RamArchitecture;
         string? policy = plan is null ? null : plan.SharedOpcode ?? "dedicated";
-        var receipt = run.HostReceipt;
         return new($"{policy ?? "RAM"} · HWIR {result.HwirSha256[..12]} · {receipt.StandardOutputSha256[..10]}",
-            Describe(run), result.RequestSha256, result.CoreSnapshotSha256, plan?.RamBirSha256,
+            Describe(result, plan, loop), result.RequestSha256, result.CoreSnapshotSha256, plan?.RamBirSha256,
             receipt.ProducerImageSha256, receipt.ProducerIdentitySha256 + receipt.FirtoolRuntimeIdentitySha256 + receipt.SystemRuntimeIdentitySha256, policy,
             result.TransactionCompletion?.MaximumCompletionEnabledEdges, plan?.Metrics.SharedUnits,
             plan?.Metrics.OperandMuxes, plan?.Metrics.Registers);
@@ -55,9 +58,9 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} shared FU · {x.Muxes} mux · {x.Registers} registers"));
     }
 
-    private static string Describe(CSharpHlsProducerRun run)
+    private static string Describe(StudioCSharpHlsTransitionResultV1 result,
+        StudioRamArchitecture? plan, StudioRamLoopWitness? witness)
     {
-        var result = run.TransitionResult ?? throw new InvalidDataException("Missing RAM transition result.");
         var text = new StringBuilder()
             .AppendLine($"{result.Profile} · {result.PublicationStatus} · independent verification NotRun")
             .AppendLine($"Request {result.RequestSha256}")
@@ -68,10 +71,11 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         if (result.TransactionCompletion is not { } timing)
             return text.AppendLine($"Latency · {result.LatencyCycles} cycles").ToString();
 
-        var architecture = run.RamArchitecture ?? throw new InvalidDataException("Missing RAM allocation.");
-        var loop = run.RamLoop ?? throw new InvalidDataException("Missing RAM loop witness.");
+        var architecture = plan ?? throw new InvalidDataException("Missing RAM allocation.");
+        var loop = witness ?? throw new InvalidDataException("Missing RAM loop witness.");
         var metrics = architecture.Metrics;
-        text.AppendLine($"BIR {architecture.RamBirSha256}")
+        text.AppendLine("S02 · Bindings and architecture intent")
+            .AppendLine($"BIR {architecture.RamBirSha256}")
             .AppendLine($"{architecture.Strategy} · {architecture.SharedOpcode ?? "dedicated"}")
             .AppendLine($"Completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}")
             .AppendLine($"Start · {timing.StartPolicy} · {timing.EnableSignal} · {timing.StallSemantics}")
@@ -80,12 +84,14 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"Core HWIR counts · {metrics.Operations} operations · {metrics.SharedUnits} shared units · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers");
         foreach (var bank in architecture.Allocation.Banks)
             text.AppendLine($"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements");
+        text.AppendLine("S03 · Logical uses and physical units");
         foreach (var unit in architecture.Allocation.Units)
         {
             text.AppendLine($"FU {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")}");
             foreach (var use in unit.Uses)
                 text.AppendLine($"  {use.OriginalNode} → {use.Result} · phase {use.Phase} · {use.Left} / {use.Right} · mux {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}");
         }
+        text.AppendLine("S04 · Physical allocation timing");
         foreach (var unit in architecture.MultiCycleUnits)
         {
             text.AppendLine($"{unit.Id} → {unit.ResultRegister} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval}");

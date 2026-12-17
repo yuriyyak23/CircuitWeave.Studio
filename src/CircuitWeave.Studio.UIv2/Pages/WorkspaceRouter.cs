@@ -17,6 +17,7 @@ using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
@@ -99,20 +100,20 @@ internal static class WorkspaceRouter
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
                 sourceEditor, saveSourceEditor, language))
             .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
-        WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
+        WorkbenchView.Bindings => RamCatalogPage.Wrap(session, stale, 2, Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
                 selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts, changeBindingArtifacts,
                 language))
-            .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
-        WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
+            .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+        WorkbenchView.Hwir => RamCatalogPage.Wrap(session, stale, 3, Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision,
                 language, graphvizReady, runGraphviz, saveGraphvizSvg))
             .WithKey("s03:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
-                ":graphviz:" + (GraphvizActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable")),
-        WorkbenchView.Optimization => Microsoft.UI.Reactor.Factories.Component<
+                ":graphviz:" + (GraphvizActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable"))),
+        WorkbenchView.Optimization => RamCatalogPage.Wrap(session, stale, 4, Microsoft.UI.Reactor.Factories.Component<
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
-            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
                 toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,
