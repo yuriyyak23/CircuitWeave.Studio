@@ -23,6 +23,32 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
+    internal static async Task<StudioRamStructuralReport.Variant?> SelectStructuralVariantAsync(
+        Window window, CSharpHlsProducerHost.RamExplorationRun run, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var rows = run.Report.Variants;
+        var choices = new ComboBox { Header = "Feasible selection for a separate candidate build",
+            PlaceholderText = "Select an allocation", Visibility = rows.IsEmpty ? Visibility.Collapsed : Visibility.Visible };
+        foreach (var row in rows) choices.Items.Add(row.Selection);
+        var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+            Text = RamArchitecturePresentation.DescribeSearch(run) };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+            Title = "Core structural exploration · " + run.Report.Status,
+            Content = new StackPanel { Spacing = 8, Children = {
+                new ScrollViewer { Content = details, MaxHeight = 340 }, choices } },
+            PrimaryButtonText = rows.IsEmpty ? "" : "Review single build",
+            IsPrimaryButtonEnabled = false, CloseButtonText = "Close"
+        };
+        choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0;
+        using var hide = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested ||
+            (uint)choices.SelectedIndex >= (uint)rows.Length) return null;
+        return rows[choices.SelectedIndex];
+    }
+
     private static (StudioRamSearch Search, StudioRamBudget? Budget) ParseSearch(string ranges, string limits)
     {
         StudioRamSearch search;

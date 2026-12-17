@@ -68,7 +68,8 @@ public static partial class CSharpHlsProducerHost
                     retainBir.Bytes.Length is < 1 or > 64 * 1024 * 1024)
                     throw new InvalidDataException("The retained BIR checkpoint differs from the saved variant provenance.");
                 byte[] frozen = retainBir.Bytes.ToArray();
-                if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(frozen)), pin))
+                if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(frozen)), pin) ||
+                    !EqualDigest(InspectRamBir(frozen)!.BoundarySha256, saved.Architecture.RamBirSha256))
                     throw new InvalidDataException("The retained BIR checkpoint bytes differ from the saved pin.");
                 await File.WriteAllBytesAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
             }
@@ -94,12 +95,7 @@ public static partial class CSharpHlsProducerHost
         byte[] bytes = await ReadRamCatalogFileAsync(path, 64 * 1024 * 1024, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), digest))
             throw new InvalidDataException("Retained RAM BIR bytes differ from their checkpoint pin.");
-        using var document = JsonDocument.Parse(bytes, PartialStageJson);
-        var entry = document.RootElement;
-        if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
-            throw new InvalidDataException("Unsupported RAM BIR checkpoint schema.");
-        _ = ReadMemoryBirStageKeys(entry.GetProperty("Graph").GetProperty("Keys"), "Step", "Digest", "Dependencies");
-        _ = ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? "");
+        _ = InspectRamBir(bytes);
         token.ThrowIfCancellationRequested();
         return new(digest.ToLowerInvariant(), bytes);
     }
@@ -188,11 +184,9 @@ public static partial class CSharpHlsProducerHost
             !EqualDigest(digest, Path.GetFileNameWithoutExtension(checkpointPath)) ||
             variant.BirCheckpointSha256 is { } prior && !EqualDigest(digest, prior))
             throw new InvalidDataException("The checkpoint differs from its filename or saved BIR provenance.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-        var entry = document.RootElement;
-        if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
-            throw new InvalidDataException("Unsupported RAM BIR checkpoint schema.");
-        _ = ReadMemoryBirStageKeys(entry.GetProperty("Graph").GetProperty("Keys"), "Step", "Digest", "Dependencies");
+        if (!EqualDigest(InspectRamBir(bytes)!.BoundarySha256, variant.Architecture.RamBirSha256))
+            throw new InvalidDataException("Checkpoint belongs to a different RAM BIR.");
+        token.ThrowIfCancellationRequested();
         return (request, new(digest, bytes));
     }
 }

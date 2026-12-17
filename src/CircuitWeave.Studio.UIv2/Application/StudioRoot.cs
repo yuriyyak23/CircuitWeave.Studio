@@ -29,7 +29,6 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Export.GraphLayouts;
 using CircuitWeave.Studio.WaveformViewers;
 using CircuitWeave.Studio.UIv2.Waveforms;
-using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.Model.SecureArtifacts;
 using CircuitWeave.Studio.UIv2.Physical;
 
@@ -302,36 +301,38 @@ internal sealed class StudioRoot : Component
                 var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
                     { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget };
                 var mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
+                StudioRamStructuralReport.Variant? selectedRow = null;
                 async Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview)
                 {
-                        token.ThrowIfCancellationRequested();
-                        if (!CanUseCurrentPublication()) return false;
-                        if (!string.Equals(preview.ProducerImageSha256, saved.Receipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(preview.ProducerSourceSnapshotSha256, saved.Receipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(preview.SystemIdentitySha256, saved.Receipt.SystemRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(preview.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(preview.ProducerIdentitySha256, saved.Receipt.ProducerIdentitySha256, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("The saved variant requires its pinned Core producer.");
-                        var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                    token.ThrowIfCancellationRequested();
+                    if (!CanUseCurrentPublication()) return false;
+                    if (!string.Equals(preview.ProducerImageSha256, saved.Receipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(preview.ProducerSourceSnapshotSha256, saved.Receipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(preview.SystemIdentitySha256, saved.Receipt.SystemRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(preview.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(preview.ProducerIdentitySha256, saved.Receipt.ProducerIdentitySha256, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("The saved variant requires its pinned Core producer.");
+                    var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Resume RAM compilation",
+                        PrimaryButtonText = "Run once",
+                        CloseButtonText = "Cancel",
+                        Content = new Microsoft.UI.Xaml.Controls.TextBlock
                         {
-                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                            Title = "Resume RAM compilation",
-                            PrimaryButtonText = "Run once",
-                            CloseButtonText = "Cancel",
-                            Content = new Microsoft.UI.Xaml.Controls.TextBlock
-                            {
-                                TextWrapping = TextWrapping.Wrap,
-                                Text = $"Root {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
-                                    $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
-                                    $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
-                                    $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
-                                    (intent.Search is null ? "Target · Candidate publication with RTL" :
-                                        $"Check Core capabilities and explore HWIR including base policies · budget {intent.Budget?.Argument() ?? "none"} · no publication")
-                            }
-                        };
-                        using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
-                        return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
-                            !token.IsCancellationRequested && CanUseCurrentPublication();
+                            TextWrapping = TextWrapping.Wrap,
+                            Text = $"Root {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
+                                $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
+                                $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
+                                $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
+                                (intent.Search is null ? selectedRow is null ? "Target · Candidate publication with RTL" :
+                                    $"Separate single-policy build with RTL · no search budget · required HWIR {selectedRow.HwirSha256}" :
+                                    $"Check Core capabilities and explore HWIR including base policies · budget {intent.Budget?.Argument() ?? "none"} · no publication")
+                        }
+                    };
+                    using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+                    return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
+                        !token.IsCancellationRequested && CanUseCurrentPublication();
                 }
                 if (intent.Search is not null)
                 {
@@ -342,24 +343,11 @@ internal sealed class StudioRoot : Component
                     if (exploration.Report.BirSha256 != saved.Architecture.RamBirSha256 ||
                         exploration.Report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
                         throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
-                    var report = new Microsoft.UI.Xaml.Controls.ContentDialog
-                    {
-                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                        Title = "Core structural exploration · " + exploration.Report.Status,
-                        Content = new Microsoft.UI.Xaml.Controls.ScrollViewer
-                        {
-                            MaxHeight = 480,
-                            Content = new Microsoft.UI.Xaml.Controls.TextBlock
-                            {
-                                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-                                Text = RamArchitecturePresentation.DescribeSearch(exploration)
-                            }
-                        },
-                        CloseButtonText = "Close"
-                    };
-                    using var hide = token.Register(() => window.DispatcherQueue.TryEnqueue(() => report.Hide()));
-                    await report.ShowAsync();
-                    return;
+                    selectedRow = await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, exploration, token);
+                    token.ThrowIfCancellationRequested();
+                    if (selectedRow is null || !CanUseCurrentPublication()) return;
+                    // A separate immutable preview and grant are required even for a feasible selection.
+                    intent = new(false, inputs.Checkpoint) { SharedOpcode = selectedRow.Metrics.SharedOpcode };
                 }
                 var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
                     intent, ApproveRamAsync, token, mode);
@@ -371,8 +359,11 @@ internal sealed class StudioRoot : Component
                     !string.Equals(run.HostReceipt.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                     rebuilt.SnapshotSha256 != saved.Architecture.SnapshotSha256 ||
                     rebuilt.RamBirSha256 != saved.Architecture.RamBirSha256 ||
-                    rebuilt.SharedOpcode != requested.Policy ||
-                    requested.Policy == saved.Architecture.SharedOpcode && rebuilt.HwirSha256 != saved.Architecture.HwirSha256)
+                    rebuilt.SharedOpcode != intent.SharedOpcode ||
+                    selectedRow is not null && (rebuilt.HwirSha256 != selectedRow.HwirSha256 ||
+                        rebuilt.ArchitectureCheckpointSha256 != selectedRow.ArchitectureCheckpointSha256 ||
+                        rebuilt.HwirCheckpointSha256 != selectedRow.HwirCheckpointSha256) ||
+                    intent.SharedOpcode == saved.Architecture.SharedOpcode && rebuilt.HwirSha256 != saved.Architecture.HwirSha256)
                     throw new InvalidDataException("The resumed candidate differs from the retained BIR, requested allocation, or expected reproducible HWIR.");
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());

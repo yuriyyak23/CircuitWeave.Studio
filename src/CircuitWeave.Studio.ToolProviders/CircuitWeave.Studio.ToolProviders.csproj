@@ -7,4 +7,25 @@
     <ProjectReference Include="../CircuitWeave.Studio.Export/CircuitWeave.Studio.Export.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
+  <!-- The externally provisioned production SDK must expose graph observations and
+       reacquisition. Never build the sibling workspace or probe for a local SDK. -->
+  <PropertyGroup Condition="'$(BridgeCaptureAssembly)' != ''">
+    <DefineConstants>$(DefineConstants);STUDIO_BRIDGE_CAPTURE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BridgeCaptureAssembly)' != ''">
+    <Reference Include="HardwareBridge.CSharpCapture">
+      <HintPath>$(BridgeCaptureAssembly)</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="CheckStudioBridgeCaptureSdk" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(BridgeCaptureAssembly)' != ''">
+    <Error Condition="'$(BridgeCaptureAssemblySha256)' == '' or !Exists('$(BridgeCaptureAssembly)')"
+           Text="A provisioned HardwareBridge capture SDK and its SHA-256 pin are required." />
+    <GetFileHash Files="$(BridgeCaptureAssembly)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_StudioBridgeCaptureDigest" />
+    </GetFileHash>
+    <Error Condition="'$(_StudioBridgeCaptureDigest)' != '$(BridgeCaptureAssemblySha256)'"
+           Text="HardwareBridge capture SDK differs from its build pin." />
+  </Target>
 </Project>

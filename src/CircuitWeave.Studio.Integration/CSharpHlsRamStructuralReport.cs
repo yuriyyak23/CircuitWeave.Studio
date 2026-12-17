@@ -103,11 +103,6 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     {
         search.Validate(budget);
         var r = Decode<StudioRamStructuralReport>(bytes, 8388608);
-        static bool Pin(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
-        static void Require(bool valid)
-        {
-            if (!valid) throw new InvalidDataException("RAM structural evidence differs from the approved search or Core v1 contract.");
-        }
         Require(r.Schema == SchemaId && r.EvidenceScope == "StructuralHwirAndDeclaredTiming" &&
             r.BudgetScope == "allHwirAddMulOperators" && r.Publication == "NotRun" && r.Verification == "NotRun" &&
             Pin(r.RequestSha256) && r.RequestSha256.Equals(request, StringComparison.OrdinalIgnoreCase) &&
@@ -131,11 +126,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
         {
             Require(v is not null && row is not null && pending.Remove(v.Selection) && row.Selection == v.Selection &&
-                feasible.Add(v.Selection) && v.BirCheckpointSha256 == r.BirCheckpointSha256 && v.BirSha256 == r.BirSha256 &&
-                Pin(v.ArchitectureCheckpointSha256) && Pin(v.HwirCheckpointSha256) && Pin(v.HwirSha256) && v.RtlSha256 is null &&
-                v.Metrics == row.Metrics && row.Metrics.BirSha256 == r.BirSha256 && row.Metrics.HwirSha256 == v.HwirSha256 &&
-                (row.Metrics.SharedOpcode ?? "dedicated") == v.Selection &&
-                row.Metrics is { Operations: >= 0, Registers: >= 0, SharedUnits: >= 0, OperandMuxes: >= 0 } &&
+                feasible.Add(v.Selection) && ValidVariant(v, r.BirCheckpointSha256, r.BirSha256) && v.Metrics == row.Metrics &&
                 row is { HwirNodes: > 0, Muxes: >= 0, PhysicalPhases: > 0, PhysicalOperators: { Add: >= 0, Mul: >= 0 } } &&
                 (budget is null || budget.Allows(row.PhysicalOperators)) &&
                 v.LogicalMaximumEnabledEdges == r.Loop.MaximumEnabledEdges &&
@@ -146,14 +137,78 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                 row.ChannelPools.All(p => p is { Capacity: > 0, PeakConcurrentIssues: >= 0 } && p.PeakConcurrentIssues <= p.Capacity) &&
                 row.UnitReservations.All(u => u is { Capacity: > 0, Timing: { ResultLatency: >= 0, Occupancy: > 0, IssueInterval: > 0 } }));
         }
-        foreach (var refusal in r.Infeasible)
+        ValidateRefusals(r.Infeasible, pending, budget);
+        Require(pending.Count == 0 && r.Pareto.Selections.IsEmpty == r.Variants.IsEmpty &&
+            r.Pareto.Selections.All(feasible.Remove));
+        return r;
+    }
+
+    private static bool Pin(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
+    private static void Require(bool valid)
+    {
+        if (!valid) throw new InvalidDataException("RAM structural evidence differs from the approved search or Core v1 contract.");
+    }
+
+    private static bool ValidVariant(Variant v, string checkpoint, string bir) =>
+        v.BirCheckpointSha256 == checkpoint && v.BirSha256 == bir && Pin(v.ArchitectureCheckpointSha256) &&
+        Pin(v.HwirCheckpointSha256) && Pin(v.HwirSha256) && v.RtlSha256 is null &&
+        !v.ArchitectureCheckpointSha256.Equals(v.HwirCheckpointSha256, StringComparison.OrdinalIgnoreCase) &&
+        !v.ArchitectureCheckpointSha256.Equals(checkpoint, StringComparison.OrdinalIgnoreCase) &&
+        !v.HwirCheckpointSha256.Equals(checkpoint, StringComparison.OrdinalIgnoreCase) &&
+        v.LogicalMaximumEnabledEdges > 0 && v.PhysicalMaximumEnabledEdges > 0 &&
+        v.Metrics.BirSha256 == bir && v.Metrics.HwirSha256 == v.HwirSha256 &&
+        v.Metrics.SharedOpcode == (v.Selection == "dedicated" ? null : v.Selection) &&
+        v.Metrics is { Operations: >= 0, Registers: >= 0, SharedUnits: >= 0, OperandMuxes: >= 0 };
+
+    public sealed record Usage(string Selection, StudioRamBudget Operators);
+    public sealed record BudgetResult(string Schema, string Status, string RequestSha256, string SnapshotSha256,
+        StudioRamBudget RequestedBudget, StudioRamSearch? CapacitySearch, ImmutableArray<string>? RequestedChannels,
+        string BirCheckpointSha256, string BirSha256, ImmutableArray<Variant> Variants, ImmutableArray<Usage> Achieved,
+        ImmutableArray<Refusal> Infeasible, string Publication, string Verification);
+
+    // Legacy budget responses carry operator counts, but no structural front or independent target evidence.
+    public static BudgetResult ReadBudget(ReadOnlyMemory<byte> bytes, string request, string checkpoint,
+        StudioRamBudget budget, StudioRamSearch? search, ImmutableArray<string>? channels, int exitCode)
+    {
+        Require(budget is { Add: >= 0, Mul: >= 0 } && (search is null) != (channels is null));
+        search?.Validate(budget);
+        var r = Decode<BudgetResult>(bytes, 8388608);
+        Require(r.Schema == "circuitweave.ram-budget-exploration/v1" && r.Publication == "NotRun" &&
+            r.Verification == "NotRun" && r.RequestedBudget == budget && r.CapacitySearch == search &&
+            Pin(r.RequestSha256) && r.RequestSha256.Equals(request, StringComparison.OrdinalIgnoreCase) &&
+            Pin(r.BirCheckpointSha256) && r.BirCheckpointSha256.Equals(checkpoint, StringComparison.OrdinalIgnoreCase) &&
+            Pin(r.SnapshotSha256) && Pin(r.BirSha256) && r.Achieved.Length == r.Variants.Length &&
+            (r.Variants.IsEmpty ? exitCode == 2 && r.Status == "Infeasible" : exitCode == 0 && r.Status == "CandidateOnly"));
+        HashSet<string> pending;
+        if (channels is { } list)
+        {
+            Require(!list.IsDefaultOrEmpty && list.Length <= 256 && r.RequestedChannels is { } actual &&
+                actual.SequenceEqual(list) && list.All(s => StudioRamChannelCapacity.Parse(s) is not null));
+            pending = new(["dedicated", "add,mul", "mul3", .. list], StringComparer.Ordinal);
+            Require(pending.Count == list.Length + 3);
+        }
+        else
+        {
+            Require(r.RequestedChannels is null);
+            pending = search!.Selections().ToHashSet(StringComparer.Ordinal);
+        }
+        Require(pending.Count == r.Variants.Length + r.Infeasible.Length);
+        foreach (var (variant, usage) in r.Variants.Zip(r.Achieved))
+            Require(variant is not null && usage is not null && pending.Remove(variant.Selection) &&
+                usage.Selection == variant.Selection && ValidVariant(variant, r.BirCheckpointSha256, r.BirSha256) &&
+                usage.Operators is { Add: >= 0, Mul: >= 0 } && r.RequestedBudget.Allows(usage.Operators));
+        ValidateRefusals(r.Infeasible, pending, budget);
+        Require(pending.Count == 0);
+        return r;
+    }
+
+    private static void ValidateRefusals(ImmutableArray<Refusal> refusals, HashSet<string> pending, StudioRamBudget? budget)
+    {
+        foreach (var refusal in refusals)
             Require(refusal is not null && pending.Remove(refusal.Selection) && !string.IsNullOrWhiteSpace(refusal.Reason) &&
                 (refusal.Required is null ? refusal.ReasonCode == "channelUnavailable" && !refusal.IsLowerBound && refusal.Available is null :
                  budget is not null && refusal.Available == budget && !budget.Allows(refusal.Required) &&
                  refusal.Required is { Add: >= 0, Mul: >= 0 } &&
                  refusal.ReasonCode == (refusal.IsLowerBound ? "plannedMinimumExceeded" : "hwirBudgetExceeded")));
-        Require(pending.Count == 0 && r.Pareto.Selections.IsEmpty == r.Variants.IsEmpty &&
-            r.Pareto.Selections.All(feasible.Remove));
-        return r;
     }
 }

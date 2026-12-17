@@ -29,9 +29,17 @@ public sealed record StudioScheduledValue(string LogicalValueId, string Operatio
     string? SourcePath, int? SpanStart, int? SpanLength);
 public sealed record StudioScheduleResourceAssignment(string OperationId, string? ResourceId,
     int? InstanceId, int StartCycle);
+public sealed record StudioConditionalOperand(int Slot, string InputMux, string TrueInput, string FalseInput,
+    StudioScheduledValue RoutingValue);
+public sealed record StudioConditionalUnit(string ResourceId, int Instance, string Opcode, string TrueValue,
+    string FalseValue, string SelectorValue, IReadOnlyList<StudioConditionalOperand> Operands, string ResultValue,
+    StudioScheduledValue Result, long DelayPicoseconds, int ResultLatencyCycles, int OccupancyCycles,
+    int IssueIntervalCycles, int Capacity);
 public sealed record StudioScheduledLineage(string SemanticId, string BirId, string ArchitectureId,
     IReadOnlyList<StudioScheduledValue> Values, bool DedicatedForwarding)
 {
+    // Null means that the producer did not export the conditional unit inventory.
+    public IReadOnlyList<StudioConditionalUnit>? ConditionalUnits { get; init; }
     public IReadOnlyList<StudioScheduleResourceAssignment> ResourceAssignments { get; init; } =
         Array.Empty<StudioScheduleResourceAssignment>();
     public IReadOnlyDictionary<string, int> ResourceCapacities { get; init; } =

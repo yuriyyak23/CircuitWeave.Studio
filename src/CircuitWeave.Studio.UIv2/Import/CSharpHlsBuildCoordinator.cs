@@ -64,7 +64,7 @@ internal sealed class CSharpHlsProjectCaptureDraft
         try
         {
             using JsonDocument document = JsonDocument.Parse(frozen,
-                new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+                new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("schemaVersion", out JsonElement schema) ||
@@ -208,6 +208,24 @@ internal static class CSharpHlsBuildCoordinator
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approveCapture);
         ArgumentNullException.ThrowIfNull(approveProducer);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (semanticContext.Length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
+            throw new InvalidDataException("Invalid project semantic context length.");
+        // The picker and capture approval can outlive buffers owned by the caller.
+        semanticContext = semanticContext.ToArray();
+        if (scheduled is not null)
+        {
+            if (scheduled.Bytes.Length is < 1 or > 1024 * 1024 ||
+                scheduled.ResumeCheckpoint is { Bytes.Length: < 1 or > 64 * 1024 * 1024 } ||
+                scheduled.ResumeSchedule is { Bytes.Length: < 1 or > CSharpHlsProducerHost.MaximumStoredScheduleBytes })
+                throw new InvalidDataException("Scheduled inputs exceed the approved Host bounds.");
+            scheduled = scheduled with
+            {
+                Bytes = scheduled.Bytes.ToArray(),
+                ResumeCheckpoint = scheduled.ResumeCheckpoint is { } stage ? stage with { Bytes = stage.Bytes.ToArray() } : null,
+                ResumeSchedule = scheduled.ResumeSchedule is { } entry ? entry with { Bytes = entry.Bytes.ToArray() } : null
+            };
+        }
         CSharpHlsProjectCaptureRun? capture = reuseSnapshot
             ? await (snapshot ?? throw new InvalidDataException("Missing capture owner.")).ReopenAsync(
                 captureProfile, projectRoot, projectRelativePath, targetFramework, configuration, cancellationToken)
@@ -217,13 +235,15 @@ internal static class CSharpHlsBuildCoordinator
                 targetFramework, configuration, approveCapture, cancellationToken).ConfigureAwait(false);
         if (capture is null) return null;
         cancellationToken.ThrowIfCancellationRequested();
+        CSharpHlsProducerHost.ValidateCaptureSemanticContext(capture.CaptureBytes, semanticContext);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!reuseSnapshot) snapshot?.Retain(capture);
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         CSharpHlsGeneratorRouteNeed routeNeed = CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes);
         if (routeNeed is CSharpHlsGeneratorRouteNeed.RequiredForRoot or CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
         {
             if (generatorRouteProfile is null || approveGeneratorRoute is null)
-                throw new InvalidDataException("CWHLS1017: this capture requires the pinned, approved root generator route.");
+                throw new InvalidDataException("CWHLS1017: this capture requires a pinned, approved generator route covering all affected project nodes.");
             CSharpHlsGeneratorRouteRun? route = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
                 generatorRouteProfile, producerProfile, capture.CaptureBytes, semanticContext,
                 approveGeneratorRoute, cancellationToken).ConfigureAwait(false);

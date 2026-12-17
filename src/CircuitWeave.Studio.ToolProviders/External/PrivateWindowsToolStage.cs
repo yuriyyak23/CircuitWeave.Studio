@@ -18,6 +18,23 @@ internal static class PrivateWindowsToolStage
     public static DirectoryInfo Create(string prefix) => Create(prefix, compactPath: false);
 
     [SupportedOSPlatform("windows")]
+    public static void RequireOutsideProject(string projectRoot)
+    {
+        string appData = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        foreach (bool compact in new[] { true, false })
+        {
+            string stage = StagingRoot(appData, compact);
+            if (SafeToolPaths.IsWithin(projectRoot, stage) || SafeToolPaths.IsWithin(stage, projectRoot) ||
+                string.Equals(Path.TrimEndingDirectorySeparator(projectRoot), stage, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Choose a source tree disjoint from private capture and producer staging.");
+        }
+    }
+
+    private static string StagingRoot(string localAppData, bool compactPath) => compactPath
+        ? Path.Combine(localAppData, "cwstg")
+        : Path.Combine(localAppData, "CircuitWeaveStudio", "private-stages");
+
+    [SupportedOSPlatform("windows")]
     public static DirectoryInfo Create(string prefix, bool compactPath)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private tool staging requires Windows ACLs.");
@@ -34,9 +51,7 @@ internal static class PrivateWindowsToolStage
 
         // Full .NET SDK closures contain deeply nested analyzer and localized-resource paths.
         // Keep project-capture staging below MAX_PATH while retaining the same private ACL checks.
-        string root = compactPath
-            ? Path.Combine(localAppData, "cwstg")
-            : Path.Combine(localAppData, "CircuitWeaveStudio", "private-stages");
+        string root = StagingRoot(localAppData, compactPath);
         Directory.CreateDirectory(root);
         SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
 

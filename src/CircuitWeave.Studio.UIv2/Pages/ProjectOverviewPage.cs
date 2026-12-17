@@ -454,6 +454,21 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                     : Empty(),
                                 design.Lineage is { } lineage
                                     ? VStack(3,
+                                        lineage.ConditionalUnits is { Count: > 0 } units
+                                            ? VStack(3,
+                                                TextBlock($"Conditional units · {units.Count} · first {Math.Min(64, units.Count)}").Bold().FontSize(12),
+                                                ForEach(units.Take(64), unit => VStack(2,
+                                                    TextBlock($"{unit.SelectorValue} ? {unit.TrueValue} : {unit.FalseValue} → {unit.Opcode} · {unit.ResourceId}[{unit.Instance}]")
+                                                        .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                                    TextBlock($"{unit.ResultValue} → {unit.Result.OperationId} · cycle {unit.Result.StartCycle} → HWIR {unit.Result.HwirNode}")
+                                                        .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                                    TextBlock($"Declared {unit.DelayPicoseconds} ps · latency {unit.ResultLatencyCycles} · occupancy {unit.OccupancyCycles} · FU II {unit.IssueIntervalCycles} cycles")
+                                                        .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                                    ForEach(unit.Operands, operand => TextBlock(
+                                                        $"Input {operand.Slot} · {operand.TrueInput} / {operand.FalseInput} → {operand.InputMux} → HWIR {operand.RoutingValue.HwirNode}")
+                                                        .FontSize(11).TextWrapping(TextWrapping.Wrap).WithKey(operand.InputMux))
+                                                ).WithKey(unit.ResultValue)))
+                                            : Empty(),
                                         TextBlock(T("Resource assignments")).Bold().FontSize(12),
                                         lineage.ResourceAssignments.Count == 0
                                             ? TextBlock(T("No validated schedule assignments are available.")).FontSize(11)

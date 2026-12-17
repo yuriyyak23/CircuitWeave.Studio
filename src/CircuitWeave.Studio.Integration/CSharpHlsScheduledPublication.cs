@@ -291,6 +291,7 @@ public sealed class CSharpHlsScheduledPublication
                 throw new InvalidDataException("Invalid scheduled architecture initiation interval.");
             result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly(),dedicated)
             {
+                ConditionalUnits = ReadConditionalUnits(row, Pin("birId"), values, resourceAssignments, capacities, issueIntervals),
                 ResourceAssignments = resourceAssignments.AsReadOnly(),
                 ResourceCapacities = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(capacities),
                 ResourceIssueIntervals = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(issueIntervals),
@@ -299,6 +300,78 @@ public sealed class CSharpHlsScheduledPublication
         }
         var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };
+    }
+
+    private static IReadOnlyList<StudioConditionalUnit>? ReadConditionalUnits(JsonElement lineage, string bir,
+        IReadOnlyList<StudioScheduledValue> values, IReadOnlyList<StudioScheduleResourceAssignment> assignments,
+        IReadOnlyDictionary<string, int> capacities, IReadOnlyDictionary<string, int> intervals)
+    {
+        if (!lineage.TryGetProperty("conditionalUnits", out var units)) return null;
+        if (units.ValueKind != JsonValueKind.Array || units.GetArrayLength() > values.Count)
+            throw new InvalidDataException("Invalid conditional unit inventory.");
+        var byLogicalId = values.ToDictionary(v => v.LogicalValueId, StringComparer.Ordinal);
+        var byOperation = assignments.ToDictionary(a => a.OperationId, StringComparer.Ordinal);
+        var results = new List<StudioConditionalUnit>();
+        var allocated = new HashSet<string>(StringComparer.Ordinal);
+        var arms = new HashSet<string>(StringComparer.Ordinal);
+
+        static string Id(JsonElement row, string key) =>
+            row.GetProperty(key).GetString() is { Length: > 0 and <= 1024 } id &&
+            !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl)
+                ? id : throw new InvalidDataException("Malformed conditional unit identifier.");
+
+        StudioScheduledValue Resolve(string result)
+        {
+            // Verify Core's logical-value address against the pinned Values inventory.
+            // Raw BIR ids cannot be used as physical node ids after coalescing.
+            var key = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                Contract = "cw/compiler-stage/v1", Domain = "logical-value",
+                Value = new { BirId = bir, ResultValueId = result }
+            })));
+            if (!allocated.Add(result) || !byLogicalId.TryGetValue(key, out var value))
+                throw new InvalidDataException("Conditional result is duplicated or absent from scheduled values.");
+            return value;
+        }
+
+        foreach (var unit in units.EnumerateArray())
+        {
+            if (unit.ValueKind != JsonValueKind.Object || unit.EnumerateObject().Count() != 12)
+                throw new InvalidDataException("Unsupported conditional unit binding.");
+            string resource = Id(unit, "resourceId"), opcode = Id(unit, "opcode");
+            string yes = Id(unit, "trueValue"), no = Id(unit, "falseValue");
+            string result = Id(unit, "resultValue"), selector = Id(unit, "selectorValue");
+            var scheduled = Resolve(result);
+            var assignment = byOperation[scheduled.OperationId];
+            int latency = unit.GetProperty("resultLatencyCycles").GetInt32();
+            int occupancy = unit.GetProperty("occupancyCycles").GetInt32();
+            int interval = unit.GetProperty("issueIntervalCycles").GetInt32();
+            int capacity = unit.GetProperty("capacity").GetInt32();
+            long delay = unit.GetProperty("delayPicoseconds").GetInt64();
+            var operands = unit.GetProperty("operands");
+            if (opcode is not ("add" or "sub" or "mul" or "and" or "or" or "xor") ||
+                !arms.Add(yes) || !arms.Add(no) || selector == result || latency < 0 || delay < 0 || occupancy < 1 ||
+                assignment.ResourceId != resource || assignment.InstanceId is not int instance ||
+                !capacities.TryGetValue(resource, out int available) || available != capacity ||
+                !intervals.TryGetValue(resource, out int ii) || ii != interval ||
+                operands.ValueKind != JsonValueKind.Array || operands.GetArrayLength() is < 1 or > 2)
+                throw new InvalidDataException("Conditional unit differs from the retained resource assignment.");
+            var routing = new List<StudioConditionalOperand>();
+            foreach (var input in operands.EnumerateArray())
+            {
+                int slot = input.GetProperty("slot").GetInt32();
+                string mux = Id(input, "inputMux"), left = Id(input, "trueInput"), right = Id(input, "falseInput");
+                var routed = Resolve(mux);
+                if (input.EnumerateObject().Count() != 4 || slot is < 0 or > 1 || routing.Any(r => r.Slot == slot) ||
+                    left == right || routed.StartCycle > scheduled.StartCycle)
+                    throw new InvalidDataException("Invalid conditional operand routing.");
+                routing.Add(new(slot, mux, left, right, routed));
+            }
+            results.Add(new(resource, instance, opcode, yes, no, selector, routing.AsReadOnly(),
+                result, scheduled, delay, latency, occupancy, interval, capacity));
+        }
+        if (arms.Overlaps(allocated)) throw new InvalidDataException("Conditional arms conflict with allocated values.");
+        return results.AsReadOnly();
     }
 
     private static bool Same(string? left, string? right) => left is { Length: 64 } &&

@@ -39,6 +39,8 @@ public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCh
     public StudioRamSearch? Search { get; init; }
     public StudioRamBudget? Budget { get; init; }
 }
+public sealed record CSharpHlsProducerRunPreviewRamIntent(bool StopAfterBir, bool RetainBir, string? SharedOpcode,
+    StudioRamSearch? Search, StudioRamBudget? Budget);
 public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStageKey(string Stage, string Sha256, IReadOnlyList<string> Dependencies);
@@ -328,6 +330,9 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal CSharpHlsScheduledInput? Schedule { get; init; }
     internal CSharpHlsMemoryBirInput? MemoryBir { get; init; }
     internal CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
+    public string? ResumeCheckpointSha256 => ResumeCheckpoint?.Sha256;
+    public CSharpHlsProducerRunPreviewRamIntent? RamIntent => MemoryBir is { } input
+        ? new(input.StopAfterBir, input.RetainBir, input.SharedOpcode, input.Search, input.Budget) : null;
     public string? ScheduleSha256 => Schedule?.Sha256;
     public CSharpHlsStopStage? StopAfter => MemoryBir?.Search is not null ? CSharpHlsStopStage.Hwir :
         MemoryBir?.StopAfterBir == true ? CSharpHlsStopStage.Bir : Schedule?.StopAfter;
@@ -569,6 +574,7 @@ public static partial class CSharpHlsProducerHost
                 string actual = Convert.ToHexString(SHA256.HashData(frozen));
                 if (!EqualDigest(actual, memoryResume.Sha256))
                     throw new InvalidDataException("Memory BIR checkpoint bytes differ from the selected SHA-256.");
+                _ = InspectRamBir(frozen);
                 memoryBir = memoryBir with { ResumeCheckpoint = new(actual.ToLowerInvariant(), frozen) };
             }
         }
@@ -582,7 +588,7 @@ public static partial class CSharpHlsProducerHost
             string pin = Convert.ToHexString(SHA256.HashData(frozenSchedule)).ToLowerInvariant();
             if (!string.Equals(pin, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule differs from the selected input.");
-            using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16 });
+            using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             if (!string.Equals(scheduleDocument.RootElement.GetProperty("requestSha256").GetString(),
                     Convert.ToHexString(SHA256.HashData(frozenRequest)), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule belongs to another request.");
@@ -900,7 +906,7 @@ public static partial class CSharpHlsProducerHost
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
             new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         using JsonDocument context = JsonDocument.Parse(semanticContextBytes,
-            new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement captureRoot = capture.RootElement;
         JsonElement contextRoot = context.RootElement;
 
@@ -1417,13 +1423,7 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
-                    using var checkpointDocument = JsonDocument.Parse(memoryBytes,
-                        new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                    var entry = checkpointDocument.RootElement;
-                    if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
-                        throw new InvalidDataException("Unsupported memory BIR checkpoint manifest.");
-                    var storedKeys = ReadMemoryBirStageKeys(entry.GetProperty("Graph").GetProperty("Keys"),
-                        "Step", "Digest", "Dependencies");
+                    var storedKeys = InspectRamBir(memoryBytes)!.Keys;
                     if (!storedKeys.Select(key => key.Sha256).SequenceEqual(memoryKeys.Select(key => key.Sha256),
                             StringComparer.OrdinalIgnoreCase))
                         throw new InvalidDataException("Memory BIR report differs from the retained checkpoint DAG.");
@@ -1956,7 +1956,7 @@ public static partial class CSharpHlsProducerHost
                 value.ValueKind == JsonValueKind.String ? value.GetString() : null;
             JsonElement companion = request.RootElement.GetProperty("companion");
             byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
-            using JsonDocument companionDocument = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16 });
+            using JsonDocument companionDocument = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             bool descriptor = clockedProfile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1";
             if (clockedProfile is not null and not ("hwp-clocked-sync-enable-v1" or "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1"))
                 throw new InvalidDataException("Unsupported explicit clocked profile.");
@@ -2614,6 +2614,7 @@ public static partial class CSharpHlsProducerHost
             new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement root = document.RootElement;
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
+        ValidateProjectReferenceBounds(root);
         ValidateIncomingProperties(root, version == 17);
     }
 
@@ -2630,8 +2631,38 @@ public static partial class CSharpHlsProducerHost
     private static int ReadCaptureVersion(JsonElement root)
     {
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-sdk-project-capture/v", 1, 11);
+        ValidateProjectReferenceBounds(root);
         ValidateIncomingProperties(root, version == 11, requireNonEmptyEdge: version == 11);
         return version;
+    }
+
+    // Core counts the entire referenced closure, not each sibling array separately.
+    private static void ValidateProjectReferenceBounds(JsonElement envelope)
+    {
+        if (!envelope.TryGetProperty("snapshot", out var snapshot) || snapshot.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Expected a compiler input snapshot.");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        Visit(snapshot, 0);
+
+        void Visit(JsonElement owner, int depth)
+        {
+            if (!owner.TryGetProperty("projectReferences", out var children) || children.ValueKind == JsonValueKind.Null)
+            {
+                if (depth != 0) throw new InvalidDataException("Missing nested ProjectReference inventory.");
+                return;
+            }
+            if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64 - ids.Count ||
+                depth >= 6 && children.GetArrayLength() != 0)
+                throw new InvalidDataException("ProjectReference graph exceeds the Core depth or node budget.");
+            foreach (var child in children.EnumerateArray())
+            {
+                if (child.ValueKind != JsonValueKind.Object || !child.TryGetProperty("projectId", out var id) ||
+                    id.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(id.GetString()) ||
+                    !ids.Add(id.GetString()!) || ids.Count > 64)
+                    throw new InvalidDataException("Missing or repeated ProjectReference identity or oversized graph.");
+                Visit(child, depth + 1);
+            }
+        }
     }
 
     private static void ValidateIncomingProperties(JsonElement envelope, bool required, bool requireNonEmptyEdge = false)
@@ -2943,7 +2974,7 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
         if (lockBytes.Length is < 1 or > MaximumLockBytes || !EqualDigest(
                 Convert.ToHexString(SHA256.HashData(lockBytes)), profile.LockFileSha256!))
             throw new InvalidDataException("Core producer runtime lock changed or exceeds its 2 MiB bound.");
-        using JsonDocument document = JsonDocument.Parse(lockBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        using JsonDocument document = JsonDocument.Parse(lockBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
         JsonElement root = document.RootElement;
         string? lockSchema = GetText(root, "schema");
         bool lockV4 = lockSchema == CSharpHlsProducerHost.RuntimeLockSchemaV4;

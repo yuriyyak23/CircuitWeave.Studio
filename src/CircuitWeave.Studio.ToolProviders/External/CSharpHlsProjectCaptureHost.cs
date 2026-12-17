@@ -116,6 +116,8 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Selected Core project must exist inside its approved source root.");
         SafeToolPaths.CheckComponentsNoLinks(canonicalProjectRoot, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(sourceProject, directory: false);
+        // Check both the short capture path and downstream request/producer paths before any staging writes.
+        PrivateWindowsToolStage.RequireOutsideProject(canonicalProjectRoot);
         ValidateDirectoryBuildImportsWithinApprovedRoot(canonicalProjectRoot);
 
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
