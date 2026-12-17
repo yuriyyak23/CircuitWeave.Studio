@@ -523,6 +523,75 @@ static void AssertCSharpHlsSourceHwirMappingEvidence(StudioWorkspaceSession sess
     }
 }
 
+if (args is ["--self-test-ram-contract"])
+{
+    const string policy = "add1,mul1";
+    string request = new('a', 64), snapshot = new('b', 64), bir = new('c', 64), hwir = new('d', 64);
+    if (StudioRamChannelCapacity.Parse(policy) != new StudioRamChannelCapacity(1, 1) ||
+        new[] { "auto:1-2,1-2", "add1,mul1/add2,mul2", "add01,mul1", "add1,mul2147483648", "add1,mul1\0" }
+            .Any(CSharpHlsRamAllocationReader.SupportsPhysicalPolicy))
+        throw new InvalidDataException("RAM concrete capacity policy grammar drifted.");
+
+    byte[] allocation = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        schema = "circuitweave.ram-allocation/v1", requestSha256 = request, snapshotSha256 = snapshot,
+        hwirSha256 = hwir, rtlSha256 = (string?)null,
+        allocation = new
+        {
+            birSha256 = bir, opcode = policy,
+            phases = new[] { new { block = "b0", phase = 1, trueTarget = "b1" },
+                new { block = "b1", phase = 2, trueTarget = "b0" } },
+            banks = new[] { new { target = "memory", ordinal = 0, elements = 2 } },
+            units = new[] { Unit("add"), Unit("mul") }
+        },
+        metrics = new { birSha256 = bir, hwirSha256 = hwir, sharedOpcode = policy,
+            operations = 2, sharedUnits = 2, operandMuxes = 4, registers = 2 },
+        channelPools = new[] { Pool("add"), Pool("mul") },
+        multiCycleUnits = Array.Empty<object>()
+    });
+    byte[] lineage = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        schema = "circuitweave.ram-architecture-lineage/v1", profile = "hwp-clocked-transaction-fsm-v1",
+        ramBirSha256 = bir, strategy = "TemporalSharing", sharedOpcode = policy,
+        requestSha256 = request, snapshotSha256 = snapshot, hwirSha256 = hwir, rtlSha256 = (string?)null
+    });
+    var architecture = CSharpHlsRamAllocationReader.Read(allocation, lineage, request, snapshot, hwir, null, policy);
+    if (architecture.Allocation.ChannelCapacity != new StudioRamChannelCapacity(1, 1) ||
+        architecture.Allocation.ChannelPools is not [{ Opcode: "add" }, { Opcode: "mul" }])
+        throw new InvalidDataException("RAM channel pools did not round-trip through the reader.");
+    var modified = JsonNode.Parse(allocation)!.AsObject();
+    modified["channelPools"]!.AsArray()[0]!["capacity"] = 2;
+    try
+    {
+        _ = CSharpHlsRamAllocationReader.Read(Encoding.UTF8.GetBytes(modified.ToJsonString()),
+            lineage, request, snapshot, hwir, null, policy);
+        throw new Exception("RAM allocation accepted a changed channel pool.");
+    }
+    catch (InvalidDataException) { }
+
+    byte[] backend = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        status = "BackendFailed", code = "CWHLS2018", diagnostics = new[] { new { Message = "Backend diagnostic" } },
+        snapshotDigest = snapshot, requestSha256 = request, invocation = Guid.NewGuid(), hwirSha256 = hwir,
+        checkpointSha256 = (string?)null, publication = "NotRun", verification = "NotRun"
+    });
+    if (CSharpHlsBackendFailureReader.TryRead(2, backend, request, null)?.SnapshotBinding !=
+            StudioCSharpHlsFailureSnapshotBinding.ReportedOnly ||
+        CSharpHlsBackendFailureReader.TryRead(2, backend, request, snapshot)?.SnapshotBinding !=
+            StudioCSharpHlsFailureSnapshotBinding.MatchedExpected ||
+        CSharpHlsBackendFailureReader.TryRead(2, backend, request, bir) is not null)
+        throw new InvalidDataException("Backend failure snapshot pin classification drifted.");
+    Console.WriteLine("PASS RAM concrete capacity, allocation pools and backend failure identity binding.");
+    return 0;
+
+    static object Unit(string opcode) => new { id = "fu-" + opcode, width = 32, signed = true, opcode,
+        uses = new[] { Use(opcode, 1), Use(opcode, 2) } };
+    static object Use(string opcode, int phase) => new { result = $"{opcode}-{phase}", originalNode = $"original-{opcode}-{phase}",
+        phase, left = "a", right = "b", consumers = Array.Empty<string>() };
+    static object Pool(string opcode) => new { opcode, width = 32, signed = true, capacity = 1,
+        peakConcurrentIssues = 1, channelIds = new[] { "fu-" + opcode } };
+}
+
 if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
 {
     static byte[] Response(string schema, string artifactId = "csharp-hls-atomic-receipt",

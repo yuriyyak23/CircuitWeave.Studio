@@ -1074,12 +1074,23 @@ internal static class HardwareSourceExportDialog
                 string?[] opcodes = [null, "add", "mul", "add,mul", "mul3"];
                 foreach (string label in new[] { "Dedicated", "Shared ADD", "Shared MUL", "Shared ADD and MUL", "Multi-cycle MUL" })
                     policy.Items.Add(label);
+                policy.Items.Add("Explicit ADD and MUL capacity");
                 policy.SelectedIndex = 0;
-                target.SelectionChanged += (_, _) => policy.IsEnabled = target.SelectedIndex == 0;
+                var capacity = new TextBox { Header = "Capacity policy", PlaceholderText = "add2,mul2", MaxLength = 64,
+                    Visibility = Visibility.Collapsed };
+                void UpdateAllocationSelection()
+                {
+                    policy.IsEnabled = target.SelectedIndex == 0;
+                    capacity.Visibility = policy.IsEnabled && policy.SelectedIndex == opcodes.Length
+                        ? Visibility.Visible : Visibility.Collapsed;
+                }
+                target.SelectionChanged += (_, _) => UpdateAllocationSelection();
+                policy.SelectionChanged += (_, _) => UpdateAllocationSelection();
                 var resume = new CheckBox { Content = "Resume a pinned BIR checkpoint (.cw-stage)" };
                 var options = new StackPanel { Spacing = 8 };
                 options.Children.Add(target);
                 options.Children.Add(policy);
+                options.Children.Add(capacity);
                 options.Children.Add(resume);
                 var saveVariant = new CheckBox { Content = "Save cyclic RAM variant after compilation" };
                 options.Children.Add(saveVariant);
@@ -1088,7 +1099,9 @@ internal static class HardwareSourceExportDialog
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                     Title = "RAM architecture", Content = options, PrimaryButtonText = "Choose request", CloseButtonText = "Cancel" }, actionToken)) return;
                 bool bir = target.SelectedIndex == 1;
-                string? opcode = bir ? null : opcodes[policy.SelectedIndex];
+                string? opcode = bir ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
+                if (!bir && policy.SelectedIndex == opcodes.Length && StudioRamChannelCapacity.Parse(opcode) is null)
+                    throw new InvalidDataException("Enter concrete positive ADD and MUL capacities in the form add2,mul2.");
                 if (await PickAsync(".json", CSharpHlsProducerHost.MaximumRequestBytes) is not { } request) return;
                 CSharpHlsStageCheckpoint? checkpoint = null;
                 if (resume.IsChecked == true)
@@ -1108,7 +1121,7 @@ internal static class HardwareSourceExportDialog
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
                         Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : policy.SelectedItem)}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? "none"}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : opcode ?? "dedicated")}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? "none"}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
                     bool accepted = await ConfirmAsync(approval, actionToken);
                     if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
                     return accepted;
@@ -1131,7 +1144,7 @@ internal static class HardwareSourceExportDialog
                         {
                             string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
                             await CSharpHlsProducerHost.SaveRamVariantAsync(Path.Combine(folder.Path, "ram-" + id),
-                                candidate, request, checkpoint?.Sha256, actionToken);
+                                candidate, request, checkpoint?.Sha256, actionToken, retainBir: checkpoint);
                             status.Text = "Saved RAM variant · " + id;
                         }
                     }

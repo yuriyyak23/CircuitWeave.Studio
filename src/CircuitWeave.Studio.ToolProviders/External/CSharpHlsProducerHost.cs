@@ -12,8 +12,10 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 public enum CSharpHlsStopStage { Bir, Architecture, Schedule, Hwir, Rtl }
 public sealed class CSharpHlsBackendException(StudioCSharpHlsBackendFailure failure)
     : Exception($"BackendFailed · invocation {failure.Invocation}\nRequest {failure.RequestSha256}\n" +
-        $"Reported snapshot {failure.SnapshotSha256}\nHWIR digest only · {failure.HwirSha256 ?? "unavailable"}\n" +
-        $"Checkpoint digest · {failure.CheckpointSha256 ?? "unavailable"}\nPublication and verification · NotRun\n" +
+        $"Snapshot {failure.SnapshotBinding} · {failure.SnapshotSha256}\n" +
+        $"HWIR artifact · EvidenceUnavailable · reported digest {failure.HwirSha256 ?? "unavailable"}\n" +
+        $"Checkpoint artifact · EvidenceUnavailable · reported digest {failure.CheckpointSha256 ?? "unavailable"}\n" +
+        "Publication and verification · NotRun\n" +
         string.Join("\n", failure.DiagnosticSummary.Take(6)))
 {
     public StudioCSharpHlsBackendFailure Failure { get; } = failure;
@@ -536,9 +538,9 @@ public static partial class CSharpHlsProducerHost
         bool directPacked = clockedProfile == "hwp-packed-transition-v1";
         if (memoryBir is not null)
         {
-            if (memoryBir.SharedOpcode is not (null or "add" or "mul" or "add,mul" or "mul3") ||
+            if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(memoryBir.SharedOpcode) ||
                 memoryBir.StopAfterBir && memoryBir.SharedOpcode is not null)
-                throw new InvalidDataException("Select a supported sharing policy only for RAM compilation after BIR.");
+                throw new InvalidDataException("RAM compilation after BIR requires a concrete physical policy. Capacity search is unavailable on this Host route.");
             if (clockedProfile != "hwp-bounded-ram-1r1w-v1" || scheduled is not null ||
                 (memoryBir.StopAfterBir || memoryBir.ResumeCheckpoint is not null) && !profile.EnableStageCheckpoints)
                 throw new InvalidDataException("Memory BIR checkpoint controls require an enabled RAM profile and an independent stage or resume request.");
@@ -1277,20 +1279,11 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Core producer exceeded the bounded stdout/stderr capture limit.");
             if (process.ExitCode != 0)
             {
-                if ((preview.ClockedProfile is not null || preview.Schedule is not null) &&
-                    EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)), process.CapturedStdoutSha256))
-                {
-                    using var approvedFailure = JsonDocument.Parse(UnwrapTransition(preview.RequestBytes),
-                        new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                    var descriptor = approvedFailure.RootElement.GetProperty("companion");
-                    using var payload = JsonDocument.Parse(Convert.FromBase64String(descriptor.GetProperty("base64").GetString()!),
-                        new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                    string? snapshotPin = payload.RootElement.TryGetProperty("snapshotSha256", out var snapshotField)
-                        ? snapshotField.GetString() : null;
-                    if (CSharpHlsBackendFailureReader.TryRead(process.ExitCode, process.StandardOutput,
-                        preview.RequestSha256, snapshotPin) is { } failure)
-                        throw new CSharpHlsBackendException(failure);
-                }
+                if (process.StandardOutput.Length <= CSharpHlsBackendFailureReader.MaximumBytes &&
+                    EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)), process.CapturedStdoutSha256) &&
+                    CSharpHlsBackendFailureReader.TryRead(process.ExitCode, process.StandardOutput,
+                        preview.RequestSha256, snapshotSha256: null) is { } failure)
+                    throw new CSharpHlsBackendException(failure);
                 string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
                 if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
                 throw new InvalidDataException("Core producer refused or failed (exit " +
@@ -2091,6 +2084,11 @@ public static partial class CSharpHlsProducerHost
             architecture = CSharpHlsRamAllocationReader.Read(plan, lineage,
                 result.GetProperty("requestSha256").GetString()!, result.GetProperty("snapshotSha256").GetString()!,
                 designSha, artifactDigests.GetValueOrDefault("transition-rtl"), approvedOpcode);
+            if (approvedMemoryBirResume is { } retainedBir &&
+                (architecture.ArchitectureCheckpointSha256 is not { } architecturePin ||
+                 architecture.HwirCheckpointSha256 is not { } hwirPin ||
+                 EqualDigest(architecturePin, retainedBir.Sha256) || EqualDigest(hwirPin, retainedBir.Sha256)))
+                throw new InvalidDataException("Resumed RAM result requires distinct BIR, Architecture and HWIR checkpoint pins.");
             loop = CSharpHlsRamLoopReader.Read(ramBytes[ramIds[2]], plan, lineage,
                 result.GetProperty("transactionCompletion").GetProperty("maximumCompletionEnabledEdges").GetInt32());
             using var boundDesign = await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024)

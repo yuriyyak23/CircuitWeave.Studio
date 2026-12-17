@@ -3,6 +3,8 @@ using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
+public enum StudioCSharpHlsFailureSnapshotBinding { ReportedOnly, MatchedExpected }
+
 /// <summary>A bounded diagnostic observation of a Core backend failure. Digests are identifiers only.</summary>
 public sealed record StudioCSharpHlsBackendFailure(
     Guid Invocation,
@@ -12,7 +14,10 @@ public sealed record StudioCSharpHlsBackendFailure(
     string? CheckpointSha256,
     IReadOnlyList<string> DiagnosticSummary,
     string Publication,
-    string Verification);
+    string Verification)
+{
+    public StudioCSharpHlsFailureSnapshotBinding SnapshotBinding { get; init; }
+}
 
 /// <summary>Reads ClockedFailure stdout after the CLI reports its expected non-zero backend-failure exit.</summary>
 public static class CSharpHlsBackendFailureReader
@@ -56,7 +61,11 @@ public static class CSharpHlsBackendFailureReader
                     return null;
                 summary.Add(value);
             }
-            return new(invocation, request, snapshot, hwir, checkpoint, summary.AsReadOnly(), publication, verification);
+            return new(invocation, request, snapshot, hwir, checkpoint, summary.AsReadOnly(), publication, verification)
+            {
+                SnapshotBinding = snapshotSha256 is null ? StudioCSharpHlsFailureSnapshotBinding.ReportedOnly :
+                    StudioCSharpHlsFailureSnapshotBinding.MatchedExpected
+            };
         }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { return null; }

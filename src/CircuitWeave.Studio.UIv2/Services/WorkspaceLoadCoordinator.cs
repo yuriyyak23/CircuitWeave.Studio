@@ -95,7 +95,7 @@ internal sealed class WorkspaceLoadCoordinator(
         string runtimeIdentity = string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
             receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
         return session with { DesignCatalog = catalog.BindRamCandidate(ram.Receipt.ManifestSha256,
-            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity) };
+            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256) };
     }
 
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,

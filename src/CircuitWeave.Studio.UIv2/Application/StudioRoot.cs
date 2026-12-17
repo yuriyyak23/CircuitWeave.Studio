@@ -206,27 +206,43 @@ internal sealed class StudioRoot : Component
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
             using var owned = _rootOperations.TryEnter("saved-ram-variants", exclusive: true);
             if (owned is null) return;
+            var previous = ramDiscovery is { Busy: false } discovery && ReferenceEquals(discovery.Session, current)
+                ? discovery.Entries : [];
+            bool discoveryStarted = false;
+            bool delivered = false;
+            string status = "RAM search cancelled.";
             string? directory = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)));
             try
             {
                 if (chooseFolder) directory = await ProjectPicker.PickInstallationRootAsync();
                 if (directory is null || owned.Token.IsCancellationRequested || !CanUseCurrentPublication()) return;
-                setRamDiscovery((current, [], "Checking saved RAM packages…", true));
+                discoveryStarted = true;
+                setRamDiscovery((current, previous, "Checking saved RAM packages…", true));
                 var found = await Task.Run(() => SavedRamVariants.DiscoverAsync(current, directory,
                     _gateway.OpenAsync, owned.Token), owned.Token);
                 if (!owned.Token.IsCancellationRequested && CanUseCurrentPublication())
+                {
                     setRamDiscovery((current, found.Entries, found.Status, false));
+                    delivered = true;
+                }
             }
             catch (OperationCanceledException) when (owned.Token.IsCancellationRequested)
             {
-                if (CanUseCurrentPublication()) setRamDiscovery((current, [], "RAM search cancelled.", false));
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or NotSupportedException or InvalidOperationException or System.Security.SecurityException or
                 System.Runtime.InteropServices.COMException)
             {
-                if (CanUseCurrentPublication())
-                    setRamDiscovery((current, [], "RAM variant discovery failed · " + error.Message, false));
+                status = "RAM variant discovery failed · " + error.Message;
+                if (!discoveryStarted && CanUseCurrentPublication())
+                    setRamDiscovery((current, previous, status, false));
+            }
+            finally
+            {
+                // Release Busy for the session that started the search, even if
+                // a watcher made that session stale while discovery was pending.
+                if (discoveryStarted && !delivered && !_closing && ReferenceEquals(_acceptedWorkspace.Session, current))
+                    setRamDiscovery((current, previous, status, false));
             }
         }
 
@@ -253,11 +269,17 @@ internal sealed class StudioRoot : Component
                     saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256)
                     throw new InvalidDataException("The RAM variant changed. Refresh before resuming.");
                 if (!CanUseCurrentPublication()) return;
-                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
-                picker.FileTypeFilter.Add(".cw-stage");
-                string? checkpointPath = (await picker.PickSingleFileAsync())?.Path;
-                if (checkpointPath is null || !CanUseCurrentPublication()) return;
-                var inputs = await CSharpHlsProducerHost.ReadRamResumeInputsAsync(record, saved, checkpointPath, token);
+                var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
+                if (!CanUseCurrentPublication()) return;
+                if (retained is null)
+                {
+                    var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                    picker.FileTypeFilter.Add(".cw-stage");
+                    string? checkpointPath = (await picker.PickSingleFileAsync())?.Path;
+                    if (checkpointPath is null || !CanUseCurrentPublication()) return;
+                    retained = await CSharpHlsProducerHost.ReadRamResumeInputsAsync(record, saved, checkpointPath, token);
+                }
+                var inputs = retained.Value;
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
@@ -304,7 +326,8 @@ internal sealed class StudioRoot : Component
                     throw new InvalidDataException("The resumed candidate differs from the saved BIR or allocation.");
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
-                await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256, token);
+                await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
+                    token, retainBir: inputs.Checkpoint);
                 if (CanUseCurrentPublication()) setMessage("Resumed RAM candidate saved · " + destination);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -335,13 +358,7 @@ internal sealed class StudioRoot : Component
                 ramDiscovery is not { Busy: false } discovery ||
                 !ReferenceEquals(discovery.Session, workspace) || !discovery.Entries.Contains(variant))
                 return;
-            if (!await OpenAsync(new(path, ExpectedRamVariant: variant)) ||
-                _closing || _acceptedWorkspace.IsStale || _acceptedWorkspace.Session is not { } accepted ||
-                accepted.DesignCatalog?.Find(variant.Design.Key) is not { } selected)
-                return;
-            var entries = discovery.Entries.Select(entry => entry.Design.Key == selected.Key
-                ? entry with { Design = selected } : entry).ToArray();
-            setRamDiscovery((accepted, entries, $"{entries.Length} compatible RAM variants."));
+            await OpenAsync(new(path, ExpectedRamVariant: variant), retainedRamVariants: discovery.Entries);
         }
 
         async Task DiscoverScheduledVariantsAsync()
@@ -1255,7 +1272,8 @@ internal sealed class StudioRoot : Component
         }
 
         async Task<bool> OpenAsync(WorkspaceLoadRequest request,
-            CancellationToken externalCancellationToken = default)
+            CancellationToken externalCancellationToken = default,
+            IReadOnlyList<StudioSavedRamVariant>? retainedRamVariants = null)
         {
             using var owned = _rootOperations.TryEnter("OpenAsync");
             if (owned is null) return false;
@@ -1346,6 +1364,13 @@ internal sealed class StudioRoot : Component
                         if (_openedRamVariants.Count > 8) _openedRamVariants.RemoveAt(8);
                     }
                     PublishAccepted(nextAccepted);
+                    if (retainedRamVariants is not null && request.ExpectedRamVariant is { } expectedRam &&
+                        accepted.DesignCatalog?.Find(expectedRam.Design.Key) is { } selectedRam)
+                    {
+                        var entries = retainedRamVariants.Select(entry => entry.Design.Key == selectedRam.Key
+                            ? entry with { Design = selectedRam } : entry).ToArray();
+                        setRamDiscovery((accepted, entries, $"{entries.Length} compatible RAM variants.", false));
+                    }
                     if (pinnedSource is not null &&
                         pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)
                         pinSource(null);

@@ -54,7 +54,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         var rows = history.Where(x => x.Request == Request && x.Snapshot == Snapshot && x.Bir == Bir &&
             x.Producer == Producer && x.Runtime == Runtime).ToArray();
         if (rows.Length < 2) return "Run another allocation on this RAM request to compare Core HWIR counts.";
-        return "Same request and BIR · Core counts and completion bounds\n" +
+        return "Same request and BIR · Structural HWIR comparison\n" +
+            "Mapped PPA, Fmax, and throughput · EvidenceUnavailable\n" +
             string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} shared FU · {x.Muxes} mux · {x.Registers} registers"));
     }
 
@@ -81,7 +82,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"Start · {timing.StartPolicy} · {timing.EnableSignal} · {timing.StallSemantics}")
             .AppendLine($"Loop bound · {loop.MaximumIterations} iterations · {loop.Clock} / {loop.Enable}")
             .AppendLine($"Induction {loop.InductionRegister} · increment {loop.IncrementNode} · compare {loop.CompareNode} · completion {loop.CompletionEdge}")
-            .AppendLine($"Core HWIR counts · {metrics.Operations} operations · {metrics.SharedUnits} shared units · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers");
+            .AppendLine($"Structural HWIR metrics · {metrics.Operations} operations · {metrics.SharedUnits} shared units · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers")
+            .AppendLine("Mapped PPA, Fmax, and throughput · EvidenceUnavailable");
         foreach (var bank in architecture.Allocation.Banks)
             text.AppendLine($"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements");
         text.AppendLine("S03 · Logical uses and physical units");

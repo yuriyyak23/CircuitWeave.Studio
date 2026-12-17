@@ -43,6 +43,7 @@ public sealed record StudioCompiledDesign(
     public StudioRamLoopWitness? RamLoop { get; internal init; }
     public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
     public string? RamRuntimeIdentity { get; internal init; }
+    public string? RamBirCheckpointSha256 { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -85,12 +86,19 @@ public sealed class CompiledDesignCatalog
 
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
-        string runtimeIdentity)
+        string runtimeIdentity, string? birCheckpointSha256 = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         if (!Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
+            !Same(architecture.RequestSha256, result.RequestSha256) || !Same(loop.RequestSha256, result.RequestSha256) ||
+            !Same(architecture.SnapshotSha256, result.CoreSnapshotSha256) || !Same(loop.SnapshotSha256, result.CoreSnapshotSha256) ||
+            !Same(architecture.RtlSha256, result.RtlSha256) || !Same(loop.RtlSha256, result.RtlSha256) ||
+            birCheckpointSha256 is not null && (!Digest(birCheckpointSha256) ||
+                Same(birCheckpointSha256, architecture.ArchitectureCheckpointSha256) ||
+                Same(birCheckpointSha256, architecture.HwirCheckpointSha256)) ||
             result.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
             result.TransactionCompletion is not { } completion ||
+            loop.MaximumEnabledEdges != completion.MaximumCompletionEnabledEdges ||
             Designs is not [var design] || design.Key != DefaultDesign || design.RootId != rootId ||
             (design.ProfileId is not null && design.ProfileId != architecture.Profile) ||
             design.Status != StudioCompiledDesignStatus.CandidateHwirPublished ||
@@ -102,7 +110,8 @@ public sealed class CompiledDesignCatalog
         return new(ProjectId, ManifestSha256, ManifestSchema, Kind, PreviewGraphSnapshotId, PreviewGraphTopModuleId,
             DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
-                RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity } }),
+                RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
+                RamBirCheckpointSha256 = birCheckpointSha256 } }),
             PublicationArtifacts);
     }
 

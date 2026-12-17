@@ -21,12 +21,19 @@ internal static class RamCatalogPage
         IEnumerable<string> lines = stage switch
         {
             2 => new[] { $"BIR {ram.RamBirSha256}", $"Allocation · {ram.Strategy} · {ram.SharedOpcode ?? "dedicated"}" }
-                .Concat(ram.Allocation.Banks.Select(bank => $"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements")),
+                .Concat(ram.Allocation.Banks.Select(bank => $"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements"))
+                .Concat(ram.Allocation.ChannelPools?.Select(pool =>
+                    $"{pool.Opcode} pool · {pool.Capacity} channels · {pool.PeakConcurrentIssues} peak concurrent issues") ?? []),
             3 => new[] { $"HWIR {ram.HwirSha256}",
                     $"Loop · {loop.MaximumIterations} iterations · {loop.CompareNode} · {loop.InductionRegister} → {loop.IncrementNode} · {loop.CompletionEdge}" }
+                .Concat(loop.ExecutionMap?.Phases.Select(phase => $"Phase {phase.Phase} · {phase.Action} · {phase.Block}") ?? [])
                 .Concat(ram.Allocation.Units.SelectMany(unit => unit.Uses.Select(use =>
                     $"{use.OriginalNode} → {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")} · phase {use.Phase} · {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}"))),
-            _ => new[] { $"Core HWIR counts · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} shared FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
+            _ => new[] { $"Structural HWIR metrics · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} shared FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
+                    "Mapped PPA, Fmax, and throughput · EvidenceUnavailable",
+                    $"BIR checkpoint pin · {design.RamBirCheckpointSha256 ?? "EvidenceUnavailable"}",
+                    $"Architecture checkpoint pin · {ram.ArchitectureCheckpointSha256 ?? "EvidenceUnavailable"}",
+                    $"HWIR checkpoint pin · {ram.HwirCheckpointSha256 ?? "EvidenceUnavailable"}",
                     $"Completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal} · {timing.StallSemantics}" }
                 .Concat(ram.MultiCycleUnits.SelectMany(unit => new[]
                     { $"{unit.Id} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval} · {unit.ResultRegister}" }
@@ -58,6 +65,8 @@ internal static class RamCatalogPage
                                 $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
                                 $"{variant.Metrics.SharedUnits} shared FU · {variant.Metrics.OperandMuxes} muxes · " +
                                 $"{variant.Metrics.Registers} registers").TextWrapping(TextWrapping.Wrap),
+                            variant.ArchitectureCheckpointSha256 is { } architecture
+                                ? TextBlock($"Architecture checkpoint pin · {architecture}").TextWrapping(TextWrapping.Wrap) : Empty(),
                             current ? TextBlock("Current variant") :
                                 entry.RecordPath is not null && openVariant is not null
                                     ? Button("Open variant", () => openVariant(entry))

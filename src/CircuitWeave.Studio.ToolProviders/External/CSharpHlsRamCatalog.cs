@@ -17,7 +17,8 @@ public static partial class CSharpHlsProducerHost
         string? Opcode, string? Checkpoint, byte[] Response);
 
     public static async Task SaveRamVariantAsync(string destination, CSharpHlsProducerRun run,
-        ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token)
+        ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
+        CSharpHlsStageCheckpoint? retainBir = null)
     {
         if (run.RamArchitecture is not { } architecture || run.RamLoop is null)
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
@@ -55,9 +56,20 @@ public static partial class CSharpHlsProducerHost
             await File.WriteAllBytesAsync(Path.Combine(staging, "request.json"), request.ToArray(), token).ConfigureAwait(false);
             var record = new RamCatalogRecord(RamCatalogSchema, run.HostReceipt, architecture.SharedOpcode,
                 checkpoint, run.ProducerResponse.ToArray());
-            await File.WriteAllBytesAsync(Path.Combine(staging, "variant.cw-ram"), JsonSerializer.SerializeToUtf8Bytes(record), token)
+            string recordPath = Path.Combine(staging, "variant.cw-ram");
+            await File.WriteAllBytesAsync(recordPath, JsonSerializer.SerializeToUtf8Bytes(record), token)
                 .ConfigureAwait(false);
-            _ = await OpenRamVariantAsync(Path.Combine(staging, "variant.cw-ram"), token).ConfigureAwait(false);
+            var saved = await OpenRamVariantAsync(recordPath, token).ConfigureAwait(false);
+            if (retainBir is not null)
+            {
+                if (saved.BirCheckpointSha256 is not { } pin || !EqualDigest(pin, retainBir.Sha256) ||
+                    retainBir.Bytes.Length is < 1 or > 64 * 1024 * 1024)
+                    throw new InvalidDataException("The retained BIR checkpoint differs from the saved variant provenance.");
+                byte[] frozen = retainBir.Bytes.ToArray();
+                if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(frozen)), pin))
+                    throw new InvalidDataException("The retained BIR checkpoint bytes differ from the saved pin.");
+                await File.WriteAllBytesAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
+            }
             token.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
         }
@@ -65,6 +77,23 @@ public static partial class CSharpHlsProducerHost
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
+    }
+
+    private static string RetainedBirPath(string recordPath, string pin)
+    {
+        if (pin.Length != 64 || !pin.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Malformed retained RAM BIR checkpoint digest.");
+        return Path.Combine(Path.GetDirectoryName(recordPath)!, pin.ToLowerInvariant() + ".cw-stage");
+    }
+
+    public static async Task<(ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint)?>
+        TryReadRetainedRamResumeInputsAsync(string recordPath, CSharpHlsSavedRamVariant variant, CancellationToken token)
+    {
+        if (variant.BirCheckpointSha256 is not { } digest) return null;
+        string path = RetainedBirPath(recordPath, digest);
+        try { _ = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        return await ReadRamResumeInputsAsync(recordPath, variant, path, token).ConfigureAwait(false);
     }
 
     private static async Task<byte[]> ReadRamCatalogFileAsync(string path, int limit, CancellationToken token)
