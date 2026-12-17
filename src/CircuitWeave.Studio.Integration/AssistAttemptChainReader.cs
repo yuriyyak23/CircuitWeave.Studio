@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Visualization;
 
 namespace CircuitWeave.Studio.Integration;
 
