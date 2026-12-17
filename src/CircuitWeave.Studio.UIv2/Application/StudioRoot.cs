@@ -64,6 +64,7 @@ internal sealed class StudioRoot : Component
     }
     private bool _closing;
     private readonly OwnedOperationGroup _rootOperations = new();
+    private CancellationTokenSource _ramPublicationLifetime = new();
     private readonly GtkWaveJobLifetime _viewerJobs = new();
     private readonly PhysicalOperationLane _physicalLane = new();
     private long _physicalContextEpoch;
@@ -206,6 +207,8 @@ internal sealed class StudioRoot : Component
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
             using var owned = _rootOperations.TryEnter("saved-ram-variants", exclusive: true);
             if (owned is null) return;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
+            var token = cancellation.Token;
             var previous = ramDiscovery is { Busy: false } discovery && ReferenceEquals(discovery.Session, current)
                 ? discovery.Entries : [];
             bool discoveryStarted = false;
@@ -215,18 +218,18 @@ internal sealed class StudioRoot : Component
             try
             {
                 if (chooseFolder) directory = await ProjectPicker.PickInstallationRootAsync();
-                if (directory is null || owned.Token.IsCancellationRequested || !CanUseCurrentPublication()) return;
+                if (directory is null || token.IsCancellationRequested || !CanUseCurrentPublication()) return;
                 discoveryStarted = true;
                 setRamDiscovery((current, previous, "Checking saved RAM packages…", true));
                 var found = await Task.Run(() => SavedRamVariants.DiscoverAsync(current, directory,
-                    _gateway.OpenAsync, owned.Token), owned.Token);
-                if (!owned.Token.IsCancellationRequested && CanUseCurrentPublication())
+                    _gateway.OpenAsync, token), token);
+                if (!token.IsCancellationRequested && CanUseCurrentPublication())
                 {
                     setRamDiscovery((current, found.Entries, found.Status, false));
                     delivered = true;
                 }
             }
-            catch (OperationCanceledException) when (owned.Token.IsCancellationRequested)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -257,7 +260,8 @@ internal sealed class StudioRoot : Component
                  !discovery.Entries.Contains(variant)))) return;
             using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
             if (owned is null) return;
-            var token = owned.Token;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
+            var token = cancellation.Token;
             try
             {
                 string samples = Path.GetDirectoryName(RepositorySamplePath) ??
@@ -447,6 +451,11 @@ internal sealed class StudioRoot : Component
         // freshness, not while another candidate is being prepared.
         void RetirePublicationContext(bool replaced)
         {
+            using (var retiredRam = _ramPublicationLifetime)
+            {
+                _ramPublicationLifetime = new();
+                TransitionCleanup(retiredRam.Cancel);
+            }
             TransitionCleanup(DisposeManifestWatcher);
             setManifestWatchEnabled(false);
             setManifestWatchNotice(replaced
@@ -1330,6 +1339,9 @@ internal sealed class StudioRoot : Component
                 outcome = outcome.AtDelivery(OwnsLoad(), loadToken);
                 if (outcome.Status != WorkspaceLoadStatus.Prepared || outcome.Prepared is not { } prepared)
                     return ReportUnprepared(outcome);
+                if (request.ExpectedRamVariant is not null && _acceptedWorkspace.IsStale)
+                    return ReportUnprepared(WorkspaceLoadResult.Refused(
+                        "The current RAM publication changed. Reload it before switching variants."));
 
                 StudioWorkspaceSession accepted = prepared.Session;
                 BindingMatrixSnapshot projection = prepared.Bindings;
@@ -2459,6 +2471,7 @@ internal sealed class StudioRoot : Component
                 TransitionCleanup(_setupPathGate.Dispose);
                 TransitionCleanup(_rtlEndpointGate.Dispose);
                 TransitionCleanup(_loadGate.Dispose);
+                TransitionCleanup(_ramPublicationLifetime.Dispose);
             };
         }, "startup-only");
 

@@ -1092,7 +1092,7 @@ internal static class HardwareSourceExportDialog
                 options.Children.Add(policy);
                 options.Children.Add(capacity);
                 options.Children.Add(resume);
-                var saveVariant = new CheckBox { Content = "Save cyclic RAM variant after compilation" };
+                var saveVariant = new CheckBox { Content = "Save and open cyclic RAM variant after compilation" };
                 options.Children.Add(saveVariant);
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
                     Text = "Choose a prepared RAM request JSON. Sharing requires a compatible cyclic FSM. Candidate diagnostics stay in this import session." });
@@ -1143,9 +1143,13 @@ internal static class HardwareSourceExportDialog
                         if (folder is not null && !Retired())
                         {
                             string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
-                            await CSharpHlsProducerHost.SaveRamVariantAsync(Path.Combine(folder.Path, "ram-" + id),
+                            string destination = Path.Combine(folder.Path, "ram-" + id);
+                            await CSharpHlsProducerHost.SaveRamVariantAsync(destination,
                                 candidate, request, checkpoint?.Sha256, actionToken, retainBir: checkpoint);
-                            status.Text = "Saved RAM variant · " + id;
+                            if (Retired()) return;
+                            bool opened = await openCandidate(Path.Combine(destination, "variant.cw-ram"), actionToken);
+                            if (!Retired()) status.Text = opened ? "Opened RAM candidate · " + id :
+                                "Saved RAM candidate · Workspace did not accept the package · " + id;
                         }
                     }
                     coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";

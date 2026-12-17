@@ -569,6 +569,51 @@ if (args is ["--self-test-ram-contract"])
     }
     catch (InvalidDataException) { }
 
+    var mapped = JsonNode.Parse(allocation)!.AsObject();
+    mapped["executionMap"] = JsonNode.Parse("""
+        {"schema":"circuitweave.ram-execution-map/v1","maximumEnabledEdges":5,"clock":"clk","enable":"enable",
+         "resetDominatesHold":true,"phases":[
+           {"phase":0,"block":null,"action":"SampleInputs","nextPhase":null},
+           {"phase":1,"block":"b0","action":"CommitBlock","nextPhase":null},
+           {"phase":2,"block":"b1","action":"CommitBlock","nextPhase":null}]}
+        """);
+    var loop = new JsonObject
+    {
+        ["schema"] = "circuitweave.ram-loop-bound/v1", ["requestSha256"] = request,
+        ["snapshotSha256"] = snapshot, ["hwirSha256"] = hwir,
+        ["loop"] = new JsonObject
+        {
+            ["birSha256"] = bir, ["maximumIterations"] = 1, ["maximumEnabledEdges"] = 5,
+            ["entry"] = "b0", ["header"] = "b1", ["preheader"] = "b0", ["latch"] = "b1",
+            ["phases"] = mapped["allocation"]!["phases"]!.DeepClone(),
+            ["banks"] = mapped["allocation"]!["banks"]!.DeepClone()
+        },
+        ["architecture"] = mapped["metrics"]!.DeepClone(),
+        ["inductionRegister"] = "induction", ["compareNode"] = "compare", ["incrementNode"] = "increment",
+        ["completionEdge"] = "done", ["clock"] = "clk", ["enable"] = "enable",
+        ["sharedUnits"] = new JsonArray("fu-add", "fu-mul")
+    };
+    StudioRamLoopWitness ReadWitness()
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(mapped.ToJsonString());
+        byte[] witness = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            certificate = loop,
+            allocationSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            architectureLineageSha256 = Convert.ToHexStringLower(SHA256.HashData(lineage))
+        });
+        return CSharpHlsRamLoopReader.Read(witness, bytes, lineage, 5);
+    }
+    if (ReadWitness().ExecutionMap?.Phases is not [{ Action: "SampleInputs" }, { Block: "b0" }, { Block: "b1" }])
+        throw new InvalidDataException("RAM execution phase bindings did not round-trip.");
+    mapped["executionMap"]!["phases"]![2]!["block"] = "b0";
+    try
+    {
+        _ = ReadWitness();
+        throw new Exception("RAM loop accepted a mismatched execution phase block with a refreshed digest.");
+    }
+    catch (InvalidDataException) { }
+
     byte[] backend = JsonSerializer.SerializeToUtf8Bytes(new
     {
         status = "BackendFailed", code = "CWHLS2018", diagnostics = new[] { new { Message = "Backend diagnostic" } },
@@ -581,7 +626,7 @@ if (args is ["--self-test-ram-contract"])
             StudioCSharpHlsFailureSnapshotBinding.MatchedExpected ||
         CSharpHlsBackendFailureReader.TryRead(2, backend, request, bir) is not null)
         throw new InvalidDataException("Backend failure snapshot pin classification drifted.");
-    Console.WriteLine("PASS RAM concrete capacity, allocation pools and backend failure identity binding.");
+    Console.WriteLine("PASS RAM concrete capacity, channel pools, execution mapping and backend failure identity binding.");
     return 0;
 
     static object Unit(string opcode) => new { id = "fu-" + opcode, width = 32, signed = true, opcode,

@@ -8,6 +8,8 @@ This list tracks UIv2 native acceptance, usability work and cross-repository int
 
 ## Core → Studio C# HLS producer handoff — current acceptance and remaining work
 
+- [ ] **Finish the cyclic RAM integration gate (UI-PUBLISH, UI-LIFE, UI-S02–S04, UI-DSE).** Concrete capacity and the saved-package BIR path are implemented in source. Run the live bounded kernel and verify activation, reopen, cancellation, and last-good preservation. Integrate Core's pinned `ram-variant-set/v5` open/compare and `auto:` search via the existing Host and Catalog. Keep failed-run partial artifact access `EvidenceUnavailable` until Core transports bytes with a bound inventory. See [current results](../current/STATUS.md#cyclic-ram-consumer-update--2026-12-17).
+
 Core owns capture evaluation, generator lineage, semantic request construction, HLS root discovery/admission, lowering, HWIR validation, RTL generation and source mapping. Studio owns typed user input, one-use approvals, launching the hash-pinned Core bundle, validating bounded receipts and opening an admitted publication through `StudioWorkspaceLoader`; it must not duplicate HLS semantics.
 
 **Studio wire adapter · 2026-11-30:** Non-WinUI Studio host/scope now admits Core capture v10 and request v16 with typed `frameworkReferenceProfile` validation. Focused temporary harness passed valid 113-row profile admission through both request and capture validators and refused v15/v9 smuggling, wrong TFM/package pin, and missing profile. Full `CircuitWeave.Studio.ToolProviders.Smoke` is `NotRun`: the large smoke `Csc` compilation stalled without a compiler result; its stale `--no-build` binary was not counted. `CircuitWeave.Studio.WinUI` was not opened or involved. See [Текущее состояние](../current/STATUS.md).

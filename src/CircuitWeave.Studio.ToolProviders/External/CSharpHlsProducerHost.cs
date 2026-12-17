@@ -1280,10 +1280,14 @@ public static partial class CSharpHlsProducerHost
             if (process.ExitCode != 0)
             {
                 if (process.StandardOutput.Length <= CSharpHlsBackendFailureReader.MaximumBytes &&
-                    EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)), process.CapturedStdoutSha256) &&
-                    CSharpHlsBackendFailureReader.TryRead(process.ExitCode, process.StandardOutput,
-                        preview.RequestSha256, snapshotSha256: null) is { } failure)
-                    throw new CSharpHlsBackendException(failure);
+                    EqualDigest(Convert.ToHexString(SHA256.HashData(process.StandardOutput)), process.CapturedStdoutSha256))
+                {
+                    string? expectedSnapshot = preview.ClockedProfile == "hwp-clocked-sync-enable-v1" || preview.Schedule is not null
+                        ? ReadApprovedCompanionSnapshot(UnwrapTransition(preview.RequestBytes)) : null;
+                    if (CSharpHlsBackendFailureReader.TryRead(process.ExitCode, process.StandardOutput,
+                        preview.RequestSha256, expectedSnapshot) is { } failure)
+                        throw new CSharpHlsBackendException(failure);
+                }
                 string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
                 if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
                 throw new InvalidDataException("Core producer refused or failed (exit " +
@@ -1785,6 +1789,21 @@ public static partial class CSharpHlsProducerHost
         if (architectureId is not null && !EqualDigest(architectureId, keys[2].Sha256))
             throw new InvalidDataException("Architecture identity differs from its stage key.");
         return Array.AsReadOnly(keys);
+    }
+
+    private static string ReadApprovedCompanionSnapshot(ReadOnlyMemory<byte> requestBytes)
+    {
+        using var request = JsonDocument.Parse(requestBytes, new JsonDocumentOptions
+            { MaxDepth = 64, AllowDuplicateProperties = false });
+        JsonElement companion = request.RootElement.GetProperty("companion");
+        byte[] bytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), companion.GetProperty("sha256").GetString()!))
+            throw new InvalidDataException("Approved failure companion differs from the request pin.");
+        using var payload = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+        string? snapshot = payload.RootElement.GetProperty("snapshotSha256").GetString();
+        if (snapshot is not { Length: 64 } || !snapshot.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Approved failure companion is missing its snapshot pin.");
+        return snapshot;
     }
 
     private static string ReadMemoryBirCompanionSha256(ReadOnlyMemory<byte> requestBytes)
