@@ -1,0 +1,82 @@
+using System.Text.Json;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+
+namespace CircuitWeave.Studio.UIv2.Services;
+
+internal sealed record StudioSavedRamVariant(string? RecordPath, StudioCompiledDesign Design);
+
+internal static class SavedRamVariants
+{
+    private const int MaximumPackages = 24;
+    private const int MaximumDirectoryEntries = 256;
+
+    public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(
+        StudioWorkspaceSession current, string directory, Func<string, CancellationToken,
+            Task<StudioLoadResult<StudioWorkspaceSession>>> openPublication, CancellationToken token)
+    {
+        if (current.DesignCatalog is not { DefaultDesign: { } key } catalog ||
+            catalog.Find(key) is not { RamArchitecture: not null } baseline)
+            return ([], "Open a saved RAM variant to compare against it.");
+
+        string activePackage = Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)!)!;
+        var currentBound = await WorkspaceLoadCoordinator.BindSavedRamAsync(current,
+            Path.Combine(activePackage, "variant.cw-ram"), token).ConfigureAwait(false);
+        if (currentBound.DesignCatalog?.Find(key) is not { } revalidated ||
+            !CompiledDesignCatalog.CanCompareRam(baseline, revalidated) ||
+            baseline.RamArchitecture.HwirSha256 != revalidated.RamArchitecture!.HwirSha256 ||
+            baseline.RamArchitecture.SharedOpcode != revalidated.RamArchitecture.SharedOpcode)
+            throw new InvalidDataException("The current RAM variant changed. Reload it before comparing.");
+
+        directory = Path.GetFullPath(directory);
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Choose a local RAM catalog folder without links.");
+
+        List<StudioSavedRamVariant> designs = [new(Path.Combine(activePackage, "variant.cw-ram"), revalidated)];
+        int checkedPackages = 0, refused = 0, inspected = 0;
+        bool limited = false;
+        foreach (string package in Directory.EnumerateDirectories(directory))
+        {
+            token.ThrowIfCancellationRequested();
+            if (++inspected > MaximumDirectoryEntries || checkedPackages >= MaximumPackages)
+            {
+                limited = true;
+                break;
+            }
+            string name = Path.GetFileName(package);
+            if (!name.StartsWith("ram-", StringComparison.OrdinalIgnoreCase) ||
+                name.Length != 68 || !name.Skip(4).All(Uri.IsHexDigit))
+                continue;
+            string manifest = Path.Combine(package, "publication", "studio.project.json");
+            if (string.Equals(manifest, current.ProjectPath, StringComparison.OrdinalIgnoreCase)) continue;
+            checkedPackages++;
+            try
+            {
+                if ((File.GetAttributes(package) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Linked RAM package.");
+                var load = await openPublication(manifest, token).ConfigureAwait(false);
+                if (!load.Success || load.Value is null)
+                    throw new InvalidDataException("RAM publication could not be loaded.");
+                string record = Path.Combine(package, "variant.cw-ram");
+                var bound = await WorkspaceLoadCoordinator.BindSavedRamAsync(load.Value, record, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (bound.DesignCatalog is { DefaultDesign: { } foundKey } loaded &&
+                    loaded.Find(foundKey) is { } found &&
+                    CompiledDesignCatalog.CanCompareRam(baseline, found) &&
+                    !designs.Any(item => item.Design.Key == found.Key))
+                    designs.Add(new(record, found));
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or JsonException or
+                UnauthorizedAccessException or ArgumentException or KeyNotFoundException or InvalidOperationException or
+                FormatException or OverflowException or NotSupportedException or System.Security.SecurityException)
+            {
+                refused++;
+            }
+        }
+        string status = designs.Count == 1 ? "No other compatible RAM variants found." :
+            $"{designs.Count} compatible RAM variants, including the current design.";
+        if (refused > 0) status += $" Unreadable or refused packages: {refused}.";
+        if (limited) status += " Search limit reached.";
+        return (designs.AsReadOnly(), status);
+    }
+}

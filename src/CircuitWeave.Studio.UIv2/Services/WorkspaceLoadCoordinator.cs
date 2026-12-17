@@ -14,7 +14,8 @@ internal sealed record WorkspaceLoadRequest(
     string? ExpectedProjectId = null, bool OpenSources = false, bool OpenHwir = false,
     string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null,
     CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null,
-    StudioSavedScheduledVariant? ExpectedScheduledVariant = null);
+    StudioSavedScheduledVariant? ExpectedScheduledVariant = null,
+    StudioSavedRamVariant? ExpectedRamVariant = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -59,7 +60,7 @@ internal sealed record WorkspaceLoadResult
 
 internal sealed record PreparedWorkspaceLoad(
     StudioWorkspaceSession Session, BindingMatrixSnapshot Bindings,
-    StudioSolutionFile? Solution, bool OpenSources, bool OpenHwir)
+    StudioSolutionFile? Solution, bool OpenSources, bool OpenHwir, bool OpenOptimization = false)
 {
     // Revision is chosen at commit from the latest accepted document model,
     // not from a render captured before asynchronous admission.
@@ -69,6 +70,7 @@ internal sealed record PreparedWorkspaceLoad(
         if (Solution is not null) next = Solution.RestoreTabs(next);
         if (OpenSources) next = next.Open(WorkbenchView.Sources);
         if (OpenHwir) next = next.Open(WorkbenchView.Hwir);
+        if (OpenOptimization) next = next.Open(WorkbenchView.Optimization);
         return next;
     }
 }
@@ -84,6 +86,18 @@ internal sealed class WorkspaceLoadCoordinator(
     Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null,
     Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null)
 {
+    internal static async Task<StudioWorkspaceSession> BindSavedRamAsync(StudioWorkspaceSession session,
+        string ramRecord, CancellationToken token)
+    {
+        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
+        var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
+        var receipt = ram.Receipt;
+        string runtimeIdentity = string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
+            receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
+        return session with { DesignCatalog = catalog.BindRamCandidate(ram.Receipt.ManifestSha256,
+            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity) };
+    }
+
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
     {
@@ -117,6 +131,9 @@ internal sealed class WorkspaceLoadCoordinator(
                 ramRecord = Path.GetFullPath(publication);
                 publication = Path.Combine(Path.GetDirectoryName(ramRecord)!, "publication", "studio.project.json");
             }
+            if (request.ExpectedRamVariant is { } expectedRam &&
+                (ramRecord is null || !string.Equals(ramRecord, expectedRam.RecordPath, StringComparison.OrdinalIgnoreCase)))
+                return WorkspaceLoadResult.Refused("Choose the RAM package from the comparison again.");
             StudioLoadResult<StudioWorkspaceSession> response;
             if (request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest)
             {
@@ -126,7 +143,7 @@ internal sealed class WorkspaceLoadCoordinator(
             }
             else
             {
-                if (request.Scheduled is null) ordinaryValidation = publication;
+                if (request.Scheduled is null && request.ExpectedRamVariant is null) ordinaryValidation = publication;
                 response = await openPublication(publication, token).ConfigureAwait(false);
             }
 
@@ -146,11 +163,14 @@ internal sealed class WorkspaceLoadCoordinator(
                 if (!string.Equals(manifestPath, Path.Combine(Path.GetDirectoryName(ramRecord)!,
                     "publication", "studio.project.json"), StringComparison.OrdinalIgnoreCase))
                     return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
-                var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
-                var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
-                session = session with { DesignCatalog = catalog.BindRamCandidate(ram.Receipt.ManifestSha256,
-                    ram.RootId, ram.Result, ram.Architecture, ram.Loop) };
+                session = await BindSavedRamAsync(session, ramRecord, token).ConfigureAwait(false);
             }
+            if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
+                (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||
+                 !CompiledDesignCatalog.CanCompareRam(expectedDesign, reopened) ||
+                 reopened.RamArchitecture!.HwirSha256 != expectedDesign.RamArchitecture!.HwirSha256 ||
+                 reopened.RamArchitecture.SharedOpcode != expectedDesign.RamArchitecture.SharedOpcode))
+                return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.");
             if (request.Scheduled is null && request.Packed is null && request.ProducerReceiptBytes is null &&
                 readScheduledReopen is not null)
             {
@@ -192,7 +212,8 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused("Binding projection belongs to a different project.",
                     observedPublication: observed);
 
-            return WorkspaceLoadResult.Ready(new(session, bindings, solution, request.OpenSources, request.OpenHwir));
+            return WorkspaceLoadResult.Ready(new(session, bindings, solution, request.OpenSources, request.OpenHwir,
+                OpenOptimization: request.ExpectedRamVariant is not null));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

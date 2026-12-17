@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -8,7 +9,10 @@ namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal static class RamCatalogPage
 {
-    internal static Element Wrap(StudioWorkspaceSession? session, bool stale, int stage, Element page)
+    internal static Element Wrap(StudioWorkspaceSession? session, bool stale, int stage, Element page,
+        IReadOnlyList<StudioSavedRamVariant>? openedVariants = null, string? discoveryStatus = null,
+        Action<bool>? discover = null, Action<StudioSavedRamVariant>? openVariant = null,
+        Action<StudioSavedRamVariant>? resumeVariant = null)
     {
         if (stale || session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
             catalog.Find(key) is not { RamArchitecture: { } ram, RamLoop: { } loop, RamCompletion: { } timing } design)
@@ -28,11 +32,43 @@ internal static class RamCatalogPage
                     { $"{unit.Id} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval} · {unit.ResultRegister}" }
                     .Concat(unit.Uses.Select(use => $"{use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}"))))
         };
+        var compatible = stage == 4 && openedVariants is not null
+            ? openedVariants.Where(item => CompiledDesignCatalog.CanCompareRam(design, item.Design)).ToArray()
+            : Array.Empty<StudioSavedRamVariant>();
+        string? package = Path.GetDirectoryName(Path.GetDirectoryName(session.ProjectPath));
+        StudioSavedRamVariant currentEntry = new(package is null ? null : Path.Combine(package, "variant.cw-ram"), design);
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             ScrollView(VStack(4,
                 TextBlock($"RAM · {design.RootId} · CandidateOnly · Verification NotRun").Bold(),
-                TextBlock(string.Join("\n", lines)).TextWrapping(TextWrapping.Wrap)
-            ).Padding(8)).Height(155).Grid(row: 0, column: 0),
-            page.Grid(row: 1, column: 0));
+                stage == 4 && discover is not null ? HStack(6,
+                    Button("Find saved RAM variants", () => discover(false)),
+                    Button("Search another folder…", () => discover(true))) : Empty(),
+                stage == 4 && discoveryStatus is not null ? TextBlock(discoveryStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
+                stage == 4 && resumeVariant is not null && currentEntry.RecordPath is not null
+                    ? Button("Resume current variant from BIR…", () => resumeVariant(currentEntry)) : Empty(),
+                TextBlock(string.Join("\n", lines)).TextWrapping(TextWrapping.Wrap),
+                compatible.Length > 1 ? VStack(4,
+                    TextBlock("Compatible variants · CandidateOnly").Bold(),
+                    ForEach(compatible, entry =>
+                    {
+                        var variant = entry.Design.RamArchitecture!;
+                        bool current = entry.Design.Key == design.Key;
+                        return VStack(2,
+                            TextBlock($"{variant.SharedOpcode ?? "dedicated"} · HWIR {variant.HwirSha256[..12]} · " +
+                                $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
+                                $"{variant.Metrics.SharedUnits} shared FU · {variant.Metrics.OperandMuxes} muxes · " +
+                                $"{variant.Metrics.Registers} registers").TextWrapping(TextWrapping.Wrap),
+                            current ? TextBlock("Current variant") :
+                                entry.RecordPath is not null && openVariant is not null
+                                    ? Button("Open variant", () => openVariant(entry))
+                                        .AutomationName("Open RAM variant " + (variant.SharedOpcode ?? "dedicated"))
+                                    : Empty(),
+                            !current && entry.RecordPath is not null && resumeVariant is not null
+                                ? Button("Resume from BIR…", () => resumeVariant(entry))
+                                    .AutomationName("Resume RAM variant " + (variant.SharedOpcode ?? "dedicated"))
+                                : Empty()).WithKey(entry.Design.Key.ManifestSha256);
+                    })) : Empty()
+            ).Padding(8)).Height(stage == 4 ? 220 : 155).Grid(row: 0, column: 0),
+            Border(page).Grid(row: 1, column: 0));
     }
 }

@@ -17,7 +17,6 @@ using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
-using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
@@ -77,7 +76,10 @@ internal static class WorkspaceRouter
         Action<StudioCompiledDesignKey, string>? selectScheduledHwirNode = null,
         IReadOnlyList<StudioSavedScheduledVariant>? savedScheduledVariants = null,
         string? savedScheduledVariantsStatus = null, Action? discoverScheduledVariants = null,
-        Action<StudioSavedScheduledVariant>? openScheduledVariant = null) => view switch
+        Action<StudioSavedScheduledVariant>? openScheduledVariant = null,
+        IReadOnlyList<StudioSavedRamVariant>? openedRamVariants = null, string? ramDiscoveryStatus = null,
+        Action<bool>? discoverRamVariants = null, Action<StudioSavedRamVariant>? openRamVariant = null,
+        Action<StudioSavedRamVariant>? resumeRamVariant = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -113,7 +115,8 @@ internal static class WorkspaceRouter
                 ":graphviz:" + (GraphvizActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable"))),
         WorkbenchView.Optimization => RamCatalogPage.Wrap(session, stale, 4, Microsoft.UI.Reactor.Factories.Component<
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
-            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            openedRamVariants, ramDiscoveryStatus, discoverRamVariants, openRamVariant, resumeRamVariant),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
                 toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,

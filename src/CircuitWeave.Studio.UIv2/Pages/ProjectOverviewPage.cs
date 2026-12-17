@@ -418,6 +418,18 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                             ).Padding(7)).Background(Theme.CardBackground).WithKey(root.RootId))
                         ).Padding(9)).Background(Theme.CardBackground)
                         : Empty(),
+                    Props.Session.DesignCatalog is { DefaultDesign: { } ramKey } ramCatalog &&
+                    ramCatalog.Find(ramKey) is { RamArchitecture: { } ram } ramDesign
+                        ? Border(VStack(5,
+                            TextBlock("RAM architecture · CandidateOnly").Bold(),
+                            TextBlock($"{ramDesign.RootId} · {ram.Strategy} · {ram.SharedOpcode ?? "dedicated"}"),
+                            TextBlock("BIR " + ram.RamBirSha256).TextWrapping(TextWrapping.Wrap),
+                            HStack(6,
+                                Button("Bindings", () => Props.Navigate(WorkbenchView.Bindings)),
+                                Button("HWIR", () => Props.Navigate(WorkbenchView.Hwir)),
+                                Button("Allocation", () => Props.Navigate(WorkbenchView.Optimization)))
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty(),
                     Props.Session.DesignCatalog is { } catalog && catalog.Designs.Any(design => design.Lineage is not null)
                         ? Border(VStack(5,
                             TextBlock(T("Scheduled architecture")).Bold(),

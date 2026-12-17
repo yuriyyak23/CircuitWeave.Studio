@@ -42,6 +42,8 @@ namespace CircuitWeave.Studio.UIv2.Application;
 /// </summary>
 internal sealed class StudioRoot : Component
 {
+    private readonly List<StudioSavedRamVariant> _openedRamVariants = [];
+
     private static readonly string? RepositorySamplePath =
         RepositorySampleLocator.Find(AppContext.BaseDirectory);
     private readonly ReadOnlyProjectGateway _gateway = new();
@@ -146,6 +148,8 @@ internal sealed class StudioRoot : Component
         (bool comparisonBusy, Action<bool>? setComparisonBusy) = UseState(false);
         var (variantDiscovery, setVariantDiscovery) =
             UseState<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedScheduledVariant> Entries, string Status)?>(null);
+        var (ramDiscovery, setRamDiscovery) =
+            UseState<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedRamVariant> Entries, string Status, bool Busy)?>(null);
         (bool previewComparison, Action<bool>? setPreviewComparison) = UseState(false);
         (string comparisonStatus, Action<string>? setComparisonStatus) =
             UseState("Pin the current admitted project, then independently validate the secondary.");
@@ -196,6 +200,149 @@ internal sealed class StudioRoot : Component
 
         bool CanUseCurrentPublication() => DocumentsCurrent() &&
             !_suspendSelection && !_acceptedWorkspace.IsStale;
+
+        async Task DiscoverRamVariantsAsync(bool chooseFolder)
+        {
+            if (!CanUseCurrentPublication() || workspace is not { } current) return;
+            using var owned = _rootOperations.TryEnter("saved-ram-variants", exclusive: true);
+            if (owned is null) return;
+            string? directory = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)));
+            try
+            {
+                if (chooseFolder) directory = await ProjectPicker.PickInstallationRootAsync();
+                if (directory is null || owned.Token.IsCancellationRequested || !CanUseCurrentPublication()) return;
+                setRamDiscovery((current, [], "Checking saved RAM packages…", true));
+                var found = await Task.Run(() => SavedRamVariants.DiscoverAsync(current, directory,
+                    _gateway.OpenAsync, owned.Token), owned.Token);
+                if (!owned.Token.IsCancellationRequested && CanUseCurrentPublication())
+                    setRamDiscovery((current, found.Entries, found.Status, false));
+            }
+            catch (OperationCanceledException) when (owned.Token.IsCancellationRequested)
+            {
+                if (CanUseCurrentPublication()) setRamDiscovery((current, [], "RAM search cancelled.", false));
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException or InvalidOperationException or System.Security.SecurityException or
+                System.Runtime.InteropServices.COMException)
+            {
+                if (CanUseCurrentPublication())
+                    setRamDiscovery((current, [], "RAM variant discovery failed · " + error.Message, false));
+            }
+        }
+
+        async Task ResumeRamVariantAsync(StudioSavedRamVariant variant)
+        {
+            if (!CanUseCurrentPublication() || workspace?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
+                catalog.Find(key) is not { RamArchitecture: not null } current ||
+                !CompiledDesignCatalog.CanCompareRam(current, variant.Design)) return;
+            string? record = variant.RecordPath;
+            if (record is null || (variant.Design.Key != key &&
+                (ramDiscovery is not { Busy: false } discovery || !ReferenceEquals(discovery.Session, workspace) ||
+                 !discovery.Entries.Contains(variant)))) return;
+            using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
+            if (owned is null) return;
+            var token = owned.Token;
+            try
+            {
+                string samples = Path.GetDirectoryName(RepositorySamplePath) ??
+                    throw new InvalidDataException("Core host profiles are unavailable.");
+                var window = ReactorApp.PrimaryWindow?.NativeWindow ??
+                    throw new InvalidOperationException("Studio window is unavailable.");
+                var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token);
+                if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                    saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256)
+                    throw new InvalidDataException("The RAM variant changed. Refresh before resuming.");
+                if (!CanUseCurrentPublication()) return;
+                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                picker.FileTypeFilter.Add(".cw-stage");
+                string? checkpointPath = (await picker.PickSingleFileAsync())?.Path;
+                if (checkpointPath is null || !CanUseCurrentPublication()) return;
+                var inputs = await CSharpHlsProducerHost.ReadRamResumeInputsAsync(record, saved, checkpointPath, token);
+                var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
+                var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
+                var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+                var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true };
+                var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint) { SharedOpcode = saved.Architecture.SharedOpcode };
+                var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request, intent,
+                    async preview =>
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (!CanUseCurrentPublication()) return false;
+                        if (!string.Equals(preview.ProducerImageSha256, saved.Receipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(preview.ProducerSourceSnapshotSha256, saved.Receipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(preview.ProducerIdentitySha256, saved.Receipt.ProducerIdentitySha256, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("The saved variant requires its pinned Core producer.");
+                        var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Resume RAM compilation",
+                            PrimaryButtonText = "Run once",
+                            CloseButtonText = "Cancel",
+                            Content = new Microsoft.UI.Xaml.Controls.TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap,
+                                Text = $"Root {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
+                                    $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.SharedOpcode ?? "dedicated"}\n" +
+                                    $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
+                                    $"Isolation {preview.Boundary}\nTarget · Candidate publication with RTL"
+                            }
+                        };
+                        using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+                        return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
+                            !token.IsCancellationRequested && CanUseCurrentPublication();
+                    }, token, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode));
+                await using var run = runResult.Run;
+                if (run is null || !CanUseCurrentPublication()) return;
+                if (run.RamArchitecture is not { } rebuilt || run.RamLoop is null ||
+                    run.TransitionResult?.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
+                    !string.Equals(run.HostReceipt.SystemRuntimeIdentitySha256, saved.Receipt.SystemRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(run.HostReceipt.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+                    rebuilt.SnapshotSha256 != saved.Architecture.SnapshotSha256 ||
+                    rebuilt.RamBirSha256 != saved.Architecture.RamBirSha256 ||
+                    !System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(rebuilt.Allocation).AsSpan().SequenceEqual(
+                        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(saved.Architecture.Allocation)))
+                    throw new InvalidDataException("The resumed candidate differs from the saved BIR or allocation.");
+                string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
+                string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
+                await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256, token);
+                if (CanUseCurrentPublication()) setMessage("Resumed RAM candidate saved · " + destination);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                if (CanUseCurrentPublication()) setMessage("RAM resume cancelled.");
+            }
+            catch (Exception error) when (error is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
+            {
+                _rootOperations.ReportCleanupUnconfirmed();
+                if (!_closing) setMessage("RAM resume cleanup unconfirmed · host inspection required.");
+            }
+            catch (CSharpHlsBackendException error)
+            {
+                if (CanUseCurrentPublication()) setMessage(error.Message);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or InvalidOperationException or FormatException or KeyNotFoundException or
+                System.Text.Json.JsonException or System.Runtime.InteropServices.COMException)
+            {
+                if (CanUseCurrentPublication()) setMessage("RAM resume refused · " + error.Message);
+            }
+        }
+
+        async Task OpenRamVariantAsync(StudioSavedRamVariant variant)
+        {
+            if (!CanUseCurrentPublication() || variant.RecordPath is not { } path ||
+                workspace?.DesignCatalog?.DefaultDesign == variant.Design.Key ||
+                ramDiscovery is not { Busy: false } discovery ||
+                !ReferenceEquals(discovery.Session, workspace) || !discovery.Entries.Contains(variant))
+                return;
+            if (!await OpenAsync(new(path, ExpectedRamVariant: variant)) ||
+                _closing || _acceptedWorkspace.IsStale || _acceptedWorkspace.Session is not { } accepted ||
+                accepted.DesignCatalog?.Find(variant.Design.Key) is not { } selected)
+                return;
+            var entries = discovery.Entries.Select(entry => entry.Design.Key == selected.Key
+                ? entry with { Design = selected } : entry).ToArray();
+            setRamDiscovery((accepted, entries, $"{entries.Length} compatible RAM variants."));
+        }
 
         async Task DiscoverScheduledVariantsAsync()
         {
@@ -1191,6 +1338,13 @@ internal sealed class StudioRoot : Component
                 committed = true;
                 try
                 {
+                    if (accepted.DesignCatalog is { DefaultDesign: { } ramKey } catalog &&
+                        catalog.Find(ramKey) is { RamArchitecture: not null } ramDesign)
+                    {
+                        _openedRamVariants.RemoveAll(item => item.Design.Key == ramDesign.Key);
+                        _openedRamVariants.Insert(0, new(null, ramDesign));
+                        if (_openedRamVariants.Count > 8) _openedRamVariants.RemoveAt(8);
+                    }
                     PublishAccepted(nextAccepted);
                     if (pinnedSource is not null &&
                         pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)
@@ -2601,6 +2755,14 @@ internal sealed class StudioRoot : Component
                 ? discovery.Status : null,
             discoverScheduledVariants: () => _ = DiscoverScheduledVariantsAsync(),
             openScheduledVariant: variant => _ = OpenScheduledVariantAsync(variant),
+            openedRamVariants: ramDiscovery is { } ramFound && ReferenceEquals(ramFound.Session, workspace)
+                ? ramFound.Entries : _openedRamVariants,
+            ramDiscoveryStatus: ramDiscovery is { } ramState && ReferenceEquals(ramState.Session, workspace)
+                ? ramState.Status : null,
+            openRamVariant: variant => _ = OpenRamVariantAsync(variant),
+            resumeRamVariant: variant => _ = ResumeRamVariantAsync(variant),
+            discoverRamVariants: ramDiscovery is { Busy: true } ramSearch && ReferenceEquals(ramSearch.Session, workspace)
+                ? null : chooseFolder => _ = DiscoverRamVariantsAsync(chooseFolder),
             inspectAllTools: CanCheckAll() ? () => _ = InspectAllToolsAsync() : null,
             passiveBatchStatus: batchStatus,
             preparePhysical: hint =>

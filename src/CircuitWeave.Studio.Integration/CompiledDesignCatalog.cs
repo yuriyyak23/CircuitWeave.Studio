@@ -42,6 +42,7 @@ public sealed record StudioCompiledDesign(
     public StudioRamArchitecture? RamArchitecture { get; internal init; }
     public StudioRamLoopWitness? RamLoop { get; internal init; }
     public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
+    public string? RamRuntimeIdentity { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -83,7 +84,8 @@ public sealed class CompiledDesignCatalog
     public const string EvidenceBoundary = "Load-time metadata and byte pins only; no current file, semantic, execution, target or independent qualification claim.";
 
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
-        StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop)
+        StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
+        string runtimeIdentity)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         if (!Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
@@ -100,9 +102,15 @@ public sealed class CompiledDesignCatalog
         return new(ProjectId, ManifestSha256, ManifestSchema, Kind, PreviewGraphSnapshotId, PreviewGraphTopModuleId,
             DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
-                RamLoop = loop, RamCompletion = completion } }),
+                RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity } }),
             PublicationArtifacts);
     }
+
+    public static bool CanCompareRam(StudioCompiledDesign left, StudioCompiledDesign right) =>
+        left.RamArchitecture is { } a && right.RamArchitecture is { } b &&
+        left.RootId == right.RootId && a.Profile == b.Profile && a.RequestSha256 == b.RequestSha256 &&
+        a.SnapshotSha256 == b.SnapshotSha256 && a.RamBirSha256 == b.RamBirSha256 &&
+        left.RamRuntimeIdentity is { } runtime && runtime == right.RamRuntimeIdentity;
 
     public StudioCompiledDesign? Find(StudioCompiledDesignKey key) =>
         key.ProjectId == ProjectId && key.ManifestSha256 == ManifestSha256

@@ -5,7 +5,10 @@ using CircuitWeave.Studio.Integration;
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTransitionResultV1 Result,
-    StudioRamArchitecture Architecture, StudioRamLoopWitness Loop, CSharpHlsHostReceipt Receipt);
+    StudioRamArchitecture Architecture, StudioRamLoopWitness Loop, CSharpHlsHostReceipt Receipt)
+{
+    public string? BirCheckpointSha256 { get; init; }
+}
 
 public static partial class CSharpHlsProducerHost
 {
@@ -120,6 +123,29 @@ public static partial class CSharpHlsProducerHost
                 null, null, true) { MemoryBirCheckpointSha256 = checkpoint });
         return new(result.GetProperty("defaultRootId").GetString()!, observation,
             checkedEvidence.Architecture ?? throw new InvalidDataException("Missing RAM allocation."),
-            checkedEvidence.Loop ?? throw new InvalidDataException("Missing RAM loop witness."), receipt);
+            checkedEvidence.Loop ?? throw new InvalidDataException("Missing RAM loop witness."), receipt)
+            { BirCheckpointSha256 = checkpoint };
+    }
+
+    public static async Task<(ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint)> ReadRamResumeInputsAsync(
+        string recordPath, CSharpHlsSavedRamVariant variant, string checkpointPath, CancellationToken token)
+    {
+        byte[] request = await ReadRamCatalogFileAsync(Path.Combine(Path.GetDirectoryName(recordPath)!, "request.json"),
+            MaximumRequestBytes, token).ConfigureAwait(false);
+        if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(request)), variant.Result.RequestSha256))
+            throw new InvalidDataException("The saved RAM request changed.");
+        checkpointPath = SafeToolPaths.RequireCanonicalAbsolute(checkpointPath);
+        byte[] bytes = await ReadRamCatalogFileAsync(checkpointPath, 64 * 1024 * 1024, token).ConfigureAwait(false);
+        string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        if (!Path.GetExtension(checkpointPath).Equals(".cw-stage", StringComparison.OrdinalIgnoreCase) ||
+            !EqualDigest(digest, Path.GetFileNameWithoutExtension(checkpointPath)) ||
+            variant.BirCheckpointSha256 is { } prior && !EqualDigest(digest, prior))
+            throw new InvalidDataException("The checkpoint differs from its filename or saved BIR provenance.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var entry = document.RootElement;
+        if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
+            throw new InvalidDataException("Unsupported RAM BIR checkpoint schema.");
+        _ = ReadMemoryBirStageKeys(entry.GetProperty("Graph").GetProperty("Keys"), "Step", "Digest", "Dependencies");
+        return (request, new(digest, bytes));
     }
 }
