@@ -25,6 +25,14 @@ Core `csharp-hls open-ram-variants` and `compare-ram-variants` already validate 
 
 ## Open Strategy 4 work
 
+### Studio checkpoint · 2026-12-17
+
+Studio base `b272ff3feaa25c208235ce3a2dbe82e990e45d8e`, Core base `90a59e5a13eafb4c30dd0d42da5369ec6fb0163e`, pinned SDK `11.0.101`. Final managed Release x64 compilation passed through in-process Roslyn 5.9 for Integration (84 source files), ToolProviders (107) and UIv2 (187). The `CandidatePublicationBoundary.Smoke` and `UIv2.Smoke` project source sets compiled in the same harness earlier in the session. The workspace coordinator takes the production RAM admission delegate at composition, and the portable smoke projects link the same saved variant descriptors. SDK launch remains blocked by Windows process resource exhaustion. An in-process execution attempt reported a null reference for the candidate boundary runner and a Roslyn 5.13 assembly load failure for UIv2 smoke. No current passing runtime results are established by those attempts.
+
+Current Core `ClockedFailure` emits `partialStages` and `failedSelection`. Studio reads the two exact envelope shapes, binds the artifact digest separately from its checkpoint pin, and validates available failure checkpoint bytes inside the approved run's stage store before presenting a diagnostic preview. The RAM snapshot can remain `ReportedOnly`. A partial preview cannot commit a workspace. Successful RAM runs that request retention can copy the pinned BIR into the existing package. S04 can submit a new concrete allocation against that BIR for separate approval, and S05 displays available physical lineage and the candidate RTL pin.
+
+Core's `open-ram-variants` and `compare-ram-variants` v5, `auto:` search and persistent project reopen still need Studio integration. The local StageRetention CLI path requires a Core build with `HARDWAREBRIDGE_CAPTURE_HOST`, a stage store, an authoritative Bridge workspace/key and a pinned `Reopened` manifest for the admitted request. Live RAM partials/reopen, native UI, EDA, and fresh Actual8080 remain `NotRun`.
+
 - AD-01/DEV-04/05. Complete scalar opt-in `compilation-v1` integration, including strict receipt schema, identity, policy and evidence-pin checks, and verify atomic receipt/publication-evidence compatibility end to end.
 - AD-02/DEV-24. Route all hardware profiles through reusable Core services and one orchestration path, keeping legacy formats at the boundary.
 - ARCH-01/02 and DEV-10/11/23. Carry per-root input/output bindings and certificate-backed effective latency, II, and resource assignments through UIv2.
