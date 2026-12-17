@@ -1,8 +1,14 @@
 # CircuitWeave Studio
 
-CircuitWeave Studio is a Windows x64 workbench for authoring C# hardware source drafts, requesting a bounded hardware build from [CircuitWeave Core](https://github.com/yuriyyak23/CircuitWeave), and inspecting the resulting publications. The supported desktop entry point is UIv2. Core owns hardware admission, HWIR, RTL generation and publication. [HardwareBridge](https://github.com/yuriyyak23/HybridCPU-Compilers) supplies compiler provenance where the input route requires it. [HybridCPU-v2](https://github.com/yuriyyak23/HybridCPU-v2) provides the Golden ISE reference for specific scenarios.
+**Windows engineering workbench for C# hardware compilation, architecture exploration and evidence-aware design review.**
 
-UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot supplies the C# Sources, HWIR, SystemVerilog, waveform and report views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Hardware output retains its declared scope. Independent verification, target qualification and physical signoff each require evidence specific to that claim.
+CircuitWeave Studio is the desktop companion to [CircuitWeave Core](https://github.com/yuriyyak23/CircuitWeave). UIv2 is the supported desktop entry point. It brings source/project preparation, explicitly approved compiler requests, saved architecture variants, HWIR, SystemVerilog, simulation, verification and physical design evidence into one workspace.
+
+Core owns semantic analysis, executable Behavioral IR (BIR), architecture synthesis, scheduling, HWIR, RTL and publication. [HardwareBridge](https://github.com/yuriyyak23/HybridCPU-Compilers/tree/master/Compilers/HybridCPU_Compiler/HardwareBridge) supplies compiler provenance and persistent capture/stage retention for applicable routes. [HybridCPU-v2](https://github.com/yuriyyak23/HybridCPU-v2) provides the Golden ISE reference for specific scenarios.
+
+> **Development status — 2026-12-17.** UIv2 includes source-level integration of bounded C# HLS builds, scheduled and RAM/FSM architecture variants, checkpoint resume, capacity-controlled RAM requests and saved RAM packages. The Release x64 build passed on the reviewed [Studio revision `b272ff3`](https://github.com/yuriyyak23/CircuitWeave.Studio/commit/b272ff3feaa25c208235ce3a2dbe82e990e45d8e), but [Windows build and smoke](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49955519107) and [non-EDA validation](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49955519005) did not pass overall. This is not native interactive acceptance, unrestricted C# synthesis or independent RTL/physical qualification. See [current status](docs/current/STATUS.md) and [open gates](docs/current/BLOCKERS.md).
+
+UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot and Design Catalog supply the engineering views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Candidate results retain their original scope; independent verification, target qualification and physical signoff each require separate evidence.
 
 <img width="1426" height="746" alt="image" src="https://github.com/user-attachments/assets/9940c8d5-f4fb-4957-b516-8f86bd7cc3dc" />
 
@@ -25,6 +31,21 @@ UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot s
 </table>
 
 
+## Architecture 4.0 engineering workflow
+
+Studio implements the consumer side of the [shared Architecture 4.0 strategy](https://github.com/yuriyyak23/CircuitWeave/blob/master/docs/roadmap/unified-refactoring/STRATEGY_V4.md): one admitted source/semantic identity, multiple physical implementations and a persistent engineering workspace. Studio requests Core services and compares their published results; it does not duplicate semantic analysis, scheduling or hardware synthesis.
+
+| Capability | Current scope |
+|---|---|
+| Project workflow | Source drafts, explicit request/capture approvals, pinned producer execution and ordinary publication admission. |
+| Compiler stages | Stage-only requests, dependency keys and checkpoint export/resume; scheduled timing and retained schedule inspection. |
+| Architecture variants | Same-profile scheduled variant discovery, comparison and switching; bounded RAM dedicated/shared/multi-cycle and explicit ADD/MUL capacity selections. |
+| RAM architecture evidence | Typed allocation, channel-pool, loop-bound and execution-map readers; structural counts and bounded transaction timing. |
+| Persistent RAM workspace | Saved `.cw-ram` packages with request/receipt, publication and optional pinned BIR; reopening and comparison through normal workspace admission. |
+| Evidence handling | Candidate scope, artifact identities, request/policy binding, explicit external-tool approval and separately scoped verification. |
+
+The RAM and scheduled workflows remain bounded profiles. Full Core RAM variant-set v5/range-search import, structural Pareto integration, cross-profile comparison, authoritative workspace lifecycle and version-compatible partial-failure transport remain integration work. In particular, a backend failure must not replace a last-good publication or promote a retained partial artifact to a qualified result. See the [UIv2 modernization plan](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md) and [eight-stage strategy](src/CircuitWeave.Studio.UIv2/docs/strategy/README.md).
+
 ## Purpose and project goals
 
 CircuitWeave Studio brings source inspection, hardware artifacts and engineering evidence into one desktop workspace. Its goal is to let an engineer move from a C# hardware design input to a reviewable Core publication, then inspect its structure, RTL, diagnostics and related results without losing the identity and provenance of the artifacts.
@@ -36,10 +57,11 @@ The workbench supports both exploration of existing publications and explicitly 
 ```mermaid
 flowchart TD
     Input["C# project or captured input"] --> Studio["Studio UIv2"]
-    Studio -->|"Explicit capture and build request"| Core["CircuitWeave Core"]
+    Studio -->|"Explicit capture and build request"| Core["Core: BIR, architecture, scheduling, HWIR, RTL"]
     HB["HardwareBridge provenance"] -.->|"Where required"| Core
     Core -->|"Versioned publication"| Loader["Studio publication loader"]
-    Loader --> Views["Sources, HWIR, RTL and reports"]
+    Loader --> Catalog["Design Catalog / saved variants"]
+    Catalog --> Views["S01–S08 engineering views"]
     Studio -->|"Explicit approved action"| Tools["Pinned external tools"]
     Golden["HybridCPU Golden ISE"] -.->|"Reference in selected workflows"| Studio
 ```
@@ -47,8 +69,8 @@ flowchart TD
 | Component | Responsibility |
 |---|---|
 | **Studio** | Windows workbench, local draft preparation, explicit orchestration and approvals, publication admission, navigation and presentation. |
-| **CircuitWeave Core** | Supported project evaluation/capture, hardware admission and semantics, HWIR and RTL production, artifact identities and publication. |
-| **HardwareBridge** | Compiler-input provenance for applicable external compiler routes; ordinary supported Core capture does not universally require HardwareBridge. |
+| **CircuitWeave Core** | Supported capture and admission, executable BIR, physical architecture and schedule selection, HWIR/RTL production, compiler stages and publication. |
+| **HardwareBridge** | Compiler-input closure and provenance, content-addressed capture and stage retention for applicable routes; ordinary supported Core capture does not universally require HardwareBridge. |
 | **External tools** | Separately configured capabilities such as diagnostics, simulation and physical experiments; availability depends on the specific provider and pins. |
 | **Golden ISE / independent verification** | Reference or verification for explicitly defined scenarios; neither is inferred from visual similarity or a successful tool exit. |
 
@@ -70,16 +92,18 @@ flowchart TD
 
 A draft is a bounded local source selection, not evidence that hardware was admitted or RTL was generated. The Core route needs the supported request, runtime identities and approvals described in [publication and launch](docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md#c-project-to-core-publication). If capture, generators, producer or publication admission cannot satisfy their prerequisites, the corresponding step remains blocked. Loading an existing publication can be useful independently of producing a new one.
 
-### Workspace areas
+### Eight engineering stages (UIv2)
 
-| Area | What an engineer can inspect | Boundary |
+| Stage | What an engineer can inspect | Boundary |
 |---|---|---|
-| Sources and navigation | Project/source inventory, local drafts, documents, symbols and available source locations. | Exact source-to-HWIR/RTL navigation requires validated publisher-supplied endpoints. |
-| Bindings and HWIR | Available binding metadata, structural hardware graphs and diagnostics. | A structural graph describes its published scope; it does not alone establish behavioral equivalence. |
-| SystemVerilog and schematic | Published RTL, lexical module markers and available netlist or schematic views. | A lexical top hint is editable and is not an independently verified top or design closure. |
-| Simulation and waveforms | Available VCD data, timing observations and imported reports; selected tool handoffs where supported. | A sample waveform or imported report does not prove equivalence or cover all workloads. |
-| Verification and traceability | Published provenance, exact mappings and candidate evidence when present. | Missing or ambiguous relations stay unavailable; verification requires evidence bound to the claimed inputs and scope. |
-| Physical Design | Report previews and explicit bounded WSL synthesis, place-and-route or timing experiments for supported profiles. | Local sample results may be `CompletedUnqualified` / `Unmapped`; target qualification and signoff remain separate. |
+| S01 — C# Sources | Project/source inventory, drafts, documents, symbols and source locations. | Exact source-to-hardware navigation requires validated producer endpoints. |
+| S02 — Bindings & IP | Binding metadata, hardware intent, RAM banks and resource evidence when published. | Intent is not hardware legality or IP qualification. |
+| S03 — HWIR | Structural graphs, scheduled assignments, available logical-to-physical lineage and RAM allocation/control evidence. | Structure and lineage alone do not establish behavioral equivalence. |
+| S04 — Optimization | Supported scheduled/RAM architecture choices, saved variant discovery, comparison and checkpoint reuse. | Structural metrics and declared timing are not measured PPA; full cross-profile DSE is not established. |
+| S05 — SystemVerilog | Published RTL, lexical module markers and available schematic/netlist views. | A lexical top hint is not an independently verified top or design closure. |
+| S06 — Simulation | Available VCD, timing observations, imported reports and selected approved tool handoffs. | A sample waveform does not prove equivalence. |
+| S07 — Verification | Published provenance, validated mappings and scoped evidence. | Verification requires independent evidence bound to exact inputs and claims. |
+| S08 — Physical Design | Report previews and explicit bounded WSL synthesis, place-and-route or timing experiments for supported profiles. | Sample results may be `CompletedUnqualified` / `Unmapped`; target qualification and signoff are separate. |
 
 For the precise list of enabled commands, identity checks and prerequisites, use the [provider matrix](docs/architecture/PROVIDERS.md). Views can have partial or absent content depending on the loaded publication.
 
@@ -133,6 +157,8 @@ The launcher uses Debug/x64 and forwards arguments to UIv2. With no project argu
 | Browse C# Sources | The read-only source workspace provides project and symbol views, a resizable outline, document tabs, literal search and line navigation. Published source identity and mappings stay attached to their admitted snapshot. Local inputs and draft files carry the corresponding local scope. |
 | Export a local C# draft | Use **File → Import C# Solution / Project (draft)** or **Project → Export Hardware Sources (draft)** to select local inputs and export a bounded source set to a separate directory. The draft has `ExplicitFilesOnly` scope. It carries advisory dependency observations and its own manifest. |
 | Request Core C# HLS | In the same wizard, **Build from Core request** accepts a versioned request and **Capture project and build Core C# HLS** evaluates a supported selected `.csproj` with configured pinned runtimes. Project capture, a required generator route and producer execution use scoped one-use approvals. The versioned context supplies semantic roots, hardware intent and companions. On successful production, UIv2 admits the publication through the ordinary loader. Prepared-capture inspection and a fresh wizard replay have separate acceptance records. |
+| Explore architecture variants | Use the supported Core request/stage workflow for scheduled or bounded RAM/FSM variants. Inspect published timing, allocation and resource evidence in S02–S04; save and reopen compatible variants using the ordinary workspace path. RAM capacity selection is bounded by the producer's admitted profile. |
+| Reopen a retained result | Open saved RAM packages or accepted scheduled publications with their trusted recovery context. Revalidation binds the selected manifest, design, artifacts and checkpoint before workspace commit; a Recent path alone is not evidence. |
 | Inspect RTL and prepare Physical Design | The read-only SystemVerilog workspace provides a lexical marker explorer and paged preview. An eligible module marker can send an editable top hint to Physical Design. The handoff checks the active session and exact RTL artifact identity. The hint is lexical, and synthesis remains a separate explicit action. |
 | Run a Physical Design experiment | Supported pinned WSL profiles expose bounded Yosys, boardless nextpnr, SKY130 HD mapping and OpenROAD/OpenSTA experiments. Active operations display indeterminate progress with artifact and top context and offer cancellation when available. Cleanup may continue after cancellation is requested. Sample output is `CompletedUnqualified` / `Unmapped`. A project-qualified physical result requires a publication-bound top and target, constraints and libraries, physical lineage and independent checks appropriate to the claim. |
 | Open a source-derived Golden subset | [Pinned Golden AddWord](docs/architecture/REAL_HYBRIDCPU_STARTUP.md) invokes Core through `Run-HybridCpu-AddWord.cmd` and opens its bounded HWIR candidate. The fixed Intel 8080 ADD action in the wizard is another HWIR-only candidate route with separate acceptance. |
@@ -162,5 +188,5 @@ Large logs, proofs, captured inputs and tool outputs may be retained outside Git
 
 - [Current status and verification](docs/current/STATUS.md) and [open owner tasks](docs/current/BLOCKERS.md)
 - [Whitebook](docs/whitebook/README.md), [project interfaces](docs/architecture/INTERFACES.md) and [security model](docs/architecture/SECURITY_AND_UI.md)
-- [Текущее состояние](docs/current/STATUS.md), [Текущее состояние](docs/current/STATUS.md) and [architecture decisions](docs/adr/README.md)
+- [UIv2 modernization](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md), [eight-stage strategy](src/CircuitWeave.Studio.UIv2/docs/strategy/README.md) and [architecture decisions](docs/adr/README.md)
 - [Source and license policy](docs/sources/README.md), [contributing](CONTRIBUTING.md) and [GPL-3.0 license](LICENSE)
