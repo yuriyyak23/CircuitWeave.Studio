@@ -19,7 +19,7 @@ internal static class SavedRamVariants
         string runtimeIdentity = string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
             receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
-            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256) };
+            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256, ram.BridgePin) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(
@@ -34,6 +34,7 @@ internal static class SavedRamVariants
         var currentBound = await BindAsync(current,
             Path.Combine(activePackage, "variant.cw-ram"), token).ConfigureAwait(false);
         if (currentBound.DesignCatalog?.Find(key) is not { } revalidated ||
+            baseline.RamRetentionLocator?.LocatorSha256() != revalidated.RamRetentionLocator?.LocatorSha256() ||
             baseline.PhysicalVariant is not { } active || revalidated.PhysicalVariant != active ||
             !string.Equals(baseline.RamBirCheckpointSha256, revalidated.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The current RAM variant changed. Reload it before comparing.");

@@ -4,7 +4,4 @@
     <ProjectReference Include="../CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../../CircuitWeave-HB-Core-87d4a39/src/CircuitWeave.Visualization/CircuitWeave.Visualization.csproj" />
-  </ItemGroup>
 </Project>

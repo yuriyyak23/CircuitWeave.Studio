@@ -1,5 +1,7 @@
+using CircuitWeave.Studio.Integration;
 #if STUDIO_BRIDGE_CAPTURE
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Security.Cryptography;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
@@ -7,8 +9,69 @@ using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
+public enum BridgeRetentionStatus { SdkAbsent, AuthorityUnavailable, Incompatible, Untrusted, Ready, StaleOrRefused }
+
+public sealed class BridgeRetentionException(BridgeRetentionStatus status, string message, Exception? inner = null)
+    : IOException($"HB {status} · {message}", inner)
+{
+    public BridgeRetentionStatus Status { get; } = status;
+}
+
+internal interface IBridgeVariantSession
+{
+    string? ObservedProjectId { get; }
+    void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token);
+    CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token);
+    CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token);
+    void Release(CSharpHlsSavedRamVariant saved, CancellationToken token);
+}
+
 public static partial class CSharpHlsProducerHost
 {
+    private static IBridgeVariantSession? bridgeSession;
+
+    internal static void AttachBridge(IBridgeVariantSession session)
+    {
+        if (Interlocked.CompareExchange(ref bridgeSession, session, null) is not null)
+            throw new InvalidOperationException("A HardwareBridge authority is already configured.");
+    }
+
+    public static BridgeRetentionStatus BridgeStatus => !HasBridgeCaptureSdk ? BridgeRetentionStatus.SdkAbsent :
+        Volatile.Read(ref bridgeSession) is null ? BridgeRetentionStatus.AuthorityUnavailable : BridgeRetentionStatus.Ready;
+
+    private static IBridgeVariantSession RequireBridge() => Volatile.Read(ref bridgeSession) ??
+        throw new BridgeRetentionException(BridgeStatus, "A pinned SDK and configured durable workspace authority are required.");
+
+    private static Task<T> WithBridgeAsync<T>(Func<IBridgeVariantSession, T> operation, CancellationToken token) =>
+        Task.Run(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            try { return operation(RequireBridge()); }
+            catch (Exception e) when (e is not (OperationCanceledException or BridgeRetentionException or OutOfMemoryException))
+            {
+                throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                    "Check project ownership, retained roots and semantic revision. " + e.Message, e);
+            }
+        }, token);
+
+    public static string? ObservedProjectId => Volatile.Read(ref bridgeSession)?.ObservedProjectId;
+
+    public static Task RetainObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
+        CSharpHlsProducerRunPreview approved, CancellationToken token)
+    {
+        if (ObservedProjectId is null || approved.ProjectCaptureReceipt != capture.HostReceipt ||
+            capture.CaptureSha256 != capture.HostReceipt.CaptureSha256)
+            throw new BridgeRetentionException(BridgeStatus, "No approved graph observations for this capture.");
+        var frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+        return WithBridgeAsync(session => { session.RetainObserved(frozen, approved.RequestSha256, token); return true; }, token);
+    }
+
+    public static Task<CSharpHlsStageCheckpoint> ReacquireRamVariantAsync(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
+        WithBridgeAsync(session => session.Reacquire(saved, token), token);
+
+    public static Task ReleaseRamVariantAsync(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
+        WithBridgeAsync(session => { session.Release(saved, token); return true; }, token);
+
     // This describes the compiled SDK surface only. A launcher and an authority session
     // must still be provided by the deployment. It grants no execution permission.
     public static bool HasBridgeCaptureSdk =>
@@ -24,7 +87,123 @@ public static partial class CSharpHlsProducerHost
 /// Operations are synchronous SDK calls and must be made off the UI dispatcher.</summary>
 public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 {
-    private readonly CoreHlsCaptureEngineV1 bridge = engine ?? throw new ArgumentNullException(nameof(engine));
+    private readonly CoreHlsCaptureEngineV1 bridge = VerifySdk(engine);
+
+    private static CoreHlsCaptureEngineV1 VerifySdk(CoreHlsCaptureEngineV1 engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        var sdk = typeof(CoreHlsCaptureEngineV1).Assembly;
+        string? pin = typeof(CSharpHlsBridgeWorkspace).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .SingleOrDefault(x => x.Key == "BridgeCaptureAssemblySha256")?.Value;
+        if (sdk.GetName().Name != "HardwareBridge.CSharpCapture" || string.IsNullOrEmpty(sdk.Location))
+            throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Expected a file-backed capture SDK.");
+        using var dll = File.OpenRead(sdk.Location);
+        if (!string.Equals(pin, Convert.ToHexString(SHA256.HashData(dll)), StringComparison.OrdinalIgnoreCase))
+            throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Runtime SDK differs from the deployment pin.");
+        if (CoreHlsCaptureEngineV1.Capabilities is not
+            { SchemaVersion: "hardwarebridge/csharp-hls-capture-capabilities/v1", ReopenTransfersCscEvidence: false })
+            throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Incompatible capture or reopen semantics.");
+        return engine;
+    }
+
+    // Called once by the deployment that owns the engine, authority and approved semantic contexts.
+    // Resolve by the original capture and request, never by the current contents of a project path.
+    public sealed record ObservedGraph(CoreHlsNodeObservationInputV1 Root,
+        ImmutableArray<CoreHlsNodeObservationInputV1> References);
+
+    public void AttachCatalog(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceProjectId);
+        if (sourceProjectId.Length > 128 || sourceProjectId.Any(char.IsControl))
+            throw new ArgumentException("Invalid HB project identifier.", nameof(sourceProjectId));
+        ArgumentNullException.ThrowIfNull(resolveContext);
+        if (bridge.WorkspaceTrust == CoreHlsWorkspaceTrustV1.InMemory)
+            throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "An in-memory engine cannot retain a durable variant.");
+        CSharpHlsProducerHost.AttachBridge(new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations));
+    }
+
+    private sealed class CatalogSession(CSharpHlsBridgeWorkspace workspace, string sourceId,
+        Func<string, string, CoreHlsRequestInputV2> context,
+        Func<string, CancellationToken, ObservedGraph>? observations) : IBridgeVariantSession
+    {
+        public string? ObservedProjectId => observations is null ? null : sourceId;
+
+        public void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token)
+        {
+            var graph = observations?.Invoke(capture.CaptureSha256, token) ??
+                throw new InvalidDataException("Approved root and reference observations are unavailable.");
+            using var bound = workspace.BindObservedGraph(graph.Root, graph.References, capture.CaptureBytes,
+                capture.CaptureSha256, context(capture.CaptureSha256, requestSha256), token);
+            if (!string.Equals(bound.RequestSha256, requestSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("HB binding differs from the approved Core request.");
+            // A fresh binding may create or confirm this project. Never replace another revision implicitly.
+            _ = bound.RetainProject(sourceId, null, token);
+        }
+
+        private static string Project(CSharpHlsSavedRamVariant saved) =>
+            "studio-ram-" + saved.Receipt.ManifestSha256.ToLowerInvariant();
+
+        private static string[] Keys(CSharpHlsSavedRamVariant saved)
+        {
+            string?[] keys = [saved.BirCheckpointSha256, saved.Architecture.ArchitectureCheckpointSha256,
+                saved.Architecture.HwirCheckpointSha256];
+            if (keys.Any(x => x is not { Length: 64 } || !x.All(char.IsAsciiHexDigitLower)) ||
+                keys.Distinct().Count() != 3)
+                throw new InvalidDataException("Three distinct BIR, Architecture and HWIR checkpoints are required.");
+            return keys.Select(x => x!).ToArray();
+        }
+
+        private void CheckRequest(CoreHlsProjectRetentionV1 project, CSharpHlsSavedRamVariant saved, CancellationToken token)
+        {
+            if (project.CaptureSha256 != saved.CaptureSha256)
+                throw new InvalidDataException("Capture differs from the retained project.");
+            using var bound = workspace.Reopen(project, context(project.CaptureSha256, saved.Result.RequestSha256), token);
+            if (!string.Equals(bound.RequestSha256, saved.Result.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                bound.SnapshotSha256 != project.SnapshotSha256)
+                throw new InvalidDataException("Semantic revision changed. A compatible fresh run is required.");
+        }
+
+        public CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token)
+        {
+            var project = workspace.bridge.GetProjectRetention(sourceId);
+            CheckRequest(project, saved, token);
+            var available = workspace.FindCheckpoints(project, [], token);
+            var roots = Keys(saved).Select(key => available.Single(x => x.StageKeySha256 == key)).ToArray();
+            foreach (var root in roots) _ = workspace.OpenCheckpoint(project, root, token);
+            var identity = workspace.Retain(project, Project(saved) + "-" + Guid.NewGuid().ToString("N"), roots, token);
+            return new(sourceId, identity.VariantProjectId, identity.RetentionId, project.CaptureSha256,
+                project.SnapshotSha256, project.CompilerGraphSha256,
+                identity.Roots.Select(x => new CSharpHlsVariantRoot(x.Stage, x.StageKeySha256, x.ArtifactSha256)).ToImmutableArray());
+        }
+
+        private VariantIdentity Identity(CSharpHlsSavedRamVariant saved)
+        {
+            if (saved.BridgePin is not { } pin || pin.SourceProjectId != sourceId ||
+                !pin.VariantProjectId.StartsWith(Project(saved) + "-", StringComparison.Ordinal) ||
+                !Guid.TryParseExact(pin.VariantProjectId[(Project(saved).Length + 1)..], "N", out _) || pin.CaptureSha256 != saved.CaptureSha256 ||
+                pin.Roots.IsDefault || pin.Roots.Length != 3 || pin.Roots.Any(x => x is not { Stage: "checkpoint" }) ||
+                !Keys(saved).ToHashSet(StringComparer.Ordinal).SetEquals(pin.Roots.Select(x => x.StageKeySha256)))
+                throw new InvalidDataException("Variant owner or checkpoint set differs from the catalog.");
+            return new(new(sourceId, pin.SnapshotSha256, pin.CaptureSha256, pin.CompilerGraphSha256),
+                pin.VariantProjectId, pin.RetentionId, pin.Roots.Select(x =>
+                    new CoreHlsCompilerStageRootV1(x.Stage, x.StageKeySha256, x.ArtifactSha256, true)).ToImmutableArray());
+        }
+
+        public CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token)
+        {
+            var identity = Identity(saved);
+            var project = workspace.Reacquire(identity, token);
+            CheckRequest(project, saved, token);
+            var bir = workspace.OpenCheckpoint(project, identity.Roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
+            if (CSharpHlsProducerHost.InspectRamBir(bir.Bytes)!.BoundarySha256 != saved.Architecture.RamBirSha256)
+                throw new InvalidDataException("Authoritative checkpoint differs from the published BIR.");
+            return bir;
+        }
+
+        public void Release(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
+            workspace.Release(Identity(saved), token);
+    }
 
     /// <summary>Only accepts output from the approved launcher. The SDK verifies the full
     /// evaluated graph, launch identities, target receipts, response bytes and child processes.</summary>

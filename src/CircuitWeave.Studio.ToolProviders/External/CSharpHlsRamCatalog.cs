@@ -8,17 +8,23 @@ public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTran
     StudioRamArchitecture Architecture, StudioRamLoopWitness Loop, CSharpHlsHostReceipt Receipt)
 {
     public string? BirCheckpointSha256 { get; init; }
+    public string? CaptureSha256 { get; internal init; }
+    public CSharpHlsVariantPin? BridgePin { get; internal init; }
 }
 
 public static partial class CSharpHlsProducerHost
 {
     private const string RamCatalogSchema = "circuitweave.studio.ram-catalog/v1";
     private sealed record RamCatalogRecord(string Schema, CSharpHlsHostReceipt Receipt,
-        string? Opcode, string? Checkpoint, byte[] Response);
+        string? Opcode, string? Checkpoint, byte[] Response)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public CSharpHlsVariantPin? BridgePin { get; init; }
+    }
 
     public static async Task SaveRamVariantAsync(string destination, CSharpHlsProducerRun run,
         ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
-        CSharpHlsStageCheckpoint? retainBir = null)
+        CSharpHlsStageCheckpoint? retainBir = null, bool retainInBridge = false)
     {
         if (run.RamArchitecture is not { } architecture || run.RamLoop is null)
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
@@ -73,6 +79,31 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("The retained BIR checkpoint bytes differ from the saved pin.");
                 await File.WriteAllBytesAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
             }
+            if (retainInBridge)
+            {
+                var pin = await WithBridgeAsync(session => session.Retain(saved, token), token).ConfigureAwait(false);
+                try
+                {
+                    await File.WriteAllBytesAsync(recordPath,
+                        JsonSerializer.SerializeToUtf8Bytes(record with { BridgePin = pin }), token).ConfigureAwait(false);
+                    var staged = await OpenRamVariantAsync(recordPath, token).ConfigureAwait(false);
+                    _ = await ReacquireRamVariantAsync(staged, token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    Directory.Move(staging, destination);
+                }
+                catch (Exception error)
+                {
+                    // Roll back only the unique project created by this save, never a discovered pin.
+                    try { await ReleaseRamVariantAsync(saved with { BridgePin = pin }, CancellationToken.None).ConfigureAwait(false); }
+                    catch (Exception cleanup)
+                    {
+                        throw new IOException($"HB rollback unconfirmed for {pin.VariantProjectId} / {pin.RetentionId}. " +
+                            "Preserve the authority state for recovery.", new AggregateException(error, cleanup));
+                    }
+                    throw;
+                }
+                return;
+            }
             token.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
         }
@@ -103,6 +134,15 @@ public static partial class CSharpHlsProducerHost
     public static async Task<(ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint)?>
         TryReadRetainedRamResumeInputsAsync(string recordPath, CSharpHlsSavedRamVariant variant, CancellationToken token)
     {
+        if (variant.BridgePin is not null)
+        {
+            var authoritative = await ReacquireRamVariantAsync(variant, token).ConfigureAwait(false);
+            byte[] request = await ReadRamCatalogFileAsync(Path.Combine(Path.GetDirectoryName(recordPath)!, "request.json"),
+                MaximumRequestBytes, token).ConfigureAwait(false);
+            if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(request)), variant.Result.RequestSha256))
+                throw new InvalidDataException("Saved request changed during reacquisition.");
+            return (request, authoritative);
+        }
         if (variant.BirCheckpointSha256 is not { } digest) return null;
         string path = RetainedBirPath(recordPath, digest);
         try { _ = File.GetAttributes(path); }
@@ -128,7 +168,8 @@ public static partial class CSharpHlsProducerHost
         byte[] metadata = await ReadRamCatalogFileAsync(path, 4 * 1024 * 1024, token).ConfigureAwait(false);
         var record = JsonSerializer.Deserialize<RamCatalogRecord>(metadata, new JsonSerializerOptions
         {
-            MaxDepth = 32, AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true
+            MaxDepth = 32, AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true,
+            RespectNullableAnnotations = true
         }) ?? throw new InvalidDataException("Missing RAM catalog record.");
         var receipt = record.Receipt;
         if (record.Schema != RamCatalogSchema || receipt.Schema != HostReceiptSchema || receipt.ExitCode != 0 ||
@@ -164,10 +205,13 @@ public static partial class CSharpHlsProducerHost
                 result.GetProperty("snapshotSha256").GetString()!, root.GetProperty("companion").GetProperty("sha256").GetString()!,
                 receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256, root.GetProperty("captureSha256").GetString(),
                 null, null, true) { MemoryBirCheckpointSha256 = checkpoint });
+        record.BridgePin?.Validate(root.GetProperty("captureSha256").GetString(), checkpoint,
+            checkedEvidence.Architecture ?? throw new InvalidDataException("Missing RAM allocation."));
         return new(result.GetProperty("defaultRootId").GetString()!, observation,
             checkedEvidence.Architecture ?? throw new InvalidDataException("Missing RAM allocation."),
             checkedEvidence.Loop ?? throw new InvalidDataException("Missing RAM loop witness."), receipt)
-            { BirCheckpointSha256 = checkpoint };
+            { BirCheckpointSha256 = checkpoint, BridgePin = record.BridgePin,
+                CaptureSha256 = root.GetProperty("captureSha256").GetString() };
     }
 
     public static async Task<(ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint)> ReadRamResumeInputsAsync(

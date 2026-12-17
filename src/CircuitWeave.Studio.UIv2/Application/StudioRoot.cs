@@ -176,7 +176,10 @@ internal sealed class StudioRoot : Component
         void PublishAccepted(AcceptedWorkspaceState next)
         {
             if (ReferenceEquals(next, _acceptedWorkspace)) return;
+            bool navigated = ReferenceEquals(_acceptedWorkspace.Session, next.Session) &&
+                _acceptedWorkspace.Documents.Revision != next.Documents.Revision;
             _acceptedWorkspace = next;
+            if (navigated) RetireRamOperations();
             // Observe the actual document transition even if rapid navigation
             // coalesces intermediate renders.
             _toolCenter.ObserveVisit(ToolCenterVisible(next.Documents));
@@ -266,12 +269,15 @@ internal sealed class StudioRoot : Component
             var token = cancellation.Token;
             try
             {
+                var mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
+                CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(mode);
                 string samples = Path.GetDirectoryName(RepositorySamplePath) ??
                     throw new InvalidDataException("Core host profiles are unavailable.");
                 var window = ReactorApp.PrimaryWindow?.NativeWindow ??
                     throw new InvalidOperationException("Studio window is unavailable.");
                 var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token);
                 if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                    saved.BridgePin?.LocatorSha256() != variant.Design.RamRetentionLocator?.LocatorSha256() ||
                     saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256 ||
                     saved.Architecture.HwirSha256 != variant.Design.RamArchitecture.HwirSha256 ||
                     saved.Architecture.ArchitectureCheckpointSha256 != variant.Design.RamArchitecture.ArchitectureCheckpointSha256 ||
@@ -300,7 +306,6 @@ internal sealed class StudioRoot : Component
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true };
                 var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
                     { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget };
-                var mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
                 StudioRamStructuralReport.Variant? selectedRow = null;
                 async Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview)
                 {
@@ -318,17 +323,18 @@ internal sealed class StudioRoot : Component
                         Title = "Resume RAM compilation",
                         PrimaryButtonText = "Run once",
                         CloseButtonText = "Cancel",
-                        Content = new Microsoft.UI.Xaml.Controls.TextBlock
+                        Content = new Microsoft.UI.Xaml.Controls.ScrollViewer { MaxHeight = 360,
+                            Content = new Microsoft.UI.Xaml.Controls.TextBlock
                         {
                             TextWrapping = TextWrapping.Wrap,
-                            Text = $"Root {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
+                            Text = $"LegacyStrict · {preview.RamApprovalSummary}\nRoot {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
                                 $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
                                 $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
                                 $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
                                 (intent.Search is null ? selectedRow is null ? "Target · Candidate publication with RTL" :
                                     $"Separate single-policy build with RTL · no search budget · required HWIR {selectedRow.HwirSha256}" :
                                     $"Check Core capabilities and explore HWIR including base policies · budget {intent.Budget?.Argument() ?? "none"} · no publication")
-                        }
+                        } }
                     };
                     using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
                     return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
@@ -337,21 +343,23 @@ internal sealed class StudioRoot : Component
                 if (intent.Search is not null)
                 {
                     var exploration = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(profile, host, inputs.Request,
-                        intent, ApproveRamAsync, token, mode);
+                        intent, ApproveRamAsync, token, mode, async report =>
+                        {
+                            if (!CanUseCurrentPublication()) return null;
+                            if (report.Report.BirSha256 != saved.Architecture.RamBirSha256 ||
+                                report.Report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
+                                throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
+                            return await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
+                        });
                     token.ThrowIfCancellationRequested();
-                    if (exploration is null || !CanUseCurrentPublication()) return;
-                    if (exploration.Report.BirSha256 != saved.Architecture.RamBirSha256 ||
-                        exploration.Report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
-                        throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
-                    selectedRow = await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, exploration, token);
-                    token.ThrowIfCancellationRequested();
-                    if (selectedRow is null || !CanUseCurrentPublication()) return;
-                    // A separate immutable preview and grant are required even for a feasible selection.
-                    intent = new(false, inputs.Checkpoint) { SharedOpcode = selectedRow.Metrics.SharedOpcode };
+                    if (exploration?.SelectedPlan is not { } plan || !CanUseCurrentPublication()) return;
+                    selectedRow = plan.Row;
+                    intent = exploration.Resume(inputs.Checkpoint);
                 }
                 var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
                     intent, ApproveRamAsync, token, mode);
                 await using var run = runResult.Run;
+                token.ThrowIfCancellationRequested();
                 if (run is null || !CanUseCurrentPublication()) return;
                 if (run.RamArchitecture is not { } rebuilt || run.RamLoop is null ||
                     run.TransitionResult?.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
@@ -369,6 +377,7 @@ internal sealed class StudioRoot : Component
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
                 await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
                     token, retainBir: inputs.Checkpoint);
+                token.ThrowIfCancellationRequested();
                 if (CanUseCurrentPublication()) await OpenAsync(
                     new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true), token);
             }
@@ -487,15 +496,18 @@ internal sealed class StudioRoot : Component
             old?.Dispose();
         }
 
+        void RetireRamOperations()
+        {
+            using var retiredRam = _ramPublicationLifetime;
+            _ramPublicationLifetime = new();
+            TransitionCleanup(retiredRam.Cancel);
+        }
+
         // Called only after a real accepted replacement or newly unavailable
         // freshness, not while another candidate is being prepared.
         void RetirePublicationContext(bool replaced)
         {
-            using (var retiredRam = _ramPublicationLifetime)
-            {
-                _ramPublicationLifetime = new();
-                TransitionCleanup(retiredRam.Cancel);
-            }
+            RetireRamOperations();
             TransitionCleanup(DisposeManifestWatcher);
             setManifestWatchEnabled(false);
             setManifestWatchNotice(replaced

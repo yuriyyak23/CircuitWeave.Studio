@@ -59,53 +59,66 @@ public static partial class CSharpHlsProducerHost
             (intent.Search is { } search
                 ? failedSelection is null || !search.Includes(failedSelection)
                 : failedSelection is not null && failedSelection != (intent.SharedOpcode ?? "dedicated")))
-            throw new InvalidDataException("Failed RAM stage lineage differs from the approved input.");
+            throw new InvalidDataException("RAM stage lineage differs from the approved input.");
 
-        var bir = await ReadAsync(partial.Bir, [0, 1]).ConfigureAwait(false);
-        var architecture = await ReadAsync(partial.Architecture, [0, 1, 2]).ConfigureAwait(false);
-        var hwir = await ReadAsync(partial.Hwir, [0, 1, 2, 4]).ConfigureAwait(false);
+        var lineage = await ReadRamLineageAsync(root, partial.Bir.CheckpointSha256, partial.Architecture.CheckpointSha256,
+            partial.Hwir.CheckpointSha256, partial.ArtifactSha256,
+            intent.Search is null ? intent.SharedOpcode : failedSelection == "dedicated" ? null : failedSelection,
+            MaximumPartialStageBytes, token).ConfigureAwait(false);
+        return Array.AsReadOnly(new CSharpHlsPartialRamStage[]
+        {
+            new(partial.Bir.Stage, partial.Bir.CheckpointSha256, lineage.BirPayload),
+            new(partial.Architecture.Stage, partial.Architecture.CheckpointSha256, lineage.ArchitecturePayload),
+            new(partial.Hwir.Stage, partial.Hwir.CheckpointSha256, lineage.Artifact)
+        });
+    }
+
+    private sealed record RamLineage(byte[] BirPayload, byte[] ArchitecturePayload, byte[] Artifact,
+        byte[] ArchitectureManifest, byte[] HwirManifest);
+
+    private static async Task<RamLineage> ReadRamLineageAsync(string root, string birPin, string architecturePin,
+        string hwirPin, string artifactPin, string? policy, int limit, CancellationToken token)
+    {
+        var bir = await ReadAsync(birPin, [0, 1]).ConfigureAwait(false);
+        var architecture = await ReadAsync(architecturePin, [0, 1, 2]).ConfigureAwait(false);
+        var hwir = await ReadAsync(hwirPin, [0, 1, 2, 4]).ConfigureAwait(false);
         if (!architecture.Keys.Take(bir.Keys.Length).SequenceEqual(bir.Keys) ||
             !hwir.Keys.Take(architecture.Keys.Length).SequenceEqual(architecture.Keys))
-            throw new InvalidDataException("Failed RAM checkpoints do not form a single stage lineage.");
+            throw new InvalidDataException("RAM checkpoints do not form a single stage lineage.");
 
         using var architectureDoc = JsonDocument.Parse(architecture.Payload, PartialStageJson);
         var physical = architectureDoc.RootElement;
         if (physical.GetProperty("Schema").GetString() != "circuitweave.memory-architecture-checkpoint/v3" ||
             physical.GetProperty("Implementation").GetString() != "transaction-fsm/v1" ||
-            !EqualDigest(physical.GetProperty("Bir").GetString() ?? "", partial.Bir.CheckpointSha256) ||
+            !EqualDigest(physical.GetProperty("Bir").GetString() ?? "", birPin) ||
             (physical.TryGetProperty("TemporalUnit", out var opcode) ? opcode.GetString() : null) !=
-                (intent.Search is null ? intent.SharedOpcode : failedSelection == "dedicated" ? null : failedSelection))
-            throw new InvalidDataException("Failed RAM Architecture does not bind the approved allocation and BIR.");
+                policy)
+            throw new InvalidDataException("RAM Architecture does not bind the approved allocation and BIR.");
         using var hwirDoc = JsonDocument.Parse(hwir.Payload, PartialStageJson);
         var retainedHwir = hwirDoc.RootElement;
         if (retainedHwir.GetProperty("Schema").GetString() != "circuitweave.memory-hwir-checkpoint/v1" ||
-            !EqualDigest(retainedHwir.GetProperty("Architecture").GetString() ?? "", partial.Architecture.CheckpointSha256))
-            throw new InvalidDataException("Failed RAM HWIR does not bind the retained Architecture.");
-        byte[] artifact = ReadPinnedPayload(retainedHwir.GetProperty("Bytes"), partial.ArtifactSha256);
+            !EqualDigest(retainedHwir.GetProperty("Architecture").GetString() ?? "", architecturePin))
+            throw new InvalidDataException("RAM HWIR does not bind the retained Architecture.");
+        byte[] artifact = ReadPinnedPayload(retainedHwir.GetProperty("Bytes"), artifactPin);
         using var artifactDoc = JsonDocument.Parse(artifact, PartialStageJson);
         if (artifactDoc.RootElement.GetProperty("schemaVersion").GetString() != "hwir/v0.1")
-            throw new InvalidDataException("Failed RAM HWIR has an unsupported schema.");
+            throw new InvalidDataException("RAM HWIR has an unsupported schema.");
         token.ThrowIfCancellationRequested();
-        return Array.AsReadOnly(new CSharpHlsPartialRamStage[]
-        {
-            new(partial.Bir.Stage, partial.Bir.CheckpointSha256, bir.Payload),
-            new(partial.Architecture.Stage, partial.Architecture.CheckpointSha256, architecture.Payload),
-            new(partial.Hwir.Stage, partial.Hwir.CheckpointSha256, artifact)
-        });
+        return new(bir.Payload, architecture.Payload, artifact, architecture.Manifest, hwir.Manifest);
 
-        async Task<(string[] Keys, byte[] Payload)> ReadAsync(StudioCSharpHlsPartialStage stage, int[] steps)
+        async Task<(string[] Keys, byte[] Payload, byte[] Manifest)> ReadAsync(string pin, int[] steps)
         {
-            string path = Path.Combine(root, stage.CheckpointSha256.ToLowerInvariant() + ".cw-stage");
-            byte[] bytes = await ReadRamCatalogFileAsync(path, MaximumPartialStageBytes, token).ConfigureAwait(false);
-            if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), stage.CheckpointSha256))
-                throw new InvalidDataException("Failed RAM checkpoint bytes differ from their reported pin.");
+            string path = Path.Combine(root, pin.ToLowerInvariant() + ".cw-stage");
+            byte[] bytes = await ReadRamCatalogFileAsync(path, limit, token).ConfigureAwait(false);
+            if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), pin))
+                throw new InvalidDataException("RAM checkpoint bytes differ from their reported pin.");
             using var document = JsonDocument.Parse(bytes, PartialStageJson);
             var entry = document.RootElement;
             if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
-                throw new InvalidDataException("Unsupported failed RAM checkpoint envelope.");
+                throw new InvalidDataException("Unsupported RAM checkpoint envelope.");
             var graph = entry.GetProperty("Graph").GetProperty("Keys");
             if (graph.GetArrayLength() != steps.Length)
-                throw new InvalidDataException("Failed RAM checkpoint stage count differs from its lineage.");
+                throw new InvalidDataException("RAM checkpoint stage count differs from its lineage.");
             var keys = new string[steps.Length];
             for (int i = 0; i < keys.Length; i++)
             {
@@ -117,10 +130,10 @@ public static partial class CSharpHlsProducerHost
                     keys.Take(i).Contains(key, StringComparer.Ordinal) ||
                     parents.GetArrayLength() != (i == 0 ? 0 : 1) ||
                     i > 0 && parents[0].GetString() != keys[i - 1])
-                    throw new InvalidDataException("Failed RAM stage DAG has incompatible keys or dependencies.");
+                    throw new InvalidDataException("RAM stage DAG has incompatible keys or dependencies.");
                 keys[i] = key;
             }
-            return (keys, ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? ""));
+            return (keys, ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? ""), bytes);
         }
     }
 
@@ -128,7 +141,7 @@ public static partial class CSharpHlsProducerHost
     {
         if (!encoded.TryGetBytesFromBase64(out byte[]? bytes) || bytes.Length == 0 ||
             !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected))
-            throw new InvalidDataException("Failed RAM stage payload differs from its digest pin.");
+            throw new InvalidDataException("RAM stage payload differs from its digest pin.");
         return bytes;
     }
 }

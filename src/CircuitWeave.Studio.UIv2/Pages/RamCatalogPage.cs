@@ -56,6 +56,10 @@ internal static class RamCatalogPage
                     { $"{unit.Id} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval} · {unit.ResultRegister}" }
                     .Concat(unit.Uses.Select(use => $"{use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}"))))
         };
+        if (stage == 4 && design.RamRetentionLocator is { } locator)
+            lines = lines.Prepend($"HB locator · {locator.SourceProjectId} → {locator.VariantProjectId} · {locator.RetentionId}\n" +
+                $"Capture {locator.CaptureSha256} · HB snapshot {locator.SnapshotSha256} · graph {locator.CompilerGraphSha256}\n" +
+                "Retention must be confirmed by HardwareBridge on resume.");
         var compatible = stage == 4 && openedVariants is not null
             ? openedVariants.Where(item => CompiledDesignCatalog.CanCompareRam(design, item.Design)).ToArray()
             : Array.Empty<StudioSavedRamVariant>();

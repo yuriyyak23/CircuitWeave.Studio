@@ -36,7 +36,7 @@ internal static class HardwareSourceExportDialog
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-            Title = "Core structural exploration · " + run.Report.Status,
+            Title = "Core structural exploration · " + run.Report.Disposition(),
             Content = new StackPanel { Spacing = 8, Children = {
                 new ScrollViewer { Content = details, MaxHeight = 340 }, choices } },
             PrimaryButtonText = rows.IsEmpty ? "" : "Review single build",
@@ -1164,7 +1164,33 @@ internal static class HardwareSourceExportDialog
             if (!Retired())
             {
                 var entry = RamArchitecturePresentation.Capture(saved.Result, saved.Architecture, saved.Loop, saved.Receipt);
-                AddRamResult(entry with { Details = $"Root {saved.RootId}\n{entry.Details}" });
+                string retention = "Catalog only · no HB retention";
+                if (saved.BridgePin is { } pin)
+                {
+                    retention = $"HB locator · {pin.SourceProjectId} → {pin.VariantProjectId} · {pin.RetentionId}";
+                    try
+                    {
+                        _ = await CSharpHlsProducerHost.ReacquireRamVariantAsync(saved, token);
+                        retention += " · reacquired";
+                        if (!Retired() && await ConfirmAsync(new ContentDialog
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Retained RAM variant",
+                            Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
+                                Text = $"{retention}\nCapture {pin.CaptureSha256}\nGraph {pin.CompilerGraphSha256}\n" +
+                                    string.Join("\n", pin.Roots.Select(x => $"{x.Stage} {x.StageKeySha256}")) +
+                                    "\nRelease removes this HB pin. The catalog publication stays readable. Authoritative resume will be blocked." },
+                            DefaultButton = ContentDialogButton.Close, CloseButtonText = "Keep retained",
+                            PrimaryButtonText = "Release this HB pin"
+                        }, token))
+                        {
+                            await CSharpHlsProducerHost.ReleaseRamVariantAsync(saved, token);
+                            retention += " · released";
+                        }
+                    }
+                    catch (BridgeRetentionException error) { retention += " · " + error.Message; }
+                }
+                if (!Retired()) AddRamResult(entry with { Details = $"Root {saved.RootId}\n{retention}\n{entry.Details}" });
             }
         });
         runRamRequest.Click += (_, _) => _ = RunProducerActionAsync(async () =>
@@ -1221,6 +1247,11 @@ internal static class HardwareSourceExportDialog
                 options.Children.Add(resume);
                 var saveVariant = new CheckBox { Content = "Save and open cyclic RAM variant after compilation" };
                 options.Children.Add(saveVariant);
+                var retainBridge = new CheckBox { Content = $"Retain exact HB checkpoints · {CSharpHlsProducerHost.BridgeStatus}",
+                    IsEnabled = false };
+                saveVariant.Checked += (_, _) => retainBridge.IsEnabled = CSharpHlsProducerHost.BridgeStatus == BridgeRetentionStatus.Ready;
+                saveVariant.Unchecked += (_, _) => { retainBridge.IsChecked = false; retainBridge.IsEnabled = false; };
+                options.Children.Add(retainBridge);
                 var ranges = new TextBox { Header = "ADD min-max, MUL min-max · up to 256 pairs", Text = "1-2,1-2", MaxLength = 48 };
                 var limits = new TextBox { Header = "All HWIR ADD,MUL operator budgets (optional)", PlaceholderText = "4,2", MaxLength = 21 };
                 options.Children.Add(ranges);
@@ -1230,7 +1261,8 @@ internal static class HardwareSourceExportDialog
                     bool batch = target.SelectedIndex == 2;
                     ranges.Visibility = limits.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
                     resume.IsEnabled = !batch;
-                    saveVariant.IsEnabled = target.SelectedIndex == 0;
+                    saveVariant.IsEnabled = target.SelectedIndex != 1;
+                    if (!saveVariant.IsEnabled) saveVariant.IsChecked = false;
                     if (batch) resume.IsChecked = true;
                 }
                 target.SelectionChanged += (_, _) => UpdateSearch();
@@ -1273,7 +1305,7 @@ internal static class HardwareSourceExportDialog
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
                         Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {allocation}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                            Text = $"{ramInput}\nLegacyStrict · {preview.RamApprovalSummary}\nAllocation · {allocation}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
                     bool accepted = await ConfirmAsync(approval, actionToken);
                     if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
                     return accepted;
@@ -1281,15 +1313,19 @@ internal static class HardwareSourceExportDialog
                 coreStageActivity.Text = "RAM · Preparing approved inputs";
                 if (batch)
                 {
-                    var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
+                    var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve,
+                        actionToken, requestedMode, async report => Retired() || report.Report.Variants.IsEmpty
+                            ? null : await SelectStructuralVariantAsync(window, report, actionToken));
                     actionToken.ThrowIfCancellationRequested();
                     if (Retired()) return;
                     if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
                     structuralText.Text = RamArchitecturePresentation.DescribeSearch(run);
                     structuralPanel.Visibility = Visibility.Visible;
                     structuralPanel.IsExpanded = true;
-                    coreStageActivity.Text = $"RAM · {run.Report.Status} · HWIR search · Publication NotRun";
-                    return;
+                    coreStageActivity.Text = $"RAM · {run.Report.Disposition()} · HWIR search · Publication NotRun";
+                    if (run.SelectedPlan?.Row is not { } selected) return;
+                    intent = run.Resume(checkpoint!);
+                    allocation = $"{selected.Selection} · separate RTL candidate build · search budget does not apply";
                 }
                 var outcome = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
                 await using var candidate = outcome.Run;
@@ -1309,14 +1345,15 @@ internal static class HardwareSourceExportDialog
                             string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
                             string destination = Path.Combine(folder.Path, "ram-" + id);
                             await CSharpHlsProducerHost.SaveRamVariantAsync(destination,
-                                candidate, request, checkpoint?.Sha256, actionToken, retainBir: checkpoint);
+                                candidate, request, checkpoint?.Sha256, actionToken, retainBir: checkpoint,
+                                retainInBridge: retainBridge.IsChecked == true);
                             if (Retired()) return;
                             bool opened = await openCandidate(Path.Combine(destination, "variant.cw-ram"), actionToken);
                             if (!Retired()) status.Text = opened ? "Opened RAM candidate · " + id :
                                 "Saved RAM candidate · Workspace did not accept the package · " + id;
                         }
                     }
-                    coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";
+                    if (!Retired()) coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";
                 }
                 else coreStageActivity.Text = "RAM · Cancelled before execution";
             }
@@ -1688,6 +1725,19 @@ internal static class HardwareSourceExportDialog
                             CloseButtonText = "Cancel"
                         };
                         bool approved = await ConfirmAsync(producerApproval, actionToken);
+                        if (approved && !replay && preview.GeneratorRouteReceipt is null &&
+                            CSharpHlsProducerHost.ObservedProjectId is { } sourceId)
+                        {
+                            bool retain = await ConfirmAsync(new ContentDialog
+                            {
+                                XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                                Title = "Retain observed capture in HardwareBridge?",
+                                Content = $"Project {sourceId}\nCapture {projectSnapshot.CaptureSha256}\nRequest {preview.RequestSha256}",
+                                CloseButtonText = "Run without retention", PrimaryButtonText = "Retain and run"
+                            }, actionToken);
+                            if (Retired() || actionToken.IsCancellationRequested) return false;
+                            if (retain) await projectSnapshot.RetainObservedAsync(preview, actionToken);
+                        }
                         if (approved && stage is { } running) ReportCoreStage(running, "Running");
                         return approved;
                     });

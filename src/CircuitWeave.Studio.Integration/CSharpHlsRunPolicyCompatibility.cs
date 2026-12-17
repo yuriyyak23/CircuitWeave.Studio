@@ -10,8 +10,15 @@ public enum StudioRunPolicyReason { RequiredInput, Semantic, Integrity, Schema, 
 public enum StudioRunPolicyCheckOutcome { Passed, Warning, Refused, NotRun }
 public enum StudioRunPolicyStageOutcome { NotRun, Passed, Refused, Failed, Cancelled, Timeout }
 
-public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteStatus status)
-    : InvalidOperationException("Explicit C# HLS policy route refused: " + status + ". No fallback.")
+public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteStatus status,
+    StudioCSharpHlsValidationMode? requested = null)
+    : InvalidOperationException($"C# HLS · {requested} · {status} · " + (requested switch
+    {
+        StudioCSharpHlsValidationMode.Prototype => "Core lacks the execution-bound isolation receipt required for policy publication.",
+        StudioCSharpHlsValidationMode.Engineering => "Core has no Engineering session/result publication route.",
+        StudioCSharpHlsValidationMode.Qualification => "Core lacks a Qualification publication route and independent evidence.",
+        _ => "No approved route for this validation mode."
+    }))
 {
     public StudioRunPolicyRouteStatus Status { get; } = status;
 }
@@ -72,7 +79,7 @@ public static class CSharpHlsRunPolicyCompatibility
     {
         StudioRunPolicyRouteStatus status = AssessRoute(requestedMode);
         if (status != StudioRunPolicyRouteStatus.LegacyStrictRouteSupported)
-            throw new StudioRunPolicyRouteRefusedException(status);
+            throw new StudioRunPolicyRouteRefusedException(status, requestedMode);
     }
 
     /// <summary>Read-only projection of the proposed Core v1 request-bound pair.

@@ -13,19 +13,30 @@
     <DefineConstants>$(DefineConstants);STUDIO_BRIDGE_CAPTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(BridgeCaptureAssembly)' != ''">
+    <AssemblyMetadata Include="BridgeCaptureAssemblySha256" Value="$(BridgeCaptureAssemblySha256)" />
     <Reference Include="HardwareBridge.CSharpCapture">
       <HintPath>$(BridgeCaptureAssembly)</HintPath>
       <Private>true</Private>
     </Reference>
   </ItemGroup>
   <Target Name="CheckStudioBridgeCaptureSdk" BeforeTargets="ResolveAssemblyReferences"
-          Condition="'$(BridgeCaptureAssembly)' != ''">
-    <Error Condition="'$(BridgeCaptureAssemblySha256)' == '' or !Exists('$(BridgeCaptureAssembly)')"
-           Text="A provisioned HardwareBridge capture SDK and its SHA-256 pin are required." />
+          Condition="'$(BridgeCaptureAssembly)' != '' or '$(BridgeCaptureAssemblySha256)' != ''">
+    <Error Condition="'$(BridgeCaptureAssembly)' == '' or !Exists('$(BridgeCaptureAssembly)')"
+           Text="Missing HardwareBridge SDK. Set BridgeCaptureAssembly to the provisioned DLL or omit both SDK properties." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BridgeCaptureAssemblySha256)', '^[a-fA-F0-9]{64}$'))"
+           Text="Untrusted HardwareBridge SDK. Set BridgeCaptureAssemblySha256 to its trusted SHA-256." />
     <GetFileHash Files="$(BridgeCaptureAssembly)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="_StudioBridgeCaptureDigest" />
     </GetFileHash>
     <Error Condition="'$(_StudioBridgeCaptureDigest)' != '$(BridgeCaptureAssemblySha256)'"
            Text="HardwareBridge capture SDK differs from its build pin." />
+    <GetAssemblyIdentity AssemblyFiles="$(BridgeCaptureAssembly)">
+      <Output TaskParameter="Assemblies" ItemName="_StudioBridgeCaptureIdentity" />
+    </GetAssemblyIdentity>
+    <PropertyGroup>
+      <_StudioBridgeCaptureName>@(_StudioBridgeCaptureIdentity)</_StudioBridgeCaptureName>
+    </PropertyGroup>
+    <Error Condition="!$([System.String]::Copy('$(_StudioBridgeCaptureName)').StartsWith('HardwareBridge.CSharpCapture,'))"
+           Text="Incompatible SDK. Expected HardwareBridge.CSharpCapture with graph observation and physical retention APIs." />
   </Target>
 </Project>

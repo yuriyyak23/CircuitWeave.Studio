@@ -14,7 +14,9 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     {
         var r = run.Report;
         var text = new StringBuilder()
-            .AppendLine($"{r.Status} · Publication NotRun · Verification NotRun")
+            .AppendLine($"{r.Disposition()} · {r.EvidenceScope} · Publication {r.Publication} · Verification {r.Verification}")
+            .AppendLine($"{r.Schema} · {run.Contract.ContractSha256()}")
+            .AppendLine("Results apply only to the requested selections and operator budget.")
             .AppendLine($"Request {r.RequestSha256} · reported snapshot {r.SnapshotSha256}")
             .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
             .AppendLine($"Producer {run.ProducerImageSha256} · runtime {run.RuntimeIdentitySha256} · response {run.StdoutSha256}")
@@ -31,7 +33,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
                 .AppendLine($"Architecture checkpoint {v.ArchitectureCheckpointSha256} → HWIR checkpoint {v.HwirCheckpointSha256} · HWIR {v.HwirSha256}");
         }
         foreach (var item in r.Infeasible)
-            text.AppendLine($"{item.Selection} · {item.ReasonCode} · {item.Required?.Argument()} · {item.Reason[..Math.Min(320, item.Reason.Length)]}");
+            text.AppendLine($"{item.Selection} · {item.ReasonCode} · required {item.Required?.Argument() ?? "n/a"} · available {item.Available?.Argument() ?? "n/a"} · lower bound {item.IsLowerBound} · {item.Reason}");
         return text.ToString();
     }
 

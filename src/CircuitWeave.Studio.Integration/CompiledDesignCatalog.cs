@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Contracts;
+using System.Collections.Immutable;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -18,6 +19,31 @@ public sealed record StudioPhysicalVariantIdentity(string RootId, string Profile
     string? Selection)
 {
     public string? HwirCheckpointSha256 { get; init; }
+}
+
+// A local locator only. Every operation requires a fresh authoritative comparison.
+public sealed record CSharpHlsVariantRoot(string Stage, string StageKeySha256, string ArtifactSha256);
+public sealed record CSharpHlsVariantPin(string SourceProjectId, string VariantProjectId, Guid RetentionId,
+    string CaptureSha256, string SnapshotSha256, string CompilerGraphSha256,
+    ImmutableArray<CSharpHlsVariantRoot> Roots)
+{
+    public string LocatorSha256() => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(this)));
+
+    public void Validate(string? capture, string? bir, StudioRamArchitecture architecture)
+    {
+        static bool Digest(string? pin) => pin is { Length: 64 } && pin.All(char.IsAsciiHexDigitLower);
+        if (string.IsNullOrWhiteSpace(SourceProjectId) || string.IsNullOrWhiteSpace(VariantProjectId) ||
+            SourceProjectId.Length > 128 || VariantProjectId.Length > 128 || SourceProjectId == VariantProjectId ||
+            SourceProjectId.Any(char.IsControl) || VariantProjectId.Any(char.IsControl) || RetentionId == Guid.Empty ||
+            !Digest(CaptureSha256) || CaptureSha256 != capture || !Digest(SnapshotSha256) || !Digest(CompilerGraphSha256) ||
+            Roots.IsDefault || Roots.Length != 3 ||
+            Roots.Any(x => x is not { Stage: "checkpoint" } || !Digest(x.StageKeySha256) || !Digest(x.ArtifactSha256)) ||
+            Roots.Select(x => x.StageKeySha256).Distinct().Count() != 3 ||
+            !Roots.Select(x => x.StageKeySha256).ToHashSet(StringComparer.Ordinal).SetEquals(
+                [bir!, architecture.ArchitectureCheckpointSha256!, architecture.HwirCheckpointSha256!]))
+            throw new InvalidDataException("HB catalog locator differs from the published capture or checkpoint lineage.");
+    }
 }
 
 public sealed record StudioCatalogArtifact(
@@ -61,6 +87,7 @@ public sealed record StudioCompiledDesign(
     public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
     public string? RamRuntimeIdentity { get; internal init; }
     public string? RamBirCheckpointSha256 { get; internal init; }
+    public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -122,7 +149,7 @@ public sealed class CompiledDesignCatalog
 
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
-        string runtimeIdentity, string? birCheckpointSha256 = null)
+        string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         if (string.IsNullOrWhiteSpace(runtimeIdentity) || !Digest(architecture.RequestSha256) ||
@@ -149,7 +176,7 @@ public sealed class CompiledDesignCatalog
             DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
-                RamBirCheckpointSha256 = birCheckpointSha256 } }),
+                RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator } }),
             PublicationArtifacts);
     }
 
