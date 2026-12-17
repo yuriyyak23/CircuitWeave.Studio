@@ -10,14 +10,17 @@ internal static class SavedRamVariants
     private const int MaximumPackages = 24;
     private const int MaximumDirectoryEntries = 256;
 
+    internal static string RuntimeIdentity(CSharpHlsHostReceipt receipt) =>
+        string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
+            receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
+
     internal static async Task<StudioWorkspaceSession> BindAsync(StudioWorkspaceSession session,
         string ramRecord, CancellationToken token)
     {
         var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
         var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
         var receipt = ram.Receipt;
-        string runtimeIdentity = string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
-            receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
+        string runtimeIdentity = RuntimeIdentity(receipt);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
             ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256, ram.BridgePin) };
     }

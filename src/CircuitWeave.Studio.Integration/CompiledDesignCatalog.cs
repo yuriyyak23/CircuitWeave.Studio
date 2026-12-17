@@ -161,7 +161,14 @@ public sealed class CompiledDesignCatalog
             birCheckpointSha256 is not null && (!Digest(birCheckpointSha256) ||
                 Same(birCheckpointSha256, architecture.ArchitectureCheckpointSha256) ||
                 Same(birCheckpointSha256, architecture.HwirCheckpointSha256)) ||
+            result.Profile != StudioCSharpHlsTransitionProfile.TransactionFsm ||
+            result.EvidenceStatus != StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched ||
             result.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
+            !Same(architecture.Metrics.HwirSha256, result.HwirSha256) ||
+            !Same(architecture.Metrics.BirSha256, architecture.RamBirSha256) ||
+            !Same(architecture.Allocation.BirSha256, architecture.RamBirSha256) ||
+            architecture.Metrics.SharedOpcode != architecture.SharedOpcode ||
+            architecture.Allocation.Opcode != architecture.SharedOpcode ||
             result.TransactionCompletion is not { } completion ||
             loop.MaximumEnabledEdges != completion.MaximumCompletionEnabledEdges ||
             Designs is not [var design] || design.Key != DefaultDesign || design.RootId != rootId ||
@@ -196,6 +203,14 @@ public sealed class CompiledDesignCatalog
             return "different snapshot";
         if (!string.Equals(a.RequestSha256, b.RequestSha256, StringComparison.OrdinalIgnoreCase))
             return "same BIR, different request without input equivalence evidence";
+        if (left.RamCompletion is not { } first || right.RamCompletion is not { } second ||
+            first.Schema != second.Schema || first.Kind != second.Kind || first.ClockDomain != second.ClockDomain ||
+            first.StartPolicy != second.StartPolicy || first.CompletionSignal != second.CompletionSignal ||
+            first.EnableSignal != second.EnableSignal || first.StallSemantics != second.StallSemantics)
+            return "different transaction interface or timing contract";
+        // Physical edge bounds may differ for the same bounded-variable transaction.
+        if (!left.RamArchitecture.Allocation.Banks.SequenceEqual(right.RamArchitecture.Allocation.Banks))
+            return "different RAM bank layout";
         return a.RuntimeIdentity == b.RuntimeIdentity ? null : "different runtime or toolchain";
     }
 

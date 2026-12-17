@@ -272,30 +272,11 @@ internal static class CSharpHlsBuildCoordinator
         Func<CSharpHlsProducerHost.RamExplorationRun, Task<StudioRamStructuralReport.Variant?>>? choose = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
-        var dispatcher = choose is null ? null : Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()
-            ?? throw new InvalidOperationException("RAM selection requires an active UI dispatcher.");
-        async Task<StudioRamStructuralReport.Variant?> SelectAsync(CSharpHlsProducerHost.RamExplorationRun report)
-        {
-            var completion = new TaskCompletionSource<StudioRamStructuralReport.Variant?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var queued = token.Register(() => completion.TrySetCanceled(token));
-            if (!dispatcher!.TryEnqueue(async () =>
-            {
-                queued.Unregister();
-                try
-                {
-                    token.ThrowIfCancellationRequested();
-                    completion.TrySetResult(await choose!(report));
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { completion.TrySetCanceled(token); }
-                catch (Exception error) { completion.TrySetException(error); }
-            })) throw new InvalidOperationException("RAM selection dispatcher closed.");
-            return await completion.Task.ConfigureAwait(false);
-        }
-        await using var preview = await CSharpHlsProducerHost.PrepareAsync(producerProfile,
-            hostProfile, request, token, memoryBir: intent);
+        await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
+            producerProfile, hostProfile, request, token, memoryBir: intent), token).ConfigureAwait(false);
         return await RunAfterApprovalAsync(preview, approve, token,
             (run, grant, ct) => CSharpHlsProducerHost.ExploreRamAsync(run, grant, cancellationToken: ct,
-                choose: choose is null ? null : SelectAsync))
+                choose: choose))
             .ConfigureAwait(false);
     }
 
@@ -307,8 +288,8 @@ internal static class CSharpHlsBuildCoordinator
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(intent);
-        await using var preview = await CSharpHlsProducerHost.PrepareAsync(producerProfile,
-            hostProfile, request, token, memoryBir: intent);
+        await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
+            producerProfile, hostProfile, request, token, memoryBir: intent), token).ConfigureAwait(false);
         if (intent.StopAfterBir)
             return (await RunAfterApprovalAsync(preview, approve, token, RunStageAsync), null);
         var candidate = await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync);
@@ -348,9 +329,16 @@ internal static class CSharpHlsBuildCoordinator
         where TResult : class
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!await approve(preview).ConfigureAwait(false)) return null;
+        bool accepted = await approve(preview).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        return await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);
+        if (!accepted) return null;
+        var result = await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            if (result is IAsyncDisposable owned) await owned.DisposeAsync().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return result;
     }
 
     private static CSharpHlsScheduledInput RequireStage(CSharpHlsScheduledInput? scheduled) =>

@@ -44,7 +44,9 @@ public enum StudioCompilerService
 {
     StructuralSearch, DeclaredBoundedTiming, LoopWitness, RamChannelPools,
     GenericResourcePools, ExecutionModelSelection, ArchitectureIntent, ExactTiming,
-    MemoryPortConstraints, AllocationLineage, MeasuredQor
+    MemoryPortConstraints, AllocationLineage, MeasuredQor,
+    StructuralHwirStop, RegisteredUnits, ArchitectureStop, ExactHwirResume, RtlEmission, CandidatePublication,
+    MultiRoot, Hierarchy, Pipelined, Elastic, TargetAwareSearch
 }
 
 public enum StudioCompilerServiceStatus { Unsupported, Supported }
@@ -74,9 +76,12 @@ public sealed record StudioRamStructuralCapabilities(string Schema, string Resul
     public StudioCompilerServiceStatus SupportFor(StudioCompilerService service) =>
         ResultFormat is V1 or V2 && this == ForFormat(ResultFormat) &&
         service is StudioCompilerService.StructuralSearch or StudioCompilerService.DeclaredBoundedTiming or
-            StudioCompilerService.LoopWitness or StudioCompilerService.RamChannelPools
+            StudioCompilerService.LoopWitness or StudioCompilerService.RamChannelPools or
+            StudioCompilerService.StructuralHwirStop
             ? StudioCompilerServiceStatus.Supported : StudioCompilerServiceStatus.Unsupported;
 
+    // Only discovery and its HWIR stop are advertised by ram-capabilities.
+    // Other operations require separate producer evidence, even for the same image.
     public string ContractSha256() => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(this, JsonSerializerOptions.Web)));
 
@@ -155,7 +160,9 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     {
         "CandidateOnly" => StudioRamDisposition.CandidateFound,
         "Infeasible" => StudioRamDisposition.LegacyNoCandidate,
-        _ => Enum.Parse<StudioRamDisposition>(Status, ignoreCase: false)
+        _ when Enum.TryParse<StudioRamDisposition>(Status, false, out var value) &&
+            value != StudioRamDisposition.LegacyNoCandidate && value.ToString() == Status && Enum.IsDefined(value) => value,
+        _ => throw new InvalidDataException("Unknown structural search disposition.")
     };
 
     private StudioRamDisposition ExpectedDisposition()
@@ -215,7 +222,9 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
             blocks.Contains(r.Loop.Entry) && blocks.Contains(r.Loop.Header) &&
             blocks.Contains(r.Loop.Preheader) && blocks.Contains(r.Loop.Latch) &&
             phases.Select(p => p.Phase).SequenceEqual(Enumerable.Range(1, phases.Length)) &&
-            !r.Banks.IsEmpty && r.Banks.Length == r.Loop.Banks.Length &&
+            phases.All(p => (p.TrueTarget is null || blocks.Contains(p.TrueTarget)) &&
+                (p.FalseTarget is null || blocks.Contains(p.FalseTarget))) &&
+            r.Banks.Length is >= 1 and <= 4 && r.Banks.Length == r.Loop.Banks.Length &&
             r.Banks.Select(b => b.Target).Distinct(StringComparer.Ordinal).Count() == r.Banks.Length &&
             r.Fields.Select(f => f.Target).Distinct(StringComparer.Ordinal).Count() == r.Fields.Length &&
             !r.Fields.Where((f, index) => f.Ordinal != index || string.IsNullOrWhiteSpace(f.Target)).Any());
@@ -241,18 +250,28 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                 (budget is null || budget.Allows(row.PhysicalOperators)) &&
                 v.LogicalMaximumEnabledEdges == r.Loop.MaximumEnabledEdges &&
                 row.Timing is { MinimumEnabledEdges: > 0, TimingKind: 0, LaunchPolicy: 0, CompletionProtocol: 0, StallPolicy: 0 } &&
+                !string.IsNullOrWhiteSpace(row.Timing.ClockPort) && !string.IsNullOrWhiteSpace(row.Timing.EnablePort) &&
+                !string.IsNullOrWhiteSpace(row.Timing.CompletionPort) &&
                 row.Timing.MinimumEnabledEdges <= row.Timing.MaximumEnabledEdges &&
                 row.Timing.MaximumEnabledEdges == v.PhysicalMaximumEnabledEdges &&
                 row.DeclaredInitiationIntervalCeilingEnabledEdges == v.PhysicalMaximumEnabledEdges &&
-                row.ChannelPools.All(p => p is { Capacity: > 0, Width: > 0, PeakConcurrentIssues: >= 0 } &&
+                row.ChannelPools.All(p => p is { Capacity: > 0, Width: > 0, PeakConcurrentIssues: > 0 } &&
                     p.PeakConcurrentIssues <= p.Capacity && p.ChannelIds.Length == p.Capacity &&
                     !p.ChannelIds.Any(string.IsNullOrWhiteSpace)) &&
                 row.UnitReservations.All(u => u is { Capacity: > 0, Timing: { ResultLatency: >= 0, Occupancy: > 0, IssueInterval: > 0 } }));
             var lanes = row.ChannelPools.SelectMany(pool => pool.ChannelIds).ToArray();
+            Require(row.ChannelPools.Select(p => (p.Opcode, p.Width, p.Signed)).Distinct().Count() == row.ChannelPools.Length &&
+                (v.Selection switch
+                {
+                    "dedicated" => lanes.Length == 0,
+                    "mul3" => lanes.Length > 0 && row.ChannelPools.All(p => p.Opcode == "mul"),
+                    _ => row.ChannelPools.Select(p => p.Opcode).ToHashSet(StringComparer.Ordinal).SetEquals(["add", "mul"])
+                }));
+            var expectedTiming = v.Selection == "mul3" ? new StudioRamUnitTiming(3, 3, 4) : new StudioRamUnitTiming(0, 1, 1);
             Require(lanes.Length == row.UnitReservations.Length && lanes.Length == row.Metrics.SharedUnits &&
                 lanes.Distinct(StringComparer.Ordinal).Count() == lanes.Length &&
                 lanes.ToHashSet(StringComparer.Ordinal).SetEquals(row.UnitReservations.Select(u => u.UnitId)) &&
-                row.UnitReservations.All(u => u.Capacity == 1 &&
+                row.UnitReservations.All(u => u.Capacity == 1 && u.Timing == expectedTiming &&
                     (u.StructuralMinimumIntraTransactionIssueGapEnabledEdges is not { } gap ||
                         gap >= Math.Max(u.Timing.IssueInterval, u.Timing.Occupancy))));
             if (StudioRamChannelCapacity.Parse(v.Selection) is { } capacity)
@@ -267,7 +286,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         return r;
     }
 
-    private static bool Pin(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
+    private static bool Pin(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
     private static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool valid)
     {
         if (!valid) throw new InvalidDataException("RAM structural evidence differs from the approved search or negotiated Core contract.");

@@ -8,9 +8,9 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 /// <summary>Diagnostic snapshot of a failed run's retained, digest-checked artifacts.</summary>
 public sealed class CSharpHlsPartialRamStage
 {
-    private readonly byte[] content;
+    private readonly ReadOnlyMemory<byte> content;
 
-    internal CSharpHlsPartialRamStage(string stage, string checkpointSha256, byte[] content)
+    internal CSharpHlsPartialRamStage(string stage, string checkpointSha256, ReadOnlyMemory<byte> content)
     {
         Stage = stage;
         CheckpointSha256 = checkpointSha256;
@@ -30,14 +30,14 @@ public sealed class CSharpHlsPartialRamStage
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, PageCount);
         int start = Boundary(index);
         int end = Boundary(index + 1);
-        return Encoding.UTF8.GetString(content, start, end - start);
+        return Encoding.UTF8.GetString(content.Span[start..end]);
     }
 
     // Both neighboring pages use the same boundary, including for multi-byte UTF-8.
     private int Boundary(int index)
     {
         int offset = Math.Min(index * PageBytes, content.Length);
-        while (offset > 0 && offset < content.Length && (content[offset] & 0xc0) == 0x80) offset--;
+        while (offset > 0 && offset < content.Length && (content.Span[offset] & 0xc0) == 0x80) offset--;
         return offset;
     }
 
@@ -64,7 +64,7 @@ public static partial class CSharpHlsProducerHost
         var lineage = await ReadRamLineageAsync(root, partial.Bir.CheckpointSha256, partial.Architecture.CheckpointSha256,
             partial.Hwir.CheckpointSha256, partial.ArtifactSha256,
             intent.Search is null ? intent.SharedOpcode : failedSelection == "dedicated" ? null : failedSelection,
-            MaximumPartialStageBytes, token).ConfigureAwait(false);
+            MaximumPartialStageBytes, token, expectedBir: intent.PhysicalPlan?.Metrics.BirSha256).ConfigureAwait(false);
         return Array.AsReadOnly(new CSharpHlsPartialRamStage[]
         {
             new(partial.Bir.Stage, partial.Bir.CheckpointSha256, lineage.BirPayload),
@@ -77,7 +77,8 @@ public static partial class CSharpHlsProducerHost
         byte[] ArchitectureManifest, byte[] HwirManifest);
 
     private static async Task<RamLineage> ReadRamLineageAsync(string root, string birPin, string architecturePin,
-        string hwirPin, string artifactPin, string? policy, int limit, CancellationToken token)
+        string hwirPin, string artifactPin, string? policy, int limit, CancellationToken token,
+        Func<string, byte[]>? retained = null, string? expectedBir = null)
     {
         var bir = await ReadAsync(birPin, [0, 1]).ConfigureAwait(false);
         var architecture = await ReadAsync(architecturePin, [0, 1, 2]).ConfigureAwait(false);
@@ -88,7 +89,12 @@ public static partial class CSharpHlsProducerHost
 
         using var architectureDoc = JsonDocument.Parse(architecture.Payload, PartialStageJson);
         var physical = architectureDoc.RootElement;
-        if (physical.GetProperty("Schema").GetString() != "circuitweave.memory-architecture-checkpoint/v3" ||
+        if (physical.EnumerateObject().Count() != (policy is null ? 4 : 5) ||
+            physical.GetProperty("Schema").GetString() != "circuitweave.memory-architecture-checkpoint/v3" ||
+            physical.GetProperty("Allocation") is not { ValueKind: JsonValueKind.Object } allocation ||
+            allocation.GetProperty("Opcode").GetString() != policy ||
+            expectedBir is not null && !EqualDigest(allocation.GetProperty("BirSha256").GetString() ?? "", expectedBir) ||
+            allocation.TryGetProperty("MemorySchedule", out _) ||
             physical.GetProperty("Implementation").GetString() != "transaction-fsm/v1" ||
             !EqualDigest(physical.GetProperty("Bir").GetString() ?? "", birPin) ||
             (physical.TryGetProperty("TemporalUnit", out var opcode) ? opcode.GetString() : null) !=
@@ -96,7 +102,10 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("RAM Architecture does not bind the approved allocation and BIR.");
         using var hwirDoc = JsonDocument.Parse(hwir.Payload, PartialStageJson);
         var retainedHwir = hwirDoc.RootElement;
-        if (retainedHwir.GetProperty("Schema").GetString() != "circuitweave.memory-hwir-checkpoint/v1" ||
+        if (retainedHwir.EnumerateObject().Count() != 5 ||
+            retainedHwir.GetProperty("Ports").ValueKind != JsonValueKind.Array ||
+            retainedHwir.GetProperty("Nodes").ValueKind != JsonValueKind.Array ||
+            retainedHwir.GetProperty("Schema").GetString() != "circuitweave.memory-hwir-checkpoint/v1" ||
             !EqualDigest(retainedHwir.GetProperty("Architecture").GetString() ?? "", architecturePin))
             throw new InvalidDataException("RAM HWIR does not bind the retained Architecture.");
         byte[] artifact = ReadPinnedPayload(retainedHwir.GetProperty("Bytes"), artifactPin);
@@ -108,13 +117,20 @@ public static partial class CSharpHlsProducerHost
 
         async Task<(string[] Keys, byte[] Payload, byte[] Manifest)> ReadAsync(string pin, int[] steps)
         {
-            string path = Path.Combine(root, pin.ToLowerInvariant() + ".cw-stage");
-            byte[] bytes = await ReadRamCatalogFileAsync(path, limit, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (pin is not { Length: 64 } || !pin.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Malformed RAM stage digest.");
+            byte[] bytes = retained is null
+                ? await ReadRamCatalogFileAsync(Path.Combine(root, pin.ToLowerInvariant() + ".cw-stage"), limit, token).ConfigureAwait(false)
+                : retained(pin);
+            if (bytes.Length < 1 || bytes.Length > limit)
+                throw new InvalidDataException("RAM stage exceeds the manifest size limit.");
             if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), pin))
                 throw new InvalidDataException("RAM checkpoint bytes differ from their reported pin.");
             using var document = JsonDocument.Parse(bytes, PartialStageJson);
             var entry = document.RootElement;
-            if (entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
+            if (entry.EnumerateObject().Count() != 4 || entry.GetProperty("Graph").EnumerateObject().Count() != 1 ||
+                entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
                 throw new InvalidDataException("Unsupported RAM checkpoint envelope.");
             var graph = entry.GetProperty("Graph").GetProperty("Keys");
             if (graph.GetArrayLength() != steps.Length)
@@ -125,7 +141,7 @@ public static partial class CSharpHlsProducerHost
                 var row = graph[i];
                 string? key = row.GetProperty("Digest").GetString();
                 var parents = row.GetProperty("Dependencies");
-                if (row.GetProperty("Step").GetInt32() != steps[i] ||
+                if (row.EnumerateObject().Count() != 3 || row.GetProperty("Step").GetInt32() != steps[i] ||
                     key is not { Length: 64 } || !key.All(char.IsAsciiHexDigitLower) ||
                     keys.Take(i).Contains(key, StringComparer.Ordinal) ||
                     parents.GetArrayLength() != (i == 0 ? 0 : 1) ||

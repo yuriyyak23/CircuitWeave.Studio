@@ -3,6 +3,36 @@ using System.Globalization;
 
 namespace CircuitWeave.Studio.Integration;
 
+// Consumer projection of Core RamStagedPolicy. Recognizing a selector never grants execution.
+public enum StudioRamRegisteredOperations { None, Add, Subtract, Multiply, AddAndMultiply }
+
+public sealed record StudioRamStagedPolicy(int? WritePorts, StudioRamRegisteredOperations Registered)
+{
+    public int? ReadPorts => WritePorts.HasValue ? 1 : null;
+
+    public static StudioRamStagedPolicy? Parse(string? selection)
+    {
+        if (selection is null || !selection.StartsWith("v1-", StringComparison.Ordinal)) return null;
+        var tail = selection[3..];
+        int? writes = null;
+        if (tail is ['r', '1', 'w', >= '1' and <= '4', ..])
+        {
+            writes = tail[3] - '0';
+            if (tail.Length == 4) return new(writes, StudioRamRegisteredOperations.None);
+            if (tail[4] != '+') return null;
+            tail = tail[5..];
+        }
+        return tail switch
+        {
+            "reg-add" => new(writes, StudioRamRegisteredOperations.Add),
+            "reg-sub" => new(writes, StudioRamRegisteredOperations.Subtract),
+            "reg-mul" => new(writes, StudioRamRegisteredOperations.Multiply),
+            "reg-add,mul" => new(writes, StudioRamRegisteredOperations.AddAndMultiply),
+            _ => null
+        };
+    }
+}
+
 public sealed record StudioRamUnitTiming(int ResultLatency, int Occupancy, int IssueInterval);
 public sealed record StudioRamUnitUse(string Result, string OriginalNode, int Phase, string Left, string Right,
     string? LeftMux, string? RightMux, IReadOnlyList<string> Consumers);

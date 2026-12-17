@@ -79,6 +79,21 @@ public static partial class CSharpHlsProducerHost
                     !EqualDigest(InspectRamBir(frozen)!.BoundarySha256, saved.Architecture.RamBirSha256))
                     throw new InvalidDataException("The retained BIR checkpoint bytes differ from the saved pin.");
                 await File.WriteAllBytesAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
+                if (!retainInBridge && saved.Architecture is
+                    { ArchitectureCheckpointSha256: { } arch, HwirCheckpointSha256: { } hwir })
+                {
+                    // Local cache only. Reuse the approved manifests, or validate the direct build's stage store.
+                    var selected = run.RetainedPhysicalPlan;
+                    var lineage = selected is null
+                        ? await ReadRamLineageAsync(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(run.PublicationPath)!)!, "stages"),
+                            pin, arch, hwir, saved.Architecture.HwirSha256, saved.Architecture.SharedOpcode,
+                            64 * 1024 * 1024, token, expectedBir: saved.Architecture.RamBirSha256).ConfigureAwait(false)
+                        : null;
+                    await File.WriteAllBytesAsync(RetainedBirPath(recordPath, arch),
+                        selected?.ArchitectureManifest ?? lineage!.ArchitectureManifest, token).ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(RetainedBirPath(recordPath, hwir),
+                        selected?.HwirManifest ?? lineage!.HwirManifest, token).ConfigureAwait(false);
+                }
             }
             if (retainInBridge)
             {
@@ -152,6 +167,44 @@ public static partial class CSharpHlsProducerHost
         return await ReadRamResumeInputsAsync(recordPath, variant, path, token).ConfigureAwait(false);
     }
 
+    public static async Task<CSharpHlsMemoryBirInput> ResumeSavedPhysicalAsync(string recordPath,
+        CSharpHlsSavedRamVariant saved, CSharpHlsStageCheckpoint bir, CancellationToken token)
+    {
+        var design = saved.Architecture;
+        if (saved.BirCheckpointSha256 is not { } pin || !EqualDigest(pin, bir.Sha256) ||
+            design.ArchitectureCheckpointSha256 is not { } arch || design.HwirCheckpointSha256 is not { } hwir ||
+            EqualDigest(pin, arch) || EqualDigest(pin, hwir) || EqualDigest(arch, hwir))
+            throw new InvalidDataException("Exact RAM lineage unavailable. Explicitly select a new BIR allocation or search.");
+        string directory = Path.GetDirectoryName(SafeToolPaths.RequireCanonicalAbsolute(recordPath))!;
+        Func<string, byte[]>? retained = null;
+        if (saved.BridgePin is not null)
+        {
+            var pair = await WithBridgeAsync(session => session.OpenPhysical(saved, token), token).ConfigureAwait(false);
+            retained = key => key == pin ? bir.Bytes.ToArray() : key == arch ? pair.Architecture : pair.Hwir;
+        }
+        RamLineage lineage;
+        try
+        {
+            lineage = await ReadRamLineageAsync(directory, pin, arch, hwir, design.HwirSha256,
+                design.SharedOpcode, 64 * 1024 * 1024, token, retained, design.RamBirSha256).ConfigureAwait(false);
+        }
+        catch (FileNotFoundException ex) when (saved.BridgePin is null)
+        {
+            throw new InvalidDataException("Local cache lacks the exact physical checkpoints. Choose a fresh allocation or search explicitly.", ex);
+        }
+        token.ThrowIfCancellationRequested();
+        var receipt = saved.Receipt;
+        return new(false, bir)
+        {
+            SharedOpcode = design.SharedOpcode,
+            SavedPlan = new(design.RequestSha256, design.SnapshotSha256, pin, arch, hwir,
+                design.Metrics, saved.Loop.LogicalMaximumEnabledEdges, saved.Loop.MaximumEnabledEdges,
+                receipt.ProducerIdentitySha256, receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256,
+                receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256,
+                receipt.ManifestSha256, lineage.ArchitectureManifest, lineage.HwirManifest)
+        };
+    }
+
     private static async Task<byte[]> ReadRamCatalogFileAsync(string path, int limit, CancellationToken token)
     {
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
@@ -175,6 +228,12 @@ public static partial class CSharpHlsProducerHost
         }) ?? throw new InvalidDataException("Missing RAM catalog record.");
         var receipt = record.Receipt;
         if (record.Schema != RamCatalogSchema || receipt.Schema != HostReceiptSchema || receipt.ExitCode != 0 ||
+            receipt.OutputFiles.Count is < 2 or > MaximumOutputFiles || receipt.OutputFiles.Any(file => file is null) ||
+            new[] { receipt.RequestSha256, receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
+                receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256,
+                receipt.FirtoolRuntimeIdentitySha256, receipt.FirtoolSha256, receipt.ManifestSha256,
+                receipt.StandardErrorSha256, receipt.StandardOutputSha256 }
+                .Any(pin => pin is not { Length: 64 } || !pin.All(Uri.IsHexDigit)) ||
             !EqualDigest(Convert.ToHexString(SHA256.HashData(record.Response)), receipt.StandardOutputSha256))
             throw new InvalidDataException("RAM catalog response pins differ.");
         byte[] request = await ReadRamCatalogFileAsync(Path.Combine(directory, "request.json"), MaximumRequestBytes, token)

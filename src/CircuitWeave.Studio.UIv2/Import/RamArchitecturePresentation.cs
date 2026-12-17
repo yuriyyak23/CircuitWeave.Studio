@@ -17,6 +17,15 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"{r.Disposition()} · {r.EvidenceScope} · Publication {r.Publication} · Verification {r.Verification}")
             .AppendLine($"{r.Schema} · {run.Contract.ContractSha256()}")
             .AppendLine("Results apply only to the requested selections and operator budget.")
+            .AppendLine(r.Disposition() switch
+            {
+                StudioRamDisposition.SearchExhausted or StudioRamDisposition.LegacyNoCandidate =>
+                    "No candidate found. This does not prove infeasibility.",
+                StudioRamDisposition.LowerBoundExceeded => "Reported lower bounds exceed the requested budget.",
+                StudioRamDisposition.MeasuredBudgetExceeded => "Measured HWIR operator counts exceed the budget.",
+                _ => "Search stops at HWIR. RTL and publication require a separate approval."
+            })
+            .AppendLine("Core objectives · " + string.Join(", ", r.Objectives.Select(x => $"{x.Name} ({x.Unit})")))
             .AppendLine($"Request {r.RequestSha256} · reported snapshot {r.SnapshotSha256}")
             .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
             .AppendLine($"Producer {run.ProducerImageSha256} · runtime {run.RuntimeIdentitySha256} · response {run.StdoutSha256}")
@@ -27,6 +36,10 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         var front = r.Pareto.Selections.ToHashSet(StringComparer.Ordinal);
         foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
         {
+            foreach (var pool in row.ChannelPools)
+                text.AppendLine($"{v.Selection} · {pool.Opcode} {pool.Width}-bit · capacity {pool.Capacity} · peak issues {pool.PeakConcurrentIssues}");
+            foreach (var group in row.UnitReservations.GroupBy(x => x.Timing))
+                text.AppendLine($"{v.Selection} · {group.Count()} FU · latency {group.Key.ResultLatency} · occupancy {group.Key.Occupancy} · issue interval {group.Key.IssueInterval} enabled edges");
             text.AppendLine($"{v.Selection}{(front.Contains(v.Selection) ? " · Pareto" : "")} · {row.PhysicalOperators.Argument()} HWIR operators")
                 .AppendLine($"{row.HwirNodes} nodes · {row.Metrics.Operations} operations · {row.Metrics.Registers} registers · {row.Muxes} muxes")
                 .AppendLine($"Completion {row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} · declared II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges} enabled edges")

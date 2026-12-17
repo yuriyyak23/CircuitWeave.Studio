@@ -64,6 +64,7 @@ internal sealed class StudioRoot : Component
     private bool _closing;
     private readonly OwnedOperationGroup _rootOperations = new();
     private CancellationTokenSource _ramPublicationLifetime = new();
+    private CancellationTokenSource? _hardwareImportLifetime;
     private readonly GtkWaveJobLifetime _viewerJobs = new();
     private readonly PhysicalOperationLane _physicalLane = new();
     private long _physicalContextEpoch;
@@ -265,7 +266,8 @@ internal sealed class StudioRoot : Component
             if (record is null || variant.Design.Key != key && !CurrentRamChoices().Contains(variant)) return;
             using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
             if (owned is null) return;
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
+            var operationLifetime = _ramPublicationLifetime;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token);
             var token = cancellation.Token;
             try
             {
@@ -277,6 +279,7 @@ internal sealed class StudioRoot : Component
                     throw new InvalidOperationException("Studio window is unavailable.");
                 var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token);
                 if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                    SavedRamVariants.RuntimeIdentity(saved.Receipt) != variant.Design.RamRuntimeIdentity ||
                     saved.BridgePin?.LocatorSha256() != variant.Design.RamRetentionLocator?.LocatorSha256() ||
                     saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256 ||
                     saved.Architecture.HwirSha256 != variant.Design.RamArchitecture.HwirSha256 ||
@@ -304,10 +307,15 @@ internal sealed class StudioRoot : Component
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true };
-                var intent = new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
-                    { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget };
+                var intent = requested.Exact
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedPhysicalAsync(record, saved, inputs.Checkpoint, token), token)
+                    : new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
+                        { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget };
+                token.ThrowIfCancellationRequested();
                 StudioRamStructuralReport.Variant? selectedRow = null;
-                async Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview)
+                var dispatcher = window.DispatcherQueue;
+                Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview) =>
+                    HardwareSourceExportDialog.DispatchAsync(dispatcher, token, async () =>
                 {
                     token.ThrowIfCancellationRequested();
                     if (!CanUseCurrentPublication()) return false;
@@ -331,28 +339,38 @@ internal sealed class StudioRoot : Component
                                 $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
                                 $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
                                 $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
-                                (intent.Search is null ? selectedRow is null ? "Target · Candidate publication with RTL" :
-                                    $"Separate single-policy build with RTL · no search budget · required HWIR {selectedRow.HwirSha256}" :
+                                (intent.Search is not null ? "" : saved.BridgePin is null ?
+                                    "New variant storage · local checkpoint cache only\n" :
+                                    "New variant storage · retain exact roots in HardwareBridge\n") +
+                                (intent.Search is null ? selectedRow is null ? requested.Exact ? "Exact saved HWIR · RTL candidate" : "Fresh allocation from BIR · RTL candidate" :
+                                    $"Resume exact HWIR {selectedRow.HwirSha256} · RTL candidate · verification NotRun" :
                                     $"Check Core capabilities and explore HWIR including base policies · budget {intent.Budget?.Argument() ?? "none"} · no publication")
                         } }
                     };
-                    using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+                    using var cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
                     return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
                         !token.IsCancellationRequested && CanUseCurrentPublication();
-                }
+                });
                 if (intent.Search is not null)
                 {
                     var exploration = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(profile, host, inputs.Request,
-                        intent, ApproveRamAsync, token, mode, async report =>
+                        intent, ApproveRamAsync, token, mode, report =>
+                        HardwareSourceExportDialog.DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, token, async () =>
                         {
                             if (!CanUseCurrentPublication()) return null;
                             if (report.Report.BirSha256 != saved.Architecture.RamBirSha256 ||
                                 report.Report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
                                 throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
                             return await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
-                        });
+                        }));
                     token.ThrowIfCancellationRequested();
-                    if (exploration?.SelectedPlan is not { } plan || !CanUseCurrentPublication()) return;
+                    if (!CanUseCurrentPublication()) return;
+                    if (exploration?.SelectedPlan is not { } plan)
+                    {
+                        setMessage(exploration is null ? "RAM search cancelled." :
+                            $"HWIR · {exploration.Report.Disposition()} · no selection · publication NotRun");
+                        return;
+                    }
                     selectedRow = plan.Row;
                     intent = exploration.Resume(inputs.Checkpoint);
                 }
@@ -367,16 +385,7 @@ internal sealed class StudioRoot : Component
                     !string.Equals(run.HostReceipt.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                     rebuilt.SnapshotSha256 != saved.Architecture.SnapshotSha256 ||
                     rebuilt.RamBirSha256 != saved.Architecture.RamBirSha256 ||
-                    rebuilt.SharedOpcode != intent.SharedOpcode ||
-                    selectedRow is not null && (rebuilt.HwirSha256 != selectedRow.HwirSha256 ||
-                        rebuilt.ArchitectureCheckpointSha256 != selectedRow.ArchitectureCheckpointSha256 ||
-                        rebuilt.HwirCheckpointSha256 != selectedRow.HwirCheckpointSha256) ||
-                    intent.SharedOpcode == saved.Architecture.SharedOpcode &&
-                        (rebuilt.HwirSha256 != saved.Architecture.HwirSha256 ||
-                         saved.Architecture.ArchitectureCheckpointSha256 is { } expectedArchitecture &&
-                            rebuilt.ArchitectureCheckpointSha256 != expectedArchitecture ||
-                         saved.Architecture.HwirCheckpointSha256 is { } expectedHwir &&
-                            rebuilt.HwirCheckpointSha256 != expectedHwir))
+                    rebuilt.SharedOpcode != intent.SharedOpcode)
                     throw new InvalidDataException("The resumed candidate differs from the retained BIR, requested allocation, or expected reproducible HWIR.");
                 if (string.Equals(run.HostReceipt.ManifestSha256, saved.Receipt.ManifestSha256, StringComparison.OrdinalIgnoreCase))
                 {
@@ -386,14 +395,15 @@ internal sealed class StudioRoot : Component
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
                 await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
-                    token, retainBir: inputs.Checkpoint);
+                    token, retainBir: inputs.Checkpoint, retainInBridge: saved.BridgePin is not null);
                 token.ThrowIfCancellationRequested();
                 if (CanUseCurrentPublication()) await OpenAsync(
                     new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                if (CanUseCurrentPublication()) setMessage("RAM resume cancelled.");
+                if (CanUseCurrentPublication() && ReferenceEquals(_ramPublicationLifetime, operationLifetime))
+                    setMessage("RAM resume cancelled.");
             }
             catch (Exception error) when (error is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -402,13 +412,13 @@ internal sealed class StudioRoot : Component
             }
             catch (CSharpHlsBackendException error)
             {
-                if (CanUseCurrentPublication()) setMessage(error.Message);
+                if (!token.IsCancellationRequested && CanUseCurrentPublication()) setMessage(error.Message);
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or InvalidOperationException or FormatException or KeyNotFoundException or
                 System.Text.Json.JsonException or System.Runtime.InteropServices.COMException)
             {
-                if (CanUseCurrentPublication()) setMessage("RAM resume refused · " + error.Message);
+                if (!token.IsCancellationRequested && CanUseCurrentPublication()) setMessage("RAM resume refused · " + error.Message);
             }
         }
 
@@ -624,6 +634,11 @@ internal sealed class StudioRoot : Component
 
         void RenderPreferenceOwner()
         {
+            if (preferences.CSharpHlsRequestedMode != _settings.Current.CSharpHlsRequestedMode)
+            {
+                RetireRamOperations();
+                if (_hardwareImportLifetime is { } importLifetime) TransitionCleanup(importLifetime.Cancel);
+            }
             setPreferences(_settings.Current);
             setWizardDraft(_settings.Draft);
         }
@@ -1079,6 +1094,8 @@ internal sealed class StudioRoot : Component
         {
             using var owned = _rootOperations.TryEnter("hardware-import", exclusive: true);
             if (owned is null || !DocumentsCurrent() || _rootOperations.CleanupUnconfirmed) return;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owned.Token);
+            _hardwareImportLifetime = lifetime;
             try
             {
                 await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
@@ -1088,7 +1105,7 @@ internal sealed class StudioRoot : Component
                     (path, requestSha, receipt, openToken) => OpenAsync(new(path, OpenSources: true,
                         ProducerRequestSha256: requestSha, ProducerReceiptBytes: receipt), openToken),
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
-                    owned.Token, () =>
+                    lifetime.Token, () =>
                     {
                         _rootOperations.ReportCleanupUnconfirmed();
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
@@ -1100,6 +1117,10 @@ internal sealed class StudioRoot : Component
             {
                 _rootOperations.ReportCleanupUnconfirmed();
                 if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
+            }
+            finally
+            {
+                if (ReferenceEquals(_hardwareImportLifetime, lifetime)) _hardwareImportLifetime = null;
             }
         }
 

@@ -20,6 +20,7 @@ public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteSta
         _ => "No approved route for this validation mode."
     }))
 {
+    public StudioCSharpHlsValidationMode? RequestedMode { get; } = requested;
     public StudioRunPolicyRouteStatus Status { get; } = status;
 }
 

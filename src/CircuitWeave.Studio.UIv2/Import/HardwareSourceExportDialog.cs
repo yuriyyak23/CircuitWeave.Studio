@@ -23,12 +23,33 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
+    internal static async Task<T> DispatchAsync<T>(Microsoft.UI.Dispatching.DispatcherQueue dispatcher,
+        CancellationToken token, Func<Task<T>> callback)
+    {
+        token.ThrowIfCancellationRequested();
+        if (dispatcher.HasThreadAccess) return await callback();
+        var delivery = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = token.Register(() => delivery.TrySetCanceled(token));
+        if (!dispatcher.TryEnqueue(async () =>
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                delivery.TrySetResult(await callback());
+            }
+            catch (OperationCanceledException ex) { delivery.TrySetCanceled(ex.CancellationToken); }
+            catch (Exception ex) { delivery.TrySetException(ex); }
+        }))
+            throw new InvalidOperationException("Studio dispatcher unavailable.");
+        return await delivery.Task.ConfigureAwait(false);
+    }
+
     internal static async Task<StudioRamStructuralReport.Variant?> SelectStructuralVariantAsync(
         Window window, CSharpHlsProducerHost.RamExplorationRun run, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var rows = run.Report.Variants;
-        var choices = new ComboBox { Header = "Feasible selection for a separate candidate build",
+        var choices = new ComboBox { Header = "Feasible selection for exact HWIR resume",
             PlaceholderText = "Select an allocation", Visibility = rows.IsEmpty ? Visibility.Collapsed : Visibility.Visible };
         foreach (var row in rows) choices.Items.Add(row.Selection);
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
@@ -39,11 +60,12 @@ internal static class HardwareSourceExportDialog
             Title = "Core structural exploration · " + run.Report.Disposition(),
             Content = new StackPanel { Spacing = 8, Children = {
                 new ScrollViewer { Content = details, MaxHeight = 340 }, choices } },
-            PrimaryButtonText = rows.IsEmpty ? "" : "Review single build",
+            PrimaryButtonText = rows.IsEmpty ? "" : "Review exact resume",
             IsPrimaryButtonEnabled = false, CloseButtonText = "Close"
         };
         choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0;
-        using var hide = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+        var dialogDispatcher = window.DispatcherQueue;
+        using var hide = token.Register(() => dialogDispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested ||
             (uint)choices.SelectedIndex >= (uint)rows.Length) return null;
         return rows[choices.SelectedIndex];
@@ -70,7 +92,7 @@ internal static class HardwareSourceExportDialog
         return (search, budget);
     }
 
-    internal static async Task<(bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget)> SelectRamResumePolicyAsync(
+    internal static async Task<(bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact)> SelectRamResumePolicyAsync(
         Window window, string? currentPolicy, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -81,9 +103,16 @@ internal static class HardwareSourceExportDialog
             MaxLength = 64,
             Description = "Use dedicated, add, mul, add,mul, mul3 or a concrete capacity such as add2,mul2."
         };
-        var explore = new CheckBox { Content = "Explore structural variants · HWIR only" };
+        var exact = new CheckBox { Content = "Resume saved HWIR exactly", IsChecked = true };
+        var explore = new CheckBox { Content = "Explore structural variants · HWIR only", IsEnabled = false };
+        input.IsEnabled = false;
         var ranges = new TextBox { Header = "ADD min-max, MUL min-max", Text = "1-2,1-2", MaxLength = 48, IsEnabled = false };
         var limits = new TextBox { Header = "Optional HWIR ADD,MUL operator budgets", PlaceholderText = "4,2", MaxLength = 21, IsEnabled = false };
+        exact.Click += (_, _) =>
+        {
+            explore.IsEnabled = input.IsEnabled = exact.IsChecked != true;
+            explore.IsChecked = ranges.IsEnabled = limits.IsEnabled = false;
+        };
         explore.Click += (_, _) =>
         {
             ranges.IsEnabled = limits.IsEnabled = explore.IsChecked == true;
@@ -93,22 +122,27 @@ internal static class HardwareSourceExportDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
             Title = "Choose a RAM implementation for this BIR",
-            Content = new StackPanel { Spacing = 8, Children = { input, explore, ranges, limits } },
+            Content = new StackPanel { Spacing = 8, Children = { exact, input, explore, ranges, limits } },
             PrimaryButtonText = "Review compilation",
             CloseButtonText = "Cancel"
         };
-        using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+        var dispatcher = window.DispatcherQueue;
+        using var cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
-            return (false, null, null, null);
+            return (false, null, null, null, false);
+        if (exact.IsChecked == true) return (true, currentPolicy, null, null, true);
         if (explore.IsChecked == true)
         {
             var (search, budget) = ParseSearch(ranges.Text, limits.Text);
-            return (true, null, search, budget);
+            return (true, null, search, budget, false);
         }
         string? policy = input.Text == "dedicated" ? null : input.Text;
+        if (StudioRamStagedPolicy.Parse(policy) is not null)
+            throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                "Memory ports and registered units require a negotiated Architecture/HWIR stage route. RTL publication is unavailable.");
         if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(policy))
             throw new InvalidDataException("Unsupported concrete RAM allocation policy.");
-        return (true, policy, null, null);
+        return (true, policy, null, null, false);
     }
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
@@ -445,13 +479,15 @@ internal static class HardwareSourceExportDialog
         void ShowError(Exception ex)
         {
             results.Items.Clear();
-            if (ex is CSharpHlsBackendException backend)
+            if (ex is CSharpHlsBackendException or CSharpHlsHostException { RetainedStages.Count: > 0 })
             {
-                diagnosticLines.Add(backend.Message);
-                results.Items.Add(new TextBlock { Text = backend.Message, TextWrapping = TextWrapping.Wrap });
-                foreach (var stage in backend.RetainedStages)
+                diagnosticLines.Add(ex.Message);
+                results.Items.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap });
+                var stages = ex is CSharpHlsBackendException backend ? backend.RetainedStages :
+                    ((CSharpHlsHostException)ex).RetainedStages;
+                foreach (var stage in stages)
                 {
-                    var expander = new Expander { Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes" };
+                    var expander = new Expander { Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes · {stage.CheckpointSha256}" };
                     expander.Expanding += (_, _) =>
                     {
                         if (expander.Content is not null) return;
@@ -477,7 +513,7 @@ internal static class HardwareSourceExportDialog
                     };
                     results.Items.Add(expander);
                 }
-                status.Text = "Core backend failed.";
+                status.Text = ex is CSharpHlsBackendException ? "Core backend failed." : "RAM resume refused · previous publication unchanged.";
                 return;
             }
             diagnosticLines.Add(ex.ToString());
@@ -866,18 +902,6 @@ internal static class HardwareSourceExportDialog
             if (!closed) status.Text = "Cleanup unconfirmed · inspect host/staging before retry · " + ex.GetType().Name;
         }
 
-        async Task<T> OnUiAsync<T>(Func<Task<T>> callback)
-        {
-            if (dispatcher.HasThreadAccess) return await callback();
-            var delivery = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!dispatcher.TryEnqueue(async () =>
-            {
-                try { delivery.TrySetResult(await callback()); }
-                catch (Exception ex) { delivery.TrySetException(ex); }
-            }))
-                throw new InvalidOperationException("Import approval dispatcher unavailable.");
-            return await delivery.Task.ConfigureAwait(false);
-        }
 
         async Task<bool> ConfirmAsync(ContentDialog dialog, CancellationToken actionToken)
         {
@@ -1164,7 +1188,7 @@ internal static class HardwareSourceExportDialog
             if (!Retired())
             {
                 var entry = RamArchitecturePresentation.Capture(saved.Result, saved.Architecture, saved.Loop, saved.Receipt);
-                string retention = "Catalog only · no HB retention";
+                string retention = "Local catalog · cached checkpoints are not authoritative HB retention";
                 if (saved.BridgePin is { } pin)
                 {
                     retention = $"HB locator · {pin.SourceProjectId} → {pin.VariantProjectId} · {pin.RetentionId}";
@@ -1184,7 +1208,13 @@ internal static class HardwareSourceExportDialog
                             PrimaryButtonText = "Release this HB pin"
                         }, token))
                         {
-                            await CSharpHlsProducerHost.ReleaseRamVariantAsync(saved, token);
+                            var current = await CSharpHlsProducerHost.OpenRamVariantAsync(file.Path, token);
+                            if (current.BridgePin?.LocatorSha256() != pin.LocatorSha256() ||
+                                current.Receipt.ManifestSha256 != saved.Receipt.ManifestSha256)
+                                throw new InvalidDataException("RAM variant changed during release approval. Reopen the current package.");
+                            token.ThrowIfCancellationRequested();
+                            if (Retired()) return;
+                            await CSharpHlsProducerHost.ReleaseRamVariantAsync(current, token);
                             retention += " · released";
                         }
                     }
@@ -1202,6 +1232,7 @@ internal static class HardwareSourceExportDialog
             UpdateExportState();
             try
             {
+                string? checkpointPin = null;
                 async Task<byte[]?> PickAsync(string extension, int limit)
                 {
                     var picker = new FileOpenPicker(window.AppWindow.Id);
@@ -1213,8 +1244,10 @@ internal static class HardwareSourceExportDialog
                         throw new InvalidDataException("RAM input exceeds its size limit or is empty.");
                     byte[] data = new byte[checked((int)inputStream.Length)];
                     await inputStream.ReadExactlyAsync(data, actionToken);
+                    if (extension == ".cw-stage")
+                        checkpointPin = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(data)), actionToken);
                     if (inputStream.ReadByte() != -1 || extension == ".cw-stage" &&
-                        !string.Equals(Path.GetFileNameWithoutExtension(path), Convert.ToHexString(SHA256.HashData(data)), StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(Path.GetFileNameWithoutExtension(path), checkpointPin, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("RAM input changed or checkpoint digest differs from its filename.");
                     return data;
                 }
@@ -1299,7 +1332,7 @@ internal static class HardwareSourceExportDialog
                 if (batch ? birSource.SelectedIndex == 0 : resume.IsChecked == true)
                 {
                     if (await PickAsync(".cw-stage", 64 * 1024 * 1024) is not { } bytes) return;
-                    checkpoint = new(Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes);
+                    checkpoint = new(checkpointPin!, bytes);
                 }
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 var external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
@@ -1310,16 +1343,17 @@ internal static class HardwareSourceExportDialog
                 {
                     if (await PickAsync(".json", CSharpHlsProducerHost.MaximumSemanticContextBytes) is not { } context) return;
                     CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
-                    string capturePin = Convert.ToHexStringLower(SHA256.HashData(request));
+                    string capturePin = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(request)), actionToken);
                     await using var derived = await CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host,
                         request, capturePin, context, actionToken);
                     if (Retired()) return;
                     request = derived.CopyRequestBytes();
                 }
-                string ramInput = RamArchitecturePresentation.DescribeInput(request);
+                string ramInput = await Task.Run(() => RamArchitecturePresentation.DescribeInput(request), actionToken);
                 if (origin is not null)
                 {
-                    if (!string.Equals(origin.RequestSha256, Convert.ToHexStringLower(SHA256.HashData(request)), StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(origin.RequestSha256, await Task.Run(() =>
+                        Convert.ToHexStringLower(SHA256.HashData(request)), actionToken), StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("The selected BIR belongs to a different request. Choose its original request or build a fresh BIR.");
                     checkpoint = new(origin.MemoryBirCheckpointSha256!, origin.MemoryBirCheckpointBytes!);
                 }
@@ -1327,7 +1361,7 @@ internal static class HardwareSourceExportDialog
                     Search = search, Budget = budget };
                 string allocation = search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
                     $"Check Core capabilities, then explore dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
-                Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
+                Task<bool> Approve(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                 {
                     if (Retired() || actionToken.IsCancellationRequested) return false;
                     if (origin is not null && (origin.ProducerRuntimeIdentitySha256 != preview.ProducerIdentitySha256 ||
@@ -1362,13 +1396,13 @@ internal static class HardwareSourceExportDialog
                         intent = intent with { ResumeCheckpoint = checkpoint };
                     }
                     var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve,
-                        actionToken, requestedMode, async report =>
+                        actionToken, requestedMode, report => DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, actionToken, async () =>
                         {
                             if (origin is not null && !string.Equals(origin.SnapshotSha256, report.Report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
                                 throw new InvalidDataException("Structural search differs from the BIR semantic snapshot.");
                             return Retired() || report.Report.Variants.IsEmpty
                                 ? null : await SelectStructuralVariantAsync(window, report, actionToken);
-                        });
+                        }));
                     actionToken.ThrowIfCancellationRequested();
                     if (Retired()) return;
                     if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
@@ -1464,7 +1498,7 @@ internal static class HardwareSourceExportDialog
                     stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
                     producerProfile = producerProfile with { EnableStageCheckpoints = true };
                 status.Text = "Core is creating and validating a canonical request from this pinned capture…";
-                Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
+                Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
                         directPacked = preview.IsDirectPacked;
@@ -1703,7 +1737,7 @@ internal static class HardwareSourceExportDialog
                 status.Text = replay ? "Reusing frozen project " + projectSnapshot.CaptureSha256 :
                     "Preparing the bounded project snapshot and pinned evaluator preview…";
                 Task<CSharpHlsProjectCaptureApproval?> ApproveCaptureAsync(CSharpHlsProjectCapturePreview capturePreview) =>
-                    OnUiAsync<CSharpHlsProjectCaptureApproval?>(async () =>
+                    DispatchAsync<CSharpHlsProjectCaptureApproval?>(dispatcher, actionToken, async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return null;
                         ContentDialog captureApproval = new()
@@ -1731,7 +1765,7 @@ internal static class HardwareSourceExportDialog
                         return await ConfirmAsync(captureApproval, actionToken)
                             ? capturePreview.ApproveOnce() : null;
                     });
-                Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
+                Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
                         string requestSummary = preview.ProjectCaptureReceipt is { } projectCaptureReceipt
@@ -1789,13 +1823,14 @@ internal static class HardwareSourceExportDialog
                                 CloseButtonText = "Run without retention", PrimaryButtonText = "Retain and run"
                             }, actionToken);
                             if (Retired() || actionToken.IsCancellationRequested) return false;
-                            if (retain) await projectSnapshot.RetainObservedAsync(preview, actionToken);
+                            if (retain) await Task.Run(() => projectSnapshot.RetainObservedAsync(preview, actionToken), actionToken);
+                            if (Retired() || actionToken.IsCancellationRequested) return false;
                         }
                         if (approved && stage is { } running) ReportCoreStage(running, "Running");
                         return approved;
                     });
                 Task<CSharpHlsGeneratorRouteApproval?> ApproveGeneratorAsync(CSharpHlsGeneratorRoutePreview routePreview) =>
-                    OnUiAsync<CSharpHlsGeneratorRouteApproval?>(async () =>
+                    DispatchAsync<CSharpHlsGeneratorRouteApproval?>(dispatcher, actionToken, async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return null;
                         ContentDialog routeApproval = new()

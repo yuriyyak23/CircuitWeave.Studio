@@ -23,6 +23,8 @@ internal interface IBridgeVariantSession
     void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token);
     CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token);
     CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token);
+    (byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
+        throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Exact physical checkpoints unavailable.");
     void Release(CSharpHlsSavedRamVariant saved, CancellationToken token);
 }
 
@@ -101,7 +103,18 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         if (!string.Equals(pin, Convert.ToHexString(SHA256.HashData(dll)), StringComparison.OrdinalIgnoreCase))
             throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Runtime SDK differs from the deployment pin.");
         if (CoreHlsCaptureEngineV1.Capabilities is not
-            { SchemaVersion: "hardwarebridge/csharp-hls-capture-capabilities/v1", ReopenTransfersCscEvidence: false })
+            {
+                SchemaVersion: "hardwarebridge/csharp-hls-capture-capabilities/v1",
+                MinimumCaptureSchema: "circuitweave.csharp-hls-sdk-project-capture/v1",
+                MaximumCaptureSchema: "circuitweave.csharp-hls-sdk-project-capture/v11",
+                MinimumRequestSchema: "circuitweave.csharp-hls-request/v2",
+                MaximumRequestSchema: "circuitweave.csharp-hls-request/v17",
+                MaxRequestBytes: CSharpHlsProducerHost.MaximumRequestBytes,
+                CompilerGraphDomain: "hardwarebridge/compiler-graph/v1",
+                BindingReceiptSchema: "hardwarebridge/csc-request-binding-receipt/v1",
+                FileObservationSchema: "circuitweave.csharp-hls-csc-fileio-etw-observation/v2",
+                FileObservationAdmission: "NotAdmitted", ReopenTransfersCscEvidence: false
+            })
             throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Incompatible capture or reopen semantics.");
         return engine;
     }
@@ -118,8 +131,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         if (sourceProjectId.Length > 128 || sourceProjectId.Any(char.IsControl))
             throw new ArgumentException("Invalid HB project identifier.", nameof(sourceProjectId));
         ArgumentNullException.ThrowIfNull(resolveContext);
-        if (bridge.WorkspaceTrust == CoreHlsWorkspaceTrustV1.InMemory)
-            throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "An in-memory engine cannot retain a durable variant.");
+        if (bridge.WorkspaceTrust is not (CoreHlsWorkspaceTrustV1.MachineHead or
+            CoreHlsWorkspaceTrustV1.HttpsAuthority or CoreHlsWorkspaceTrustV1.PinnedHttpsAuthority))
+            throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "A recognized durable HB workspace authority is required.");
         CSharpHlsProducerHost.AttachBridge(new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations));
     }
 
@@ -199,6 +213,16 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             if (CSharpHlsProducerHost.InspectRamBir(bir.Bytes)!.BoundarySha256 != saved.Architecture.RamBirSha256)
                 throw new InvalidDataException("Authoritative checkpoint differs from the published BIR.");
             return bir;
+        }
+
+        public (byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token)
+        {
+            var identity = Identity(saved);
+            var project = workspace.Reacquire(identity, token);
+            CheckRequest(project, saved, token);
+            byte[] Open(string? pin) => workspace.OpenCheckpoint(project,
+                identity.Roots.Single(x => x.StageKeySha256 == pin), token).Bytes.ToArray();
+            return (Open(saved.Architecture.ArchitectureCheckpointSha256), Open(saved.Architecture.HwirCheckpointSha256));
         }
 
         public void Release(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
