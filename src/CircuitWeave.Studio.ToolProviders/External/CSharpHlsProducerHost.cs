@@ -62,6 +62,7 @@ public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid In
     public string? ProducerImageSha256 { get; internal init; }
     public string? ProducerSourceSnapshotSha256 { get; internal init; }
     public string? ProducerRuntimeIdentitySha256 { get; internal init; }
+    public string? SystemRuntimeIdentitySha256 { get; internal init; }
     public string? FirtoolRuntimeIdentitySha256 { get; internal init; }
     public IReadOnlyList<CSharpHlsStageKey> StageKeys { get; internal init; } = [];
     public string? ScheduleInputSha256 { get; internal init; }
@@ -346,9 +347,9 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public StudioRamStructuralCapabilities? StructuralContract => MemoryBir?.Search is null ? null :
         StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat);
     public string RamApprovalSummary => StructuralContract is { } contract
-        ? $"{contract.ResultSchema} · contract SHA-256 {contract.ContractSha256()}"
+        ? $"{contract.ResultFormat} · {contract.ResultSchema} · contract SHA-256 {contract.ContractSha256()}"
         : MemoryBir?.SelectedPlan is { } plan
-            ? $"compilation-v1 · {plan.Contract.ResultSchema} · report {plan.ResponseSha256}\nArchitecture {plan.Row.ArchitectureCheckpointSha256}\nHWIR checkpoint {plan.Row.HwirCheckpointSha256}\nHWIR {plan.Row.HwirSha256}"
+            ? $"compilation-v1 · {plan.Contract.ResultSchema} · contract {plan.Contract.ContractSha256()} · report {plan.ResponseSha256}\nArchitecture {plan.Row.ArchitectureCheckpointSha256}\nHWIR checkpoint {plan.Row.HwirCheckpointSha256}\nHWIR {plan.Row.HwirSha256}"
             : MemoryBir?.StopAfterBir == true ? "BIR only" : "compilation-v1";
     public string? ResumeCheckpointSha256 => MemoryBir?.SelectedPlan?.Row.HwirCheckpointSha256 ?? ResumeCheckpoint?.Sha256;
     public CSharpHlsProducerRunPreviewRamIntent? RamIntent => MemoryBir is { } input
@@ -1571,6 +1572,7 @@ public static partial class CSharpHlsProducerHost
                         StageKeys = memoryKeys, ProducerImageSha256 = preview.ProducerImageSha256,
                         ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
                         ProducerRuntimeIdentitySha256 = producer.IdentitySha256,
+                        SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
                         FirtoolRuntimeIdentitySha256 = firtoolRuntime.IdentitySha256,
                         ResumedCheckpointSha256 = preview.ResumeCheckpoint?.Sha256,
                         CheckpointSha256 = checkpointDigest.ToLowerInvariant(), CheckpointBytes = memoryBytes,

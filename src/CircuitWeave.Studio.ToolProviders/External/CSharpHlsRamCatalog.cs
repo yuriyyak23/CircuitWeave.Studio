@@ -34,6 +34,7 @@ public static partial class CSharpHlsProducerHost
         string parent = Path.GetDirectoryName(destination) ?? throw new InvalidDataException("Choose a catalog directory.");
         SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
         string staging = Path.Combine(parent, ".ram-" + Guid.NewGuid().ToString("N"));
+        bool preserveRecovery = false;
         Directory.CreateDirectory(staging);
         try
         {
@@ -97,8 +98,9 @@ public static partial class CSharpHlsProducerHost
                     try { await ReleaseRamVariantAsync(saved with { BridgePin = pin }, CancellationToken.None).ConfigureAwait(false); }
                     catch (Exception cleanup)
                     {
+                        preserveRecovery = true;
                         throw new IOException($"HB rollback unconfirmed for {pin.VariantProjectId} / {pin.RetentionId}. " +
-                            "Preserve the authority state for recovery.", new AggregateException(error, cleanup));
+                            $"Preserve the authority state and inspect the incomplete save at {staging}.", new AggregateException(error, cleanup));
                     }
                     throw;
                 }
@@ -109,7 +111,7 @@ public static partial class CSharpHlsProducerHost
         }
         finally
         {
-            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+            if (!preserveRecovery && Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
     }
 

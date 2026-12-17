@@ -1218,6 +1218,7 @@ internal static class HardwareSourceExportDialog
                         throw new InvalidDataException("RAM input changed or checkpoint digest differs from its filename.");
                     return data;
                 }
+                var fromCapture = new CheckBox { Content = "Build request from evaluated capture and RAM semantic context" };
                 var target = new ComboBox { Header = "RAM target" };
                 target.Items.Add("Candidate publication with RTL");
                 target.Items.Add("BIR checkpoint");
@@ -1241,10 +1242,19 @@ internal static class HardwareSourceExportDialog
                 policy.SelectionChanged += (_, _) => UpdateAllocationSelection();
                 var resume = new CheckBox { Content = "Resume a pinned BIR checkpoint (.cw-stage)" };
                 var options = new StackPanel { Spacing = 8 };
+                options.Children.Add(fromCapture);
                 options.Children.Add(target);
                 options.Children.Add(policy);
                 options.Children.Add(capacity);
                 options.Children.Add(resume);
+                var birSource = new ComboBox { Header = "Search input", SelectedIndex = -1 };
+                birSource.Items.Add("Open a pinned BIR checkpoint");
+                birSource.Items.Add("Build a fresh BIR with separate approval");
+                var previousBir = lastCoreStage is { MemoryBirCheckpointBytes: not null, MemoryBirCheckpointSha256: not null }
+                    ? lastCoreStage : null;
+                if (previousBir is not null) birSource.Items.Add($"Reuse selected BIR · {previousBir.Invocation}");
+                birSource.SelectedIndex = previousBir is null ? 0 : 2;
+                options.Children.Add(birSource);
                 var saveVariant = new CheckBox { Content = "Save and open cyclic RAM variant after compilation" };
                 options.Children.Add(saveVariant);
                 var retainBridge = new CheckBox { Content = $"Retain exact HB checkpoints · {CSharpHlsProducerHost.BridgeStatus}",
@@ -1260,17 +1270,17 @@ internal static class HardwareSourceExportDialog
                 {
                     bool batch = target.SelectedIndex == 2;
                     ranges.Visibility = limits.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
-                    resume.IsEnabled = !batch;
+                    resume.Visibility = batch ? Visibility.Collapsed : Visibility.Visible;
+                    birSource.Visibility = ranges.Visibility;
                     saveVariant.IsEnabled = target.SelectedIndex != 1;
                     if (!saveVariant.IsEnabled) saveVariant.IsChecked = false;
-                    if (batch) resume.IsChecked = true;
                 }
                 target.SelectionChanged += (_, _) => UpdateSearch();
                 UpdateSearch();
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-                    Text = "Choose a prepared RAM request JSON. Sharing requires a compatible cyclic FSM. Candidate diagnostics stay in this import session." });
+                    Text = "Choose a RAM request JSON or select capture first, then semantic context. Sharing requires a compatible cyclic FSM." });
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                    Title = "RAM architecture", Content = options, PrimaryButtonText = "Choose request", CloseButtonText = "Cancel" }, actionToken)) return;
+                    Title = "RAM architecture", Content = new ScrollViewer { Content = options, MaxHeight = 440 }, PrimaryButtonText = "Choose inputs", CloseButtonText = "Cancel" }, actionToken)) return;
                 bool bir = target.SelectedIndex == 1;
                 bool batch = target.SelectedIndex == 2;
                 StudioRamSearch? search = null;
@@ -1285,7 +1295,8 @@ internal static class HardwareSourceExportDialog
                     throw new InvalidDataException("Enter concrete positive ADD and MUL capacities in the form add2,mul2.");
                 if (await PickAsync(".json", CSharpHlsProducerHost.MaximumRequestBytes) is not { } request) return;
                 CSharpHlsStageCheckpoint? checkpoint = null;
-                if (resume.IsChecked == true)
+                CSharpHlsStageObservation? origin = batch && birSource.SelectedIndex == 2 ? previousBir : null;
+                if (batch ? birSource.SelectedIndex == 0 : resume.IsChecked == true)
                 {
                     if (await PickAsync(".cw-stage", 64 * 1024 * 1024) is not { } bytes) return;
                     checkpoint = new(Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes);
@@ -1293,29 +1304,71 @@ internal static class HardwareSourceExportDialog
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 var external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
                 var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
-                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = bir || retainBir || checkpoint is not null };
+                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = batch || bir || retainBir || checkpoint is not null };
                 if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
+                if (fromCapture.IsChecked == true)
+                {
+                    if (await PickAsync(".json", CSharpHlsProducerHost.MaximumSemanticContextBytes) is not { } context) return;
+                    CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
+                    string capturePin = Convert.ToHexStringLower(SHA256.HashData(request));
+                    await using var derived = await CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host,
+                        request, capturePin, context, actionToken);
+                    if (Retired()) return;
+                    request = derived.CopyRequestBytes();
+                }
                 string ramInput = RamArchitecturePresentation.DescribeInput(request);
+                if (origin is not null)
+                {
+                    if (!string.Equals(origin.RequestSha256, Convert.ToHexStringLower(SHA256.HashData(request)), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("The selected BIR belongs to a different request. Choose its original request or build a fresh BIR.");
+                    checkpoint = new(origin.MemoryBirCheckpointSha256!, origin.MemoryBirCheckpointBytes!);
+                }
                 var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir,
                     Search = search, Budget = budget };
                 string allocation = search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
                     $"Check Core capabilities, then explore dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
                 {
+                    if (Retired() || actionToken.IsCancellationRequested) return false;
+                    if (origin is not null && (origin.ProducerRuntimeIdentitySha256 != preview.ProducerIdentitySha256 ||
+                        origin.SystemRuntimeIdentitySha256 != preview.SystemIdentitySha256 ||
+                        origin.ProducerImageSha256 != preview.ProducerImageSha256 ||
+                        origin.ProducerSourceSnapshotSha256 != preview.ProducerSourceSnapshotSha256 ||
+                        origin.FirtoolRuntimeIdentitySha256 != preview.FirtoolRuntimeIdentitySha256))
+                        throw new InvalidDataException("BIR runtime revision changed. Select a compatible runtime or build a fresh BIR.");
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
                         Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                            Text = $"{ramInput}\nLegacyStrict · {preview.RamApprovalSummary}\nAllocation · {allocation}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                            Text = $"{ramInput}\nLegacyStrict · {preview.RamApprovalSummary}\nAllocation · {(preview.RamIntent?.StopAfterBir == true ? "NotRun" : allocation)}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
                     bool accepted = await ConfirmAsync(approval, actionToken);
-                    if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
+                    if (accepted) coreStageActivity.Text = "RAM · Running · " +
+                        (preview.RamIntent?.StopAfterBir == true ? "BIR" : preview.StructuralContract is null ? "RTL candidate" : "HWIR search");
                     return accepted;
                 });
                 coreStageActivity.Text = "RAM · Preparing approved inputs";
                 if (batch)
                 {
+                    if (birSource.SelectedIndex == 1)
+                    {
+                        var prefix = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request,
+                            new(true), Approve, actionToken, requestedMode);
+                        actionToken.ThrowIfCancellationRequested();
+                        if (Retired() || prefix.Stage is null) return;
+                        origin = prefix.Stage;
+                        if (origin is not { MemoryBirCheckpointBytes: { } bytes, MemoryBirCheckpointSha256: { } digest })
+                            throw new InvalidDataException("Core returned no retained BIR.");
+                        ShowCoreStage(origin);
+                        checkpoint = new(digest, bytes);
+                        intent = intent with { ResumeCheckpoint = checkpoint };
+                    }
                     var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve,
-                        actionToken, requestedMode, async report => Retired() || report.Report.Variants.IsEmpty
-                            ? null : await SelectStructuralVariantAsync(window, report, actionToken));
+                        actionToken, requestedMode, async report =>
+                        {
+                            if (origin is not null && !string.Equals(origin.SnapshotSha256, report.Report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException("Structural search differs from the BIR semantic snapshot.");
+                            return Retired() || report.Report.Variants.IsEmpty
+                                ? null : await SelectStructuralVariantAsync(window, report, actionToken);
+                        });
                     actionToken.ThrowIfCancellationRequested();
                     if (Retired()) return;
                     if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
@@ -1329,7 +1382,7 @@ internal static class HardwareSourceExportDialog
                 }
                 var outcome = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
                 await using var candidate = outcome.Run;
-                if (Retired()) return;
+                if (Retired() || actionToken.IsCancellationRequested) return;
                 if (outcome.Stage is { } observation) ShowCoreStage(observation);
                 else if (candidate is not null)
                 {

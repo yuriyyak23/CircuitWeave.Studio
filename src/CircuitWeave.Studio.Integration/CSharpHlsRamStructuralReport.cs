@@ -268,7 +268,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     }
 
     private static bool Pin(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
-    private static void Require(bool valid)
+    private static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool valid)
     {
         if (!valid) throw new InvalidDataException("RAM structural evidence differs from the approved search or negotiated Core contract.");
     }

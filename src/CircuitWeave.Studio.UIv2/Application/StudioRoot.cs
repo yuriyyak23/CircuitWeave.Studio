@@ -371,8 +371,18 @@ internal sealed class StudioRoot : Component
                     selectedRow is not null && (rebuilt.HwirSha256 != selectedRow.HwirSha256 ||
                         rebuilt.ArchitectureCheckpointSha256 != selectedRow.ArchitectureCheckpointSha256 ||
                         rebuilt.HwirCheckpointSha256 != selectedRow.HwirCheckpointSha256) ||
-                    intent.SharedOpcode == saved.Architecture.SharedOpcode && rebuilt.HwirSha256 != saved.Architecture.HwirSha256)
+                    intent.SharedOpcode == saved.Architecture.SharedOpcode &&
+                        (rebuilt.HwirSha256 != saved.Architecture.HwirSha256 ||
+                         saved.Architecture.ArchitectureCheckpointSha256 is { } expectedArchitecture &&
+                            rebuilt.ArchitectureCheckpointSha256 != expectedArchitecture ||
+                         saved.Architecture.HwirCheckpointSha256 is { } expectedHwir &&
+                            rebuilt.HwirCheckpointSha256 != expectedHwir))
                     throw new InvalidDataException("The resumed candidate differs from the retained BIR, requested allocation, or expected reproducible HWIR.");
+                if (string.Equals(run.HostReceipt.ManifestSha256, saved.Receipt.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    setMessage("RAM candidate reproduced the saved publication · Verification NotRun.");
+                    return;
+                }
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
                 await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
