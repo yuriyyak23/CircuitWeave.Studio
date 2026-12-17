@@ -29,6 +29,11 @@ internal static class RamCatalogPage
                 .Concat(loop.ExecutionMap?.Phases.Select(phase => $"Phase {phase.Phase} · {phase.Action} · {phase.Block}") ?? [])
                 .Concat(ram.Allocation.Units.SelectMany(unit => unit.Uses.Select(use =>
                     $"{use.OriginalNode} → {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")} · phase {use.Phase} · {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}"))),
+            5 => new[] { $"BIR {ram.RamBirSha256}",
+                $"Architecture checkpoint · {ram.ArchitectureCheckpointSha256 ?? "EvidenceUnavailable"}",
+                $"HWIR {ram.HwirSha256}",
+                design.Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } rtl }
+                    ? $"SystemVerilog · CandidateOnly · {rtl}" : "SystemVerilog · EvidenceUnavailable" },
             _ => new[] { $"Structural HWIR metrics · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} shared FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
                     "Mapped PPA, Fmax, and throughput · EvidenceUnavailable",
                     $"BIR checkpoint pin · {design.RamBirCheckpointSha256 ?? "EvidenceUnavailable"}",
@@ -50,6 +55,9 @@ internal static class RamCatalogPage
             : Array.Empty<StudioSavedRamVariant>();
         string? package = Path.GetDirectoryName(Path.GetDirectoryName(session.ProjectPath));
         StudioSavedRamVariant currentEntry = new(package is null ? null : Path.Combine(package, "variant.cw-ram"), design);
+        var displayed = lines.Take(257).ToArray();
+        string details = string.Join("\n", displayed.Take(256)) +
+            (displayed.Length > 256 ? "\nShowing the first 256 entries." : "");
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             ScrollView(VStack(4,
                 TextBlock($"RAM · {design.RootId} · CandidateOnly · Verification NotRun").Bold(),
@@ -59,7 +67,7 @@ internal static class RamCatalogPage
                 stage == 4 && discoveryStatus is not null ? TextBlock(discoveryStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
                 stage == 4 && resumeVariant is not null && currentEntry.RecordPath is not null
                     ? Button("Resume current variant from BIR…", () => resumeVariant(currentEntry)) : Empty(),
-                TextBlock(string.Join("\n", lines)).TextWrapping(TextWrapping.Wrap),
+                TextBlock(details).TextWrapping(TextWrapping.Wrap),
                 compatible.Length > 1 ? VStack(4,
                     TextBlock("Compatible variants · CandidateOnly").Bold(),
                     ForEach(compatible, entry =>

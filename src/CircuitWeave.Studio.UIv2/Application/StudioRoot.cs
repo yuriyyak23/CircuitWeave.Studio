@@ -202,6 +202,11 @@ internal sealed class StudioRoot : Component
         bool CanUseCurrentPublication() => DocumentsCurrent() &&
             !_suspendSelection && !_acceptedWorkspace.IsStale;
 
+        IReadOnlyList<StudioSavedRamVariant> CurrentRamChoices() =>
+            ramDiscovery is { } discovery && ReferenceEquals(discovery.Session, workspace)
+                ? discovery.Busy ? [] : discovery.Entries
+                : _openedRamVariants;
+
         async Task DiscoverRamVariantsAsync(bool chooseFolder)
         {
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
@@ -255,9 +260,7 @@ internal sealed class StudioRoot : Component
                 catalog.Find(key) is not { RamArchitecture: not null } current ||
                 !CompiledDesignCatalog.CanCompareRam(current, variant.Design)) return;
             string? record = variant.RecordPath;
-            if (record is null || (variant.Design.Key != key &&
-                (ramDiscovery is not { Busy: false } discovery || !ReferenceEquals(discovery.Session, workspace) ||
-                 !discovery.Entries.Contains(variant)))) return;
+            if (record is null || variant.Design.Key != key && !CurrentRamChoices().Contains(variant)) return;
             using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
             if (owned is null) return;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
@@ -361,11 +364,13 @@ internal sealed class StudioRoot : Component
         async Task OpenRamVariantAsync(StudioSavedRamVariant variant)
         {
             if (!CanUseCurrentPublication() || variant.RecordPath is not { } path ||
-                workspace?.DesignCatalog?.DefaultDesign == variant.Design.Key ||
-                ramDiscovery is not { Busy: false } discovery ||
-                !ReferenceEquals(discovery.Session, workspace) || !discovery.Entries.Contains(variant))
+                workspace?.DesignCatalog is not { DefaultDesign: { } key } catalog || key == variant.Design.Key ||
+                catalog.Find(key) is not { } current ||
+                !CompiledDesignCatalog.CanCompareRam(current, variant.Design))
                 return;
-            await OpenAsync(new(path, ExpectedRamVariant: variant), retainedRamVariants: discovery.Entries);
+            var compatible = CurrentRamChoices().Where(entry => CompiledDesignCatalog.CanCompareRam(current, entry.Design)).ToArray();
+            if (compatible.Contains(variant))
+                await OpenAsync(new(path, ExpectedRamVariant: variant), retainedRamVariants: compatible);
         }
 
         async Task DiscoverScheduledVariantsAsync()

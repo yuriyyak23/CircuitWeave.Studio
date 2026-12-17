@@ -117,14 +117,14 @@ internal static class WorkspaceRouter
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
             .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
             openedRamVariants, ramDiscoveryStatus, discoverRamVariants, openRamVariant, resumeRamVariant),
-        WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
+        WorkbenchView.Rtl => RamCatalogPage.Wrap(session, stale, 5, Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
                 toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,
                 runIverilogCompileCheck, preparePhysical))
             .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
                 ":verible:" + (VeribleActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable") +
                 ":format:" + (VeribleActionPolicy.FormatProfileIdentity(toolProfile) ?? "unavailable") +
-                ":iverilog:" + (IverilogActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable")),
+                ":iverilog:" + (IverilogActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable"))),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
             SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode,
                 toolProfile, toolsLoading, prepareGtkWave, openGtkWave))
