@@ -2,7 +2,6 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
-using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Services;
 
@@ -84,20 +83,9 @@ internal sealed class WorkspaceLoadCoordinator(
     Func<string, string, ReadOnlyMemory<byte>, CancellationToken, Task<ProducerPublicationLoad>> openProducerPublication,
     Func<StudioWorkspaceSession, CancellationToken, Task<BindingMatrixSnapshot>> readBindings,
     Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null,
-    Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null)
+    Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null,
+    Func<StudioWorkspaceSession, string, CancellationToken, Task<StudioWorkspaceSession>>? bindSavedRam = null)
 {
-    internal static async Task<StudioWorkspaceSession> BindSavedRamAsync(StudioWorkspaceSession session,
-        string ramRecord, CancellationToken token)
-    {
-        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
-        var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
-        var receipt = ram.Receipt;
-        string runtimeIdentity = string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
-            receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
-        return session with { DesignCatalog = catalog.BindRamCandidate(ram.Receipt.ManifestSha256,
-            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256) };
-    }
-
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
     {
@@ -163,7 +151,9 @@ internal sealed class WorkspaceLoadCoordinator(
                 if (!string.Equals(manifestPath, Path.Combine(Path.GetDirectoryName(ramRecord)!,
                     "publication", "studio.project.json"), StringComparison.OrdinalIgnoreCase))
                     return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
-                session = await BindSavedRamAsync(session, ramRecord, token).ConfigureAwait(false);
+                if (bindSavedRam is null)
+                    return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
+                session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
             }
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
                 (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||

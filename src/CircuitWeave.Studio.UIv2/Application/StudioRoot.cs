@@ -1332,7 +1332,8 @@ internal sealed class StudioRoot : Component
                 // during preparation. Pending state blocks new incompatible launches.
                 var coordinator = new WorkspaceLoadCoordinator(
                     _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
-                    readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync);
+                    readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync,
+                    bindSavedRam: SavedRamVariants.BindAsync);
                 WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
                     _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
                 observedPublication = outcome.ObservedPublication;

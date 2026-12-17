@@ -10,15 +10,18 @@ using CircuitWeave.Studio.Integration;
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 public enum CSharpHlsStopStage { Bir, Architecture, Schedule, Hwir, Rtl }
-public sealed class CSharpHlsBackendException(StudioCSharpHlsBackendFailure failure)
+public sealed class CSharpHlsBackendException(StudioCSharpHlsBackendFailure failure,
+    IReadOnlyList<CSharpHlsPartialRamStage>? retainedStages = null, string? partialDiagnostic = null)
     : Exception($"BackendFailed · invocation {failure.Invocation}\nRequest {failure.RequestSha256}\n" +
         $"Snapshot {failure.SnapshotBinding} · {failure.SnapshotSha256}\n" +
-        $"HWIR artifact · EvidenceUnavailable · reported digest {failure.HwirSha256 ?? "unavailable"}\n" +
-        $"Checkpoint artifact · EvidenceUnavailable · reported digest {failure.CheckpointSha256 ?? "unavailable"}\n" +
+        (failure.FailedSelection is { } selection ? $"Failed selection · {selection}\n" : "") +
+        $"HWIR artifact · {(retainedStages is { Count: > 0 } ? "PartialHwir" : "EvidenceUnavailable")} · {failure.HwirSha256 ?? "unavailable"}\n" +
+        (partialDiagnostic is not null ? $"Retained stages · {partialDiagnostic}\n" : "") +
         "Publication and verification · NotRun\n" +
         string.Join("\n", failure.DiagnosticSummary.Take(6)))
 {
     public StudioCSharpHlsBackendFailure Failure { get; } = failure;
+    public IReadOnlyList<CSharpHlsPartialRamStage> RetainedStages { get; } = retainedStages ?? [];
 }
 public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl)
 {
@@ -1286,7 +1289,25 @@ public static partial class CSharpHlsProducerHost
                         ? ReadApprovedCompanionSnapshot(UnwrapTransition(preview.RequestBytes)) : null;
                     if (CSharpHlsBackendFailureReader.TryRead(process.ExitCode, process.StandardOutput,
                         preview.RequestSha256, expectedSnapshot) is { } failure)
-                        throw new CSharpHlsBackendException(failure);
+                    {
+                        IReadOnlyList<CSharpHlsPartialRamStage>? stages = null;
+                        string? partialDiagnostic = null;
+                        if (failure.PartialStages is { } partial && preview.MemoryBir is { } memory &&
+                            preview.ResumeCheckpoint is not null)
+                        {
+                            try
+                            {
+                                stages = await ReadPartialRamStagesAsync(stageStoreRoot, partial, memory,
+                                    failure.FailedSelection, cancellationToken).ConfigureAwait(false);
+                            }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                                InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+                            {
+                                partialDiagnostic = "EvidenceUnavailable · " + error.Message;
+                            }
+                        }
+                        throw new CSharpHlsBackendException(failure, stages, partialDiagnostic);
+                    }
                 }
                 string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
                 if (diagnostic.Length > 768) diagnostic = diagnostic[..768];

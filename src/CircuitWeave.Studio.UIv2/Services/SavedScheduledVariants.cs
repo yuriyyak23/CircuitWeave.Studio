@@ -4,9 +4,6 @@ using System.Text.Json;
 
 namespace CircuitWeave.Studio.UIv2.Services;
 
-internal sealed record StudioSavedScheduledVariant(
-    string PublicationPath, StudioCompiledDesign Design, bool IsCurrent);
-
 /// <summary>Finds persisted scheduled variants by reopening each publication through ordinary admission.</summary>
 internal static class SavedScheduledVariants
 {

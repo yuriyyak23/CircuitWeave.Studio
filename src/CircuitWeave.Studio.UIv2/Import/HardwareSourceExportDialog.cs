@@ -357,6 +357,25 @@ internal static class HardwareSourceExportDialog
         void ShowError(Exception ex)
         {
             results.Items.Clear();
+            if (ex is CSharpHlsBackendException backend)
+            {
+                diagnosticLines.Add(backend.Message);
+                results.Items.Add(new TextBlock { Text = backend.Message, TextWrapping = TextWrapping.Wrap });
+                foreach (var stage in backend.RetainedStages)
+                {
+                    results.Items.Add(new Expander
+                    {
+                        Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes",
+                        Content = new TextBox
+                        {
+                            Text = stage.Preview(), IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                            AcceptsReturn = true, MaxHeight = 240
+                        }
+                    });
+                }
+                status.Text = "Core backend failed.";
+                return;
+            }
             diagnosticLines.Add(ex.ToString());
             results.Items.Add(new TextBlock { Text = ex.ToString(), TextWrapping = TextWrapping.Wrap });
             status.Text = "Action failed. See the details below.";

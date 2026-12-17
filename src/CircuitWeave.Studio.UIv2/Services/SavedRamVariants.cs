@@ -1,15 +1,26 @@
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Services;
-
-internal sealed record StudioSavedRamVariant(string? RecordPath, StudioCompiledDesign Design);
 
 internal static class SavedRamVariants
 {
     private const int MaximumPackages = 24;
     private const int MaximumDirectoryEntries = 256;
+
+    internal static async Task<StudioWorkspaceSession> BindAsync(StudioWorkspaceSession session,
+        string ramRecord, CancellationToken token)
+    {
+        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
+        var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
+        var receipt = ram.Receipt;
+        string runtimeIdentity = string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
+            receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
+        return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
+            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256) };
+    }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(
         StudioWorkspaceSession current, string directory, Func<string, CancellationToken,
@@ -20,7 +31,7 @@ internal static class SavedRamVariants
             return ([], "Open a saved RAM variant to compare against it.");
 
         string activePackage = Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)!)!;
-        var currentBound = await WorkspaceLoadCoordinator.BindSavedRamAsync(current,
+        var currentBound = await BindAsync(current,
             Path.Combine(activePackage, "variant.cw-ram"), token).ConfigureAwait(false);
         if (currentBound.DesignCatalog?.Find(key) is not { } revalidated ||
             !CompiledDesignCatalog.CanCompareRam(baseline, revalidated) ||
@@ -58,7 +69,7 @@ internal static class SavedRamVariants
                 if (!load.Success || load.Value is null)
                     throw new InvalidDataException("RAM publication could not be loaded.");
                 string record = Path.Combine(package, "variant.cw-ram");
-                var bound = await WorkspaceLoadCoordinator.BindSavedRamAsync(load.Value, record, token).ConfigureAwait(false);
+                var bound = await BindAsync(load.Value, record, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (bound.DesignCatalog is { DefaultDesign: { } foundKey } loaded &&
                     loaded.Find(foundKey) is { } found &&
