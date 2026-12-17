@@ -900,7 +900,7 @@ public static partial class CSharpHlsProducerHost
         }
     }
 
-    internal static void ValidateCaptureSemanticContext(ReadOnlyMemory<byte> captureBytes,
+    public static void ValidateCaptureSemanticContext(ReadOnlyMemory<byte> captureBytes,
         ReadOnlyMemory<byte> semanticContextBytes)
     {
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
