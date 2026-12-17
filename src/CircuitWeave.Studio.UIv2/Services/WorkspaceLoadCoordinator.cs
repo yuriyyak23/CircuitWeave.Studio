@@ -157,9 +157,9 @@ internal sealed class WorkspaceLoadCoordinator(
             }
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
                 (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||
-                 !CompiledDesignCatalog.CanCompareRam(expectedDesign, reopened) ||
-                 reopened.RamArchitecture!.HwirSha256 != expectedDesign.RamArchitecture!.HwirSha256 ||
-                 reopened.RamArchitecture.SharedOpcode != expectedDesign.RamArchitecture.SharedOpcode))
+                 expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
+                 !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,
+                     StringComparison.OrdinalIgnoreCase)))
                 return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.");
             if (request.Scheduled is null && request.Packed is null && request.ProducerReceiptBytes is null &&
                 readScheduledReopen is not null)
@@ -185,10 +185,7 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (request.ExpectedScheduledVariant is { Design: var requested } &&
                 (session.DesignCatalog?.Find(requested.Key) is not { } selected ||
-                 selected.Lineage is null || selected.Lineage.ArchitectureId != requested.Lineage?.ArchitectureId ||
-                 selected.ScheduleSha256 != requested.ScheduleSha256 ||
-                 selected.Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned } ||
-                 selected.Hwir.RawSha256 != requested.Hwir?.RawSha256))
+                 requested.PhysicalVariant is not { } scheduledVariant || selected.PhysicalVariant != scheduledVariant))
                 return WorkspaceLoadResult.Refused("The saved scheduled variant changed. Refresh the variant list.",
                     observedPublication: observed);
             if (request.ExpectedProjectId is not null &&

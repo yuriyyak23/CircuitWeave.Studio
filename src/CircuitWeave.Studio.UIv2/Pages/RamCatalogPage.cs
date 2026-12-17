@@ -35,6 +35,12 @@ internal static class RamCatalogPage
                     $"Architecture checkpoint pin · {ram.ArchitectureCheckpointSha256 ?? "EvidenceUnavailable"}",
                     $"HWIR checkpoint pin · {ram.HwirCheckpointSha256 ?? "EvidenceUnavailable"}",
                     $"Completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal} · {timing.StallSemantics}" }
+                .Concat(ram.Allocation.ChannelCapacity is { } capacity
+                    ? [$"Requested capacity · ADD {capacity.Add} · MUL {capacity.Mul}"] : System.Array.Empty<string>())
+                .Concat(ram.Allocation.UnitReservations?.Select(row =>
+                    $"{row.UnitId} · result latency {row.Timing.ResultLatency} · occupancy {row.Timing.Occupancy} · FU II {row.Timing.IssueInterval}" +
+                    (row.StructuralMinimumIntraTransactionIssueGapEnabledEdges is { } gap ? $" · structural issue gap {gap} enabled edges" : ""))
+                    ?? ["FU reservations · EvidenceUnavailable"])
                 .Concat(ram.MultiCycleUnits.SelectMany(unit => new[]
                     { $"{unit.Id} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval} · {unit.ResultRegister}" }
                     .Concat(unit.Uses.Select(use => $"{use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}"))))

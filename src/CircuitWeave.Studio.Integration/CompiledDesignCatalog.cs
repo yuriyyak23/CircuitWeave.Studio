@@ -11,6 +11,12 @@ public enum StudioCompiledDesignStatus { StructuralPreview, CandidateHwirPublish
 // that may be reused across publications.
 public sealed record StudioCompiledDesignKey(string ProjectId, string ManifestSha256, string DesignId);
 
+/// <summary>Compiler identities of a physical implementation. The publication key remains the open target.</summary>
+public sealed record StudioPhysicalVariantIdentity(string RootId, string ProfileId, string BirId,
+    string? ArchitectureId, string? ScheduleId, string HwirSha256, string? RtlSha256,
+    string? RequestSha256, string? SnapshotSha256, string? RuntimeIdentity, string? SemanticId,
+    string? Selection);
+
 public sealed record StudioCatalogArtifact(
     string ArtifactId, StudioArtifactKind Kind, StudioCatalogArtifactPinStatus PinStatus,
     string? RawSha256, long? ByteLength, string? MediaType);
@@ -47,6 +53,24 @@ public sealed record StudioCompiledDesign(
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
+
+    public StudioPhysicalVariantIdentity? PhysicalVariant
+    {
+        get
+        {
+            if (Status != StudioCompiledDesignStatus.CandidateHwirPublished || RootId is null || ProfileId is null ||
+                Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } hwir })
+                return null;
+            if (RamArchitecture is { } ram && RamRuntimeIdentity is { } runtime)
+                return new(RootId, ProfileId, ram.RamBirSha256.ToLowerInvariant(),
+                    ram.ArchitectureCheckpointSha256?.ToLowerInvariant(), null, hwir, Rtl?.RawSha256,
+                    ram.RequestSha256, ram.SnapshotSha256, runtime, null, ram.SharedOpcode ?? "dedicated");
+            return Lineage is { } scheduled
+                ? new(RootId, ProfileId, scheduled.BirId, scheduled.ArchitectureId, ScheduleSha256,
+                    hwir, Rtl?.RawSha256, null, null, null, scheduled.SemanticId, null)
+                : null;
+        }
+    }
 }
 
 // Immutable metadata projection of one already-loaded workspace. Nothing here

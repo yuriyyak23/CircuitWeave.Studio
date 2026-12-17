@@ -56,7 +56,8 @@ internal static class SavedScheduledVariants
                 StudioWorkspaceSession bound = reopen.Bind(loaded);
                 foreach (StudioCompiledDesign design in CompatibleDesigns(current, bound))
                 {
-                    if (entries.Any(entry => SameArchitecture(entry.Design, design)))
+                    if (design.PhysicalVariant is not { } variant ||
+                        entries.Any(entry => entry.Design.PhysicalVariant == variant))
                         continue;
                     entries.Add(new(path, design, false));
                 }
@@ -114,14 +115,6 @@ internal static class SavedScheduledVariants
             yield return design;
         }
     }
-
-    private static bool SameArchitecture(StudioCompiledDesign left, StudioCompiledDesign right) =>
-        left.RootId == right.RootId &&
-        string.Equals(left.Lineage?.SemanticId, right.Lineage?.SemanticId, StringComparison.Ordinal) &&
-        string.Equals(left.Lineage?.BirId, right.Lineage?.BirId, StringComparison.Ordinal) &&
-        string.Equals(left.Lineage?.ArchitectureId, right.Lineage?.ArchitectureId, StringComparison.Ordinal) &&
-        string.Equals(left.ScheduleSha256, right.ScheduleSha256, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(left.CanonicalHwirSha256, right.CanonicalHwirSha256, StringComparison.OrdinalIgnoreCase);
 
     private static bool SamePath(string left, string right) =>
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),

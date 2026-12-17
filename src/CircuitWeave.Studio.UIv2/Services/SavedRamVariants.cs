@@ -34,9 +34,8 @@ internal static class SavedRamVariants
         var currentBound = await BindAsync(current,
             Path.Combine(activePackage, "variant.cw-ram"), token).ConfigureAwait(false);
         if (currentBound.DesignCatalog?.Find(key) is not { } revalidated ||
-            !CompiledDesignCatalog.CanCompareRam(baseline, revalidated) ||
-            baseline.RamArchitecture.HwirSha256 != revalidated.RamArchitecture!.HwirSha256 ||
-            baseline.RamArchitecture.SharedOpcode != revalidated.RamArchitecture.SharedOpcode)
+            baseline.PhysicalVariant is not { } active || revalidated.PhysicalVariant != active ||
+            !string.Equals(baseline.RamBirCheckpointSha256, revalidated.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The current RAM variant changed. Reload it before comparing.");
 
         directory = Path.GetFullPath(directory);
@@ -74,7 +73,8 @@ internal static class SavedRamVariants
                 if (bound.DesignCatalog is { DefaultDesign: { } foundKey } loaded &&
                     loaded.Find(foundKey) is { } found &&
                     CompiledDesignCatalog.CanCompareRam(baseline, found) &&
-                    !designs.Any(item => item.Design.Key == found.Key))
+                    found.PhysicalVariant is { } physical &&
+                    !designs.Any(item => item.Design.PhysicalVariant == physical))
                     designs.Add(new(record, found));
             }
             catch (Exception error) when (error is IOException or InvalidDataException or JsonException or

@@ -30,12 +30,15 @@ public sealed record StudioRamChannelCapacity(int Add, int Mul)
 }
 public sealed record StudioRamChannelPool(string Opcode, int Width, bool Signed, int Capacity,
     int PeakConcurrentIssues, IReadOnlyList<string> ChannelIds);
+public sealed record StudioRamUnitReservation(string UnitId, int Capacity, StudioRamUnitTiming Timing,
+    int? StructuralMinimumIntraTransactionIssueGapEnabledEdges);
 public sealed record StudioRamControlPhase(int Phase, string Block, string? TrueTarget, string? FalseTarget);
 public sealed record StudioRamAllocation(string BirSha256, string? Opcode,
     IReadOnlyList<int> Phases, IReadOnlyList<StudioRamRegisterBank> Banks, IReadOnlyList<StudioRamSharedUnit> Units)
 {
     public StudioRamChannelCapacity? ChannelCapacity { get; init; }
     public IReadOnlyList<StudioRamChannelPool>? ChannelPools { get; init; }
+    public IReadOnlyList<StudioRamUnitReservation>? UnitReservations { get; init; }
     public IReadOnlyList<StudioRamControlPhase> ControlPhases { get; init; } = [];
 }
 public sealed record StudioRamMetrics(string BirSha256, string HwirSha256, string? SharedOpcode,
@@ -165,7 +168,8 @@ public static class CSharpHlsRamAllocationReader
         var pools = ReadChannelPools(a, units, capacity);
         var plan = new StudioRamAllocation(bir, opcode, phases, banks.AsReadOnly(), units.AsReadOnly())
         {
-            ChannelCapacity = capacity, ChannelPools = pools, ControlPhases = System.Array.AsReadOnly(control)
+            ChannelCapacity = capacity, ChannelPools = pools, UnitReservations = ReadReservations(a, units),
+            ControlPhases = System.Array.AsReadOnly(control)
         };
 
         var metricsModel = new StudioRamMetrics(bir, hwirSha256, sharedOpcode,
@@ -212,6 +216,36 @@ public static class CSharpHlsRamAllocationReader
         {
             ArchitectureCheckpointSha256 = architectureCheckpoint, HwirCheckpointSha256 = hwirCheckpoint
         };
+    }
+
+    private static IReadOnlyList<StudioRamUnitReservation>? ReadReservations(JsonElement artifact,
+        IReadOnlyList<StudioRamSharedUnit> units)
+    {
+        if (!artifact.TryGetProperty("unitReservations", out _)) return null;
+        if (!artifact.TryGetProperty("executionMap", out _) || !artifact.TryGetProperty("channelPools", out _))
+            throw new InvalidDataException("RAM reservation evidence requires the execution map and channel pools.");
+        var rows = Array(artifact, "unitReservations", 4096).ToArray();
+        if (rows.Length != units.Count)
+            throw new InvalidDataException("RAM reservations differ from the functional unit inventory.");
+        var reservations = new StudioRamUnitReservation[rows.Length];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            var unit = units[i];
+            var timing = row.GetProperty("timing");
+            var reservation = new StudioRamUnitReservation(RequiredText(row, "unitId", 512),
+                Positive(row, "capacity"), new(NonNegative(timing, "resultLatency"),
+                    Positive(timing, "occupancy"), Positive(timing, "issueInterval")),
+                row.GetProperty("structuralMinimumIntraTransactionIssueGapEnabledEdges").ValueKind == JsonValueKind.Null
+                    ? null : Positive(row, "structuralMinimumIntraTransactionIssueGapEnabledEdges"));
+            if (reservation.UnitId != unit.Id || reservation.Capacity != 1 ||
+                reservation.Timing != (unit.Timing ?? new StudioRamUnitTiming(0, 1, 1)) ||
+                reservation.StructuralMinimumIntraTransactionIssueGapEnabledEdges is int gap &&
+                gap < Math.Max(reservation.Timing.Occupancy, reservation.Timing.IssueInterval))
+                throw new InvalidDataException("RAM reservation differs from the pinned functional unit timing.");
+            reservations[i] = reservation;
+        }
+        return System.Array.AsReadOnly(reservations);
     }
 
     private static IReadOnlyList<StudioRamChannelPool>? ReadChannelPools(JsonElement artifact,
