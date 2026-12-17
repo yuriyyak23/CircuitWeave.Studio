@@ -1,5 +1,4 @@
 using CircuitWeave.Studio.Contracts;
-using CircuitWeave.Visualization;
 
 namespace CircuitWeave.Studio.Integration;
 
