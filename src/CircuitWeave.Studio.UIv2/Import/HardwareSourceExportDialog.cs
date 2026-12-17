@@ -391,15 +391,31 @@ internal static class HardwareSourceExportDialog
                 results.Items.Add(new TextBlock { Text = backend.Message, TextWrapping = TextWrapping.Wrap });
                 foreach (var stage in backend.RetainedStages)
                 {
-                    results.Items.Add(new Expander
+                    var expander = new Expander { Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes" };
+                    expander.Expanding += (_, _) =>
                     {
-                        Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes",
-                        Content = new TextBox
+                        if (expander.Content is not null) return;
+                        int page = 0;
+                        var text = new TextBox { IsReadOnly = true, AcceptsReturn = true, MaxHeight = 240,
+                            TextWrapping = TextWrapping.Wrap };
+                        var previous = new Button { Content = "Previous page" };
+                        var next = new Button { Content = "Next page" };
+                        var position = new TextBlock();
+                        void Display()
                         {
-                            Text = stage.Preview(), IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-                            AcceptsReturn = true, MaxHeight = 240
+                            text.Text = stage.ReadPage(page);
+                            position.Text = $"{page + 1} / {stage.PageCount}";
+                            previous.IsEnabled = page > 0;
+                            next.IsEnabled = page + 1 < stage.PageCount;
                         }
-                    });
+                        previous.Click += (_, _) => { page--; Display(); };
+                        next.Click += (_, _) => { page++; Display(); };
+                        Display();
+                        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+                            Children = { previous, position, next } };
+                        expander.Content = new StackPanel { Children = { text, controls } };
+                    };
+                    results.Items.Add(expander);
                 }
                 status.Text = "Core backend failed.";
                 return;

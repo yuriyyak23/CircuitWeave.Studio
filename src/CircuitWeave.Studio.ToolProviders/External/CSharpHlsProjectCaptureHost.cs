@@ -510,31 +510,14 @@ public static partial class CSharpHlsProducerHost
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
             new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement captureRoot = capture.RootElement;
-        ValidateLegacyCaptureVersionFields(captureRoot);
-        string captureSchema = StringField(captureRoot, "schemaVersion");
-        if (captureSchema is not (
-                "circuitweave.csharp-hls-sdk-project-capture/v1" or
-                "circuitweave.csharp-hls-sdk-project-capture/v2" or
-                "circuitweave.csharp-hls-sdk-project-capture/v3" or
-                "circuitweave.csharp-hls-sdk-project-capture/v4" or
-                "circuitweave.csharp-hls-sdk-project-capture/v5" or
-                "circuitweave.csharp-hls-sdk-project-capture/v6" or
-                "circuitweave.csharp-hls-sdk-project-capture/v7" or
-                "circuitweave.csharp-hls-sdk-project-capture/v8" or
-                "circuitweave.csharp-hls-sdk-project-capture/v9" or
-                "circuitweave.csharp-hls-sdk-project-capture/v10") ||
-            StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
+        int captureVersion = ReadCaptureVersion(captureRoot);
+        if (StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
             StringField(captureRoot, "coverage") != "ProjectEvaluated" ||
             StringField(captureRoot, "targetFramework") != targetFramework ||
             StringField(captureRoot, "configuration") != configuration)
             throw new InvalidDataException("Core capture JSON does not match the approved project capture request.");
-        bool requiresGraphRoot = captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v4" or
-            "circuitweave.csharp-hls-sdk-project-capture/v5" or "circuitweave.csharp-hls-sdk-project-capture/v6" or
-            "circuitweave.csharp-hls-sdk-project-capture/v7" or "circuitweave.csharp-hls-sdk-project-capture/v8" or
-            "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10";
-        bool requiresSdkRoslynFalse = captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v5" or
-            "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7" or
-            "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10";
+        bool requiresGraphRoot = captureVersion >= 4;
+        bool requiresSdkRoslynFalse = captureVersion >= 5;
         if (requiresGraphRoot)
         {
             if (StringField(captureRoot, "graphRoot") != expectedGraphRoot)
@@ -552,18 +535,16 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("An older Core capture cannot carry an unversioned SDK Roslyn marker.");
 
         JsonElement snapshot = captureRoot.GetProperty("snapshot");
-        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7" or
-            "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        if (captureVersion >= 6)
             ValidateProjectLanguageVersions(snapshot, depth: 0);
         else if (ContainsProjectLanguageVersion(snapshot, depth: 0))
             throw new InvalidDataException("Project languageVersion is supported only by Core capture v6.");
-        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v7" or "circuitweave.csharp-hls-sdk-project-capture/v8" or
-            "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        if (captureVersion >= 7)
             ValidateProjectOutputTypes(snapshot, depth: 0);
         else if (ContainsProjectOutputType(snapshot, depth: 0))
             throw new InvalidDataException("Project outputType is supported only by Core capture v7 or later.");
-        ValidateCaptureVersionedProfiles(captureRoot, snapshot, captureSchema);
-        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        ValidateCaptureVersionedProfiles(captureRoot, snapshot, captureVersion);
+        if (captureVersion >= 9)
             ValidateProjectNodeTfmsAndEdges(snapshot, depth: 0);
         else if (ContainsProjectNodeTfmsOrEdges(snapshot, depth: 0))
             throw new InvalidDataException("Per-node targetFramework and globalPropertiesToRemove require Core capture v9.");
@@ -574,19 +555,18 @@ public static partial class CSharpHlsProducerHost
     }
 
     // Shared by captured-project admission and the semantic request-factory input boundary.
-    private static void ValidateCaptureVersionedProfiles(JsonElement envelope, JsonElement snapshot, string schema)
+    private static void ValidateCaptureVersionedProfiles(JsonElement envelope, JsonElement snapshot, int captureVersion)
     {
-        if (schema is "circuitweave.csharp-hls-sdk-project-capture/v8" or
-            "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        if (captureVersion >= 8)
         {
             CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot,
-                requireAtLeastOne: schema == "circuitweave.csharp-hls-sdk-project-capture/v8");
+                requireAtLeastOne: captureVersion == 8);
             RequireProfileLocation(envelope, snapshot, "nuGetBuildEffects", generatorInputs: true);
         }
         else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot) ||
             CountProfileFields(envelope, "nuGetBuildEffects") != 0)
             throw new InvalidDataException("NuGet build-effect profiles are supported only by Core capture v8 or later.");
-        if (schema == "circuitweave.csharp-hls-sdk-project-capture/v10")
+        if (captureVersion >= 10)
         {
             CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: false);
             RequireProfileLocation(envelope, snapshot, "frameworkReferenceProfile", generatorInputs: false);
@@ -594,7 +574,7 @@ public static partial class CSharpHlsProducerHost
         else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot) ||
             CountProfileFields(envelope, "frameworkReferenceProfile") != 0)
             throw new InvalidDataException("Framework-reference profiles are supported only by Core capture v10.");
-        if (schema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        if (captureVersion >= 9)
         {
             if (!snapshot.TryGetProperty("projectReferences", out JsonElement children) ||
                 children.ValueKind != JsonValueKind.Array || children.GetArrayLength() is < 1 or > 64)

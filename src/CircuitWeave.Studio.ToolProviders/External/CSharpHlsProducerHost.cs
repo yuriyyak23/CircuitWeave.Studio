@@ -898,15 +898,8 @@ public static partial class CSharpHlsProducerHost
             return value.GetString()!;
         }
 
-        ValidateLegacyCaptureVersionFields(captureRoot);
-        string captureSchema = RequiredString(captureRoot, "schemaVersion", "Core project capture");
-        if (captureSchema is not ("circuitweave.csharp-hls-sdk-project-capture/v1" or
-            "circuitweave.csharp-hls-sdk-project-capture/v2" or "circuitweave.csharp-hls-sdk-project-capture/v3" or
-            "circuitweave.csharp-hls-sdk-project-capture/v4" or "circuitweave.csharp-hls-sdk-project-capture/v5" or
-            "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7" or
-            "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or
-            "circuitweave.csharp-hls-sdk-project-capture/v10") ||
-            RequiredString(captureRoot, "status", "Core project capture") != "CapturedSdkEvaluatedCompileItems" ||
+        int captureVersion = ReadCaptureVersion(captureRoot);
+        if (RequiredString(captureRoot, "status", "Core project capture") != "CapturedSdkEvaluatedCompileItems" ||
             RequiredString(captureRoot, "coverage", "Core project capture") != "ProjectEvaluated")
             throw new InvalidDataException("Core request factory input must be a ProjectEvaluated SDK project capture.");
 
@@ -921,8 +914,8 @@ public static partial class CSharpHlsProducerHost
         if (!captureRoot.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object ||
             RequiredString(snapshot, "coverage", "Core capture snapshot") != "ProjectEvaluated")
             throw new InvalidDataException("Core project capture snapshot coverage is inconsistent.");
-        ValidateCaptureVersionedProfiles(captureRoot, snapshot, captureSchema);
-        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        ValidateCaptureVersionedProfiles(captureRoot, snapshot, captureVersion);
+        if (captureVersion >= 9)
             ValidateProjectNodeTfmsAndEdges(snapshot, depth: 0);
     }
 
@@ -2558,23 +2551,82 @@ public static partial class CSharpHlsProducerHost
         using JsonDocument document = JsonDocument.Parse(requestBytes,
             new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement root = document.RootElement;
-        string schema = ReadUniqueSchema(root, "Core request");
-        const string prefix = "circuitweave.csharp-hls-request/v";
-        if (!schema.StartsWith(prefix, StringComparison.Ordinal) ||
-            !int.TryParse(schema.AsSpan(prefix.Length), out int version) || version is < 2 or > 16 ||
-            schema != prefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            throw new InvalidDataException("Core request schema version is not supported by the producer host.");
-        if (ContainsIncomingGlobalProperties(root))
-            throw new InvalidDataException("Incoming ProjectReference globalPropertiesToAdd requires request v17.");
+        int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
+        ValidateIncomingProperties(root, version == 17);
     }
 
-    private static void ValidateLegacyCaptureVersionFields(JsonElement root)
+    private static int ReadSupportedVersion(JsonElement root, string prefix, int first, int last)
     {
-        _ = ReadUniqueSchema(root, "Core project capture");
-        if (ContainsIncomingGlobalProperties(root))
-            throw new InvalidDataException("Incoming ProjectReference globalPropertiesToAdd requires Core capture v11.");
+        string schema = ReadUniqueSchema(root, prefix);
+        if (!schema.StartsWith(prefix, StringComparison.Ordinal) ||
+            !int.TryParse(schema.AsSpan(prefix.Length), out int version) || version < first || version > last ||
+            schema != prefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new InvalidDataException("Unsupported schema version: " + schema);
+        return version;
     }
 
+    private static int ReadCaptureVersion(JsonElement root)
+    {
+        int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-sdk-project-capture/v", 1, 11);
+        ValidateIncomingProperties(root, version == 11, requireNonEmptyEdge: version == 11);
+        return version;
+    }
+
+    private static void ValidateIncomingProperties(JsonElement envelope, bool required, bool requireNonEmptyEdge = false)
+    {
+        const string field = "globalPropertiesToAdd";
+        bool hasAddition = false;
+        int occurrences = CountProfileFields(envelope, field);
+        if (!required && occurrences == 0) return;
+        if (!required || !envelope.TryGetProperty("snapshot", out JsonElement root) ||
+            root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("projectReferences", out JsonElement children) ||
+            children.ValueKind != JsonValueKind.Array || children.GetArrayLength() is < 1 or > 64 ||
+            CountValidatedEdges(children) != occurrences || (requireNonEmptyEdge && !hasAddition))
+            throw new InvalidDataException("Incoming global properties must match the version and ProjectReference graph.");
+
+        int CountValidatedEdges(JsonElement children)
+        {
+            int count = 0;
+            foreach (JsonElement child in children.EnumerateArray())
+            {
+                if (child.ValueKind != JsonValueKind.Object || !child.TryGetProperty(field, out JsonElement additions) ||
+                    additions.ValueKind != JsonValueKind.Array || additions.GetArrayLength() > 8)
+                    throw new InvalidDataException("Missing or oversized incoming global-property array.");
+                string? previous = null;
+                foreach (JsonElement pair in additions.EnumerateArray())
+                {
+                    if (pair.ValueKind != JsonValueKind.Object || pair.EnumerateObject().Count() != 2 ||
+                        !pair.TryGetProperty("name", out JsonElement n) || n.ValueKind != JsonValueKind.String ||
+                        !pair.TryGetProperty("value", out JsonElement v) || v.ValueKind != JsonValueKind.String ||
+                        string.CompareOrdinal(previous, n.GetString()) >= 0 || !ValidProperty(n.GetString()!, v.GetString()!))
+                        throw new InvalidDataException("Invalid incoming global-property name, value or order.");
+                    hasAddition = true;
+                    previous = n.GetString();
+                }
+                count++;
+                if (!child.TryGetProperty("projectReferences", out JsonElement nested) ||
+                    nested.ValueKind != JsonValueKind.Array || nested.GetArrayLength() > 64)
+                    throw new InvalidDataException("Invalid nested ProjectReference graph.");
+                count += CountValidatedEdges(nested);
+            }
+            return count;
+        }
+
+        static bool ValidProperty(string name, string value) => name switch
+        {
+            "LangVersion" => value is "13.0" or "15.0",
+            "Nullable" or "ImplicitUsings" => value is "disable" or "enable",
+            "OutputType" => value is "Library" or "Exe",
+            "DefineConstants" => value.Length <= 512 && ValidSymbols(value.Split(';')),
+            _ => false
+        };
+
+        static bool ValidSymbols(string[] symbols) => symbols.Length <= 32 &&
+            symbols.All(s => s.Length is >= 1 and <= 128 && (char.IsAsciiLetter(s[0]) || s[0] == '_') &&
+                s.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) &&
+            symbols.Distinct(StringComparer.OrdinalIgnoreCase).Count() == symbols.Length &&
+            symbols.SequenceEqual(symbols.Order(StringComparer.Ordinal));
+    }
     private static string ReadUniqueSchema(JsonElement root, string context)
     {
         if (root.ValueKind != JsonValueKind.Object)
@@ -2593,35 +2645,15 @@ public static partial class CSharpHlsProducerHost
         return schema.GetString()!;
     }
 
-    private static bool ContainsIncomingGlobalProperties(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            foreach (JsonProperty property in element.EnumerateObject())
-                if (property.NameEquals("globalPropertiesToAdd") || ContainsIncomingGlobalProperties(property.Value))
-                    return true;
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement item in element.EnumerateArray())
-                if (ContainsIncomingGlobalProperties(item)) return true;
-        }
-        return false;
-    }
-
     internal static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
     {
-        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 16 });
+        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
         JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schemaVersion", out JsonElement schema) ||
-            schema.ValueKind != JsonValueKind.String) return false;
-        if (schema.GetString() == "circuitweave.csharp-hls-request/v9") return true;
-        if (schema.GetString() is not ("circuitweave.csharp-hls-request/v10" or "circuitweave.csharp-hls-request/v11" or
-                "circuitweave.csharp-hls-request/v12" or "circuitweave.csharp-hls-request/v13" or
-                "circuitweave.csharp-hls-request/v14" or "circuitweave.csharp-hls-request/v15" or
-                "circuitweave.csharp-hls-request/v16") ||
-            !root.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
-            return false;
+        int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
+        if (version < 9) return false;
+        if (version == 9) return true;
+        if (!root.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Generator trust preflight requires the project snapshot.");
         static bool HasNodeAttestation(JsonElement node)
         {
             if (node.ValueKind != JsonValueKind.Object) return false;
@@ -2641,7 +2673,7 @@ public static partial class CSharpHlsProducerHost
         bool supplied = profile.GeneratorAttestationPublicKeyPath is not null ||
             profile.GeneratorAttestationPublicKeySha256 is not null || profile.GeneratorAttestationKeyId is not null;
         if (required && !supplied)
-            throw new InvalidDataException("C# HLS request schema v9 requires a separately configured pinned generator attestation public key.");
+            throw new InvalidDataException("Generator execution evidence requires a separately configured pinned generator attestation public key.");
         if (supplied && (profile.GeneratorAttestationPublicKeyPath is null ||
             profile.GeneratorAttestationPublicKeySha256 is not { Length: 64 } sha || !sha.All(Uri.IsHexDigit) ||
             profile.GeneratorAttestationKeyId is not { Length: > 0 and <= 128 } keyId ||

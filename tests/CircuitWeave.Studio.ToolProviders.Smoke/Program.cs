@@ -627,7 +627,7 @@ if (args is ["--self-test-ram-contract"])
         CSharpHlsBackendFailureReader.TryRead(2, backend, request, bir) is not null)
         throw new InvalidDataException("Backend failure snapshot pin classification drifted.");
     Console.WriteLine("PASS RAM concrete capacity, channel pools, execution mapping and backend failure identity binding.");
-    return 0;
+    return;
 
     static object Unit(string opcode) => new { id = "fu-" + opcode, width = 32, signed = true, opcode,
         uses = new[] { Use(opcode, 1), Use(opcode, 2) } };

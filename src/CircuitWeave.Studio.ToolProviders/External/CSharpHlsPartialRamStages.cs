@@ -21,12 +21,28 @@ public sealed class CSharpHlsPartialRamStage
     public string CheckpointSha256 { get; }
     public int ByteLength => content.Length;
 
-    public string Preview()
+    private const int PageBytes = 16 * 1024;
+    public int PageCount => (content.Length + PageBytes - 1) / PageBytes;
+
+    public string ReadPage(int index)
     {
-        const int maximumBytes = 16 * 1024;
-        return Encoding.UTF8.GetString(content.AsSpan(0, Math.Min(content.Length, maximumBytes))) +
-            (content.Length > maximumBytes ? "\n… Preview limited to 16 KiB." : "");
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, PageCount);
+        int start = Boundary(index);
+        int end = Boundary(index + 1);
+        return Encoding.UTF8.GetString(content, start, end - start);
     }
+
+    // Both neighboring pages use the same boundary, including for multi-byte UTF-8.
+    private int Boundary(int index)
+    {
+        int offset = Math.Min(index * PageBytes, content.Length);
+        while (offset > 0 && offset < content.Length && (content[offset] & 0xc0) == 0x80) offset--;
+        return offset;
+    }
+
+    public string Preview() => PageCount == 0 ? "" :
+        ReadPage(0) + (PageCount > 1 ? "\n… Preview limited to 16 KiB." : "");
 }
 
 public static partial class CSharpHlsProducerHost
