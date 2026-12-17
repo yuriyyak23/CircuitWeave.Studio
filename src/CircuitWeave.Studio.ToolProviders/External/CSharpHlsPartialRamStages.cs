@@ -56,7 +56,9 @@ public static partial class CSharpHlsProducerHost
         string? failedSelection, CancellationToken token)
     {
         if (intent.ResumeCheckpoint is { } approved && !EqualDigest(approved.Sha256, partial.Bir.CheckpointSha256) ||
-            failedSelection is not null && failedSelection != (intent.SharedOpcode ?? "dedicated"))
+            (intent.Search is { } search
+                ? failedSelection is null || !search.Includes(failedSelection)
+                : failedSelection is not null && failedSelection != (intent.SharedOpcode ?? "dedicated")))
             throw new InvalidDataException("Failed RAM stage lineage differs from the approved input.");
 
         var bir = await ReadAsync(partial.Bir, [0, 1]).ConfigureAwait(false);
@@ -71,7 +73,8 @@ public static partial class CSharpHlsProducerHost
         if (physical.GetProperty("Schema").GetString() != "circuitweave.memory-architecture-checkpoint/v3" ||
             physical.GetProperty("Implementation").GetString() != "transaction-fsm/v1" ||
             !EqualDigest(physical.GetProperty("Bir").GetString() ?? "", partial.Bir.CheckpointSha256) ||
-            (physical.TryGetProperty("TemporalUnit", out var opcode) ? opcode.GetString() : null) != intent.SharedOpcode)
+            (physical.TryGetProperty("TemporalUnit", out var opcode) ? opcode.GetString() : null) !=
+                (intent.Search is null ? intent.SharedOpcode : failedSelection == "dedicated" ? null : failedSelection))
             throw new InvalidDataException("Failed RAM Architecture does not bind the approved allocation and BIR.");
         using var hwirDoc = JsonDocument.Parse(hwir.Payload, PartialStageJson);
         var retainedHwir = hwirDoc.RootElement;

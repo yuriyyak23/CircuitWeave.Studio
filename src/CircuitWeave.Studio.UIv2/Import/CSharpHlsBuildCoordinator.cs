@@ -240,6 +240,20 @@ internal static class CSharpHlsBuildCoordinator
             cancellationToken, requestedMode, capture.HostReceipt, scheduled, run).ConfigureAwait(false);
     }
 
+    public static async Task<CSharpHlsProducerHost.RamExplorationRun?> ExploreMemoryAsync(
+        CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
+        ReadOnlyMemory<byte> request, CSharpHlsMemoryBirInput intent,
+        Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken token,
+        StudioCSharpHlsValidationMode? requestedMode)
+    {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
+        await using var preview = await CSharpHlsProducerHost.PrepareAsync(producerProfile,
+            hostProfile, request, token, memoryBir: intent).ConfigureAwait(false);
+        return await RunAfterApprovalAsync(preview, approve, token,
+            (run, grant, ct) => CSharpHlsProducerHost.ExploreRamAsync(run, grant, cancellationToken: ct))
+            .ConfigureAwait(false);
+    }
+
     public static async Task<(CSharpHlsStageObservation? Stage, CSharpHlsProducerRun? Run)> RunMemoryAsync(
         CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
         ReadOnlyMemory<byte> request, CSharpHlsMemoryBirInput intent,

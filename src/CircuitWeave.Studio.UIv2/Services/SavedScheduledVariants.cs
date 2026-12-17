@@ -102,15 +102,17 @@ internal static class SavedScheduledVariants
                 design.Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned } ||
                 design.ProfileId is null)
                 continue;
-            StudioCompiledDesign? source = currentCatalog.Designs.SingleOrDefault(item =>
+            StudioCompiledDesign[] matches = currentCatalog.Designs.Where(item =>
                 item.Status == StudioCompiledDesignStatus.CandidateHwirPublished &&
                 item.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } &&
                 item.ProfileId == design.ProfileId &&
                 item.RootId == design.RootId && item.Lineage is not null &&
                 item.Lineage.SemanticId == design.Lineage.SemanticId &&
                 item.Lineage.BirId == design.Lineage.BirId &&
-                !string.IsNullOrWhiteSpace(item.Lineage.ArchitectureId));
-            if (source is null || design.Key.DesignId != source.Key.DesignId)
+                !string.IsNullOrWhiteSpace(item.Lineage.ArchitectureId)).ToArray();
+            // DesignId is scoped to a publication manifest revision. Cross-publication
+            // matching uses the compiler-owned semantic and BIR identities above.
+            if (matches.Length != 1)
                 continue;
             yield return design;
         }

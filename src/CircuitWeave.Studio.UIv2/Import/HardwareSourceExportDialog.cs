@@ -1065,6 +1065,9 @@ internal static class HardwareSourceExportDialog
         ramPanel.Children.Add(new ScrollViewer { Content = ramDetails, MaxHeight = 320 });
         var ramReport = new Expander { Header = "RAM architecture and loop evidence", Visibility = Visibility.Collapsed,
             Content = ramPanel };
+        var structuralText = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var structuralPanel = new Expander { Header = "Last structural search · import session only",
+            Visibility = Visibility.Collapsed, Content = new ScrollViewer { Content = structuralText, MaxHeight = 360 } };
         var ramHistory = new List<RamArchitecturePresentation>();
         void SelectRamResult()
         {
@@ -1132,6 +1135,7 @@ internal static class HardwareSourceExportDialog
                 var target = new ComboBox { Header = "RAM target" };
                 target.Items.Add("Candidate publication with RTL");
                 target.Items.Add("BIR checkpoint");
+                target.Items.Add("Explore from BIR · HWIR only");
                 target.SelectedIndex = 0;
                 var policy = new ComboBox { Header = "Physical allocation" };
                 string?[] opcodes = [null, "add", "mul", "add,mul", "mul3"];
@@ -1157,14 +1161,48 @@ internal static class HardwareSourceExportDialog
                 options.Children.Add(resume);
                 var saveVariant = new CheckBox { Content = "Save and open cyclic RAM variant after compilation" };
                 options.Children.Add(saveVariant);
+                var ranges = new TextBox { Header = "ADD min-max, MUL min-max · up to 256 pairs", Text = "1-2,1-2", MaxLength = 48 };
+                var limits = new TextBox { Header = "All HWIR ADD,MUL operator budgets (optional)", PlaceholderText = "4,2", MaxLength = 21 };
+                options.Children.Add(ranges);
+                options.Children.Add(limits);
+                void UpdateSearch()
+                {
+                    bool batch = target.SelectedIndex == 2;
+                    ranges.Visibility = limits.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
+                    resume.IsEnabled = !batch;
+                    saveVariant.IsEnabled = target.SelectedIndex == 0;
+                    if (batch) resume.IsChecked = true;
+                }
+                target.SelectionChanged += (_, _) => UpdateSearch();
+                UpdateSearch();
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
                     Text = "Choose a prepared RAM request JSON. Sharing requires a compatible cyclic FSM. Candidate diagnostics stay in this import session." });
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                     Title = "RAM architecture", Content = options, PrimaryButtonText = "Choose request", CloseButtonText = "Cancel" }, actionToken)) return;
                 bool bir = target.SelectedIndex == 1;
-                bool retainBir = !bir && saveVariant.IsChecked == true;
-                string? opcode = bir ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
-                if (!bir && policy.SelectedIndex == opcodes.Length && StudioRamChannelCapacity.Parse(opcode) is null)
+                bool batch = target.SelectedIndex == 2;
+                StudioRamSearch? search = null;
+                StudioRamBudget? budget = null;
+                if (batch)
+                {
+                    static int Count(string value) => int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out int result) ? result :
+                        throw new InvalidDataException("Expected nonnegative integer counts.");
+                    if (ranges.Text.Split(',') is not [var add, var mul] ||
+                        add.Split('-') is not [var a, var b] || mul.Split('-') is not [var m, var n])
+                        throw new InvalidDataException("Enter two capacity ranges, for example 1-2,1-2.");
+                    search = new(Count(a), Count(b), Count(m), Count(n), true);
+                    if (!string.IsNullOrWhiteSpace(limits.Text))
+                    {
+                        if (limits.Text.Split(',') is not [var x, var y])
+                            throw new InvalidDataException("Enter both operator budgets, for example 4,2.");
+                        budget = new(Count(x), Count(y));
+                    }
+                    search.Validate(budget);
+                }
+                bool retainBir = !bir && !batch && saveVariant.IsChecked == true;
+                string? opcode = bir || batch ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
+                if (!bir && !batch && policy.SelectedIndex == opcodes.Length && StudioRamChannelCapacity.Parse(opcode) is null)
                     throw new InvalidDataException("Enter concrete positive ADD and MUL capacities in the form add2,mul2.");
                 if (await PickAsync(".json", CSharpHlsProducerHost.MaximumRequestBytes) is not { } request) return;
                 CSharpHlsStageCheckpoint? checkpoint = null;
@@ -1179,18 +1217,33 @@ internal static class HardwareSourceExportDialog
                 var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = bir || retainBir || checkpoint is not null };
                 if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
                 string ramInput = RamArchitecturePresentation.DescribeInput(request);
-                var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir };
+                var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir,
+                    Search = search, Budget = budget };
+                string allocation = search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
+                    $"dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => OnUiAsync<bool>(async () =>
                 {
                     var approval = new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Approve RAM compilation", PrimaryButtonText = "Run once", CloseButtonText = "Cancel",
                         Content = new ScrollViewer { MaxHeight = 360, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {(bir ? "NotRun" : opcode ?? "dedicated")}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
+                            Text = $"{ramInput}\n{target.SelectedItem}\nAllocation · {allocation}\nRequest {preview.RequestSha256}\nBIR checkpoint {checkpoint?.Sha256 ?? (retainBir ? "Retain from this run" : "none")}\nProducer {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}" } } };
                     bool accepted = await ConfirmAsync(approval, actionToken);
                     if (accepted) coreStageActivity.Text = "RAM · Running · " + target.SelectedItem;
                     return accepted;
                 });
                 coreStageActivity.Text = "RAM · Preparing approved inputs";
+                if (batch)
+                {
+                    var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
+                    actionToken.ThrowIfCancellationRequested();
+                    if (Retired()) return;
+                    if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
+                    structuralText.Text = RamArchitecturePresentation.DescribeSearch(run);
+                    structuralPanel.Visibility = Visibility.Visible;
+                    structuralPanel.IsExpanded = true;
+                    coreStageActivity.Text = $"RAM · {run.Report.Status} · HWIR search · Publication NotRun";
+                    return;
+                }
                 var outcome = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
                 await using var candidate = outcome.Run;
                 if (Retired()) return;
@@ -1832,6 +1885,7 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(runRamRequest);
         controls.Children.Add(openRamVariant);
         controls.Children.Add(ramReport);
+        controls.Children.Add(structuralPanel);
         controls.Children.Add(coreStageActivity);
         controls.Children.Add(completedStage);
         controls.Children.Add(TwoButtons(saveCoreCheckpoint, saveCoreSchedule));

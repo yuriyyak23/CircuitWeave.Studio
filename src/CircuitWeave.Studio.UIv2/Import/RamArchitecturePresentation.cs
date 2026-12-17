@@ -10,6 +10,31 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     string Snapshot, string? Bir, string Producer, string Runtime, string? Policy, int? Edges,
     int? Units, int? Muxes, int? Registers)
 {
+    public static string DescribeSearch(CSharpHlsProducerHost.RamExplorationRun run)
+    {
+        var r = run.Report;
+        var text = new StringBuilder()
+            .AppendLine($"{r.Status} · Publication NotRun · Verification NotRun")
+            .AppendLine($"Request {r.RequestSha256} · reported snapshot {r.SnapshotSha256}")
+            .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
+            .AppendLine($"Producer {run.ProducerImageSha256} · runtime {run.RuntimeIdentitySha256} · response {run.StdoutSha256}")
+            .AppendLine($"{r.Search.Argument()} · all HWIR operator budget {r.Budget?.Argument() ?? "none"}")
+            .AppendLine($"{r.Banks.Length} banks · {r.Fields.Length} fields · loop bound {r.Loop.MaximumIterations} iterations")
+            .AppendLine($"Feasible {r.Variants.Length} · refused {r.Infeasible.Length} · Core structural Pareto {r.Pareto.Selections.Length}")
+            .AppendLine("Declared bounds in enabled edges. Target timing, throughput and PPA unavailable.");
+        var front = r.Pareto.Selections.ToHashSet(StringComparer.Ordinal);
+        foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
+        {
+            text.AppendLine($"{v.Selection}{(front.Contains(v.Selection) ? " · Pareto" : "")} · {row.PhysicalOperators.Argument()} HWIR operators")
+                .AppendLine($"{row.HwirNodes} nodes · {row.Metrics.Operations} operations · {row.Metrics.Registers} registers · {row.Muxes} muxes")
+                .AppendLine($"Completion {row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} · declared II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges} enabled edges")
+                .AppendLine($"Architecture checkpoint {v.ArchitectureCheckpointSha256} → HWIR checkpoint {v.HwirCheckpointSha256} · HWIR {v.HwirSha256}");
+        }
+        foreach (var item in r.Infeasible)
+            text.AppendLine($"{item.Selection} · {item.ReasonCode} · {item.Required?.Argument()} · {item.Reason[..Math.Min(320, item.Reason.Length)]}");
+        return text.ToString();
+    }
+
     public static string DescribeInput(ReadOnlyMemory<byte> request)
     {
         var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 };
