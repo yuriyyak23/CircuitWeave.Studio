@@ -238,6 +238,11 @@ public static partial class CSharpHlsProducerHost
         else
             bir ??= await ReadMemoryBirCheckpointAsync(RetainedBirPath(recordPath, pin), pin, token,
                 design.RamBirSha256).ConfigureAwait(false);
+        // A checkpoint object carries a claimed digest. Verify its bytes before
+        // returning it to the resume path, including caller supplied checkpoints.
+        if (bir is null || !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bir.Bytes.Span)), pin) ||
+            !EqualDigest(InspectRamBir(bir.Bytes)!.BoundarySha256, design.RamBirSha256))
+            throw new InvalidDataException("RAM BIR checkpoint bytes differ from the saved lineage.");
         RamLineage lineage;
         try
         {

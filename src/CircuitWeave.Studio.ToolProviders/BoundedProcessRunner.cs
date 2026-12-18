@@ -146,7 +146,8 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                 throw new ToolCleanupUnconfirmedException("Tool process tree termination unconfirmed.");
             completed = true;
         }
-        catch (Exception) when (cancellationToken.IsCancellationRequested || quotaExceeded.IsCancellationRequested)
+        catch (Exception ex) when (ex is not ToolCleanupUnconfirmedException &&
+            (cancellationToken.IsCancellationRequested || quotaExceeded.IsCancellationRequested))
         {
             if (cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(cancellationToken);

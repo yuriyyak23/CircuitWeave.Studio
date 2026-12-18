@@ -274,6 +274,11 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
                     : "UNQUALIFIED: external command exited 0; output byte integrity only; hardware verification NOT RUN",
                 result.StdoutText, result.StderrText, result.StartedAndRunning);
         }
+        catch (External.WslCleanupUnconfirmedException)
+        {
+            return new(id, actionId, ToolRunStatus.CleanupUnconfirmed, -1, null, null, null, null, null, false,
+                "Blocked: WSL cleanup could not be confirmed");
+        }
         catch (ToolCleanupUnconfirmedException)
         {
             return new(id, actionId, ToolRunStatus.CleanupUnconfirmed, -1, null, null, null, null, null, false,
@@ -351,6 +356,16 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             token.ThrowIfCancellationRequested();
             return new(id, actionId, ToolRunStatus.CompletedUnqualified, 0, hash, invocationHash,
                 null, null, null, false, "UNQUALIFIED: duplex session completed; hardware verification NOT RUN");
+        }
+        catch (External.WslCleanupUnconfirmedException)
+        {
+            return new(id, actionId, ToolRunStatus.CleanupUnconfirmed, -1, null, null, null, null, null, false,
+                "Blocked: WSL duplex cleanup could not be confirmed");
+        }
+        catch (ToolCleanupUnconfirmedException)
+        {
+            return new(id, actionId, ToolRunStatus.CleanupUnconfirmed, -1, null, null, null, null, null, false,
+                "Blocked: duplex cleanup could not be confirmed");
         }
         catch (OperationCanceledException)
         {

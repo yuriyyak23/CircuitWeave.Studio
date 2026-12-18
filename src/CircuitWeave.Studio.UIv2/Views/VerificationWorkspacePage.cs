@@ -431,7 +431,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 Field("Canonical HWIR SHA (producer metadata)", qualification.CanonicalHwirDigest),
                 Field("RTL artifact SHA", qualification.RtlDigest),
                 Field("Mapping", qualification.Mapping),
-                Field("Target", qualification.Target),
+                Field("Workspace target (scope unbound)", qualification.Target),
                 ForEach(qualification.Obligations, obligation => VStack(3,
                     TextBlock(obligation.Id + " · " + obligation.Subject).Bold().TextWrapping(TextWrapping.Wrap),
                     TextBlock("Applicability: " + obligation.Applicability + " · independent receipt: " + obligation.EvidenceState)

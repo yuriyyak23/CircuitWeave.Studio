@@ -137,9 +137,6 @@ public static class EvidenceMatrixProjector
     private static bool IsSha(string? value) => value is { Length: 64 } &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
-    private static string KnownDigest(string? digest) =>
-        IsSha(digest) ? digest! + " (producer metadata; not attested)" : "Unknown";
-
     // Physical report namespaces belong to S08, even when a format/version is
     // unsupported or differently cased. Never route them to the S07 text parser.
     internal static bool IsVerificationReport(StudioArtifactReference artifact) =>
@@ -215,13 +212,9 @@ public static class EvidenceMatrixProjector
             .Where(group => !inventory.ByReport.Contains(group.Key)).ToArray();
         int total = candidates.Count + rawGroups.Length;
         string projectId = session.Project.ProjectId;
-        string source = KnownDigest(session.BuildState?.SourceDigest);
-        string hwir = KnownDigest(session.BuildState?.HwirDigest);
-        string lockDigest = KnownDigest(session.BuildState?.BindingsLockDigest);
-        string toolchain = KnownDigest(session.BuildState?.ToolchainDigest);
-        string target = session.BuildState is null ? "Unknown" :
-            session.BuildState.TargetName + " / " + session.BuildState.TargetFamily +
-            " (producer metadata; target digest, clock and mode Unknown)";
+        // BuildState describes the workspace. The formal candidate summary does
+        // not bind those fields to this report or to the selected C# root.
+        // Leave per-report pins unknown until a scoped receipt supplies them.
 
         foreach ((StudioFormalRunCandidate candidate, int index) entry in candidates.Select((candidate, index) => (candidate, index))
                      .OrderBy(x => x.candidate.ArtifactId, StringComparer.Ordinal).Take(MaxRows))
@@ -249,8 +242,6 @@ public static class EvidenceMatrixProjector
             {
                 ArtifactState = artifactState,
                 Tool = candidate.ToolId + " / " + candidate.ToolVersion + " (producer assertion)",
-                SourceDigest = source, HwirDigest = hwir, Target = target,
-                ToolchainDigest = toolchain, LockDigest = lockDigest,
                 Counterexample = candidate.WitnessCount > 0 ?
                     candidate.WitnessCount + " producer witness reference(s); no admitted sample mapping" :
                     "No witness relation in the accepted summary",
@@ -279,9 +270,7 @@ public static class EvidenceMatrixProjector
             {
                 ArtifactState = stale ? EvidenceArtifactState.Stale :
                     selectable ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported,
-                Bytes = pinned ? report.ActualSize : null, ReportSha256 = pinned ? report.ActualSha256 : null,
-                SourceDigest = source, HwirDigest = hwir, Target = target,
-                ToolchainDigest = toolchain, LockDigest = lockDigest
+                Bytes = pinned ? report.ActualSize : null, ReportSha256 = pinned ? report.ActualSha256 : null
             });
         }
 

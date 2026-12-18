@@ -131,21 +131,71 @@ internal static class HardwareSourceExportDialog
         };
         var v3 = new CheckBox { Content = "Use structural v3", IsEnabled = false };
         var channels = new TextBox { Header = "Additional policies separated by semicolons", Text = "add1,mul1", Visibility = Visibility.Collapsed };
+        var maxEdges = new TextBox { Header = "Maximum completion (enabled edges)", PlaceholderText = "Unbounded", MaxLength = 10, Visibility = Visibility.Collapsed };
+        var maxII = new TextBox { Header = "Maximum initiation interval (enabled edges)", PlaceholderText = "Unbounded", MaxLength = 10, Visibility = Visibility.Collapsed };
+        var validation = new TextBlock { TextWrapping = TextWrapping.Wrap };
         routes.SelectionChanged += (_, _) =>
         {
             v3.IsEnabled = routes.SelectedIndex == 2;
             if (!v3.IsEnabled) v3.IsChecked = false;
         };
-        v3.Checked += (_, _) => { channels.Visibility = Visibility.Visible; ranges.Visibility = Visibility.Collapsed; };
-        v3.Unchecked += (_, _) => { channels.Visibility = Visibility.Collapsed; ranges.Visibility = Visibility.Visible; };
+        v3.Checked += (_, _) => { channels.Visibility = maxEdges.Visibility = maxII.Visibility = Visibility.Visible; ranges.Visibility = Visibility.Collapsed; };
+        v3.Unchecked += (_, _) => { channels.Visibility = maxEdges.Visibility = maxII.Visibility = Visibility.Collapsed; ranges.Visibility = Visibility.Visible; };
+        StudioRamIntent ReadIntent()
+        {
+            StudioRamBudget? budget = null;
+            if (!string.IsNullOrWhiteSpace(limits.Text))
+            {
+                if (limits.Text.Split(',') is not [var a, var b] ||
+                    !int.TryParse(a.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int add) ||
+                    !int.TryParse(b.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int mul))
+                    throw new InvalidDataException("Enter nonnegative ADD and MUL budgets.");
+                budget = new(add, mul);
+            }
+            var intent = new StudioRamIntent(System.Collections.Immutable.ImmutableArray.CreateRange(
+                new[] { "dedicated", "add,mul", "mul3" }.Concat(channels.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))),
+                budget, ParseBound(maxEdges.Text), ParseBound(maxII.Text));
+            intent.Validate();
+            return intent;
+        }
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
             Title = "Choose a RAM implementation for this BIR",
-            Content = new StackPanel { Spacing = 8, Children = { routes, input, v3, channels, ranges, limits } },
+            Content = new ScrollViewer { MaxHeight = 560, Content = new StackPanel { Spacing = 8, Children = { routes, input, v3, channels, ranges, limits, maxEdges, maxII, validation } } },
             PrimaryButtonText = "Review compilation",
             CloseButtonText = "Cancel"
         };
+        void ValidateIntent()
+        {
+            try
+            {
+                if (routes.SelectedIndex == 2)
+                {
+                    if (v3.IsChecked == true) _ = ReadIntent();
+                    else _ = ParseSearch(ranges.Text, limits.Text);
+                }
+                else if (routes.SelectedIndex == 1)
+                {
+                    string? policy = input.Text == "dedicated" ? null : input.Text;
+                    if (StudioRamStagedPolicy.Parse(policy) is not null || !CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(policy))
+                        throw new InvalidDataException("Unsupported concrete RAM allocation policy.");
+                }
+                validation.Text = "";
+                dialog.IsPrimaryButtonEnabled = true;
+            }
+            catch (InvalidDataException ex)
+            {
+                validation.Text = ex.Message;
+                dialog.IsPrimaryButtonEnabled = false;
+            }
+        }
+        foreach (var field in new[] { input, ranges, limits, channels, maxEdges, maxII })
+            field.TextChanged += (_, _) => ValidateIntent();
+        routes.SelectionChanged += (_, _) => ValidateIntent();
+        v3.Checked += (_, _) => ValidateIntent();
+        v3.Unchecked += (_, _) => ValidateIntent();
+        ValidateIntent();
         var dispatcher = window.DispatcherQueue;
         using var cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
@@ -155,18 +205,7 @@ internal static class HardwareSourceExportDialog
         {
             if (v3.IsChecked == true)
             {
-                StudioRamBudget? v3Budget = null;
-                if (!string.IsNullOrWhiteSpace(limits.Text))
-                {
-                    if (limits.Text.Split(',') is not [var a, var b] || !int.TryParse(a, out int add) ||
-                        !int.TryParse(b, out int mul) || add < 0 || mul < 0)
-                        throw new InvalidDataException("Enter nonnegative ADD and MUL budgets.");
-                    v3Budget = new(add, mul);
-                }
-                var intent = new StudioRamIntent(System.Collections.Immutable.ImmutableArray.CreateRange(
-                    new[] { "dedicated", "add,mul", "mul3" }.Concat(channels.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))), v3Budget);
-                intent.Validate();
-                return (true, null, null, null, false, intent);
+                return (true, null, null, null, false, ReadIntent());
             }
             var (search, budget) = ParseSearch(ranges.Text, limits.Text);
             return (true, null, search, budget, false, null);

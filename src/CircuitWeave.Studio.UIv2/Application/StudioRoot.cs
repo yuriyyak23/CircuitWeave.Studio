@@ -2619,6 +2619,14 @@ internal sealed class StudioRoot : Component
                 BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
                 if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
+                // Artifact tabs belong to the selected root's graph and RTL.
+                // Retire their history before opening an endpoint in the new root.
+                if (current.SelectedCSharpHlsRootId != rootId)
+                    rootDocuments = rootDocuments with
+                    {
+                        Artifacts = ArtifactTabState.Empty,
+                        DocumentMru = rootDocuments.DocumentMru.Where(entry => entry.Stage is not null).ToArray()
+                    };
                 if (mappedNodeId is not null) rootDocuments = rootDocuments.Open(WorkbenchView.Hwir);
                 if (rtlEndpoint is not null)
                 {

@@ -58,6 +58,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
             .AppendLine($"Execution {r.ExecutionModel} · {r.TimingUnit} · max edges {r.MaximumEnabledEdges?.ToString() ?? "unbounded"} · max II {r.MaximumInitiationInterval?.ToString() ?? "unbounded"}")
             .AppendLine($"Budget {r.Budget?.Argument() ?? "none"} · {r.BudgetScope}")
+            .AppendLine($"Requested policies ({r.RequestedSelections.Length}) · {string.Join("; ", r.RequestedSelections)}")
+            .AppendLine($"Core objectives · {string.Join(", ", r.Objectives.Select(x => $"{x.Name} ({x.Unit})"))}")
             .AppendLine($"Candidates {r.Variants.Length} · refused {r.Rejected.Length} · Pareto {r.Pareto.Selections.Length}")
             .AppendLine("Structural bounds only · publication, verification and target measurements NotRun.");
         if (r.Compiler is { } compiler)
