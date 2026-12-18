@@ -277,7 +277,7 @@ internal sealed class StudioRoot : Component
                     throw new InvalidDataException("Core host profiles are unavailable.");
                 var window = ReactorApp.PrimaryWindow?.NativeWindow ??
                     throw new InvalidOperationException("Studio window is unavailable.");
-                var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token);
+                var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, variant.Design.RamRecordSha256);
                 if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                     SavedRamVariants.RuntimeIdentity(saved.Receipt) != variant.Design.RamRuntimeIdentity ||
                     saved.PhysicalPins != variant.Design.RamPhysicalPins ||
@@ -1454,6 +1454,7 @@ internal sealed class StudioRoot : Component
                 committed = true;
                 try
                 {
+                    PublishAccepted(nextAccepted);
                     if (accepted.DesignCatalog is { DefaultDesign: { } ramKey } catalog &&
                         catalog.Find(ramKey) is { RamArchitecture: not null } ramDesign)
                     {
@@ -1462,7 +1463,6 @@ internal sealed class StudioRoot : Component
                         _openedRamVariants.Insert(0, new(Path.Combine(package, "variant.cw-ram"), ramDesign));
                         if (_openedRamVariants.Count > 8) _openedRamVariants.RemoveAt(8);
                     }
-                    PublishAccepted(nextAccepted);
                     if (retainedRamVariants is not null && request.ExpectedRamVariant is { } expectedRam &&
                         accepted.DesignCatalog?.Find(expectedRam.Design.Key) is { } selectedRam)
                     {

@@ -126,7 +126,8 @@ internal sealed class WorkspaceLoadCoordinator(
                 ramRecord = Path.GetFullPath(publication);
                 publication = Path.Combine(Path.GetDirectoryName(ramRecord)!, "publication", "studio.project.json");
             }
-            if (request.ExpectedRamRecordSha256 is not null && (ramRecord is null || bindPinnedRam is null))
+            string? expectedPin = request.ExpectedRamRecordSha256 ?? request.ExpectedRamVariant?.Design.RamRecordSha256;
+            if (expectedPin is not null && (ramRecord is null || bindPinnedRam is null))
                 return WorkspaceLoadResult.Refused("Pinned RAM package admission is unavailable.");
             if (request.ExpectedRamVariant is { } expectedRam &&
                 (ramRecord is null || !string.Equals(ramRecord, expectedRam.RecordPath, StringComparison.OrdinalIgnoreCase)))
@@ -163,7 +164,7 @@ internal sealed class WorkspaceLoadCoordinator(
                 if (!string.Equals(manifestPath, Path.Combine(Path.GetDirectoryName(ramRecord)!,
                     "publication", "studio.project.json"), StringComparison.OrdinalIgnoreCase))
                     return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
-                if (request.ExpectedRamRecordSha256 is { } recordSha)
+                if (expectedPin is { } recordSha)
                     session = await bindPinnedRam!(session, ramRecord, recordSha, token).ConfigureAwait(false);
                 else if (bindSavedRam is null)
                     return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
@@ -225,6 +226,10 @@ internal sealed class WorkspaceLoadCoordinator(
         }
         catch (Exception ex)
         {
+            // Cancellation can race an I/O or producer failure. It must never
+            // trigger publication revalidation for an abandoned operation.
+            if (token.IsCancellationRequested)
+                return WorkspaceLoadResult.Cancelled(observed);
             return WorkspaceLoadResult.Refused(ex.GetType().Name + " · " + ex.Message, ordinaryValidation, observed);
         }
     }

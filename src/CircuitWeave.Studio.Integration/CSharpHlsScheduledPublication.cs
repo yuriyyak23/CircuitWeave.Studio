@@ -12,7 +12,7 @@ public sealed class CSharpHlsScheduledPublication
     private readonly string rootId;
     private readonly byte[] stdout;
     private readonly string manifest;
-    private readonly string requestToolchain;
+    private readonly JsonElement requestToolchain;
     private readonly byte[]? approvedConstraints;
     private readonly string? approvedConstraintsSha256;
     private readonly Dictionary<string, string> outputByRoot = new(StringComparer.Ordinal);
@@ -34,16 +34,17 @@ public sealed class CSharpHlsScheduledPublication
         if (!Same(Convert.ToHexString(SHA256.HashData(stdout)), stdoutSha256))
             throw new InvalidDataException("Scheduled stdout differs from the host capture.");
         manifest = manifestSha256;
-        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32 });
+        request = request.ToArray();
+        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         var input = document.RootElement;
-        requestToolchain = input.GetProperty("toolchain").GetRawText();
+        requestToolchain = input.GetProperty("toolchain").Clone();
         if (!Same(input.GetProperty("captureSha256").GetString(), captureSha256))
             throw new InvalidDataException("Scheduled request is not bound to the selected capture.");
         var companion = input.GetProperty("companion");
         string companionPin = companion.GetProperty("sha256").GetString()!;
         if (companion.GetProperty("base64").GetString() is not { Length: > 0 and <= 1_400_000 } encoded)
             throw new InvalidDataException("Invalid scheduled companion size.");
-        using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded), new JsonDocumentOptions { MaxDepth = 16 });
+        using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded), new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
         string snapshot = payload.RootElement.GetProperty("snapshotSha256").GetString()!;
         string pin = requestSha256.ToLowerInvariant();
         var envelope = CSharpHlsRequestEnvelopeReader.Read(request,
@@ -115,6 +116,9 @@ public sealed class CSharpHlsScheduledPublication
         JsonElement resultRoot = response.RootElement;
         bool versioned = resultRoot.TryGetProperty("schema", out var schema) &&
             schema.ValueKind == JsonValueKind.String && schema.ValueEquals("circuitweave.csharp-hls-compilation-result/v1");
+        if (!versioned && resultRoot.TryGetProperty("schema", out _))
+            throw new InvalidDataException("Unsupported scheduled compilation schema.");
+        if (versioned) CSharpHlsTransitionResultReader.ValidateCompilationV1(resultRoot);
         string? returnedScheduleSha = response.RootElement.TryGetProperty("scheduleSha256", out JsonElement responseSchedule) &&
             responseSchedule.ValueKind == JsonValueKind.String ? responseSchedule.GetString() : null;
         string? returnedConstraintsSha = response.RootElement.TryGetProperty("constraintsSha256", out JsonElement responseConstraints) &&
@@ -157,16 +161,18 @@ public sealed class CSharpHlsScheduledPublication
         }
         if (!scheduleInspection.Artifact.RelativePath.StartsWith(prefix, StringComparison.Ordinal))
             throw new InvalidDataException("Retained schedule belongs to another snapshot.");
+        using var scheduleDocument = versioned ? JsonDocument.Parse(retainedSchedule, new JsonDocumentOptions
+            { MaxDepth = approvedConstraints is null ? 32 : 16, AllowDuplicateProperties = false }) : null;
         if (approvedConstraints is not null)
         {
             byte[] constraints = Read("schedule-constraints", StudioArtifactKind.CandidateRunProvenance,
                 approvedConstraintsSha256!, 1024 * 1024);
-            ValidateResumedConstraints(approvedConstraints, constraints, retainedSchedule);
+            ValidateResumedConstraints(approvedConstraints, constraints, scheduleDocument!.RootElement);
         }
         var hardware = Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
         var options = new JsonDocumentOptions { MaxDepth = versioned ? 32 : 64, AllowDuplicateProperties = false };
         using var ir = versioned || additionalPorts.Count != 0 ? JsonDocument.Parse(hardware, options) : null;
-        using var scheduleDocument = versioned ? JsonDocument.Parse(retainedSchedule, options) : null;
+
         if (versioned)
             ValidateScheduledArchitecture(resultRoot, ir!, scheduleDocument!);
         if (additionalPorts.Count != 0)
@@ -382,17 +388,14 @@ public sealed class CSharpHlsScheduledPublication
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private static void ValidateResumedConstraints(byte[] approvedBytes, byte[] publishedBytes, byte[] retainedBytes)
+    private static void ValidateResumedConstraints(byte[] approvedBytes, byte[] publishedBytes, JsonElement retainedRoot)
     {
         using JsonDocument approved = JsonDocument.Parse(approvedBytes, new JsonDocumentOptions
             { MaxDepth = 16, AllowDuplicateProperties = false });
         using JsonDocument published = JsonDocument.Parse(publishedBytes, new JsonDocumentOptions
             { MaxDepth = 16, AllowDuplicateProperties = false });
-        using JsonDocument retained = JsonDocument.Parse(retainedBytes, new JsonDocumentOptions
-            { MaxDepth = 16, AllowDuplicateProperties = false });
         JsonElement approvedRoot = approved.RootElement;
         JsonElement publishedRoot = published.RootElement;
-        JsonElement retainedRoot = retained.RootElement;
         if (approvedRoot.ValueKind != JsonValueKind.Object || publishedRoot.ValueKind != JsonValueKind.Object ||
             retainedRoot.ValueKind != JsonValueKind.Object ||
             approvedRoot.GetProperty("schema").GetString() != "circuitweave.schedule-constraints/v1" ||
@@ -457,7 +460,7 @@ public sealed class CSharpHlsScheduledPublication
         foreach (JsonElement row in indexRoots.EnumerateArray())
         {
             if (!row.TryGetProperty("rootId", out JsonElement id) || id.GetString() is not { } key ||
-                !responseById.TryGetValue(key, out JsonElement result)) return false;
+                !responseById.Remove(key, out JsonElement result)) return false;
             foreach (string field in new[] { "status", "code", "symbolIdentitySha256", "designArtifactId",
                          "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
             {
@@ -466,7 +469,7 @@ public sealed class CSharpHlsScheduledPublication
                     !JsonElement.DeepEquals(expectedValue, actualValue)) return false;
             }
         }
-        return responseById.Count == indexRoots.GetArrayLength();
+        return responseById.Count == 0;
     }
 
     private static (int Width, string Signedness) ScalarType(string type)
@@ -618,9 +621,8 @@ public sealed class CSharpHlsScheduledPublication
             !root.TryGetProperty("atomicReceipt", out JsonElement atomic) || atomic.ValueKind != JsonValueKind.Null ||
             !root.TryGetProperty("artifacts", out JsonElement artifacts) || artifacts.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("Managed scheduled CompilationResult/v1 does not match the approved run.");
-        using (JsonDocument approvedToolchain = JsonDocument.Parse(requestToolchain))
-            if (!JsonElement.DeepEquals(toolchain, approvedToolchain.RootElement))
-                throw new InvalidDataException("Managed scheduled CompilationResult/v1 toolchain differs from the approved request.");
+        if (!JsonElement.DeepEquals(toolchain, requestToolchain))
+            throw new InvalidDataException("Managed scheduled CompilationResult/v1 toolchain differs from the approved request.");
         HashSet<string> ids = new(StringComparer.Ordinal);
         HashSet<string> paths = new(StringComparer.Ordinal);
         string? provenanceSha = null;

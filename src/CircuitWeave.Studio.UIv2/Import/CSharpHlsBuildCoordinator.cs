@@ -330,7 +330,7 @@ internal static class CSharpHlsBuildCoordinator
         where TResult : class
     {
         cancellationToken.ThrowIfCancellationRequested();
-        bool accepted = await approve(preview).ConfigureAwait(false);
+        bool accepted = await approve(preview).WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!accepted) return null;
         var result = await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);

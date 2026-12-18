@@ -21,7 +21,18 @@ public static partial class CSharpHlsTransitionResultReader
             "publicationEvidence", "atomicReceipt", "roots", "stages", "artifacts", "physical", "transactionTiming"]);
         Match(Text(root, "schema", 96), RamCompilationSchemaV2, "RAM compilation");
         Match(Text(root, "profileId", 96), TransactionFsmProfile, "RAM physical profile");
+        Match(Text(root, "status", 32), "CandidateOnly", "RAM compilation outcome");
+        Match(Text(root, "code", 32), "CWHLS0000", "RAM compilation code");
+        Match(Text(root, "policy", 32), "NotEstablished", "RAM policy");
+        Match(Text(root, "verification", 32), "NotRun", "RAM verification");
+        if (root.GetProperty("independentlyVerified").ValueKind != JsonValueKind.False ||
+            root.GetProperty("producerReceipt").ValueKind != JsonValueKind.Null ||
+            root.GetProperty("publicationEvidence").ValueKind != JsonValueKind.Null ||
+            root.GetProperty("atomicReceipt").ValueKind != JsonValueKind.Null)
+            throw new InvalidDataException("RAM candidate cannot claim independent verification or scalar receipts.");
         Match(Text(root, "publicationStatus", 32), "CandidateOnly", "RAM publication status");
+        var completion = ReadTransactionCompletion(root, StudioCSharpHlsTransitionProfile.TransactionFsm);
+        ValidateTransactionTiming(root, completion, StudioCSharpHlsTransitionProfile.TransactionFsm);
         if (StudioRamStagedPolicy.Parse(expected.Selection) is null ||
             new HashSet<string>(StringComparer.Ordinal) { expected.BirCheckpointSha256,
                 expected.ArchitectureCheckpointSha256, expected.HwirCheckpointSha256 }.Count != 3)
@@ -42,8 +53,11 @@ public static partial class CSharpHlsTransitionResultReader
         {
             Fields(artifact, ["id", "kind", "relativePath", "byteLength", "sha256"]);
             _ = Text(artifact, "kind", 128);
+            string path = Text(artifact, "relativePath", 4096);
+            if (Path.IsPathRooted(path) || path.Contains(':') || path.Split('/', '\\').Any(p => p is "" or "." or ".."))
+                throw new InvalidDataException("Unsafe RAM artifact path.");
             if (!inventory.TryAdd(Text(artifact, "id", 128), Hash(artifact, "sha256")) ||
-                !paths.Add(Text(artifact, "relativePath", 4096)) || artifact.GetProperty("byteLength").GetInt64() < 1)
+                !paths.Add(path) || artifact.GetProperty("byteLength").GetInt64() < 1)
                 throw new InvalidDataException("Invalid RAM publication artifact inventory.");
         }
         void Require(string id, string digest) => Match(inventory.GetValueOrDefault(id), digest, id);
@@ -67,17 +81,6 @@ public static partial class CSharpHlsTransitionResultReader
         Match(Text(row, "rtlArtifactId", 128), "transition-rtl", "RAM RTL");
         Require("transition-design", Hash(row, "designArtifactSha256"));
         Require("transition-rtl", Hash(row, "rtlArtifactSha256"));
-        var stages = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var stage in root.GetProperty("stages").EnumerateArray())
-        {
-            Fields(stage, ["stage", "status", "message"]);
-            string name = Text(stage, "stage", 64);
-            if (!stages.Add(name) || name is not ("BindingAuthorization" or "SymbolResolution" or
-                "SourceAdmission" or "HardwareIrValidation" or "RtlEmission" or "IndependentVerification" or "EvidencePromotion") ||
-                Text(stage, "status", 32) != (name is "BindingAuthorization" or "IndependentVerification" or "EvidencePromotion" ? "NotRun" : "Completed"))
-                throw new InvalidDataException("Unexpected RAM compilation stage or evidence claim.");
-            _ = Text(stage, "message", 4096);
-        }
-        if (stages.Count != 7) throw new InvalidDataException("Missing RAM compilation stages.");
+        ValidateStageRows(root, TransactionFsmProfile, "Completed");
     }
 }

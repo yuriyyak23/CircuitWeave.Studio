@@ -35,6 +35,7 @@ public static class CSharpHlsScheduledReopen
         string stdoutSha256, string manifestSha256, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(destination);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!destination.CanWrite || !destination.CanSeek)
             throw new ArgumentException("Recovery destination must be writable and seekable.", nameof(destination));
         ValidateLengths(request.Length, schedule.Length, response.Length);
@@ -51,6 +52,7 @@ public static class CSharpHlsScheduledReopen
         if (metadata.Length is < 1 or > MaximumMetadataBytes)
             throw new InvalidDataException("Recovery metadata exceeds its byte bound.");
 
+        cancellationToken.ThrowIfCancellationRequested();
         destination.Position = 0;
         destination.SetLength(0);
         byte[] header = new byte[sizeof(uint)];
@@ -67,8 +69,9 @@ public static class CSharpHlsScheduledReopen
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!source.CanRead || !source.CanSeek || source.Length < sizeof(uint) + 1 ||
-            source.Length > MaximumBundleLength)
+            source.Length > MaximumBundleLength || source.Position != 0)
             throw new InvalidDataException("Recovery bundle is unavailable or truncated.");
         byte[] header = new byte[sizeof(uint)];
         await source.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
@@ -105,8 +108,8 @@ public static class CSharpHlsScheduledReopen
         await source.ReadExactlyAsync(response, cancellationToken).ConfigureAwait(false);
         if (source.ReadByte() != -1)
             throw new InvalidDataException("Recovery bundle has trailing bytes.");
-        ValidatePayloadDigest(request, metadata.requestSha256);
-        ValidatePayloadDigest(schedule, metadata.scheduleSha256);
+        // The publication constructor validates all three payload pins before use.
+        cancellationToken.ThrowIfCancellationRequested();
         return new CSharpHlsScheduledPublication(request, metadata.requestSha256, metadata.captureSha256,
             metadata.producerImageSha256, metadata.producerSourceSnapshotSha256, schedule,
             metadata.scheduleSha256, metadata.emitRtl, metadata.exitCode, response,

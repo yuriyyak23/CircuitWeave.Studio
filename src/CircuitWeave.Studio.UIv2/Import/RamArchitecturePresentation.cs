@@ -60,11 +60,16 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"Budget {r.Budget?.Argument() ?? "none"} · {r.BudgetScope}")
             .AppendLine($"Candidates {r.Variants.Length} · refused {r.Rejected.Length} · Pareto {r.Pareto.Selections.Length}")
             .AppendLine("Structural bounds only · publication, verification and target measurements NotRun.");
+        if (r.Compiler is { } compiler)
+            text.AppendLine($"Core · extractions {compiler.Extractions} · fresh plans {compiler.FreshPlans} · plan revalidations {compiler.PlanRevalidations} · replay materializations {compiler.ReplayMaterializations}");
+        text.AppendLine($"Core store · manifests opened {r.Store.ManifestOpens} · bytes read {r.Store.ManifestBytesRead} · retained reads {r.Store.RetainedReads}");
         foreach (var (variant, row) in r.Variants.Zip(r.StructuralRows))
         {
             text.AppendLine($"{variant.Selection}{(r.Pareto.Selections.Contains(variant.Selection) ? " · Pareto" : "")} · {row.HwirNodes} nodes · {row.Metrics.Operations} operations · {row.Metrics.Registers} registers · {row.Muxes} muxes")
                 .AppendLine($"Completion {row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} enabled edges · II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges}")
                 .AppendLine($"Architecture {variant.ArchitectureCheckpointSha256} · HWIR {variant.HwirCheckpointSha256}");
+            foreach (var group in row.UnitReservations.GroupBy(x => x.Timing))
+                text.AppendLine($"FU × {group.Count()} · latency {group.Key.ResultLatency} · occupancy {group.Key.Occupancy} · issue interval {group.Key.IssueInterval} enabled edges");
             foreach (var memory in row.MemoryReservations ?? [])
                 text.AppendLine($"Bank {memory.Bank} · {memory.Target} · read ports {memory.ReadPorts} · write ports {memory.WritePorts} · peak write lanes {memory.PeakWriteLanes} · max read cycles {memory.MaximumReadCycles}");
         }
@@ -138,7 +143,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"RTL {result.ManagedRtl} · {result.RtlSha256}")
             .AppendLine("Diagnostic observation only. The accepted workspace is unchanged.");
         if (result.TransactionCompletion is not { } timing)
-            return text.AppendLine($"Latency · {result.LatencyCycles} cycles").ToString();
+            return text.AppendLine(result.LatencyCycles is { } cycles
+                ? $"Fixed latency · {cycles} cycles" : "Latency · unavailable").ToString();
 
         var architecture = plan ?? throw new InvalidDataException("Missing RAM allocation.");
         var loop = witness ?? throw new InvalidDataException("Missing RAM loop witness.");
@@ -146,7 +152,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         text.AppendLine("S02 · Bindings and architecture intent")
             .AppendLine($"BIR {architecture.RamBirSha256}")
             .AppendLine($"{architecture.Strategy} · {architecture.SharedOpcode ?? "dedicated"}")
-            .AppendLine($"Completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}")
+            .AppendLine($"Bounded completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}")
             .AppendLine($"Start · {timing.StartPolicy} · {timing.EnableSignal} · {timing.StallSemantics}")
             .AppendLine($"Loop bound · {loop.MaximumIterations} iterations · {loop.Clock} / {loop.Enable}")
             .AppendLine($"Induction {loop.InductionRegister} · increment {loop.IncrementNode} · compare {loop.CompareNode} · completion {loop.CompletionEdge}")

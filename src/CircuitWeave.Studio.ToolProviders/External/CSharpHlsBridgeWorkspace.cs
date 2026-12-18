@@ -20,10 +20,11 @@ public sealed class BridgeRetentionException(BridgeRetentionStatus status, strin
 internal interface IBridgeVariantSession
 {
     string? ObservedProjectId { get; }
+    IDisposable? AcquireDeployment(CancellationToken token);
     void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token);
     CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token);
     CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token);
-    (byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
+    (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
         throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Exact physical checkpoints unavailable.");
     void Release(CSharpHlsSavedRamVariant saved, CancellationToken token);
 }
@@ -48,7 +49,13 @@ public static partial class CSharpHlsProducerHost
         Task.Run(() =>
         {
             token.ThrowIfCancellationRequested();
-            try { return operation(RequireBridge()); }
+            try
+            {
+                var session = RequireBridge();
+                using var deployment = session.AcquireDeployment(token);
+                token.ThrowIfCancellationRequested();
+                return operation(session);
+            }
             catch (Exception e) when (e is not (OperationCanceledException or BridgeRetentionException or OutOfMemoryException))
             {
                 throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
@@ -125,7 +132,19 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         ImmutableArray<CoreHlsNodeObservationInputV1> References);
 
     public void AttachCatalog(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
-        Func<string, CancellationToken, ObservedGraph>? approvedObservations = null)
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations = null) =>
+        AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, null);
+
+    // Pre-load trust still belongs to the deployment. Never derive expected pins from the running process.
+    public void AttachCatalog(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1 deployment)
+    {
+        ArgumentNullException.ThrowIfNull(deployment);
+        AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, deployment);
+    }
+
+    private void AttachCatalogCore(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1? deployment)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceProjectId);
         if (sourceProjectId.Length > 128 || sourceProjectId.Any(char.IsControl))
@@ -134,13 +153,19 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         if (bridge.WorkspaceTrust is not (CoreHlsWorkspaceTrustV1.MachineHead or
             CoreHlsWorkspaceTrustV1.HttpsAuthority or CoreHlsWorkspaceTrustV1.PinnedHttpsAuthority))
             throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "A recognized durable HB workspace authority is required.");
-        CSharpHlsProducerHost.AttachBridge(new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations));
+        var session = new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations, deployment);
+        using var lease = session.AcquireDeployment(CancellationToken.None);
+        CSharpHlsProducerHost.AttachBridge(session);
     }
 
     private sealed class CatalogSession(CSharpHlsBridgeWorkspace workspace, string sourceId,
         Func<string, string, CoreHlsRequestInputV2> context,
-        Func<string, CancellationToken, ObservedGraph>? observations) : IBridgeVariantSession
+        Func<string, CancellationToken, ObservedGraph>? observations, CoreHlsDeploymentPinsV1? deployment) : IBridgeVariantSession
     {
+        // The original overload delegates runtime protection to the external owner of the engine.
+        public IDisposable? AcquireDeployment(CancellationToken token) => deployment is null ? null :
+            CoreHlsCaptureEngineV1.AcquireDeploymentLease(deployment, token);
+
         public string? ObservedProjectId => observations is null ? null : sourceId;
 
         public void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token)
@@ -208,22 +233,40 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         public CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token)
         {
             var identity = Identity(saved);
-            var project = workspace.Reacquire(identity, token);
-            CheckRequest(project, saved, token);
+            var receipt = workspace.Rebind(identity, token);
+            using var bound = workspace.ReopenVariant(receipt, context(receipt.Source.CaptureSha256, saved.Result.RequestSha256), token);
+            CheckVariantRequest(bound, saved, receipt.Source);
+            return OpenBir(saved, identity, receipt.Variant, token);
+        }
+
+        private CSharpHlsStageCheckpoint OpenBir(CSharpHlsSavedRamVariant saved, VariantIdentity identity,
+            CoreHlsProjectRetentionV1 project, CancellationToken token)
+        {
             var bir = workspace.OpenCheckpoint(project, identity.Roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
             if (CSharpHlsProducerHost.InspectRamBir(bir.Bytes)!.BoundarySha256 != saved.Architecture.RamBirSha256)
                 throw new InvalidDataException("Authoritative checkpoint differs from the published BIR.");
             return bir;
         }
 
-        public (byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token)
+        public (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token)
         {
             var identity = Identity(saved);
-            var project = workspace.Reacquire(identity, token);
-            CheckRequest(project, saved, token);
+            var receipt = workspace.Rebind(identity, token);
+            using var bound = workspace.ReopenVariant(receipt, context(receipt.Source.CaptureSha256, saved.Result.RequestSha256), token);
+            CheckVariantRequest(bound, saved, receipt.Source);
+            var project = receipt.Variant;
             byte[] Open(string? pin) => workspace.OpenCheckpoint(project,
                 identity.Roots.Single(x => x.StageKeySha256 == pin), token).Bytes.ToArray();
-            return (Open(saved.Architecture.ArchitectureCheckpointSha256), Open(saved.Architecture.HwirCheckpointSha256));
+            return (OpenBir(saved, identity, project, token), Open(saved.Architecture.ArchitectureCheckpointSha256),
+                Open(saved.Architecture.HwirCheckpointSha256));
+        }
+
+        private static void CheckVariantRequest(BoundRequest bound, CSharpHlsSavedRamVariant saved,
+            CoreHlsProjectRetentionV1 source)
+        {
+            if (bound.CaptureSha256 != saved.CaptureSha256 || bound.SnapshotSha256 != source.SnapshotSha256 ||
+                !string.Equals(bound.RequestSha256, saved.Result.RequestSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Reopened physical variant differs from the saved request.");
         }
 
         public void Release(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
@@ -276,6 +319,13 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
     {
         var request = bridge.ReopenProject(expected, context, token);
         return Admit(request, expected.CaptureSha256, null, token);
+    }
+
+    private BoundRequest ReopenVariant(CoreHlsVariantRetentionV1 receipt, CoreHlsRequestInputV2 context,
+        CancellationToken token)
+    {
+        var request = bridge.ReopenPhysicalVariant(receipt, context, token);
+        return Admit(request, receipt.Source.CaptureSha256, null, token);
     }
 
     private BoundRequest Admit(CoreHlsCompilationRequestV1 request, string capture, int? children, CancellationToken token)

@@ -68,21 +68,21 @@ public sealed record CSharpHlsGeneratorRoutePreview(
     {
         if (Interlocked.CompareExchange(ref _issued, 1, 0) != 0)
             throw new InvalidOperationException("This generator-route preview has already been approved.");
-        return new(PreviewDigest, Guid.NewGuid().ToString("N"));
+        return new(this, Guid.NewGuid().ToString("N"));
     }
 
-    internal bool Consume(CSharpHlsGeneratorRouteApproval approval) => approval.Consume(PreviewDigest);
+    internal bool Consume(CSharpHlsGeneratorRouteApproval approval) => approval.Consume(this);
 }
 
 public sealed class CSharpHlsGeneratorRouteApproval
 {
-    private readonly string _digest;
+    private readonly CSharpHlsGeneratorRoutePreview _preview;
     private int _consumed;
-    internal CSharpHlsGeneratorRouteApproval(string digest, string nonce)
-    { _digest = digest; Nonce = nonce; }
+    internal CSharpHlsGeneratorRouteApproval(CSharpHlsGeneratorRoutePreview preview, string nonce)
+    { _preview = preview; Nonce = nonce; }
     public string Nonce { get; }
-    internal bool Consume(string digest) =>
-        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(_digest), Convert.FromHexString(digest)) &&
+    internal bool Consume(CSharpHlsGeneratorRoutePreview preview) =>
+        ReferenceEquals(_preview, preview) &&
         Interlocked.CompareExchange(ref _consumed, 1, 0) == 0;
 }
 
@@ -317,7 +317,7 @@ public static class CSharpHlsGeneratorRouteHost
                 expectedProjectIds.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 " analyzer node(s) · pinned runtime · network disabled", previewDigest)
             { GeneratorProjectIds = Array.AsReadOnly(expectedProjectIds.ToArray()) };
-        CSharpHlsGeneratorRouteApproval? approval = await approve(preview).ConfigureAwait(false);
+        CSharpHlsGeneratorRouteApproval? approval = await approve(preview).WaitAsync(cancellationToken).ConfigureAwait(false);
         if (approval is null) return null;
         cancellationToken.ThrowIfCancellationRequested();
         if (!preview.Consume(approval))
@@ -410,6 +410,10 @@ public static class CSharpHlsGeneratorRouteHost
                 shellLoaderWsl: guestPath(profile.LoaderRelativePath),
                 shellLibraryWsl: guestPath(profile.LibraryRelativePath)).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            if (process.ExitCode == 130)
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.Cancelled, "Generator route cancelled.");
+            if (!process.OutputTruncated && process.ExitCode == 2)
+                CSharpHlsProducerHost.ThrowIfCoreRefusal(process.StandardError);
             if (process.OutputTruncated || process.ExitCode != 0)
                 throw new InvalidDataException("Core generator route refused the approved input (exit " +
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " +
@@ -428,9 +432,10 @@ public static class CSharpHlsGeneratorRouteHost
             string observationBundleSha = Sha(observationBundle);
             ValidateObservationBundle(observationBundle, receiptBytes, observationBundleSha, receipt);
             using JsonDocument response = JsonDocument.Parse(process.StandardOutput,
-                new JsonDocumentOptions { MaxDepth = 8 });
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             JsonElement responseRoot = response.RootElement;
-            if (responseRoot.ValueKind != JsonValueKind.Object || Text(responseRoot, "status") != "Ready" ||
+            if (responseRoot.ValueKind != JsonValueKind.Object || responseRoot.EnumerateObject().Count() != 9 ||
+                Text(responseRoot, "status") != "Ready" ||
                 Text(responseRoot, "code") != "CWHLS4000" ||
                 !EqualDigest(Text(responseRoot, "attachedCaptureSha256"), attachedSha) ||
                 !EqualDigest(Text(responseRoot, "finalHlsRequestSha256"), requestSha) ||

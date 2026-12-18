@@ -19,6 +19,7 @@ public sealed record StudioPhysicalVariantIdentity(string RootId, string Profile
     string? Selection)
 {
     public string? HwirCheckpointSha256 { get; init; }
+    public string? BirCheckpointSha256 { get; init; }
 }
 
 // A local locator only. Every operation requires a fresh authoritative comparison.
@@ -86,6 +87,7 @@ public sealed record StudioCompiledDesign(
     public StudioRamLoopWitness? RamLoop { get; internal init; }
     public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
     public string? RamRuntimeIdentity { get; internal init; }
+    public string? RamRecordSha256 { get; internal init; }
     public string? RamBirCheckpointSha256 { get; internal init; }
     public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
     public StudioRamPhysicalPins? RamPhysicalPins { get; internal init; }
@@ -102,9 +104,10 @@ public sealed record StudioCompiledDesign(
                 return null;
             if (RamArchitecture is { } ram && RamRuntimeIdentity is { } runtime)
                 return new(RootId, ProfileId, ram.RamBirSha256.ToLowerInvariant(),
-                    ram.ArchitectureCheckpointSha256?.ToLowerInvariant(), null, hwir, Rtl?.RawSha256,
+                    ram.ArchitectureCheckpointSha256?.ToLowerInvariant(), ScheduleSha256, hwir, Rtl?.RawSha256,
                     ram.RequestSha256, ram.SnapshotSha256, runtime, null, ram.SharedOpcode ?? "dedicated")
-                    { HwirCheckpointSha256 = ram.HwirCheckpointSha256?.ToLowerInvariant() };
+                    { HwirCheckpointSha256 = ram.HwirCheckpointSha256?.ToLowerInvariant(),
+                      BirCheckpointSha256 = RamBirCheckpointSha256?.ToLowerInvariant() };
             return Lineage is { } scheduled
                 ? new(RootId, ProfileId, scheduled.BirId, scheduled.ArchitectureId, ScheduleSha256,
                     hwir, Rtl?.RawSha256, null, null, null, scheduled.SemanticId, null)
@@ -151,7 +154,7 @@ public sealed class CompiledDesignCatalog
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
         string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null,
-        StudioRamPhysicalPins? physicalPins = null)
+        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
@@ -167,7 +170,8 @@ public sealed class CompiledDesignCatalog
              !Same(physicalPins.HwirSha256, architecture.HwirSha256) ||
              physicalPins.Selection != (architecture.SharedOpcode ?? "dedicated")))
             throw new InvalidDataException("Physical plan differs from the catalog candidate.");
-        if (string.IsNullOrWhiteSpace(runtimeIdentity) || !Digest(architecture.RequestSha256) ||
+        if (recordSha256 is not null && !Digest(recordSha256) ||
+            string.IsNullOrWhiteSpace(runtimeIdentity) || !Digest(architecture.RequestSha256) ||
             !Digest(architecture.SnapshotSha256) || !Digest(architecture.RamBirSha256) ||
             !Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
             !Same(architecture.RequestSha256, result.RequestSha256) || !Same(loop.RequestSha256, result.RequestSha256) ||
@@ -199,7 +203,7 @@ public sealed class CompiledDesignCatalog
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
-                RamPhysicalPins = physicalPins } }),
+                RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256 } }),
             PublicationArtifacts);
     }
 

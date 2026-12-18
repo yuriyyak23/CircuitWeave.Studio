@@ -26,7 +26,7 @@ internal static class SavedRamVariants
         var receipt = ram.Receipt;
         string runtimeIdentity = RuntimeIdentity(receipt);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
-            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256, ram.BridgePin, ram.PhysicalPins) };
+            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256, ram.BridgePin, ram.PhysicalPins, ram.RecordSha256) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(
@@ -38,8 +38,8 @@ internal static class SavedRamVariants
             return ([], "Open a saved RAM variant to compare against it.");
 
         string activePackage = Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)!)!;
-        var currentBound = await BindAsync(current,
-            Path.Combine(activePackage, "variant.cw-ram"), token).ConfigureAwait(false);
+        var currentBound = await BindPinnedAsync(current,
+            Path.Combine(activePackage, "variant.cw-ram"), baseline.RamRecordSha256, token).ConfigureAwait(false);
         if (currentBound.DesignCatalog?.Find(key) is not { } revalidated ||
             baseline.RamPhysicalPins != revalidated.RamPhysicalPins ||
             baseline.RamRetentionLocator?.LocatorSha256() != revalidated.RamRetentionLocator?.LocatorSha256() ||

@@ -26,24 +26,24 @@ public sealed record CSharpHlsProjectCapturePreview(
     {
         if (Interlocked.CompareExchange(ref _approvalIssued, 1, 0) != 0)
             throw new InvalidOperationException("This Core project capture preview has already been approved.");
-        return new CSharpHlsProjectCaptureApproval(PreviewDigest, Guid.NewGuid().ToString("N"));
+        return new CSharpHlsProjectCaptureApproval(this, Guid.NewGuid().ToString("N"));
     }
 
-    internal bool Consume(CSharpHlsProjectCaptureApproval approval) => approval.Consume(PreviewDigest);
+    internal bool Consume(CSharpHlsProjectCaptureApproval approval) => approval.Consume(this);
 }
 
 public sealed class CSharpHlsProjectCaptureApproval
 {
-    private readonly string _previewDigest;
+    private readonly CSharpHlsProjectCapturePreview _preview;
     private int _consumed;
 
-    internal CSharpHlsProjectCaptureApproval(string previewDigest, string nonce)
-    { _previewDigest = previewDigest; Nonce = nonce; }
+    internal CSharpHlsProjectCaptureApproval(CSharpHlsProjectCapturePreview preview, string nonce)
+    { _preview = preview; Nonce = nonce; }
 
     public string Nonce { get; }
 
-    internal bool Consume(string previewDigest) =>
-        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(_previewDigest), Convert.FromHexString(previewDigest)) &&
+    internal bool Consume(CSharpHlsProjectCapturePreview preview) =>
+        ReferenceEquals(_preview, preview) &&
         Interlocked.CompareExchange(ref _consumed, 1, 0) == 0;
 }
 
@@ -192,7 +192,7 @@ public static partial class CSharpHlsProducerHost
                     producer.SourceSnapshotSha256, system.IdentitySha256,
                     WslCgroupProcessRunner.BoundaryDescription + " · bubblewrap closed root · network disabled",
                     previewDigest);
-                CSharpHlsProjectCaptureApproval? approval = await approve(preview).ConfigureAwait(false);
+                CSharpHlsProjectCaptureApproval? approval = await approve(preview).WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (approval is null) return null;
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!preview.Consume(approval))
@@ -283,6 +283,8 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Core project capture exceeded the bounded host output limit.");
                 if (process.ExitCode != 0)
                 {
+                    if (process.ExitCode == 130)
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.Cancelled, "Project capture cancelled.");
                     ThrowIfCoreRefusal(process.StandardError);
                     ThrowIfCoreRefusal(process.StandardOutput);
                     string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
@@ -295,9 +297,11 @@ public static partial class CSharpHlsProducerHost
                     checked((int)MaximumRequestBytes), cancellationToken).ConfigureAwait(false);
                 string captureSha = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
                 using JsonDocument summary = JsonDocument.Parse(process.StandardOutput,
-                    new JsonDocumentOptions { MaxDepth = 8 });
+                    new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
                 JsonElement summaryRoot = summary.RootElement;
-                if (StringField(summaryRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
+                if (summaryRoot.ValueKind != JsonValueKind.Object || summaryRoot.EnumerateObject().Count() != 10 ||
+                    StringField(summaryRoot, "output") != "/output/capture.json" ||
+                    StringField(summaryRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
                     StringField(summaryRoot, "code") != "CWHLS3000" ||
                     !EqualDigest(StringField(summaryRoot, "captureSha256"), captureSha) ||
                     StringField(summaryRoot, "coverage") != "ProjectEvaluated" ||
@@ -305,7 +309,10 @@ public static partial class CSharpHlsProducerHost
                     StringField(summaryRoot, "configuration") != configuration)
                     throw new InvalidDataException("Core capture response did not bind the exact evaluated capture bytes and selection.");
                 (int sourceCount, int metadataCount) = ValidateCaptureEnvelope(
-                    captureBytes, targetFramework, configuration, projectGraphRoot);
+                    captureBytes, targetFramework, configuration, projectGraphRoot, StringField(summaryRoot, "sdkVersion"));
+                if (summaryRoot.GetProperty("sourceCount").GetInt32() != sourceCount ||
+                    summaryRoot.GetProperty("metadataReferenceCount").GetInt32() != metadataCount)
+                    throw new InvalidDataException("Core capture summary differs from its pinned source or reference inventory.");
                 CSharpHlsProjectCaptureHostReceipt receipt = new(CaptureHostReceiptSchema,
                     approval.Nonce, relativeProject, canonicalProjectRoot, projectTreeSha, projectBytes, projectPins.Count, captureSha,
                     captureRuntime.IdentitySha256, producer.ImageIdentitySha256,
@@ -516,13 +523,15 @@ public static partial class CSharpHlsProducerHost
     }
 
     internal static (int SourceCount, int MetadataReferenceCount) ValidateCaptureEnvelope(
-        ReadOnlyMemory<byte> captureBytes, string targetFramework, string configuration, string expectedGraphRoot)
+        ReadOnlyMemory<byte> captureBytes, string targetFramework, string configuration, string expectedGraphRoot,
+        string? reportedSdk = null)
     {
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
-            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement captureRoot = capture.RootElement;
         int captureVersion = ReadCaptureVersion(captureRoot);
-        if (StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
+        if (reportedSdk is not null && StringField(captureRoot, "sdkVersion") != reportedSdk ||
+            StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
             StringField(captureRoot, "coverage") != "ProjectEvaluated" ||
             StringField(captureRoot, "targetFramework") != targetFramework ||
             StringField(captureRoot, "configuration") != configuration)

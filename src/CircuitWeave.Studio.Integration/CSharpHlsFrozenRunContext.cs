@@ -164,10 +164,14 @@ public sealed class StudioCSharpHlsFrozenRunContext
                 CSharpHlsRunPolicyReader.MaximumBytes, digest);
         }
 
+        if (!MatchesBytes(requestBytes, RequestPins.RequestSha256) ||
+            !MatchesBytes(snapshotBytes, RequestPins.SnapshotSha256))
+            throw new InvalidDataException("Policy input bytes differ from the frozen request or snapshot.");
+        Selection.OperationToken.ThrowIfCancellationRequested();
         var session = ReadArtifact(pins.SessionArtifactId, RequestPins.SessionBytesSha256);
         var result = ReadArtifact(pins.ResultArtifactId, pins.ResultBytesSha256);
-        if (CheckInputBytes(requestBytes, snapshotBytes, session) is not null ||
-            !CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, result, RequestedMode,
+        // The pair reader already checks the exact session digest, mode and expected identity.
+        if (!CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, result, RequestedMode,
                 RequestPins, out var pair, out _) || pair is null || pair.Session != ExpectedSession ||
             pair.EffectiveMode != pins.AppliedMode || pair.ResultBytesSha256 != pins.ResultBytesSha256)
             throw new InvalidDataException("Policy sidecars differ from the pinned run or requested mode.");

@@ -293,14 +293,15 @@ public static class CSharpHlsDesignIndexReader
             !EqualDigest(hwirSha, hwirArtifact.ActualSha256))
             throw new InvalidDataException("Source-to-HWIR mappings are not bound to the exact canonical HWIR bytes.");
 
-        Dictionary<(string Kind, string Id), List<JsonElement>> endpoints = [];
+        Dictionary<(string Kind, string Id), JsonElement> endpoints = [];
         HashSet<string> moduleIds = new(StringComparer.Ordinal);
         int endpointCount = 0;
-        using (JsonDocument document = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions { MaxDepth = 64 }))
+        // Borrow endpoints only while the admitted document is alive. Cloning a module
+        // would duplicate its nodes and their origins before the per-node pass.
+        using var document = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions
+            { MaxDepth = 64, AllowDuplicateProperties = false });
         {
             JsonElement design = document.RootElement;
-            if (HasDuplicateProperties(design))
-                throw new InvalidDataException("Canonical HWIR source mapping input contains duplicate JSON properties.");
             if (design.ValueKind != JsonValueKind.Object ||
                 Text(design, "domain") != "CircuitWeave/HWIR/canonical/v1" || Text(design, "schemaVersion") != "hwir/v0.1" ||
                 !design.TryGetProperty("modules", out JsonElement modules) || modules.ValueKind != JsonValueKind.Array ||
@@ -308,6 +309,7 @@ public static class CSharpHlsDesignIndexReader
                 throw new InvalidDataException("Canonical HWIR source mapping input has an invalid envelope.");
             foreach (JsonElement module in modules.EnumerateArray())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string? moduleId = Text(module, "id");
                 if (moduleId is null || moduleId.Length is < 1 or > 512 ||
                     !moduleIds.Add(moduleId) ||
@@ -328,6 +330,7 @@ public static class CSharpHlsDesignIndexReader
         HashSet<(string Kind, string Id)> seenRows = [];
         foreach (JsonElement row in rows)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (row.ValueKind != JsonValueKind.Object ||
                 !HasExactProperties(row, "sourcePath", "sourceSha256", "sourceSpanStart", "sourceSpanLength",
                     "sourceSpanSha256", "sourceLine", "sourceColumn", "sourceSymbol", "sourceIdentitySha256",
@@ -342,11 +345,11 @@ public static class CSharpHlsDesignIndexReader
             string? canonicalSha = Text(row, "canonicalHwirSha256");
             if (!SafeRelativeSourcePath(path) || kind is not ("module" or "node") || id is not { Length: > 0 and <= 512 } ||
                 !Digest(sourceSha) || !Digest(spanSha) || !Digest(identity) || !Digest(canonicalSha) ||
-                !EqualDigest(canonicalSha, hwirSha) || spanStart is < 0 || spanLength is < 1 or > 4 * 1024 * 1024 ||
-                line is < 1 || column is < 1 || symbol is not { Length: > 0 and <= 1024 } ||
+                !EqualDigest(canonicalSha, hwirSha) || spanStart is null or < 0 || spanLength is null or < 1 or > 4 * 1024 * 1024 ||
+                line is null or < 1 || column is null or < 1 || symbol is not { Length: > 0 and <= 1024 } ||
                 role is not ("Primary" or "DependencyBody") || !seenRows.Add((kind, id)) ||
-                !endpoints.TryGetValue((kind, id), out List<JsonElement>? matches) || matches.Count != 1 ||
-                !matches[0].TryGetProperty("origin", out JsonElement origin) || origin.ValueKind != JsonValueKind.Object)
+                !endpoints.TryGetValue((kind, id), out JsonElement endpoint) ||
+                !endpoint.TryGetProperty("origin", out JsonElement origin) || origin.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Source-to-HWIR mapping row has an invalid or ambiguous HWIR endpoint.");
 
             StudioCapturedSourceFile[] identities = capturedFiles.Where(file =>
@@ -387,27 +390,12 @@ public static class CSharpHlsDesignIndexReader
         {
             if (++endpointCount > MaxHwirEndpoints)
                 throw new InvalidDataException("Canonical HWIR source mapping endpoint inventory exceeds its bound.");
-            if (endpoints.ContainsKey((kind, id)))
+            if (!endpoints.TryAdd((kind, id), endpoint))
                 throw new InvalidDataException("Canonical HWIR source mapping endpoints are not unique.");
-            endpoints.Add((kind, id), [endpoint.Clone()]);
+
         }
     }
 
-    private static bool HasDuplicateProperties(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            HashSet<string> names = new(StringComparer.Ordinal);
-            foreach (JsonProperty property in element.EnumerateObject())
-                if (!names.Add(property.Name) || HasDuplicateProperties(property.Value)) return true;
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement item in element.EnumerateArray())
-                if (HasDuplicateProperties(item)) return true;
-        }
-        return false;
-    }
 
     private static bool MemberDeclarationMatches(string sourceText, string memberName, string memberId,
         IReadOnlyList<StudioSourceInventoryMemberLocation> inventoryLocations, string sourcePath,

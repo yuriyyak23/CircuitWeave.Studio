@@ -230,7 +230,7 @@ public static partial class CSharpHlsTransitionResultReader
             }
             return new(expected.Profile, publication, evidence, Sha(stdoutBytes), request, snapshot,
                 studioSnapshot, hwir, provenancePin, validator, rtlReport, rtl)
-                { ScheduleSha256 = expected.ScheduleSha256,
+                { ScheduleSha256 = expected.ScheduleSha256, Physical = expected.Physical,
                     LatencyCycles = provenance.IsEmpty || expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm ? null : latency,
                     TransactionCompletion = transactionCompletion };
         }
@@ -255,9 +255,8 @@ public static partial class CSharpHlsTransitionResultReader
         }
         else
         {
-            Match(Text(root,"schema",96), "circuitweave.csharp-hls-compilation-result/v1", "schema");
-            if (root.TryGetProperty("physical", out _))
-                throw new InvalidDataException("Legacy compilation cannot carry a staged physical selection.");
+            ValidateCompilationV1(root);
+
         }
         Match(Text(root,"profileId",96), expected.Profile switch
         {
@@ -276,7 +275,6 @@ public static partial class CSharpHlsTransitionResultReader
         _ = Hash(root,"manifestSha256");
         foreach (string key in new[]{"scheduleSha256","constraintsSha256","producerReceipt","publicationEvidence","atomicReceipt","scheduledArchitecture"})
             if (root.GetProperty(key).ValueKind != JsonValueKind.Null) throw new InvalidDataException("Unexpected clocked extension.");
-        _ = ReadTransactionCompletion(root, expected.Profile);
         var pins = new Dictionary<string,string>(StringComparer.Ordinal);
         foreach (var row in root.GetProperty("artifacts").EnumerateArray())
             if (!pins.TryAdd(Text(row,"id",256),Hash(row,"sha256"))) throw new InvalidDataException("Duplicate artifact.");
@@ -287,6 +285,89 @@ public static partial class CSharpHlsTransitionResultReader
         return (pins["transition-provenance"],pins.GetValueOrDefault("transition-rtl"));
     }
 
+    // Shared wire inventory for the Core CLI serializer. The caller still verifies
+    // profile-specific pins, artifact bytes, publication receipts and provenance.
+    public static void ValidateCompilationV1(JsonElement root)
+    {
+        Fields(root, ["schema", "status", "code", "profileId", "requestSha256", "snapshotSha256",
+            "captureSha256", "companionSha256", "producerImageSha256", "producerSourceSnapshotSha256",
+            "toolchain", "policy", "verification", "independentlyVerified", "publication", "manifestSha256",
+            "studioSnapshot", "publicationStatus", "defaultRootId", "hwirSha256", "scheduleSha256",
+            "producerReceipt", "publicationEvidence", "atomicReceipt", "roots", "stages", "artifacts"],
+            "constraintsSha256", "scheduledArchitecture", "transactionCompletion", "transactionTiming");
+        Match(Text(root, "schema", 96), "circuitweave.csharp-hls-compilation-result/v1", "schema");
+        var profile = Text(root, "profileId", 96);
+        if (profile is not ("hwp-scalar-v1" or ClockedProfile or PackedProfile or RamProfile or
+            TransactionFsmProfile or "hwp-clocked-fixed-pipeline-v1"))
+            throw new InvalidDataException("Unknown compilation profile.");
+        if (profile != TransactionFsmProfile && (root.TryGetProperty("transactionTiming", out _) ||
+            root.TryGetProperty("transactionCompletion", out var completion) && completion.ValueKind != JsonValueKind.Null))
+            throw new InvalidDataException("Transaction timing belongs to a different profile.");
+        var roots = root.GetProperty("roots");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        bool emitted = false, refused = false;
+        if (roots.GetArrayLength() is < 1 or > 60) throw new InvalidDataException("Invalid compilation root count.");
+        foreach (var row in roots.EnumerateArray())
+        {
+            Fields(row, ["rootId", "status", "code", "symbolIdentitySha256", "designArtifactId",
+                "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256"]);
+            string rtl = Text(row, "rtlStatus", 32);
+            if (!ids.Add(Text(row, "rootId", 256)) || rtl is not ("CandidateOnly" or "Refused" or "NotRun") ||
+                Text(row, "status", 64) is not ("CandidateHwirPublished" or "NeedsContract" or "Refused"))
+                throw new InvalidDataException("Ambiguous compilation root or unsupported status.");
+            emitted |= rtl == "CandidateOnly";
+            refused |= rtl == "Refused";
+        }
+        if (!ids.Contains(Text(root, "defaultRootId", 256)))
+            throw new InvalidDataException("Unknown compilation default root.");
+        ValidateStageRows(root, profile, emitted ? "Completed" : refused ? "Refused" : "NotRun");
+        string? previous = null;
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in root.GetProperty("artifacts").EnumerateArray())
+        {
+            Fields(row, ["id", "kind", "relativePath", "byteLength", "sha256"]);
+            var id = Text(row, "id", 256);
+            var path = Text(row, "relativePath", 4096);
+            if (string.CompareOrdinal(previous, id) >= 0 || !paths.Add(path) ||
+                path.Contains(':') || path.Contains('\\') || path.Split('/').Any(s => s is "" or "." or "..") ||
+                row.GetProperty("byteLength").GetInt64() < 0)
+                throw new InvalidDataException("Invalid compilation artifact order, path or size.");
+            _ = Text(row, "kind", 128);
+            _ = Hash(row, "sha256");
+            previous = id;
+        }
+        if (previous is null) throw new InvalidDataException("Missing compilation artifacts.");
+    }
+
+    private static void ValidateStageRows(JsonElement root, string profile, string rtlStatus)
+    {
+        string[] names = ["BindingAuthorization", "SymbolResolution", "SourceAdmission",
+            "HardwareIrValidation", "RtlEmission", "IndependentVerification", "EvidencePromotion"];
+        var stages = root.GetProperty("stages");
+        if (stages.GetArrayLength() != names.Length) throw new InvalidDataException("Invalid compilation stage count.");
+        for (int i = 0; i < names.Length; i++)
+        {
+            var stage = stages[i];
+            Fields(stage, ["stage", "status", "message"]);
+            Match(Text(stage, "stage", 64), names[i], "stage order");
+            var status = Text(stage, "status", 32);
+            bool valid = names[i] switch
+            {
+                "IndependentVerification" or "EvidencePromotion" => status == "NotRun",
+                "BindingAuthorization" => profile switch
+                {
+                    "hwp-scalar-v1" => status == "Completed",
+                    ClockedProfile => status is "Completed" or "NotRun",
+                    _ => status == "NotRun"
+                },
+                "RtlEmission" => status == rtlStatus,
+                _ => status == "Completed"
+            };
+            if (!valid || stage.GetProperty("message").GetString() is not { Length: > 0 and <= 4096 })
+                throw new InvalidDataException("Unexpected candidate stage or evidence claim.");
+        }
+    }
+
     private static void ValidateExpected(StudioCSharpHlsTransitionExpectedV1 expected)
     {
         if (!Enum.IsDefined(expected.Profile) ||
@@ -295,6 +376,7 @@ public static partial class CSharpHlsTransitionResultReader
             !Digest(expected.ProducerSourceSnapshotSha256) ||
             !OptionalDigest(expected.CaptureSha256) || !OptionalDigest(expected.CaptureReceiptBytesSha256) ||
             !OptionalDigest(expected.MemoryBirCheckpointSha256) ||
+            expected.Physical is not null && expected.Profile != StudioCSharpHlsTransitionProfile.TransactionFsm ||
             !OptionalDigest(expected.PackedStateSelectionBytesSha256) ||
             (expected.CaptureReceiptBytesSha256 is not null && expected.CaptureSha256 is null) ||
             (expected.Profile == StudioCSharpHlsTransitionProfile.Scheduled
@@ -350,7 +432,8 @@ public static partial class CSharpHlsTransitionResultReader
                 "resourceModelKnown", "requiredResourceId", "resourceOccupancyCycles"]);
             string signature = Text(timing, "signature", 512);
             int resultLatency = timing.GetProperty("resultLatencyCycles").GetInt32();
-            if (resultLatency is < 0 or > 1_000_000 ||
+            if (resultLatency is < 0 or > 64 ||
+                timing.GetProperty("resourceOccupancyCycles").GetInt32() != 1 ||
                 timing.GetProperty("combinationalDelayPicoseconds").GetInt64() < 0 ||
                 !timing.GetProperty("resourceModelKnown").GetBoolean() ||
                 !timingBySignature.TryAdd(signature, resultLatency))
@@ -493,7 +576,7 @@ public static partial class CSharpHlsTransitionResultReader
         if (bytes.Length < 1 || bytes.Length > limit)
             throw new InvalidDataException("Transition payload exceeds its fixed byte bound.");
         byte[] frozen = bytes.ToArray();
-        _ = StrictUtf8.GetString(frozen);
+        _ = StrictUtf8.GetCharCount(frozen);
         return frozen;
     }
     private static JsonDocument Parse(byte[] bytes) => JsonDocument.Parse(bytes,

@@ -518,12 +518,18 @@ internal static class HardwareSourceExportDialog
             {
                 string? label = hostError.Kind switch
                 {
+                    CSharpHlsHostFailure.DiagnosticOnly => "CWHLS3010 · Capture review only",
+                    CSharpHlsHostFailure.GeneratorRouteRefused => "CWHLS4001 · Generator route refused",
+                    CSharpHlsHostFailure.Cancelled => "Core operation cancelled",
+                    // Detail within an already typed refusal. This text never selects a route.
                     CSharpHlsHostFailure.CaptureBindingRefused when
                         hostError.Message.Contains("sdkClosureComplete=false", StringComparison.Ordinal) =>
                         "CWHLS3011 · Incomplete SDK/import closure",
                     CSharpHlsHostFailure.CaptureBindingRefused => "CWHLS3011 · Capture binding refused",
                     CSharpHlsHostFailure.ProjectCaptureRefused => "CWHLS3001 · Project capture refused",
                     CSharpHlsHostFailure.GeneratorAdmissionRefused => "CWHLS1017 · Generator or trust evidence refused",
+                    CSharpHlsHostFailure.PolicyRefused when hostError.PolicyRefusal is { } refusal =>
+                        $"CWHLS2010 · {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode}",
                     CSharpHlsHostFailure.PolicyRefused => "CWHLS2010 · Validation policy refused",
                     CSharpHlsHostFailure.SearchTimedOut => "Host search time budget exhausted",
                     CSharpHlsHostFailure.UnsupportedCapability => "Required producer capability unavailable",
@@ -2136,7 +2142,7 @@ internal static class HardwareSourceExportDialog
         header.Children.Add(inputText); header.Children.Add(scopeText);
         string requestedModeLabel = requestedMode is null ? "LegacyStrict" :
             Enum.IsDefined(requestedMode.Value) ? requestedMode.Value.ToString() : "Invalid";
-        string effectiveModeLabel = "NotEstablished until a run receipt is admitted";
+        string effectiveModeLabel = requestedMode is null ? "NotEstablished" : "null · Blocked";
         header.Children.Add(new TextBlock
         {
             Text = "Requested validation mode: " + requestedModeLabel +

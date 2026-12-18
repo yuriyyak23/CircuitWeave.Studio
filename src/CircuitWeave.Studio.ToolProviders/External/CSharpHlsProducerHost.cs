@@ -9,11 +9,12 @@ using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
-public enum CSharpHlsHostFailure { UnsupportedCapability, Refused, NeedsContract, FreshRunRequired, ProcessFailed, Cancelled, PublicationFailed, SearchTimedOut, CaptureBindingRefused, ProjectCaptureRefused, GeneratorAdmissionRefused, PolicyRefused }
+public enum CSharpHlsHostFailure { UnsupportedCapability, Refused, NeedsContract, FreshRunRequired, ProcessFailed, Cancelled, PublicationFailed, SearchTimedOut, CaptureBindingRefused, ProjectCaptureRefused, GeneratorAdmissionRefused, PolicyRefused, GeneratorRouteRefused, DiagnosticOnly }
 public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string detail, Exception? cause = null)
     : IOException($"{kind} · {detail}", cause)
 {
     public CSharpHlsHostFailure Kind { get; } = kind;
+    public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
     public IReadOnlyList<CSharpHlsPartialRamStage> RetainedStages { get; internal init; } = [];
 }
 
@@ -572,15 +573,12 @@ public static partial class CSharpHlsProducerHost
         if (!string.Equals(profile.Distribution, systemProfile.Distribution, StringComparison.Ordinal))
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
 
+        cancellationToken.ThrowIfCancellationRequested();
         byte[] frozenRequest = requestBytes.ToArray();
-        byte[] semanticRequest = UnwrapTransition(frozenRequest);
-        string? clockedProfile;
-        using (var requestDocument = JsonDocument.Parse(semanticRequest, new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false }))
-        {
-            string? profileId = requestDocument.RootElement.GetProperty("profileId").GetString();
-            clockedProfile = !ReferenceEquals(semanticRequest, frozenRequest) ? "hwp-clocked-sync-enable-v1" :
-                profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? profileId : null;
-        }
+        var inspected = InspectRequest(frozenRequest, profile);
+        byte[] semanticRequest = inspected.Semantic;
+        string? clockedProfile = !ReferenceEquals(semanticRequest, frozenRequest) ? "hwp-clocked-sync-enable-v1" :
+            inspected.Profile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? inspected.Profile : null;
         bool directPacked = clockedProfile == "hwp-packed-transition-v1";
         if (memoryBir is not null)
         {
@@ -623,8 +621,8 @@ public static partial class CSharpHlsProducerHost
                 string actual = Convert.ToHexString(SHA256.HashData(frozen));
                 if (!EqualDigest(actual, memoryResume.Sha256))
                     throw new InvalidDataException("Memory BIR checkpoint bytes differ from the selected SHA-256.");
-                var inspected = InspectRamBir(frozen)!;
-                if (memoryBir.PhysicalPlan is { } physical && !EqualDigest(physical.Metrics.BirSha256, inspected.BoundarySha256))
+                var inspectedBir = InspectRamBir(frozen)!;
+                if (memoryBir.PhysicalPlan is { } physical && !EqualDigest(physical.Metrics.BirSha256, inspectedBir.BoundarySha256))
                     throw new InvalidDataException("Selected physical plan belongs to a different BIR boundary.");
                 memoryBir = memoryBir with { ResumeCheckpoint = new(actual.ToLowerInvariant(), frozen) };
             }
@@ -677,7 +675,7 @@ public static partial class CSharpHlsProducerHost
             }
             scheduled = scheduled with { Bytes = frozenSchedule, Sha256 = pin };
         }
-        ValidateLegacyRequestVersion(semanticRequest);
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (projectCaptureReceipt is not null)
         {
@@ -688,9 +686,7 @@ public static partial class CSharpHlsProducerHost
         }
 
         string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
-        bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(semanticRequest);
-        ValidateGeneratorAttestationTrust(profile, requiresGeneratorAttestation);
-        ValidateRequestToolchain(semanticRequest, profile);
+        ValidateGeneratorAttestationTrust(profile, inspected.RequiresAttestation);
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
             cancellationToken).ConfigureAwait(false);
         YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(systemProfile,
@@ -765,6 +761,7 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
         if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
+        cancellationToken.ThrowIfCancellationRequested();
         DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
@@ -785,13 +782,14 @@ public static partial class CSharpHlsProducerHost
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(systemProfile);
-        byte[] frozenCapture = captureBytes.ToArray();
-        byte[] frozenSemanticContext = semanticContextBytes.ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("The pinned Core C# HLS host currently supports Windows x64 to WSL x64 only.");
-        if (frozenCapture.Length is < 1 or > MaximumRequestBytes || frozenSemanticContext.Length is < 1 or > MaximumSemanticContextBytes ||
+        if (captureBytes.Length is < 1 or > MaximumRequestBytes || semanticContextBytes.Length is < 1 or > MaximumSemanticContextBytes ||
             expectedCaptureSha256 is not { Length: 64 } || !expectedCaptureSha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("Capture, semantic context or external capture SHA is outside its bound.");
+        byte[] frozenCapture = captureBytes.ToArray();
+        byte[] frozenSemanticContext = semanticContextBytes.ToArray();
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(frozenCapture)), expectedCaptureSha256))
             throw new InvalidDataException("Capture bytes do not match the external capture SHA-256 pin.");
         ValidateCaptureSemanticContext(frozenCapture, frozenSemanticContext);
@@ -937,27 +935,31 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Core semantic request factory exceeded the bounded output capture limit.");
             if (process.ExitCode != 0)
             {
+                if (process.ExitCode == 2) ThrowIfCoreRefusal(process.StandardError);
+                if (process.ExitCode == 130)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.Cancelled, "Core semantic request cancelled.");
                 string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
                 if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
                 throw new InvalidDataException("Core semantic request factory refused the capture (exit " +
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
             }
-            using JsonDocument response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             JsonElement root = response.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("status", out JsonElement status) ||
-                status.GetString() != "Ready" || !root.TryGetProperty("code", out JsonElement code) ||
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
+                !root.TryGetProperty("output", out var output) || output.GetString() != "/output/request.json" ||
+                !root.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.String ||
+                !root.TryGetProperty("status", out JsonElement status) || status.GetString() != "Ready" || !root.TryGetProperty("code", out JsonElement code) ||
                 code.GetString() != "CWHLS2000" || !root.TryGetProperty("requestSha256", out JsonElement shaValue) ||
                 shaValue.ValueKind != JsonValueKind.String || shaValue.GetString() is not { Length: 64 } requestSha ||
                 !requestSha.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Core semantic request factory did not return a bounded ready receipt.");
-            FileInfo requestInfo = new(outputPath);
-            if (!requestInfo.Exists || requestInfo.Length is < 1 or > MaximumRequestBytes)
-                throw new InvalidDataException("Core semantic request factory did not emit a bounded request file.");
-            byte[] requestBytes = await File.ReadAllBytesAsync(outputPath, cancellationToken).ConfigureAwait(false);
+            byte[] requestBytes = await ReadBoundedFileAsync(outputPath, MaximumRequestBytes, cancellationToken).ConfigureAwait(false);
             if (!EqualDigest(Convert.ToHexString(SHA256.HashData(requestBytes)), requestSha))
                 throw new InvalidDataException("Core semantic request bytes do not match the factory's returned SHA-256.");
-            ValidateLegacyRequestVersion(requestBytes);
-            ValidateRequestToolchain(requestBytes, profile);
+            var header = new Utf8JsonReader(requestBytes);
+            if (!header.Read() || header.TokenType != JsonTokenType.StartObject || !header.Read() ||
+                !header.ValueTextEquals("schemaVersion") || !header.Read() || !header.ValueTextEquals(schema.GetString()!))
+                throw new InvalidDataException("Semantic request schema differs from its factory receipt.");
             CSharpHlsProducerRuntimeSnapshot producerAfter = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
                 cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot systemAfter = await YosysWslRuntimeSnapshot.CaptureAsync(systemProfile,
@@ -1216,6 +1218,8 @@ public static partial class CSharpHlsProducerHost
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!EqualDigest(Convert.ToHexString(SHA256.HashData(preview.RequestBytes)), preview.RequestSha256))
+                throw new InvalidDataException("STALE: approved request bytes changed.");
             CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
                 preview.Profile, cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(
@@ -1331,12 +1335,12 @@ public static partial class CSharpHlsProducerHost
             }
             else
                 await File.WriteAllBytesAsync(requestPath, preview.RequestBytes, cancellationToken).ConfigureAwait(false);
-            bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(UnwrapTransition(preview.RequestBytes));
+            bool requiresGeneratorAttestation = InspectRequest(preview.RequestBytes, preview.Profile).RequiresAttestation;
             ValidateGeneratorAttestationTrust(preview.Profile, requiresGeneratorAttestation);
             if (requiresGeneratorAttestation)
             {
                 SafeToolPaths.CheckComponentsNoLinks(preview.Profile.GeneratorAttestationPublicKeyPath!, directory: false);
-                byte[] publicKey = await File.ReadAllBytesAsync(preview.Profile.GeneratorAttestationPublicKeyPath!, cancellationToken)
+                byte[] publicKey = await ReadBoundedFileAsync(preview.Profile.GeneratorAttestationPublicKeyPath!, 16 * 1024, cancellationToken)
                     .ConfigureAwait(false);
                 if (publicKey.Length is < 1 or > 16 * 1024 || !CryptographicOperations.FixedTimeEquals(
                         SHA256.HashData(publicKey), Convert.FromHexString(preview.Profile.GeneratorAttestationPublicKeySha256!)))
@@ -1344,7 +1348,7 @@ public static partial class CSharpHlsProducerHost
                 await File.WriteAllBytesAsync(Path.Combine(inputRoot, "attestation-public.pem"), publicKey, cancellationToken)
                     .ConfigureAwait(false);
             }
-            ValidateRequestToolchain(UnwrapTransition(preview.RequestBytes), preview.Profile);
+
 
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, coreRoot,
                 producer.Files.ToDictionary(pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal),
@@ -1548,8 +1552,8 @@ public static partial class CSharpHlsProducerHost
             {
                 // Core writes admission failures to stdout and publication failures to stderr.
                 // A complete structural refusal is a report and continues through its strict reader.
-                ThrowIfCoreRefusal(process.StandardOutput);
-                if (process.StandardOutput.Length == 0) ThrowIfCoreRefusal(process.StandardError);
+                ThrowIfCoreRefusal(process.StandardOutput, preview);
+                if (process.StandardOutput.Length == 0) ThrowIfCoreRefusal(process.StandardError, preview);
             }
             if (preview.MemoryBir is { Intent: { } v3Intent, ResumeCheckpoint: { } v3Bir } &&
                 (process.ExitCode == 0 || process.ExitCode == 2 && process.StandardOutput.Length > 0 &&
@@ -1717,13 +1721,13 @@ public static partial class CSharpHlsProducerHost
                     ? s : throw new InvalidDataException("Invalid compiler stage pin.");
                 using var approvedRequest = JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
                 var approvedCompanion = approvedRequest.RootElement.GetProperty("companion");
-                byte[] companionBytes = Convert.FromBase64String(approvedCompanion.GetProperty("base64").GetString()!);
-                using var companionDoc = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                byte[] stageCompanion = Convert.FromBase64String(approvedCompanion.GetProperty("base64").GetString()!);
+                using var companionDoc = JsonDocument.Parse(stageCompanion, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
                 if (!EqualDigest(Pin("scheduleInputSha256"),preview.ScheduleSha256!) ||
                     !EqualDigest(Pin("producerImageSha256"),preview.ProducerImageSha256) ||
                     !EqualDigest(Pin("producerSourceSnapshotSha256"),preview.ProducerSourceSnapshotSha256) ||
                     !EqualDigest(Pin("companionSha256"),approvedCompanion.GetProperty("sha256").GetString()!) ||
-                    !EqualDigest(Pin("companionSha256"),Convert.ToHexString(SHA256.HashData(companionBytes))) ||
+                    !EqualDigest(Pin("companionSha256"),Convert.ToHexString(SHA256.HashData(stageCompanion))) ||
                     !EqualDigest(Pin("snapshotSha256"),companionDoc.RootElement.GetProperty("snapshotSha256").GetString()!) ||
                     row.GetProperty("invocation").GetGuid() == Guid.Empty ||
                     row.GetProperty("schema").GetString() != "circuitweave.compiler-stage-result/v1" ||
@@ -1841,7 +1845,15 @@ public static partial class CSharpHlsProducerHost
             string? atomicReceiptSha256 = null;
             string? constraintsSha256 = null;
             string? guestPublication;
-            if (preview.Schedule is null && preview.ClockedProfile is null)
+            using var approvedEnvelope = preview.Schedule is null && preview.ClockedProfile is null ? null :
+                JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            JsonElement approved = approvedEnvelope?.RootElement ?? default;
+            if (preview.ClockedProfile == "hwp-clocked-sync-enable-v1")
+                approved = approved.GetProperty("request");
+            byte[] companionBytes = approvedEnvelope is null ? [] : approved.GetProperty("companion").GetProperty("base64").GetBytesFromBase64();
+            using var companionDocument = approvedEnvelope is null ? null :
+                JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            if (approvedEnvelope is null)
             {
                 (receiptBytes, guestPublication, atomicReceiptSha256) = ReadCompilationResultResponse(process.StandardOutput,
                     preview.RequestSha256, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256,
@@ -1853,7 +1865,7 @@ public static partial class CSharpHlsProducerHost
             else
             {
                 managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
-                    UnwrapTransition(preview.RequestBytes), preview.RequestSha256, preview.ProducerImageSha256,
+                    approved, companionBytes, companionDocument!.RootElement, preview.RequestSha256, preview.ProducerImageSha256,
                     preview.ProducerSourceSnapshotSha256, preview.ResumeCheckpoint is null ? preview.ScheduleSha256 : null, preview.ClockedProfile,
                     preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } selectedPhysical
                         ? new StudioRamPhysicalPins(selectedPhysical.Selection!, selectedPhysical.Metrics.BirSha256,
@@ -1881,7 +1893,8 @@ public static partial class CSharpHlsProducerHost
             ManagedEvidence? validatedEvidence = null;
             if (managedCompilation is not null)
                 validatedEvidence = await ValidateManagedCompilationInventoryAsync(manifestPath, manifest, outputFiles,
-                    managedCompilation.RootElement, preview.RequestBytes, preview.ClockedProfile, cancellationToken,
+                    managedCompilation.RootElement, approvedEnvelope!.RootElement, companionDocument!.RootElement,
+                    preview.ClockedProfile, cancellationToken,
                     preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
                     preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode).ConfigureAwait(false);
             if (preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } stagedPlan)
@@ -1914,12 +1927,7 @@ public static partial class CSharpHlsProducerHost
             if (managedCompilation is not null && preview.ClockedProfile is not null && preview.Schedule is null)
             {
                 JsonElement result = managedCompilation.RootElement;
-                using JsonDocument approved = JsonDocument.Parse(UnwrapTransition(preview.RequestBytes),
-                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                JsonElement companion = approved.RootElement.GetProperty("companion");
-                byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
-                using JsonDocument companionDocument = JsonDocument.Parse(companionBytes,
-                    new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                JsonElement companion = approved.GetProperty("companion");
                 string outputProfile = result.GetProperty("profileId").GetString() ?? "";
                 StudioCSharpHlsTransitionProfile transitionProfile = outputProfile switch
                 {
@@ -1930,14 +1938,14 @@ public static partial class CSharpHlsProducerHost
                     _ => throw new InvalidDataException("Unsupported transition profile.")
                 };
                 string coreSnapshot = transitionProfile == StudioCSharpHlsTransitionProfile.ExplicitClocked
-                    ? companionDocument.RootElement.GetProperty("snapshotSha256").GetString()!
+                    ? companionDocument!.RootElement.GetProperty("snapshotSha256").GetString()!
                     : preview.MemoryBir?.PhysicalPlan?.SnapshotSha256 ?? result.GetProperty("snapshotSha256").GetString()!;
                 byte[] provenanceBytes = validatedEvidence?.Provenance ??
                     throw new InvalidDataException("Validated transition provenance bytes are missing.");
                 var expectedTransition = new StudioCSharpHlsTransitionExpectedV1(transitionProfile,
                     preview.RequestSha256.ToLowerInvariant(), coreSnapshot, companion.GetProperty("sha256").GetString()!,
                     preview.ProducerImageSha256.ToLowerInvariant(), preview.ProducerSourceSnapshotSha256.ToLowerInvariant(),
-                    approved.RootElement.TryGetProperty("captureSha256", out JsonElement capture) && capture.ValueKind == JsonValueKind.String
+                    approved.TryGetProperty("captureSha256", out JsonElement capture) && capture.ValueKind == JsonValueKind.String
                         ? capture.GetString() : null,
                     null, null, true)
                 { PackedCompanion = transitionProfile == StudioCSharpHlsTransitionProfile.DirectPacked
@@ -2214,13 +2222,24 @@ public static partial class CSharpHlsProducerHost
         return Array.AsReadOnly(keys);
     }
 
-    private static void ThrowIfCoreRefusal(byte[] bytes)
+    internal static void ThrowIfCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview = null)
     {
         if (bytes.Length is < 1 or > CSharpHlsBackendFailureReader.MaximumBytes) return;
         try
         {
             using var document = JsonDocument.Parse(bytes, PartialStageJson);
             var root = document.RootElement;
+            if (preview is not null && root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.String &&
+                schema.GetString()!.StartsWith("circuitweave.csharp-hls-policy-refusal/", StringComparison.Ordinal))
+            {
+                var refusal = StudioPolicyRefusal.Read(root, preview.RequestSha256,
+                    preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
+                    $"CWHLS2010 · requested {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode} · " +
+                    $"attempt {refusal.Attempt?.ToString() ?? "unavailable"} · publication and verification NotRun")
+                    { PolicyRefusal = refusal };
+            }
             if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("schema", out _) ||
                 !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String) return;
             string? reason = root.TryGetProperty("reasonCode", out var reasonCode) &&
@@ -2235,6 +2254,10 @@ public static partial class CSharpHlsProducerHost
                 unsupported.ValueKind == JsonValueKind.String)
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                     "Core unsupportedPolicy · the approved RAM constraints cannot be used.");
+            if (root.TryGetProperty("code", out var reportedCode) && reportedCode.ValueKind == JsonValueKind.String &&
+                reportedCode.ValueEquals("CWHLS3010"))
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.DiagnosticOnly,
+                    "CWHLS3010 · capture review does not establish admission.");
             if (status.GetString() is not ("Refused" or "NeedsContract")) return;
             bool failed = root.TryGetProperty("publication", out var publication) &&
                 publication.ValueKind == JsonValueKind.String && publication.ValueEquals("Failed") &&
@@ -2243,11 +2266,7 @@ public static partial class CSharpHlsProducerHost
                 status.ValueEquals("NeedsContract") ? CSharpHlsHostFailure.NeedsContract : CSharpHlsHostFailure.Refused;
             string detail = root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
                 ? message.GetString()! : root.GetRawText();
-            if (kind == CSharpHlsHostFailure.Refused &&
-                (detail.Contains("Memory checkpoint differs from the admitted inputs or stage dependencies.", StringComparison.Ordinal) ||
-                 detail.Contains("Memory checkpoint differs from the admitted inputs, semantic revision or stage dependencies.", StringComparison.Ordinal)))
-                throw new CSharpHlsHostException(CSharpHlsHostFailure.FreshRunRequired,
-                    "The retained semantic prefix does not match. Build a fresh BIR with the compatible compiler and original semantic context.");
+
             string? diagnostic = root.TryGetProperty("code", out var reported) && reported.ValueKind == JsonValueKind.String
                 ? reported.GetString() : null;
             kind = diagnostic switch
@@ -2255,6 +2274,7 @@ public static partial class CSharpHlsProducerHost
                 "CWHLS3011" => CSharpHlsHostFailure.CaptureBindingRefused,
                 "CWHLS3001" => CSharpHlsHostFailure.ProjectCaptureRefused,
                 "CWHLS1017" => CSharpHlsHostFailure.GeneratorAdmissionRefused,
+                "CWHLS4001" => CSharpHlsHostFailure.GeneratorRouteRefused,
                 "CWHLS2010" => CSharpHlsHostFailure.PolicyRefused,
                 "CWHLS2003" when reason == "incompatibleMemoryCheckpoint" => CSharpHlsHostFailure.FreshRunRequired,
                 _ => kind
@@ -2317,8 +2337,9 @@ public static partial class CSharpHlsProducerHost
     }
 
     private static JsonDocument ReadManagedCompilationResultResponse(byte[] stdout,
-        ReadOnlySpan<byte> requestBytes, string expectedRequestSha256, string expectedImageSha256,
-        string expectedSourceSha256, string? expectedScheduleSha256, string? clockedProfile = null, StudioRamPhysicalPins? physical = null)
+        JsonElement approved, byte[] companionBytes, JsonElement companionRoot, string expectedRequestSha256,
+        string expectedImageSha256, string expectedSourceSha256, string? expectedScheduleSha256,
+        string? clockedProfile = null, StudioRamPhysicalPins? physical = null)
     {
         if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Managed CompilationResult/v1 exceeds its byte bound.");
@@ -2331,16 +2352,15 @@ public static partial class CSharpHlsProducerHost
         try
         {
             JsonElement root = document.RootElement;
-            using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
+
             static string? Text(JsonElement obj, string name) => obj.TryGetProperty(name, out JsonElement value) &&
                 value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-            JsonElement companion = request.RootElement.GetProperty("companion");
-            byte[] companionBytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
-            using JsonDocument companionDocument = JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            JsonElement companion = approved.GetProperty("companion");
+
             bool descriptor = clockedProfile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1";
             if (clockedProfile is not null and not ("hwp-clocked-sync-enable-v1" or "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1"))
                 throw new InvalidDataException("Unsupported explicit clocked profile.");
-            string? expectedSnapshot = descriptor ? null : companionDocument.RootElement.GetProperty("snapshotSha256").GetString();
+            string? expectedSnapshot = descriptor ? null : companionRoot.GetProperty("snapshotSha256").GetString();
             if (!EqualDigest(Convert.ToHexString(SHA256.HashData(companionBytes)), Text(companion,"sha256") ?? "") ||
                 !descriptor && expectedSnapshot is null ||
                 clockedProfile is not null && (root.GetProperty("scheduleSha256").ValueKind != JsonValueKind.Null ||
@@ -2358,8 +2378,8 @@ public static partial class CSharpHlsProducerHost
                 Text(root, "policy") != "NotEstablished" || Text(root, "verification") != "NotRun" ||
                 !root.TryGetProperty("independentlyVerified", out JsonElement verified) || verified.ValueKind != JsonValueKind.False ||
                 Text(root, "requestSha256") is not { } requestSha || !EqualDigest(requestSha, expectedRequestSha256) ||
-                Text(root, "captureSha256") != Text(request.RootElement, "captureSha256") ||
-                Text(root, "companionSha256") != Text(request.RootElement.GetProperty("companion"), "sha256") ||
+                Text(root, "captureSha256") != Text(approved, "captureSha256") ||
+                Text(root, "companionSha256") != Text(companion, "sha256") ||
                 Text(root, "producerImageSha256") is not { } imageSha || !EqualDigest(imageSha, expectedImageSha256) ||
                 Text(root, "producerSourceSnapshotSha256") is not { } sourceSha || !EqualDigest(sourceSha, expectedSourceSha256) ||
                 Text(root, "publication") != "/output/workspace/studio.project.json" ||
@@ -2370,7 +2390,7 @@ public static partial class CSharpHlsProducerHost
                 Text(root, "hwirSha256") is not { Length: 64 } hwirSha || !Regex.IsMatch(hwirSha, @"\A[A-Fa-f0-9]{64}\z") ||
                 Text(root, "publicationStatus") != "CandidateOnly" ||
                 !root.TryGetProperty("toolchain", out JsonElement toolchain) || toolchain.ValueKind != JsonValueKind.Object ||
-                !request.RootElement.TryGetProperty("toolchain", out JsonElement requestToolchain) ||
+                !approved.TryGetProperty("toolchain", out JsonElement requestToolchain) ||
                 !JsonElement.DeepEquals(toolchain, requestToolchain) ||
                 !root.TryGetProperty("producerReceipt", out JsonElement receipt) || receipt.ValueKind != JsonValueKind.Null ||
                 !root.TryGetProperty("atomicReceipt", out JsonElement atomic) || atomic.ValueKind != JsonValueKind.Null ||
@@ -2378,6 +2398,7 @@ public static partial class CSharpHlsProducerHost
                 !root.TryGetProperty("artifacts", out JsonElement artifacts) || artifacts.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("Managed CompilationResult/v1 differs from the approved run or claims unsupported evidence.");
             if (physical is not null) CSharpHlsTransitionResultReader.ValidateRamV2(root, physical);
+            else CSharpHlsTransitionResultReader.ValidateCompilationV1(root);
             return document;
         }
         catch { document.Dispose(); throw; }
@@ -2386,7 +2407,7 @@ public static partial class CSharpHlsProducerHost
     private sealed record ManagedEvidence(byte[] Provenance, StudioRamArchitecture? Architecture, StudioRamLoopWitness? Loop, byte[]? Allocation);
 
     private static async Task<ManagedEvidence> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
-        IReadOnlyList<OutputFile> outputFiles, JsonElement result, byte[] approvedRequestBytes,
+        IReadOnlyList<OutputFile> outputFiles, JsonElement result, JsonElement envelope, JsonElement companionRoot,
         string? clockedProfile, CancellationToken token, CSharpHlsScheduledInput? approvedResume = null,
         CSharpHlsStageCheckpoint? approvedMemoryBirResume = null, string? approvedOpcode = null)
     {
@@ -2524,21 +2545,13 @@ public static partial class CSharpHlsProducerHost
             JsonElement approvedTransition;
             if (clockedProfile == "hwp-clocked-sync-enable-v1")
             {
-                using JsonDocument outerRequest = JsonDocument.Parse(approvedRequestBytes,
-                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                approvedTransition = outerRequest.RootElement.GetProperty("transition");
+                approvedTransition = envelope.GetProperty("transition");
                 if (!JsonElement.DeepEquals(proof.GetProperty("transition"), approvedTransition))
                     throw new InvalidDataException("Managed explicit-clocked transition differs from the approved request.");
             }
             else
             {
-                using JsonDocument approvedRequest = JsonDocument.Parse(UnwrapTransition(approvedRequestBytes),
-                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                byte[] ramCompanionBytes = Convert.FromBase64String(approvedRequest.RootElement
-                    .GetProperty("companion").GetProperty("base64").GetString()!);
-                using JsonDocument ramCompanion = JsonDocument.Parse(ramCompanionBytes,
-                    new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
-                if (!JsonElement.DeepEquals(proof.GetProperty("transition"), ramCompanion.RootElement))
+                if (!JsonElement.DeepEquals(proof.GetProperty("transition"), companionRoot))
                     throw new InvalidDataException("Managed RAM transition differs from the approved companion.");
             }
         }
@@ -2566,7 +2579,7 @@ public static partial class CSharpHlsProducerHost
             (reported[0].GetProperty("symbolIdentitySha256").GetString() != roots[0].GetProperty("symbolIdentitySha256").GetString() ||
              reported[0].GetProperty("symbolIdentitySha256").GetString() != proof.GetProperty("transition").GetProperty("symbolSha256").GetString()))
             throw new InvalidDataException("Staged RAM declaration differs from the approved companion or design index.");
-        foreach (string key in new[] { "rootId", "status", "code", "designArtifactId", "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
+        foreach (string key in new[] { "rootId", "status", "code", "symbolIdentitySha256", "designArtifactId", "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256" })
             if (!JsonElement.DeepEquals(reported[0].GetProperty(key), roots[0].GetProperty(key)))
                 throw new InvalidDataException("Managed root differs from design index.");
         StudioRamArchitecture? architecture = null;
@@ -2794,6 +2807,14 @@ public static partial class CSharpHlsProducerHost
             Text(root, "producerSourceSnapshotSha256") is not { } sourceSha || !EqualDigest(sourceSha, expectedProducerSourceSnapshotSha256) ||
             !root.TryGetProperty("producerReceipt", out JsonElement receipt) || receipt.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Core CompilationResult/v1 does not match the approved scalar run.");
+        CSharpHlsTransitionResultReader.ValidateCompilationV1(root);
+        if (Text(root, "publicationStatus") != "CandidateOnly" ||
+            Text(root, "captureSha256") != Text(receipt, "captureSha256") ||
+            Text(root, "companionSha256") != Text(receipt, "companionSha256") ||
+            Text(root, "producerImageSha256") != Text(receipt, "producerImageSha256") ||
+            Text(root, "producerSourceSnapshotSha256") != Text(receipt, "producerSourceSnapshotSha256") ||
+            !JsonElement.DeepEquals(root.GetProperty("profileId"), receipt.GetProperty("profileId")))
+            throw new InvalidDataException("Scalar compilation and receipt describe different runs.");
         if (Text(receipt, "snapshotSha256") is not { } receiptSnapshotSha || !EqualDigest(receiptSnapshotSha, snapshotSha) ||
             Text(receipt, "requestSha256") is not { } receiptRequestSha || !EqualDigest(receiptRequestSha, expectedRequestSha256))
             throw new InvalidDataException("CompilationResult/v1 identity differs from its embedded producer receipt.");
@@ -2976,10 +2997,26 @@ public static partial class CSharpHlsProducerHost
 
     // This is a version admission boundary, not a full Core request validator or execution grant.
     // Keep the exact legacy support range aligned with Studio's capture-scope reader.
+    // A single document per trust boundary. No parsed graph survives the approval wait.
+    private static (byte[] Semantic, string? Profile, bool RequiresAttestation) InspectRequest(
+        byte[] request, CSharpHlsProducerRuntimeProfile profile)
+    {
+        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        byte[] semantic = UnwrapTransition(request, document.RootElement);
+        var root = ReferenceEquals(request, semantic) ? document.RootElement : document.RootElement.GetProperty("request");
+        ValidateLegacyRequestVersion(root);
+        ValidateRequestToolchain(root, profile);
+        return (semantic, root.GetProperty("profileId").GetString(), RequestUsesGeneratorAttestation(root));
+    }
+
     private static byte[] UnwrapTransition(byte[] request)
     {
         using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        return UnwrapTransition(request, document.RootElement);
+    }
+
+    private static byte[] UnwrapTransition(byte[] request, JsonElement root)
+    {
         if (ReadUniqueSchema(root, "Core request") != "circuitweave.csharp-hls-transition-request/v1") return request;
         if (root.EnumerateObject().Count() != 4 || root.GetProperty("transition").ValueKind != JsonValueKind.Object ||
             root.GetProperty("request").ValueKind != JsonValueKind.Object)
@@ -2997,7 +3034,11 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core request is empty or exceeds its byte bound.");
         using JsonDocument document = JsonDocument.Parse(requestBytes,
             new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
-        JsonElement root = document.RootElement;
+        ValidateLegacyRequestVersion(document.RootElement);
+    }
+
+    private static void ValidateLegacyRequestVersion(JsonElement root)
+    {
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
         ValidateProjectReferenceBounds(root);
         ValidateIncomingProperties(root, version == 17);
@@ -3123,10 +3164,8 @@ public static partial class CSharpHlsProducerHost
         return schema.GetString()!;
     }
 
-    internal static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
+    private static bool RequestUsesGeneratorAttestation(JsonElement root)
     {
-        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
-        JsonElement root = document.RootElement;
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
         if (version < 9) return false;
         if (version == 9) return true;
@@ -3159,13 +3198,10 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Generator attestation trust key path, SHA-256 and key ID must be configured together.");
     }
 
-    internal static void ValidateRequestToolchain(ReadOnlySpan<byte> requestBytes,
-        CSharpHlsProducerRuntimeProfile profile)
+    private static void ValidateRequestToolchain(JsonElement root, CSharpHlsProducerRuntimeProfile profile)
     {
-        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions
-        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 32 });
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty("toolchain", out JsonElement toolchain) ||
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("toolchain", out JsonElement toolchain) ||
             toolchain.ValueKind != JsonValueKind.Object ||
             !toolchain.TryGetProperty("circtExecutablePath", out JsonElement executablePath) ||
             executablePath.ValueKind != JsonValueKind.String ||
