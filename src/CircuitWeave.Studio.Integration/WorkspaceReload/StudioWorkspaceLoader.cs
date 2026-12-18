@@ -72,7 +72,7 @@ public sealed class StudioWorkspaceLoader
             // even when a publisher replaces the pointer while we copy artifacts.
             using StudioSecureFileTree tree = StudioSecureFileTree.Open(root);
             byte[] pointerBytes;
-            await using (FileStream pointer = tree.OpenRegularRead(Path.GetFileName(fullPath)))
+            await using FileStream pointer = tree.OpenRegularRead(Path.GetFileName(fullPath));
             {
                 long length = pointer.Length;
                 if (length is <= 0 or > StudioJson.MaxProjectBytes)
@@ -243,8 +243,9 @@ public sealed class StudioWorkspaceLoader
                 }
             }
 
-            await AssertPointerUnchangedAsync(fullPath, pointerBytes, cancellationToken)
-                .ConfigureAwait(false);
+            // Windows retains a no-write/no-delete handle. Unix permits replacement of an open file.
+            if (!OperatingSystem.IsWindows())
+                await AssertPointerUnchangedAsync(tree, fullPath, pointerBytes, cancellationToken).ConfigureAwait(false);
 
             StudioSyntheticAluExperiment? syntheticAluExperiment = null;
             StudioArtifactInspection[] experimentManifests = inspections.Where(item =>
@@ -595,7 +596,8 @@ public sealed class StudioWorkspaceLoader
 
             StudioSignalCatalog? signals = null;
             StudioVcdTimeline? timeline = null;
-            StudioArtifactInspection? waveform = inspections.FirstOrDefault(a => a.Artifact.Kind == StudioArtifactKind.VcdWaveform);
+            var traces = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.VcdWaveform).Take(2).ToArray();
+            StudioArtifactInspection? waveform = traces.Length == 1 ? traces[0] : null;
             if (waveform is not null)
             {
                 string pinnedWaveform = pinnedFiles[waveform.Artifact.Id];
@@ -615,14 +617,7 @@ public sealed class StudioWorkspaceLoader
             string? rtlText = null;
             string? rtlPath = null;
             StudioArtifactInspection[] rtlArtifacts = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.SystemVerilog).ToArray();
-            StudioArtifactInspection? rtl = rtlArtifacts.FirstOrDefault();
-            if (rtl is not null)
-            {
-                rtlPath = rtl.AbsolutePath;
-                if (rtl.ActualSize <= 1_000_000)
-                    rtlText = await File.ReadAllTextAsync(pinnedFiles[rtl.Artifact.Id],
-                        Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-            }
+
 
             List<StudioRtlPreview> rtlPreviews = new List<StudioRtlPreview>();
             foreach (StudioArtifactInspection item in rtlArtifacts.Take(8))
@@ -641,6 +636,12 @@ public sealed class StudioWorkspaceLoader
                 }
                 rtlPreviews.Add(new(item.Artifact.Id, item.AbsolutePath, item.ActualSha256,
                     item.HasDeclaredDigest, item.ActualSize, text, reason));
+            }
+
+            if (rtlArtifacts.Length == 1)
+            {
+                rtlPath = rtlArtifacts[0].AbsolutePath;
+                rtlText = rtlPreviews[0].Text;
             }
 
             // Only already verified private artifact copies are read; MLIR is
@@ -671,6 +672,10 @@ public sealed class StudioWorkspaceLoader
                 "Artifact hashes prove file integrity only, not RTL equivalence.",
                 "Source-to-RTL names remain unqualified until compiler evidence is available."
             };
+            if (traces.Length > 1)
+                diagnostics.Add("Multiple VCD artifacts. No unique waveform is bound to this view.");
+            if (rtlArtifacts.Length > 1)
+                diagnostics.Add("Multiple RTL artifacts. Select an exact document or design root.");
             if (!allArtifactsPinned)
                 diagnostics.Add("Legacy artifact admission: one or more artifacts lack a complete SHA-256/byte-length pin; artifact-set coherence is unavailable.");
             if (sourceInventoryUnavailable)
@@ -1520,8 +1525,9 @@ public sealed class StudioWorkspaceLoader
                     : "C# HLS roots are candidate inventory; RTL mapping is Unmapped and verification is NotRun.");
             }
 
-            await AssertPointerUnchangedAsync(fullPath, pointerBytes, cancellationToken)
-                .ConfigureAwait(false);
+            // Windows retains a no-write/no-delete handle. Unix permits replacement of an open file.
+            if (!OperatingSystem.IsWindows())
+                await AssertPointerUnchangedAsync(tree, fullPath, pointerBytes, cancellationToken).ConfigureAwait(false);
             StudioWorkspaceSession session = new(fullPath, project, graph, Array.AsReadOnly(inspections.ToArray()),
                 sourceMap, signals, rtlText, rtlPath,
                 Array.AsReadOnly(diagnostics.ToArray()), buildState, timeline,
@@ -2261,9 +2267,12 @@ public sealed class StudioWorkspaceLoader
     }
 
     private static async Task AssertPointerUnchangedAsync(
-        string path, byte[] first, CancellationToken token)
+        StudioSecureFileTree tree, string path, byte[] first, CancellationToken token)
     {
-        byte[] current = await ReadBoundedAsync(path, 4 * 1024 * 1024, token).ConfigureAwait(false);
+        await using var pointer = tree.OpenRegularRead(Path.GetFileName(path));
+        if (pointer.Length != first.Length) throw new InvalidDataException("Manifest size changed during import.");
+        byte[] current = new byte[first.Length];
+        await pointer.ReadExactlyAsync(current, token).ConfigureAwait(false);
         if (!first.AsSpan().SequenceEqual(current))
             throw new InvalidDataException("Manifest changed during import; retry stable publication.");
     }

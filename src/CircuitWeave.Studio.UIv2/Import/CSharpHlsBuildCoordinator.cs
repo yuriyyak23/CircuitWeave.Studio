@@ -37,19 +37,23 @@ internal sealed class CSharpHlsProjectCaptureDraft
         return relative;
     }
 
-    internal static async Task<byte[]> ReadSemanticContextAsync(string contextPath, CancellationToken token)
+    internal static Task<byte[]> ReadSemanticContextAsync(string contextPath, CancellationToken token) =>
+        ReadPinnedInputAsync(contextPath, CSharpHlsProducerHost.MaximumSemanticContextBytes, token);
+
+    internal static async Task<byte[]> ReadPinnedInputAsync(string path, int maximum, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        await using var stream = new FileStream(contextPath, FileMode.Open, FileAccess.Read,
-            FileShare.Read, 8192, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("Select an absolute input path.");
+        using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
+        await using var stream = tree.OpenRegularRead(Path.GetFileName(path));
         long length = stream.Length;
-        if (length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
-            throw new InvalidDataException("Semantic context must be a non-empty JSON file no larger than 12 MiB.");
+        if (length < 1 || length > maximum)
+            throw new InvalidDataException($"Input must contain 1 to {maximum} bytes.");
         byte[] bytes = new byte[(int)length];
         await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (stream.ReadByte() != -1)
-            throw new InvalidDataException("Semantic context changed length while reading.");
+            throw new InvalidDataException("Selected input changed length while reading.");
         return bytes;
     }
 

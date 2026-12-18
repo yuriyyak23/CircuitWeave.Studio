@@ -63,7 +63,8 @@ public static class CSharpHlsRootSelection
                 return new(null, "The exact mapped RTL signal line is absent from the selected artifact text.");
             rtlPreview = new(rtl.Artifact.Id, rtl.AbsolutePath, rtl.ActualSha256,
                 rtl.HasDeclaredDigest, rtl.ActualSize, rtlText,
-                rtlText is null ? "RTL preview exceeds 1 MiB." : null);
+                rtlText is not null ? null : rtlBytes.ByteLength > 1_000_000
+                    ? "RTL preview exceeds 1,000,000 bytes." : "RTL preview is not valid UTF-8.");
         }
         if (root.ExactRtlLocation is not null && rtlPreview is null)
             return new(null, "The exact RTL location has no manifest-bound candidate RTL artifact.");

@@ -14,7 +14,8 @@ internal sealed record WorkspaceLoadRequest(
     string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null,
     CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null,
     StudioSavedScheduledVariant? ExpectedScheduledVariant = null,
-    StudioSavedRamVariant? ExpectedRamVariant = null, string? ExpectedRamRecordSha256 = null);
+    StudioSavedRamVariant? ExpectedRamVariant = null, string? ExpectedRamRecordSha256 = null,
+    PreparedScalarPublication? PreparedScalar = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -97,7 +98,7 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!Enum.IsDefined(request.Kind))
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
-            int publicationContexts = (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
+            int publicationContexts = (request.PreparedScalar is null ? 0 : 1) + (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
                 (request.ProducerReceiptBytes is null ? 0 : 1) + (request.ExpectedScheduledVariant is null ? 0 : 1) +
                 (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1);
             bool pinnedReload = request.Kind == WorkspaceOpenKind.Reload && request.ExpectedRamRecordSha256 is not null;
@@ -139,7 +140,9 @@ internal sealed class WorkspaceLoadCoordinator(
                 (ramRecord is null || !string.Equals(ramRecord, expectedRam.RecordPath, StringComparison.OrdinalIgnoreCase)))
                 return WorkspaceLoadResult.Refused("Choose the RAM package from the comparison again.");
             StudioLoadResult<StudioWorkspaceSession> response;
-            if (request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest)
+            if (request.PreparedScalar is { } scalar)
+                response = new(scalar.Consume(publication, token), null);
+            else if (request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest)
             {
                 ProducerPublicationLoad producer = await openProducerPublication(publication, digest, receipt, token).ConfigureAwait(false);
                 response = producer.Result;
@@ -159,7 +162,7 @@ internal sealed class WorkspaceLoadCoordinator(
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
             if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or "ram-architecture-lineage"))
             {
-                if (request.Scheduled is not null || request.Packed is not null || request.ProducerReceiptBytes is not null)
+                if (request.Scheduled is not null || request.Packed is not null || request.PreparedScalar is not null || request.ProducerReceiptBytes is not null)
                     return WorkspaceLoadResult.Refused("Conflicting RAM publication context.");
                 if (request.ExpectedScheduledVariant is not null || session.Artifacts.Any(a =>
                     a.Artifact.Id == "retained-schedule" && a.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
@@ -186,7 +189,7 @@ internal sealed class WorkspaceLoadCoordinator(
                      StringComparison.OrdinalIgnoreCase)))
                 return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.");
             if (ramRecord is null && request.Scheduled is null && request.Packed is null &&
-                request.ProducerReceiptBytes is null && readScheduledReopen is not null)
+                request.PreparedScalar is null && request.ProducerReceiptBytes is null && readScheduledReopen is not null)
             {
                 CSharpHlsScheduledPublication? saved = await readScheduledReopen(session, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
@@ -216,6 +219,19 @@ internal sealed class WorkspaceLoadCoordinator(
                 !string.Equals(session.Project.ProjectId, request.ExpectedProjectId, StringComparison.Ordinal))
                 return WorkspaceLoadResult.Refused("Repository sample identity changed · accepted snapshot retained.",
                     observedPublication: observed);
+
+            // Commit the physical identity and its verified graph/RTL as one snapshot.
+            // A manifest default alone never selects a root.
+            if (session.DesignCatalog?.Designs is [{ PhysicalVariant: { } physical }])
+            {
+                var selection = await CSharpHlsRootSelection.SelectAsync(session, physical.RootId, token)
+                    .ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (!selection.Success || selection.Value is null)
+                    return WorkspaceLoadResult.Refused(selection.Error ?? "Physical variant root admission failed.",
+                        observedPublication: observed);
+                session = selection.Value;
+            }
 
             BindingMatrixSnapshot bindings = await readBindings(session, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();

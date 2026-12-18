@@ -1102,8 +1102,8 @@ internal sealed class StudioRoot : Component
                     () => _acceptedWorkspace.Identity.Session?.ProjectPath,
                     (path, token) => OpenAsync(new(path, OpenSources: true), token),
                     (path, recordSha, token) => OpenAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token),
-                    (path, requestSha, receipt, openToken) => OpenAsync(new(path, OpenSources: true,
-                        ProducerRequestSha256: requestSha, ProducerReceiptBytes: receipt), openToken),
+                    (scalar, openToken) => OpenAsync(new(scalar.Session.ProjectPath, OpenSources: true,
+                        PreparedScalar: scalar), openToken),
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
                     lifetime.Token, () =>
                     {

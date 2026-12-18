@@ -50,14 +50,43 @@ public static partial class CSharpHlsProducerHost
         checkpoint ??= retainBir?.Sha256;
         destination = SafeToolPaths.RequireCanonicalAbsolute(destination);
         string parent = Path.GetDirectoryName(destination) ?? throw new InvalidDataException("Choose a catalog directory.");
-        SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
+        PrivateWindowsToolStage.VerifyCatalogDirectory(parent);
+        using var parentLease = PinnedRuntimeLease.HoldStageRoot(parent);
         string staging = Path.Combine(parent, ".ram-" + Guid.NewGuid().ToString("N"));
         bool preserveRecovery = false;
+        bool published = false;
+        if (Directory.Exists(destination) || File.Exists(destination) || Directory.Exists(staging))
+            throw new IOException("Choose a new RAM package destination.");
         Directory.CreateDirectory(staging);
+        PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
+        using var stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
+        void Publish()
+        {
+            token.ThrowIfCancellationRequested();
+            PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
+            stageLease.Dispose();
+            try { Directory.Move(staging, destination); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                preserveRecovery = true;
+                throw new IOException($"RAM package move failed. Inspect retained staging at {staging}.", ex);
+            }
+            published = true;
+        }
+
+        static async Task WriteNewAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellation)
+        {
+            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                64 * 1024, FileOptions.Asynchronous);
+            await stream.WriteAsync(bytes, cancellation).ConfigureAwait(false);
+            await stream.FlushAsync(cancellation).ConfigureAwait(false);
+        }
         try
         {
             string publication = Path.Combine(staging, "publication");
             Directory.CreateDirectory(publication);
+            using var sourceTree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(
+                Path.GetDirectoryName(run.PublicationPath)!);
             foreach (var file in run.HostReceipt.OutputFiles)
             {
                 token.ThrowIfCancellationRequested();
@@ -66,7 +95,7 @@ public static partial class CSharpHlsProducerHost
                 SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
                 string target = Path.Combine(publication, file.RelativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                await using var input = File.OpenRead(source);
+                await using var input = sourceTree.OpenRegularRead(file.RelativePath);
                 if (input.Length != file.Bytes) throw new InvalidDataException("RAM publication size changed.");
                 await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -84,7 +113,7 @@ public static partial class CSharpHlsProducerHost
                 if (!EqualDigest(Convert.ToHexStringLower(hash.GetHashAndReset()), file.Sha256))
                     throw new InvalidDataException("RAM publication bytes changed during save.");
             }
-            await File.WriteAllBytesAsync(Path.Combine(staging, "request.json"), request, token).ConfigureAwait(false);
+            await WriteNewAsync(Path.Combine(staging, "request.json"), request, token).ConfigureAwait(false);
             byte[] response = run.ProducerResponse.ToArray();
             using var responseDoc = JsonDocument.Parse(response, PartialStageJson);
             string publicationFormat = responseDoc.RootElement.GetProperty("schema").GetString() switch
@@ -107,7 +136,7 @@ public static partial class CSharpHlsProducerHost
             string recordPath = Path.Combine(staging, "variant.cw-ram");
             byte[] metadata = JsonSerializer.SerializeToUtf8Bytes(record);
             string recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
-            await File.WriteAllBytesAsync(recordPath, metadata, token).ConfigureAwait(false);
+            await WriteNewAsync(recordPath, metadata, token).ConfigureAwait(false);
             var saved = await ReadRamRecordAsync(recordPath, token, recordSha).ConfigureAwait(false);
             if (retainBir is not null)
             {
@@ -118,7 +147,7 @@ public static partial class CSharpHlsProducerHost
                 if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(frozen)), pin) ||
                     !EqualDigest(InspectRamBir(frozen)!.BoundarySha256, saved.Architecture.RamBirSha256))
                     throw new InvalidDataException("The retained BIR checkpoint bytes differ from the saved pin.");
-                await File.WriteAllBytesAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
+                await WriteNewAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
                 if (!retainInBridge && saved.Architecture is
                     { ArchitectureCheckpointSha256: { } arch, HwirCheckpointSha256: { } hwir })
                 {
@@ -129,9 +158,9 @@ public static partial class CSharpHlsProducerHost
                             pin, arch, hwir, saved.Architecture.HwirSha256, saved.Architecture.SharedOpcode,
                             64 * 1024 * 1024, token, expectedBir: saved.Architecture.RamBirSha256).ConfigureAwait(false)
                         : null;
-                    await File.WriteAllBytesAsync(RetainedBirPath(recordPath, arch),
+                    await WriteNewAsync(RetainedBirPath(recordPath, arch),
                         selected?.ArchitectureManifest ?? lineage!.ArchitectureManifest, token).ConfigureAwait(false);
-                    await File.WriteAllBytesAsync(RetainedBirPath(recordPath, hwir),
+                    await WriteNewAsync(RetainedBirPath(recordPath, hwir),
                         selected?.HwirManifest ?? lineage!.HwirManifest, token).ConfigureAwait(false);
                 }
             }
@@ -142,11 +171,13 @@ public static partial class CSharpHlsProducerHost
                 {
                     metadata = JsonSerializer.SerializeToUtf8Bytes(record with { BridgePin = pin });
                     recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
-                    await File.WriteAllBytesAsync(recordPath, metadata, token).ConfigureAwait(false);
+                    string replacement = recordPath + ".pending";
+                    await WriteNewAsync(replacement, metadata, token).ConfigureAwait(false);
+                    File.Move(replacement, recordPath, overwrite: true);
                     _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
 
                     token.ThrowIfCancellationRequested();
-                    Directory.Move(staging, destination);
+                    Publish();
                 }
                 catch (Exception error)
                 {
@@ -165,12 +196,13 @@ public static partial class CSharpHlsProducerHost
             token.ThrowIfCancellationRequested();
             if (physical is not null) _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            Directory.Move(staging, destination);
+            Publish();
             return recordSha;
         }
         finally
         {
-            if (!preserveRecovery && Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+            if (!published && !preserveRecovery && Directory.Exists(staging))
+                PrivateWindowsToolStage.RemoveLeasedDirectory(staging, stageLease);
         }
     }
 
@@ -269,10 +301,12 @@ public static partial class CSharpHlsProducerHost
 
     private static async Task<byte[]> ReadRamCatalogFileAsync(string path, int limit, CancellationToken token)
     {
-        SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        await using var stream = File.OpenRead(path);
-        if (stream.Length < 1 || stream.Length > limit) throw new InvalidDataException("Invalid RAM catalog file size.");
-        byte[] bytes = new byte[(int)stream.Length];
+        token.ThrowIfCancellationRequested();
+        using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
+        await using var stream = tree.OpenRegularRead(Path.GetFileName(path));
+        long length = stream.Length;
+        if (length < 1 || length > limit) throw new InvalidDataException("Invalid RAM catalog file size.");
+        byte[] bytes = new byte[checked((int)length)];
         await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
         if (stream.ReadByte() != -1) throw new InvalidDataException("RAM catalog file changed during read.");
         return bytes;

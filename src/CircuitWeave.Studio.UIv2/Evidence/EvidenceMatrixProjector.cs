@@ -359,25 +359,27 @@ public static class QualificationScopeProjector
         var receipt = session?.CSharpHlsProducerReceipt;
         var index = session?.CSharpHlsDesignIndex;
         // Never conflate producer receipt metadata with the selected root.
-        bool receiptBound = receipt is not null && index is not null &&
+        bool receiptBound = !stale && receipt is not null && index is not null &&
             SameSha(receipt.ManifestSha256, session?.ProjectManifestSha256) &&
             SameSha(receipt.SnapshotSha256, index.SnapshotSha256) &&
             receipt.DefaultRootId == index.DefaultRootId && Sha(receipt.RequestSha256);
-        string? rootId = session?.SelectedCSharpHlsRootId ?? index?.DefaultRootId;
-        var matches = index?.Roots.Where(r => string.Equals(r.RootId, rootId,
+        // The published default is only an index hint, not an accepted workspace variant.
+        string? rootId = session?.SelectedCSharpHlsRootId;
+        var matches = rootId is null ? Array.Empty<StudioCSharpHlsRoot>() :
+            index?.Roots.Where(r => string.Equals(r.RootId, rootId,
             StringComparison.Ordinal)).Take(2).ToArray();
         var root = matches is { Length: 1 } && !string.IsNullOrWhiteSpace(rootId) ? matches[0] : null;
-        bool hwir = session is not null && root?.Status == "CandidateHwirPublished" &&
+        bool hwir = !stale && session is not null && root?.Status == "CandidateHwirPublished" &&
             Sha(root.CanonicalHwirSha256) &&
             ExactArtifact(session, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr);
         bool rtl = hwir && root?.RtlStatus == "CandidateOnly" &&
             ExactArtifact(session!, root.RtlArtifactId, root.RtlSha256, StudioArtifactKind.SystemVerilog);
-        string rootState = root is null ? (matches is { Length: > 1 } ? "Ambiguous" : "Missing") :
+        string rootState = stale ? "Stale" : root is null ? (matches is { Length: > 1 } ? "Ambiguous" : "Missing") :
             root.Status is "CandidateHwirPublished" or "Refused" or "NeedsContract" ? root.Status : unknown;
-        string hwirState = hwir ? "InspectedCandidate" :
+        string hwirState = stale ? "Stale" : hwir ? "InspectedCandidate" :
             root?.Status is "Refused" or "NeedsContract" ? root.Status :
             root?.Status == "CandidateHwirPublished" ? "MismatchedOrMissing" : unknown;
-        string rtlState = rtl ? "InspectedCandidate" :
+        string rtlState = stale ? "Stale" : rtl ? "InspectedCandidate" :
             root?.RtlStatus is "NotRun" or "Refused" ? root.RtlStatus :
             root?.RtlStatus == "CandidateOnly" ? "MismatchedOrMissing" : unknown;
 
@@ -386,8 +388,7 @@ public static class QualificationScopeProjector
             receiptBound ? "CandidateOnly" : unknown,
             receiptBound ? receipt!.RequestSha256 : unknown, receiptBound ? receipt!.SnapshotSha256 : unknown,
             receiptBound ? receipt!.ProfileId : unknown,
-            root is null ? unknown : root.RootId +
-                (session?.SelectedCSharpHlsRootId is null ? " (published default)" : " (selected)"),
+            root is null ? unknown : root.RootId + " (selected)",
             hwir ? root!.CanonicalHwirSha256! : unknown, rtl ? root!.RtlSha256! : unknown,
             rtl && root!.RtlMapping is ("Unmapped" or "ExactLocationCandidate")
                 ? root.RtlMapping + " (producer metadata; no independent relation)" : "Unmapped",

@@ -75,20 +75,34 @@ internal static class PrivateWindowsToolStage
         }
     }
 
+    internal static void VerifyCatalogDirectory(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("RAM package staging requires Windows ACLs.");
+        SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
+        using var identity = WindowsIdentity.GetCurrent();
+        VerifyNoUntrustedWriters(new DirectoryInfo(path),
+            identity.User ?? throw new UnauthorizedAccessException("Missing user identity."),
+            new(WellKnownSidType.LocalSystemSid, null), new(WellKnownSidType.BuiltinAdministratorsSid, null));
+    }
+
     internal static void RemoveOwned(string path)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Private tool staging requires Windows ACLs.");
         if (!OwnedRoots.TryRemove(path, out var lease))
             throw new UnauthorizedAccessException("No live private tool stage lease.");
+        RemoveLeasedDirectory(path, lease);
+    }
+
+    internal static void RemoveLeasedDirectory(string path, Microsoft.Win32.SafeHandles.SafeFileHandle lease)
+    {
+        if (lease.IsClosed || lease.IsInvalid)
+            throw new UnauthorizedAccessException("Stage ownership is no longer established.");
         using (lease)
         {
-            SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
-            using var identity = WindowsIdentity.GetCurrent();
-            var user = identity.User ?? throw new UnauthorizedAccessException("Missing Windows user identity.");
+            VerifyCatalogDirectory(path);
             DirectoryInfo root = new(path);
-            VerifyNoUntrustedWriters(root, user, new(WellKnownSidType.LocalSystemSid, null),
-                new(WellKnownSidType.BuiltinAdministratorsSid, null));
             // Refuse the whole tree before deleting anything. Default enumeration includes hidden files.
             Stack<DirectoryInfo> pending = new();
             pending.Push(root);

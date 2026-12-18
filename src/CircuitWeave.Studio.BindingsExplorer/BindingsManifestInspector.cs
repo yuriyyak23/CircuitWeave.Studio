@@ -42,7 +42,7 @@ public static class BindingsManifestInspector
             return new BindingsInspection(BindingsInspectionAvailability.Degraded, manifest.Entries,
                 manifest.ManifestDigest, manifest.ToolchainDigest, null, null, diagnostics)
             {
-                ManifestContentSha256 = Sha256(manifestJson)
+                CanonicalManifest = manifest.CanonicalJson, ManifestContentSha256 = Sha256(manifestJson)
             };
         }
 
@@ -117,7 +117,7 @@ public static class BindingsManifestInspector
             manifest.ManifestDigest, manifest.ToolchainDigest, bindingLock.TargetDigest,
             bindingLock.SourceClosureDigest, diagnostics)
         {
-            ManifestContentSha256 = Sha256(manifestJson),
+            CanonicalManifest = manifest.CanonicalJson, ManifestContentSha256 = Sha256(manifestJson),
             LockContentSha256 = Sha256(lockJson),
             LockDocument = bindingLock
         };

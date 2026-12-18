@@ -76,6 +76,7 @@ public sealed record BindingsInspection(
 {
     // Raw artifact byte SHA-256 in workspace reads; UTF-8 text SHA-256 for
     // callers using the in-memory JSON-string API.
+    public string? CanonicalManifest { get; init; }
     public string? ManifestContentSha256 { get; init; }
     public string? LockContentSha256 { get; init; }
     // Already schema-validated by the existing bounded v0.1 reader; never executable content.

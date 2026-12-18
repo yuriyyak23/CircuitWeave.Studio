@@ -416,6 +416,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             WorkspaceChrome.Header(T("Bindings & IP"), T("Contract Matrix · declared intent, not resolved IP"), false),
             ModePicker(),
             ArtifactPicker(),
+            selected is not null && snapshot.CanonicalManifest is { } canonical && !Props.ArtifactChoiceBusy
+                ? Component<BindingDraftEditor, BindingDraftProps>(new(selected, canonical))
+                    .WithKey(snapshot.ManifestSha256 + ":" + snapshot.LockSha256 + ":" + selected.BindingId)
+                : Empty(),
             TextBlock(T("Inspected authoring: ") +
                 UiSafetyPolicy.Preview(snapshot.ManifestArtifactId, 85) + " · SHA " +
                 UiSafetyPolicy.Preview(snapshot.ManifestSha256, 16) +

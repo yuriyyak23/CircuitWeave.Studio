@@ -47,6 +47,7 @@ public sealed record BindingMatrixSnapshot(
     BindingMatrixAvailability Availability, string Detail,
     IReadOnlyList<BindingMatrixRow> Rows, IReadOnlyList<string> Diagnostics)
 {
+    internal string? CanonicalManifest { get; init; }
     public static BindingMatrixSnapshot Empty(string projectId, BindingMatrixAvailability state, string detail) =>
         new(projectId, "", "", null, null, state, detail, [], []);
 }
@@ -214,7 +215,8 @@ public static class BindingMatrixProjection
             report.Availability == BindingsInspectionAvailability.Degraded
                 ? "Degraded lock inspection · Unqualified"
                 : "Typed authoring inspection · Unqualified",
-            rows, report.Diagnostics.Take(100).ToArray());
+            Array.AsReadOnly(rows), Array.AsReadOnly(report.Diagnostics.Take(100).ToArray()))
+            { CanonicalManifest = report.CanonicalManifest };
     }
 
     /// <summary>Bounded deterministic table. Filtering never resolves hardware or accepts evidence.</summary>

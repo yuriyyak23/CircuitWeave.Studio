@@ -49,6 +49,9 @@ internal static class HardwareSourceExportDialog
     {
         token.ThrowIfCancellationRequested();
         var rows = run.Variants;
+        var baseline = new ComboBox { Header = "Compare structural estimates against",
+            PlaceholderText = "Optional reference allocation", Visibility = rows.Length > 1 ? Visibility.Visible : Visibility.Collapsed };
+        foreach (var row in rows) baseline.Items.Add(row.Selection);
         var choices = new ComboBox { Header = "Feasible selection for exact HWIR resume",
             PlaceholderText = "Select an allocation", Visibility = rows.IsEmpty ? Visibility.Collapsed : Visibility.Visible };
         foreach (var row in rows) choices.Items.Add(row.Selection + (run.Pareto.Selections.Contains(row.Selection) ? " · Pareto" : ""));
@@ -59,20 +62,34 @@ internal static class HardwareSourceExportDialog
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
             Title = "Core structural exploration · " + run.SearchStatus,
             Content = new StackPanel { Spacing = 8, Children = {
-                new ScrollViewer { Content = details, MaxHeight = 340 }, choices } },
+                new ScrollViewer { Content = details, MaxHeight = 290 }, baseline, choices } },
             PrimaryButtonText = rows.IsEmpty ? "" : "Review exact resume",
             IsPrimaryButtonEnabled = false, CloseButtonText = "Close"
         };
-        choices.SelectionChanged += (_, _) =>
+        string report = details.Text;
+        void RefreshSelection()
         {
             dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0;
             if ((uint)choices.SelectedIndex >= (uint)rows.Length) return;
             var selection = rows[choices.SelectedIndex].Selection;
-            var metrics = run.StructuralRows[choices.SelectedIndex];
-            details.Text = $"Selected {selection} · {metrics.Metrics.Operations} operations · {metrics.Metrics.Registers} registers · {metrics.Muxes} muxes\n" +
+            var metrics = run.StructuralRows.Single(row => row.Selection == selection);
+            string comparison = "";
+            if ((uint)baseline.SelectedIndex < (uint)rows.Length && baseline.SelectedIndex != choices.SelectedIndex)
+            {
+                var reference = run.StructuralRows.Single(row => row.Selection == rows[baseline.SelectedIndex].Selection);
+                static string Delta(int a, int b) => ((long)a - b).ToString("+0;-0;0", System.Globalization.CultureInfo.InvariantCulture);
+                comparison = $"Selected minus {reference.Selection} · structural only · target measurements NotRun\n" +
+                    $"Maximum enabled edges {Delta(metrics.Timing.MaximumEnabledEdges, reference.Timing.MaximumEnabledEdges)} · " +
+                    $"II ceiling {Delta(metrics.DeclaredInitiationIntervalCeilingEnabledEdges, reference.DeclaredInitiationIntervalCeilingEnabledEdges)}\n" +
+                    $"HWIR nodes {Delta(metrics.HwirNodes, reference.HwirNodes)} · muxes {Delta(metrics.Muxes, reference.Muxes)} · " +
+                    $"registers {Delta(metrics.Metrics.Registers, reference.Metrics.Registers)}\n";
+            }
+            details.Text = comparison + $"Selected {selection} · {metrics.Metrics.Operations} operations · {metrics.Metrics.Registers} registers · {metrics.Muxes} muxes\n" +
                 $"Completion {metrics.Timing.MinimumEnabledEdges}–{metrics.Timing.MaximumEnabledEdges} enabled edges · II ceiling {metrics.DeclaredInitiationIntervalCeilingEnabledEdges}\n" +
-                (run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run));
-        };
+                report;
+        }
+        choices.SelectionChanged += (_, _) => RefreshSelection();
+        baseline.SelectionChanged += (_, _) => RefreshSelection();
         var dialogDispatcher = window.DispatcherQueue;
         using var hide = token.Register(() => dialogDispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested ||
@@ -221,7 +238,7 @@ internal static class HardwareSourceExportDialog
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
         Func<string, string?, CancellationToken, Task<bool>> openCandidate,
-        Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
+        Func<PreparedScalarPublication, CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
         Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled = null,
@@ -269,7 +286,7 @@ internal static class HardwareSourceExportDialog
 
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
         Func<string, string?, CancellationToken, Task<bool>> openCandidate,
-        Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
+        Func<PreparedScalarPublication, CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
         Func<string, CSharpHlsScheduledPublication, CancellationToken, Task<bool>>? openScheduled,
@@ -672,12 +689,7 @@ internal static class HardwareSourceExportDialog
             picker.FileTypeFilter.Add(".json");
             string? schedulePath = (await picker.PickSingleFileAsync())?.Path;
             if (schedulePath is null || Retired()) return null;
-            await using var stream = File.OpenRead(schedulePath);
-            if (stream.Length is < 1 or > 1024 * 1024)
-                throw new InvalidDataException("A retained schedule must be at most 1 MiB.");
-            byte[] bytes = new byte[(int)stream.Length];
-            await stream.ReadExactlyAsync(bytes, actionToken);
-            if (stream.ReadByte() != -1) throw new InvalidDataException("Schedule input changed while reading.");
+            byte[] bytes = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(schedulePath, 1024 * 1024, actionToken);
             var scheduled = new CSharpHlsScheduledInput(bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)),
                 stage is null or CSharpHlsStopStage.Rtl) { StopAfter = stage };
             if (stage is null or CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl &&
@@ -693,13 +705,9 @@ internal static class HardwareSourceExportDialog
                 if (stage is null && !Path.GetExtension(path).Equals(".cw-stage", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Publication resume requires a Core .cw-stage checkpoint.");
                 int maximum = scheduleEntry ? CSharpHlsProducerHost.MaximumStoredScheduleBytes : 64 * 1024 * 1024;
-                await using var checkpoint = File.OpenRead(path);
-                if (digest.Length != 64 || !digest.All(Uri.IsHexDigit) ||
-                    checkpoint.Length < 1 || checkpoint.Length > maximum)
-                    throw new InvalidDataException("Choose a bounded Core stage record saved under its digest filename.");
-                byte[] retained = new byte[(int)checkpoint.Length];
-                await checkpoint.ReadExactlyAsync(retained, actionToken);
-                if (checkpoint.ReadByte() != -1) throw new InvalidDataException("Core stage record changed while reading.");
+                if (digest.Length != 64 || !digest.All(Uri.IsHexDigit))
+                    throw new InvalidDataException("Choose a Core stage record saved under its digest filename.");
+                byte[] retained = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(path, maximum, actionToken);
                 byte[]? constraints = CreateResumeConstraints(bytes);
                 if (constraints is not null)
                 {
@@ -1017,6 +1025,23 @@ internal static class HardwareSourceExportDialog
                 return decision == ContentDialogResult.Primary && !Retired() && !actionToken.IsCancellationRequested;
             }
             finally { if (ReferenceEquals(activeApproval, dialog)) activeApproval = null; }
+        }
+
+        async Task<bool> ApproveRequestAsync(CSharpHlsProducerRuntimeProfile profile, string capture,
+            byte[] context, CancellationToken actionToken)
+        {
+            CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
+            string contextPin = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(context)), actionToken);
+            return await ConfirmAsync(new ContentDialog
+            {
+                XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                Title = "Prepare a request with pinned Core in WSL?",
+                Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text =
+                    $"Distribution {profile.Distribution}\nCore runtime lock {profile.LockFileSha256}\n" +
+                    $"Capture {capture}\nSemantic context SHA-256 {contextPin}\n" +
+                    "Allow one request preparation. Compilation, generator execution and publication require separate approval." },
+                PrimaryButtonText = "Prepare once", CloseButtonText = "Cancel"
+            }, actionToken);
         }
 
         async Task<string?> PickFolder()
@@ -1338,14 +1363,10 @@ internal static class HardwareSourceExportDialog
                     picker.FileTypeFilter.Add(extension);
                     string? path = (await picker.PickSingleFileAsync())?.Path;
                     if (path is null || Retired()) return null;
-                    await using var inputStream = File.OpenRead(path);
-                    if (inputStream.Length < 1 || inputStream.Length > limit)
-                        throw new InvalidDataException("RAM input exceeds its size limit or is empty.");
-                    byte[] data = new byte[checked((int)inputStream.Length)];
-                    await inputStream.ReadExactlyAsync(data, actionToken);
+                    byte[] data = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(path, limit, actionToken);
                     if (extension == ".cw-stage")
                         checkpointPin = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(data)), actionToken);
-                    if (inputStream.ReadByte() != -1 || extension == ".cw-stage" &&
+                    if (extension == ".cw-stage" &&
                         !string.Equals(Path.GetFileNameWithoutExtension(path), checkpointPin, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("RAM input changed or checkpoint digest differs from its filename.");
                     return data;
@@ -1470,6 +1491,7 @@ internal static class HardwareSourceExportDialog
                     if (await PickAsync(".json", CSharpHlsProducerHost.MaximumSemanticContextBytes) is not { } context) return;
                     CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
                     string capturePin = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(request)), actionToken);
+                    if (!await ApproveRequestAsync(producer, capturePin, context, actionToken)) return;
                     await using var derived = await CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host,
                         request, capturePin, context, actionToken);
                     if (Retired()) return;
@@ -1613,14 +1635,10 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerRuntimeProfile producerProfile = local.ToRuntimeProfile();
                 if (!string.Equals(hostProfile.Distribution, producerProfile.Distribution, StringComparison.Ordinal))
                     throw new InvalidDataException("Core producer and WSL host profile distributions differ.");
-                FileInfo captureInfo = new(capturePath);
-                FileInfo contextInfo = new(contextPath);
-                if (captureInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumRequestBytes ||
-                    contextInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
-                    throw new InvalidDataException("Capture or semantic context exceeds its Core input bound.");
-                byte[] captureBytes = await File.ReadAllBytesAsync(capturePath, actionToken);
-                byte[] contextBytes = await File.ReadAllBytesAsync(contextPath, actionToken);
-                string captureSha256 = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
+                byte[] captureBytes = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(capturePath,
+                    CSharpHlsProducerHost.MaximumRequestBytes, actionToken);
+                byte[] contextBytes = await CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextPath, actionToken);
+                string captureSha256 = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(captureBytes)), actionToken);
                 CSharpHlsScheduledInput? scheduled = null;
                 byte[]? approvedRequest = null;
                 bool directPacked = false;
@@ -1670,6 +1688,7 @@ internal static class HardwareSourceExportDialog
                         if (approved && stage is { } running) ReportCoreStage(running, "Running");
                         return approved;
                     });
+                if (!await ApproveRequestAsync(producerProfile, captureSha256, contextBytes, actionToken)) return;
                 if (stage is { } requestedStage)
                 {
                     ReportCoreStage(requestedStage, "Preparing inputs for approval");
@@ -1705,18 +1724,9 @@ internal static class HardwareSourceExportDialog
                         return;
                     }
                     status.Text = "Validating the bounded receipt and one loader snapshot…";
-                    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
-                        .OpenAsync(run.PublicationPath, actionToken);
-                    if (!loaded.Success || loaded.Value is null)
-                        throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
-                    StudioWorkspaceSession session = loaded.Value;
-                    if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
-                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
-                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
-                        throw new InvalidDataException("Core publication is incomplete: this action requires Sources, HWIR and RTL in one snapshot.");
-                    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
-                        run.ProducerReceipt, run.HostReceipt.RequestSha256, session,
-                        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+                    var preparedScalar = await PreparedScalarPublication.CaptureAsync(run, actionToken);
+                    StudioWorkspaceSession session = preparedScalar.Session;
+                    StudioCSharpHlsProducerReceipt receipt = session.CSharpHlsProducerReceipt!;
                     if (run.HostReceipt.ProjectCaptureReceipt is { } captureHostReceipt)
                     {
                         string captureHostReceiptSha = Convert.ToHexString(SHA256.HashData(
@@ -1735,12 +1745,11 @@ internal static class HardwareSourceExportDialog
                     await using (FileStream receiptStream = new(receiptPath, FileMode.CreateNew,
                         FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
                     {
-                        await receiptStream.WriteAsync(run.ProducerReceipt, actionToken);
+                        await receiptStream.WriteAsync(preparedScalar.ReceiptBytes, actionToken);
                         await receiptStream.FlushAsync(actionToken);
                     }
                     bool opened = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
-                        openToken => openCSharpHls(run.PublicationPath, receipt.RequestSha256,
-                            run.ProducerReceipt.ToArray(), openToken),
+                        openToken => openCSharpHls(preparedScalar, openToken),
                         actionToken, run.KeepPublication);
                     if (!opened)
                     {
@@ -1750,7 +1759,7 @@ internal static class HardwareSourceExportDialog
                         return;
                     }
                     resultPath = run.PublicationPath;
-                    resultText.Text = "Core publication opened · Sources " + session.CapturedSourceTexts.Count +
+                    resultText.Text = "Core publication opened · Sources " + preparedScalar.SourceCount +
                         " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
                         " · RTL " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog) +
                         " · Candidate only · " + receipt.RequestSha256;
@@ -1996,6 +2005,10 @@ internal static class HardwareSourceExportDialog
                     });
                 var captureRuntime = local.ToCaptureRuntimeProfile();
                 var context = draft.CopySemanticContext();
+                if (!await ApproveRequestAsync(producerProfile, replay
+                    ? projectSnapshot.CaptureSha256 ?? throw new InvalidDataException("No retained capture.")
+                    : "new capture subject to separate project approval · " + draft.RelativeProject,
+                    context, actionToken)) return;
                 Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGenerator =
                     local.GeneratorRouteProfile is null ? null : ApproveGeneratorAsync;
                 if (stage is { } requestedStage)
@@ -2041,24 +2054,15 @@ internal static class HardwareSourceExportDialog
                         return;
                     }
                     status.Text = "Validating the Core receipt and one loader snapshot…";
-                    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
-                        .OpenAsync(run.PublicationPath, actionToken);
-                    if (!loaded.Success || loaded.Value is null)
-                        throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
-                    StudioWorkspaceSession session = loaded.Value;
-                    if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
-                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
-                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
-                        throw new InvalidDataException("Core publication is incomplete: Sources, HWIR and RTL must share one snapshot.");
-                    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
-                        run.ProducerReceipt, run.HostReceipt.RequestSha256, session,
-                        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+                    var preparedScalar = await PreparedScalarPublication.CaptureAsync(run, actionToken);
+                    StudioWorkspaceSession session = preparedScalar.Session;
+                    StudioCSharpHlsProducerReceipt receipt = session.CSharpHlsProducerReceipt!;
                     var (captureHostReceipt, captureHostReceiptSha) = VerifyProjectLineage(
                         run, receipt.CaptureSha256, receipt.RequestSha256);
                     string publicationDirectory = Directory.GetParent(
                         Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
                     await WriteReceiptAsync(Path.Combine(publicationDirectory, "producer-receipt.json"),
-                        run.ProducerReceipt, actionToken);
+                        preparedScalar.ReceiptBytes, actionToken);
                     byte[] captureReceiptEnvelope = JsonSerializer.SerializeToUtf8Bytes(new
                     {
                         schema = "circuitweave.studio.csharp-hls-project-capture-publication-receipt/v1",
@@ -2072,8 +2076,7 @@ internal static class HardwareSourceExportDialog
                     await WriteReceiptAsync(Path.Combine(publicationDirectory, "capture-host-receipt.json"),
                         captureReceiptEnvelope, actionToken);
                     bool opened = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
-                        openToken => openCSharpHls(run.PublicationPath, receipt.RequestSha256,
-                            run.ProducerReceipt.ToArray(), openToken),
+                        openToken => openCSharpHls(preparedScalar, openToken),
                         actionToken, run.KeepPublication);
                     if (!opened)
                     {
@@ -2083,7 +2086,7 @@ internal static class HardwareSourceExportDialog
                         return;
                     }
                     resultPath = run.PublicationPath;
-                    resultText.Text = "Core project publication opened · Sources " + session.CapturedSourceTexts.Count +
+                    resultText.Text = "Core project publication opened · Sources " + preparedScalar.SourceCount +
                         " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
                         " · RTL " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog) +
                         " · Candidate only" + (run.HostReceipt.GeneratorRouteReceipt is { } acceptedRoute
