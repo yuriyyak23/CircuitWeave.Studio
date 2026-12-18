@@ -127,8 +127,9 @@ public static partial class CSharpHlsProducerHost
         YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(
             systemProfile, cancellationToken).ConfigureAwait(false);
 
-        DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-project-capture-", compactPath: true);
+        DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-project-capture-", compactPath: true);
         string stageRoot = stage.FullName;
+        bool cleanupConfirmed = true;
         List<PinnedRuntimeLease> leases = new();
         try
         {
@@ -282,6 +283,8 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Core project capture exceeded the bounded host output limit.");
                 if (process.ExitCode != 0)
                 {
+                    ThrowIfCoreRefusal(process.StandardError);
+                    ThrowIfCoreRefusal(process.StandardOutput);
                     string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
                     if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
                     throw new InvalidDataException("Core capture-project refused the selected input (exit " +
@@ -317,10 +320,16 @@ public static partial class CSharpHlsProducerHost
                 foreach (FileStream lease in projectLeases) await lease.DisposeAsync().ConfigureAwait(false);
             }
         }
+        catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
+        {
+            cleanupConfirmed = false;
+            PrivateWindowsToolStage.AbandonHls(stageRoot);
+            throw;
+        }
         finally
         {
             foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false);
-            RemoveStage(stageRoot);
+            if (cleanupConfirmed) RemoveStage(stageRoot);
         }
     }
 

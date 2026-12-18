@@ -247,7 +247,8 @@ internal static class CSharpHlsBuildCoordinator
         if (routeNeed is CSharpHlsGeneratorRouteNeed.RequiredForRoot or CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
         {
             if (generatorRouteProfile is null || approveGeneratorRoute is null)
-                throw new InvalidDataException("CWHLS1017: this capture requires a pinned, approved generator route covering all affected project nodes.");
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.GeneratorAdmissionRefused,
+                    "CWHLS1017: this capture requires a pinned, approved generator route covering all affected project nodes.");
             CSharpHlsGeneratorRouteRun? route = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
                 generatorRouteProfile, producerProfile, capture.CaptureBytes, semanticContext,
                 approveGeneratorRoute, cancellationToken).ConfigureAwait(false);

@@ -48,28 +48,41 @@ internal static class HardwareSourceExportDialog
         Window window, CSharpHlsProducerHost.RamExplorationRun run, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var rows = run.Report.Variants;
+        var rows = run.Variants;
         var choices = new ComboBox { Header = "Feasible selection for exact HWIR resume",
             PlaceholderText = "Select an allocation", Visibility = rows.IsEmpty ? Visibility.Collapsed : Visibility.Visible };
-        foreach (var row in rows) choices.Items.Add(row.Selection);
+        foreach (var row in rows) choices.Items.Add(row.Selection + (run.Pareto.Selections.Contains(row.Selection) ? " · Pareto" : ""));
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Text = RamArchitecturePresentation.DescribeSearch(run) };
+            Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run) };
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-            Title = "Core structural exploration · " + run.Report.Disposition(),
+            Title = "Core structural exploration · " + run.SearchStatus,
             Content = new StackPanel { Spacing = 8, Children = {
                 new ScrollViewer { Content = details, MaxHeight = 340 }, choices } },
             PrimaryButtonText = rows.IsEmpty ? "" : "Review exact resume",
             IsPrimaryButtonEnabled = false, CloseButtonText = "Close"
         };
-        choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0;
+        choices.SelectionChanged += (_, _) =>
+        {
+            dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0;
+            if ((uint)choices.SelectedIndex >= (uint)rows.Length) return;
+            var selection = rows[choices.SelectedIndex].Selection;
+            var metrics = run.StructuralRows[choices.SelectedIndex];
+            details.Text = $"Selected {selection} · {metrics.Metrics.Operations} operations · {metrics.Metrics.Registers} registers · {metrics.Muxes} muxes\n" +
+                $"Completion {metrics.Timing.MinimumEnabledEdges}–{metrics.Timing.MaximumEnabledEdges} enabled edges · II ceiling {metrics.DeclaredInitiationIntervalCeilingEnabledEdges}\n" +
+                (run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run));
+        };
         var dialogDispatcher = window.DispatcherQueue;
         using var hide = token.Register(() => dialogDispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested ||
             (uint)choices.SelectedIndex >= (uint)rows.Length) return null;
         return rows[choices.SelectedIndex];
     }
+
+    private static int? ParseBound(string text) => string.IsNullOrWhiteSpace(text) ? null :
+        int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int value) && value > 0
+            ? value : throw new InvalidDataException("Timing bounds must be positive integer enabled-edge counts.");
 
     private static (StudioRamSearch Search, StudioRamBudget? Budget) ParseSearch(string ranges, string limits)
     {
@@ -92,7 +105,7 @@ internal static class HardwareSourceExportDialog
         return (search, budget);
     }
 
-    internal static async Task<(bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact)> SelectRamResumePolicyAsync(
+    internal static async Task<(bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact, StudioRamIntent? Intent)> SelectRamResumePolicyAsync(
         Window window, string? currentPolicy, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -103,38 +116,60 @@ internal static class HardwareSourceExportDialog
             MaxLength = 64,
             Description = "Use dedicated, add, mul, add,mul, mul3 or a concrete capacity such as add2,mul2."
         };
-        var exact = new CheckBox { Content = "Resume saved HWIR exactly", IsChecked = true };
-        var explore = new CheckBox { Content = "Explore structural variants · HWIR only", IsEnabled = false };
+        var routes = new RadioButtons { Header = "Implementation route" };
+        routes.Items.Add("Resume saved HWIR exactly");
+        routes.Items.Add("Allocate a fresh implementation for this BIR");
+        routes.Items.Add("Explore structural variants · HWIR only");
+        routes.SelectedIndex = 0;
         input.IsEnabled = false;
         var ranges = new TextBox { Header = "ADD min-max, MUL min-max", Text = "1-2,1-2", MaxLength = 48, IsEnabled = false };
         var limits = new TextBox { Header = "Optional HWIR ADD,MUL operator budgets", PlaceholderText = "4,2", MaxLength = 21, IsEnabled = false };
-        exact.Click += (_, _) =>
+        routes.SelectionChanged += (_, _) =>
         {
-            explore.IsEnabled = input.IsEnabled = exact.IsChecked != true;
-            explore.IsChecked = ranges.IsEnabled = limits.IsEnabled = false;
+            input.IsEnabled = routes.SelectedIndex == 1;
+            ranges.IsEnabled = limits.IsEnabled = routes.SelectedIndex == 2;
         };
-        explore.Click += (_, _) =>
+        var v3 = new CheckBox { Content = "Use structural v3", IsEnabled = false };
+        var channels = new TextBox { Header = "Additional policies separated by semicolons", Text = "add1,mul1", Visibility = Visibility.Collapsed };
+        routes.SelectionChanged += (_, _) =>
         {
-            ranges.IsEnabled = limits.IsEnabled = explore.IsChecked == true;
-            input.IsEnabled = !ranges.IsEnabled;
+            v3.IsEnabled = routes.SelectedIndex == 2;
+            if (!v3.IsEnabled) v3.IsChecked = false;
         };
+        v3.Checked += (_, _) => { channels.Visibility = Visibility.Visible; ranges.Visibility = Visibility.Collapsed; };
+        v3.Unchecked += (_, _) => { channels.Visibility = Visibility.Collapsed; ranges.Visibility = Visibility.Visible; };
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
             Title = "Choose a RAM implementation for this BIR",
-            Content = new StackPanel { Spacing = 8, Children = { exact, input, explore, ranges, limits } },
+            Content = new StackPanel { Spacing = 8, Children = { routes, input, v3, channels, ranges, limits } },
             PrimaryButtonText = "Review compilation",
             CloseButtonText = "Cancel"
         };
         var dispatcher = window.DispatcherQueue;
         using var cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
-            return (false, null, null, null, false);
-        if (exact.IsChecked == true) return (true, currentPolicy, null, null, true);
-        if (explore.IsChecked == true)
+            return (false, null, null, null, false, null);
+        if (routes.SelectedIndex == 0) return (true, currentPolicy, null, null, true, null);
+        if (routes.SelectedIndex == 2)
         {
+            if (v3.IsChecked == true)
+            {
+                StudioRamBudget? v3Budget = null;
+                if (!string.IsNullOrWhiteSpace(limits.Text))
+                {
+                    if (limits.Text.Split(',') is not [var a, var b] || !int.TryParse(a, out int add) ||
+                        !int.TryParse(b, out int mul) || add < 0 || mul < 0)
+                        throw new InvalidDataException("Enter nonnegative ADD and MUL budgets.");
+                    v3Budget = new(add, mul);
+                }
+                var intent = new StudioRamIntent(System.Collections.Immutable.ImmutableArray.CreateRange(
+                    new[] { "dedicated", "add,mul", "mul3" }.Concat(channels.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))), v3Budget);
+                intent.Validate();
+                return (true, null, null, null, false, intent);
+            }
             var (search, budget) = ParseSearch(ranges.Text, limits.Text);
-            return (true, null, search, budget, false);
+            return (true, null, search, budget, false, null);
         }
         string? policy = input.Text == "dedicated" ? null : input.Text;
         if (StudioRamStagedPolicy.Parse(policy) is not null)
@@ -142,7 +177,7 @@ internal static class HardwareSourceExportDialog
                 "Memory ports and registered units require a negotiated Architecture/HWIR stage route. RTL publication is unavailable.");
         if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(policy))
             throw new InvalidDataException("Unsupported concrete RAM allocation policy.");
-        return (true, policy, null, null, false);
+        return (true, policy, null, null, false, null);
     }
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
@@ -479,6 +514,22 @@ internal static class HardwareSourceExportDialog
         void ShowError(Exception ex)
         {
             results.Items.Clear();
+            if (ex is CSharpHlsHostException hostError)
+            {
+                string? label = hostError.Kind switch
+                {
+                    CSharpHlsHostFailure.CaptureBindingRefused => "CWHLS3011 · Capture binding refused",
+                    CSharpHlsHostFailure.ProjectCaptureRefused => "CWHLS3001 · Project capture refused",
+                    CSharpHlsHostFailure.GeneratorAdmissionRefused => "CWHLS1017 · Generator or trust evidence refused",
+                    CSharpHlsHostFailure.PolicyRefused => "CWHLS2010 · Validation policy refused",
+                    CSharpHlsHostFailure.SearchTimedOut => "Host search time budget exhausted",
+                    CSharpHlsHostFailure.UnsupportedCapability => "Required producer capability unavailable",
+                    _ => null
+                };
+                if (label is not null)
+                    results.Items.Add(new TextBlock { Text = label + " · publication not established",
+                        TextWrapping = TextWrapping.Wrap });
+            }
             if (ex is CSharpHlsBackendException or CSharpHlsHostException { RetainedStages.Count: > 0 })
             {
                 diagnosticLines.Add(ex.Message);
@@ -1203,7 +1254,7 @@ internal static class HardwareSourceExportDialog
                             Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
                                 Text = $"{retention}\nCapture {pin.CaptureSha256}\nGraph {pin.CompilerGraphSha256}\n" +
                                     string.Join("\n", pin.Roots.Select(x => $"{x.Stage} {x.StageKeySha256}")) +
-                                    "\nRelease removes this HB pin. The catalog publication stays readable. Authoritative resume will be blocked." },
+                                    "\nRelease removes this HB pin. Saved files remain, but reopen and resume are blocked until authoritative ownership is restored. Authoritative resume will be blocked." },
                             DefaultButton = ContentDialogButton.Close, CloseButtonText = "Keep retained",
                             PrimaryButtonText = "Release this HB pin"
                         }, token))
@@ -1297,17 +1348,33 @@ internal static class HardwareSourceExportDialog
                 options.Children.Add(retainBridge);
                 var ranges = new TextBox { Header = "ADD min-max, MUL min-max · up to 256 pairs", Text = "1-2,1-2", MaxLength = 48 };
                 var limits = new TextBox { Header = "All HWIR ADD,MUL operator budgets (optional)", PlaceholderText = "4,2", MaxLength = 21 };
+                var useV3 = new CheckBox { Content = "Use structural v3 and exact staged publication when supported (unchecked uses configured legacy format)" };
+                var policies = new TextBox { Header = "Explicit physical policies", Text = "add1,mul1", MaxLength = 4096 };
+                var maxEdges = new TextBox { Header = "Maximum completion enabled edges", PlaceholderText = "Unbounded", MaxLength = 9 };
+                var maxIi = new TextBox { Header = "Maximum initiation interval", PlaceholderText = "Unbounded", MaxLength = 9 };
+                var timeBudget = new TextBox { Header = "Host search time budget (seconds, 1–300)", PlaceholderText = "Host default", MaxLength = 3 };
+                policies.Visibility = maxEdges.Visibility = maxIi.Visibility = timeBudget.Visibility = Visibility.Collapsed;
+                options.Children.Add(useV3);
+                options.Children.Add(policies);
+                options.Children.Add(maxEdges);
+                options.Children.Add(maxIi);
+                options.Children.Add(timeBudget);
                 options.Children.Add(ranges);
                 options.Children.Add(limits);
                 void UpdateSearch()
                 {
                     bool batch = target.SelectedIndex == 2;
                     ranges.Visibility = limits.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
+                    useV3.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
+                    policies.Visibility = maxEdges.Visibility = maxIi.Visibility = timeBudget.Visibility = batch && useV3.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                    if (batch && useV3.IsChecked == true) ranges.Visibility = Visibility.Collapsed;
                     resume.Visibility = batch ? Visibility.Collapsed : Visibility.Visible;
-                    birSource.Visibility = ranges.Visibility;
+                    birSource.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
                     saveVariant.IsEnabled = target.SelectedIndex != 1;
                     if (!saveVariant.IsEnabled) saveVariant.IsChecked = false;
                 }
+                useV3.Checked += (_, _) => UpdateSearch();
+                useV3.Unchecked += (_, _) => UpdateSearch();
                 target.SelectionChanged += (_, _) => UpdateSearch();
                 UpdateSearch();
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
@@ -1320,7 +1387,17 @@ internal static class HardwareSourceExportDialog
                 StudioRamBudget? budget = null;
                 if (batch)
                 {
-                    (search, budget) = ParseSearch(ranges.Text, limits.Text);
+                    if (useV3.IsChecked == true)
+                    {
+                        if (!string.IsNullOrWhiteSpace(limits.Text))
+                        {
+                            if (limits.Text.Split(',') is not [var a, var b] ||
+                                !int.TryParse(a, out int add) || !int.TryParse(b, out int mul) || add < 0 || mul < 0)
+                                throw new InvalidDataException("Enter nonnegative ADD and MUL budgets.");
+                            budget = new(add, mul);
+                        }
+                    }
+                    else (search, budget) = ParseSearch(ranges.Text, limits.Text);
                 }
                 bool retainBir = !bir && !batch && saveVariant.IsChecked == true;
                 string? opcode = bir || batch ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
@@ -1337,7 +1414,8 @@ internal static class HardwareSourceExportDialog
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 var external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
                 var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
-                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = batch || bir || retainBir || checkpoint is not null };
+                var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = batch || bir || retainBir || checkpoint is not null,
+                    RamStructuralFormat = batch && useV3.IsChecked == true ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat };
                 if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
                 if (fromCapture.IsChecked == true)
                 {
@@ -1358,8 +1436,14 @@ internal static class HardwareSourceExportDialog
                     checkpoint = new(origin.MemoryBirCheckpointSha256!, origin.MemoryBirCheckpointBytes!);
                 }
                 var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir,
-                    Search = search, Budget = budget };
-                string allocation = search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
+                    Search = search, Budget = search is null ? null : budget,
+                    Intent = batch && useV3.IsChecked == true ? new StudioRamIntent(
+                        System.Collections.Immutable.ImmutableArray.CreateRange(new[] { "dedicated", "add,mul", "mul3" }.Concat(policies.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))),
+                        budget, ParseBound(maxEdges.Text), ParseBound(maxIi.Text)) : null,
+                    SearchTimeBudget = batch && useV3.IsChecked == true && ParseBound(timeBudget.Text) is { } seconds
+                        ? seconds <= 300 ? TimeSpan.FromSeconds(seconds) : throw new InvalidDataException("Host search budget exceeds 300 seconds.") : null };
+                intent.Intent?.Validate();
+                string allocation = intent.Intent is { } explicitIntent ? $"Structural v3 · {explicitIntent.Argument()} · max edges {explicitIntent.MaximumEnabledEdges} · max II {explicitIntent.MaximumInitiationInterval} · budget {budget?.Argument() ?? "none"} · host time {intent.SearchTimeBudget?.TotalSeconds.ToString() ?? "default"} s" : search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
                     $"Check Core capabilities, then explore dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                 {
@@ -1398,21 +1482,21 @@ internal static class HardwareSourceExportDialog
                     var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve,
                         actionToken, requestedMode, report => DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, actionToken, async () =>
                         {
-                            if (origin is not null && !string.Equals(origin.SnapshotSha256, report.Report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
+                            if (origin is not null && !string.Equals(origin.SnapshotSha256, report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
                                 throw new InvalidDataException("Structural search differs from the BIR semantic snapshot.");
-                            return Retired() || report.Report.Variants.IsEmpty
+                            return Retired() || report.Variants.IsEmpty
                                 ? null : await SelectStructuralVariantAsync(window, report, actionToken);
                         }));
                     actionToken.ThrowIfCancellationRequested();
                     if (Retired()) return;
                     if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
-                    structuralText.Text = RamArchitecturePresentation.DescribeSearch(run);
+                    structuralText.Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run);
                     structuralPanel.Visibility = Visibility.Visible;
                     structuralPanel.IsExpanded = true;
-                    coreStageActivity.Text = $"RAM · {run.Report.Disposition()} · HWIR search · Publication NotRun";
+                    coreStageActivity.Text = $"RAM · {run.SearchStatus} · HWIR search · Publication NotRun";
                     if (run.SelectedPlan?.Row is not { } selected) return;
                     intent = run.Resume(checkpoint!);
-                    allocation = $"{selected.Selection} · separate RTL candidate build · search budget does not apply";
+                    allocation = $"{selected.Selection} · exact selected HWIR · separate RTL publication approval\nArchitecture {selected.ArchitectureCheckpointSha256}\nHWIR checkpoint {selected.HwirCheckpointSha256}\nHWIR {selected.HwirSha256}";
                 }
                 var outcome = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode);
                 await using var candidate = outcome.Run;
@@ -1954,7 +2038,9 @@ internal static class HardwareSourceExportDialog
                             ? " · generators " + acceptedRoute.GeneratedSourceCount +
                                 (acceptedRoute.ZeroOutputObserved ? " (zero-output)" : "") +
                                 " · StructuralOnly / NotEstablished"
-                            : string.Empty) + " · " + receipt.RequestSha256;
+                            : string.Empty) + " · " + receipt.RequestSha256 + "\nCapture SDK runtime identity " + captureHostReceipt.CaptureRuntimeIdentitySha256 +
+                        "\nProject tree " + captureHostReceipt.ProjectTreeSha256 + "\nPackage closure evidence unavailable" +
+                        (run.HostReceipt.GeneratorRouteReceipt is { } closure ? "\nGenerator attestation " + closure.AttestationSha256 + " · StructuralOnly" : "\nGenerator attestation unavailable");
                     status.Text = run.HostReceipt.GeneratorRouteReceipt is { } routeReceiptForStatus
                         ? "Core project capture, signed generator observation (StructuralOnly / NotEstablished) and producer publication accepted through StudioWorkspaceLoader."
                         : "Core project capture and producer publication accepted through StudioWorkspaceLoader.";

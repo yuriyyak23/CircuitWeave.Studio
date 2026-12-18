@@ -92,6 +92,9 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
         leases.Add(handle);
     }
 
+    internal static SafeFileHandle HoldStageRoot(string path) =>
+        OpenNoFollow(path, directory: true, allowChildMutation: true);
+
     private static SafeFileHandle OpenNoFollow(string path, bool directory, bool allowChildMutation)
     {
         if (!OperatingSystem.IsWindows())

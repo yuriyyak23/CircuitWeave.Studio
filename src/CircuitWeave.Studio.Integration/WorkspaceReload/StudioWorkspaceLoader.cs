@@ -260,8 +260,35 @@ public sealed class StudioWorkspaceLoader
                     inspection.ActualSha256, cancellationToken);
             }
 
-            StudioArtifactInspection? hwirArtifact = project.DefaultGraphArtifactId is null ? null :
-                inspections.FirstOrDefault(a => a.Artifact.Id == project.DefaultGraphArtifactId &&
+            string? previewGraphId = project.DefaultGraphArtifactId;
+            if (previewGraphId is null && inspections.Any(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId))
+            {
+                // Resolve only the preview pointer here. The complete pinned index is
+                // validated below by ReadCapturedArtifacts before the session is returned.
+                var indexInspection = inspections.Single(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId);
+                if (indexInspection.Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
+                    !indexInspection.HasDeclaredDigest || indexInspection.Artifact.ByteLength is null)
+                    return new(null, "Design index requires a manifest byte pin.");
+                byte[] indexBytes = await ReadBoundedAsync(pinnedFiles[indexInspection.Artifact.Id],
+                    2 * 1024 * 1024, cancellationToken).ConfigureAwait(false);
+                using var indexDocument = JsonDocument.Parse(indexBytes, new JsonDocumentOptions
+                    { MaxDepth = 12, AllowDuplicateProperties = false });
+                var indexRoot = indexDocument.RootElement;
+                string? schema = indexRoot.GetProperty("schema").GetString();
+                if (schema is not (CSharpHlsDesignIndexReader.SchemaV2 or CSharpHlsDesignIndexReader.SchemaV3))
+                    return new(null, "Unsupported design index schema.");
+                string? defaultId = indexRoot.GetProperty("defaultRootId").GetString();
+                var roots = indexRoot.GetProperty("roots").EnumerateArray()
+                    .Where(x => x.GetProperty("rootId").GetString() == defaultId).Take(2).ToArray();
+                if (string.IsNullOrWhiteSpace(defaultId) || roots.Length != 1 ||
+                    roots[0].GetProperty("status").GetString() != "CandidateHwirPublished")
+                    return new(null, "Design index default root is unavailable.");
+                previewGraphId = roots[0].GetProperty("designArtifactId").GetString();
+                if (string.IsNullOrWhiteSpace(previewGraphId))
+                    return new(null, "Design index default HWIR is unavailable.");
+            }
+            StudioArtifactInspection? hwirArtifact = previewGraphId is null ? null :
+                inspections.FirstOrDefault(a => a.Artifact.Id == previewGraphId &&
                                                 a.Artifact.Kind == StudioArtifactKind.HardwareIr);
             string? pinnedHwir = hwirArtifact is null ? null : pinnedFiles[hwirArtifact.Artifact.Id];
             StudioGraphSnapshot graph;
@@ -269,7 +296,7 @@ public sealed class StudioWorkspaceLoader
             {
                 var localInventory = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.SourceInventory).ToArray();
                 var localSources = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.CapturedSources).ToArray();
-                if (project.DefaultGraphArtifactId is not null || inspections.Count != 2 || localInventory.Length != 1 ||
+                if (previewGraphId is not null || inspections.Count != 2 || localInventory.Length != 1 ||
                     localSources.Length != 1 || !localInventory[0].HasDeclaredDigest || !localSources[0].HasDeclaredDigest ||
                     localInventory[0].Artifact.ByteLength is null || localSources[0].Artifact.ByteLength is null ||
                     !(await ReadSourceInventoryAsync(pinnedFiles[localInventory[0].Artifact.Id], cancellationToken).ConfigureAwait(false)).IsLocalDraft)

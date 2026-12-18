@@ -24,6 +24,7 @@ public sealed record StudioCSharpHlsTransitionExpectedV1(
     string? CaptureSha256, string? CaptureReceiptBytesSha256, string? PackedStateSelectionBytesSha256,
     bool ManagedRtlRequested)
 {
+    public StudioRamPhysicalPins? Physical { get; init; }
     public string? ScheduleSha256 { get; init; }
     public string? MemoryBirCheckpointSha256 { get; init; }
     public ReadOnlyMemory<byte> RetainedSchedule { get; init; }
@@ -43,6 +44,7 @@ public sealed record StudioCSharpHlsTransitionResultV1(
     public StudioScheduledLineage? Lineage { get; internal init; }
     public StudioCSharpHlsTransactionCompletionV1? TransactionCompletion { get; init; }
     public bool CanAdmitPublication => false;
+    public StudioRamPhysicalPins? Physical { get; init; }
     public string? ScheduleSha256 { get; init; }
     public int? LatencyCycles { get; init; }
     public bool IndependentlyVerified => false;
@@ -51,7 +53,7 @@ public sealed record StudioCSharpHlsTransitionResultV1(
 
 // Mirrors Core PublishTransition stdout and versioned candidate provenance.
 // Deliberately separate from CSharpHlsProducerReceiptReader (scalar v1).
-public static class CSharpHlsTransitionResultReader
+public static partial class CSharpHlsTransitionResultReader
 {
     public const int MaximumStdoutBytes = 512 * 1024;
     public const int MaximumProvenanceBytes = 512 * 1024;
@@ -84,9 +86,9 @@ public static class CSharpHlsTransitionResultReader
             if (validated is null && root.TryGetProperty("schema", out _))
             {
                 if (provenance.IsEmpty) throw new InvalidDataException("Missing v1 provenance.");
-                validated = ReadClockedV1(root, expected);
+                validated = ReadClockedResult(root, expected);
             }
-            if (validated is null && expected.Profile == StudioCSharpHlsTransitionProfile.Ram)
+            if (validated is null && (expected.Physical is not null || expected.Profile == StudioCSharpHlsTransitionProfile.Ram))
                 throw new InvalidDataException("RAM requires a versioned candidate.");
             if (expected.Profile == StudioCSharpHlsTransitionProfile.TransactionFsm && validated is null)
                 throw new InvalidDataException("Transaction FSM requires a versioned candidate and pinned provenance.");
@@ -241,9 +243,21 @@ public static class CSharpHlsTransitionResultReader
     private const string RamProfile = "hwp-bounded-ram-1r1w-v1";
     private const string TransactionFsmProfile = "hwp-clocked-transaction-fsm-v1";
 
-    private static (string Provenance, string? Rtl) ReadClockedV1(JsonElement root, StudioCSharpHlsTransitionExpectedV1 expected)
+    private static (string Provenance, string? Rtl) ReadClockedResult(JsonElement root, StudioCSharpHlsTransitionExpectedV1 expected)
     {
-        Match(Text(root,"schema",96), "circuitweave.csharp-hls-compilation-result/v1", "schema");
+        if (expected.Physical is { } physical)
+        {
+            if (expected.Profile != StudioCSharpHlsTransitionProfile.TransactionFsm || !expected.ManagedRtlRequested ||
+                expected.MemoryBirCheckpointSha256 != physical.BirCheckpointSha256)
+                throw new InvalidDataException("Physical publication requires the approved transaction FSM and BIR.");
+            ValidateRamV2(root, physical);
+        }
+        else
+        {
+            Match(Text(root,"schema",96), "circuitweave.csharp-hls-compilation-result/v1", "schema");
+            if (root.TryGetProperty("physical", out _))
+                throw new InvalidDataException("Legacy compilation cannot carry a staged physical selection.");
+        }
         Match(Text(root,"profileId",96), expected.Profile switch
         {
             StudioCSharpHlsTransitionProfile.DirectPacked => PackedProfile,

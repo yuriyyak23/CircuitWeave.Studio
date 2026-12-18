@@ -59,9 +59,9 @@ public static class CSharpHlsPackedPublication
             if (run is not null)
             {
                 var expected = new StudioCSharpHlsTransitionExpectedV1(
-                    StudioCSharpHlsTransitionProfile.DirectPacked, run.RequestSha256,
-                    catalog.CoreSnapshotSha256!, companionPin, run.ProducerImageSha256,
-                    run.ProducerSourceSnapshotSha256, run.CaptureSha256, null,
+                    StudioCSharpHlsTransitionProfile.DirectPacked, run.RequestSha256.ToLowerInvariant(),
+                    catalog.CoreSnapshotSha256!, companionPin, run.ProducerImageSha256.ToLowerInvariant(),
+                    run.ProducerSourceSnapshotSha256.ToLowerInvariant(), run.CaptureSha256?.ToLowerInvariant(), null,
                     null, design.Rtl?.RawSha256 is not null)
                 { PackedCompanion = companionBytes };
                 var result = CSharpHlsTransitionResultReader.Read(run.HostExitCode, stdoutBytes!,

@@ -131,7 +131,8 @@ internal static class WorkspaceRouter
             .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
         WorkbenchView.Verification => RamCatalogPage.Wrap(session, stale, 7, Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,
-                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline))),
+                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline))
+            .WithKey("s07:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
         WorkbenchView.Physical => RamCatalogPage.Wrap(session, stale, 8, Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,
                 ToolProfile: toolProfile, ToolsLoading: toolsLoading,

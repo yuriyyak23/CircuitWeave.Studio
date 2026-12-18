@@ -136,6 +136,45 @@ public sealed class StudioCSharpHlsFrozenRunContext
         return Selection.OperationToken.IsCancellationRequested ? StudioFrozenRunRefusal.OperationCancelled : null;
     }
 
+    /// <summary>
+    /// Correlate already-admitted manifest artifacts with an independently pinned run.
+    /// This diagnostic cannot grant a route or substitute for producer atomic publication evidence.
+    /// Artifact identifiers come from the external binding, never from a filename convention.
+    /// </summary>
+    public StudioRunPolicyPair ReadPublicationPolicy(StudioWorkspaceSession workspace,
+        StudioRunPolicyPublicationPins pins, StudioRunSelectionIdentity currentSelection,
+        ReadOnlySpan<byte> requestBytes, ReadOnlySpan<byte> snapshotBytes)
+    {
+        Selection.OperationToken.ThrowIfCancellationRequested();
+        if (currentSelection != Selection || pins.RunId != ExpectedSession.RunId ||
+            pins.RequestedMode != RequestedMode || pins.AppliedMode != RequestedMode ||
+            !CSharpHlsRunPolicyCompatibility.IsLowerSha256(pins.ManifestSha256) ||
+            !CSharpHlsRunPolicyCompatibility.IsLowerSha256(pins.ResultBytesSha256) ||
+            !string.Equals(workspace.ProjectManifestSha256, pins.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+            workspace.ArtifactSetCoherence != StudioArtifactSetCoherence.Pinned ||
+            pins.SessionArtifactId == pins.ResultArtifactId)
+            throw new InvalidDataException("Run, mode or publication identity differs from the frozen policy request.");
+
+        byte[] ReadArtifact(string id, string digest)
+        {
+            if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("Missing policy artifact identity.");
+            var matches = workspace.Artifacts.Where(a => a.Artifact.Id == id).Take(2).ToArray();
+            if (matches.Length != 1) throw new InvalidDataException("Missing or ambiguous policy artifact.");
+            return CSharpHlsVerifiedPublicationArtifact.Read(workspace, matches[0],
+                CSharpHlsRunPolicyReader.MaximumBytes, digest);
+        }
+
+        var session = ReadArtifact(pins.SessionArtifactId, RequestPins.SessionBytesSha256);
+        var result = ReadArtifact(pins.ResultArtifactId, pins.ResultBytesSha256);
+        if (CheckInputBytes(requestBytes, snapshotBytes, session) is not null ||
+            !CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, result, RequestedMode,
+                RequestPins, out var pair, out _) || pair is null || pair.Session != ExpectedSession ||
+            pair.EffectiveMode != pins.AppliedMode || pair.ResultBytesSha256 != pins.ResultBytesSha256)
+            throw new InvalidDataException("Policy sidecars differ from the pinned run or requested mode.");
+        Selection.OperationToken.ThrowIfCancellationRequested();
+        return pair;
+    }
+
     private static StudioFrozenRunRefusal? Validate(StudioCSharpHlsValidationMode? mode,
         StudioRunSelectionIdentity? selection, StudioRunPolicyCapabilityScope? scope,
         StudioRunPolicyCapabilityPins? runtime, StudioRunPolicyRequestPins? request,
@@ -180,3 +219,8 @@ public sealed class StudioCSharpHlsFrozenRunContext
         bytes.Length is > 0 and <= StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes &&
         Convert.ToHexStringLower(SHA256.HashData(bytes)) == sha;
 }
+
+/// <summary>Caller-owned independent expectations only. No wire contract or admission authority.</summary>
+public sealed record StudioRunPolicyPublicationPins(string RunId, StudioCSharpHlsValidationMode RequestedMode,
+    StudioCSharpHlsValidationMode AppliedMode, string ManifestSha256, string SessionArtifactId,
+    string ResultArtifactId, string ResultBytesSha256);

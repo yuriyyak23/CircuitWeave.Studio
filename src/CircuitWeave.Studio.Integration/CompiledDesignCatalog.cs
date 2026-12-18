@@ -88,6 +88,7 @@ public sealed record StudioCompiledDesign(
     public string? RamRuntimeIdentity { get; internal init; }
     public string? RamBirCheckpointSha256 { get; internal init; }
     public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
+    public StudioRamPhysicalPins? RamPhysicalPins { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -149,9 +150,23 @@ public sealed class CompiledDesignCatalog
 
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
-        string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null)
+        string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null,
+        StudioRamPhysicalPins? physicalPins = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
+        if (staged != (physicalPins is not null) || staged &&
+            (architecture.AllocationSchema != "circuitweave.ram-allocation/v2" ||
+             architecture.LineageSchema != "circuitweave.ram-architecture-lineage/v2"))
+            throw new InvalidDataException("The staged catalog entry requires its exact v2 allocation and lineage.");
+        if (physicalPins is not null &&
+            (!Same(physicalPins.BirSha256, architecture.RamBirSha256) ||
+             !Same(physicalPins.BirCheckpointSha256, birCheckpointSha256) ||
+             !Same(physicalPins.ArchitectureCheckpointSha256, architecture.ArchitectureCheckpointSha256) ||
+             !Same(physicalPins.HwirCheckpointSha256, architecture.HwirCheckpointSha256) ||
+             !Same(physicalPins.HwirSha256, architecture.HwirSha256) ||
+             physicalPins.Selection != (architecture.SharedOpcode ?? "dedicated")))
+            throw new InvalidDataException("Physical plan differs from the catalog candidate.");
         if (string.IsNullOrWhiteSpace(runtimeIdentity) || !Digest(architecture.RequestSha256) ||
             !Digest(architecture.SnapshotSha256) || !Digest(architecture.RamBirSha256) ||
             !Same(manifest, ManifestSha256) || !Same(CoreSnapshotSha256, result.CoreSnapshotSha256) ||
@@ -183,7 +198,8 @@ public sealed class CompiledDesignCatalog
             DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
-                RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator } }),
+                RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
+                RamPhysicalPins = physicalPins } }),
             PublicationArtifacts);
     }
 
@@ -306,7 +322,9 @@ public sealed class CompiledDesignCatalog
                 }
                 // Root ModuleName is producer metadata; TopModuleId and profile
                 // are not inferred from filenames, a preview, or naming conventions.
-                string? top = root.HwirArtifactId is not null && root.HwirArtifactId == manifest.DefaultGraphArtifactId
+                string? top = root.HwirArtifactId is not null &&
+                    (root.HwirArtifactId == manifest.DefaultGraphArtifactId ||
+                     manifest.DefaultGraphArtifactId is null && root.RootId == index.DefaultRootId)
                     ? session.Graph.TopModuleId : null;
                 var scheduled = session.ScheduledCandidate;
                 if (scheduled is not null && (index.Roots.Count != 1 || hwir?.RawSha256 != scheduled.HwirSha256 ||

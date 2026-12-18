@@ -94,7 +94,12 @@ public static partial class CSharpHlsProducerHost
             physical.GetProperty("Allocation") is not { ValueKind: JsonValueKind.Object } allocation ||
             allocation.GetProperty("Opcode").GetString() != policy ||
             expectedBir is not null && !EqualDigest(allocation.GetProperty("BirSha256").GetString() ?? "", expectedBir) ||
-            allocation.TryGetProperty("MemorySchedule", out _) ||
+            allocation.TryGetProperty("MemorySchedule", out var schedule) != (StudioRamStagedPolicy.Parse(policy)?.WritePorts is not null) ||
+            schedule.ValueKind != JsonValueKind.Undefined &&
+                (schedule.ValueKind != JsonValueKind.Object || schedule.EnumerateObject().Count() != 3 ||
+                 schedule.GetProperty("Policy").GetProperty("WritePorts").GetInt32() != StudioRamStagedPolicy.Parse(policy)?.WritePorts ||
+                 schedule.GetProperty("Accesses").ValueKind != JsonValueKind.Array ||
+                 schedule.GetProperty("Dependencies").ValueKind != JsonValueKind.Array) ||
             physical.GetProperty("Implementation").GetString() != "transaction-fsm/v1" ||
             !EqualDigest(physical.GetProperty("Bir").GetString() ?? "", birPin) ||
             (physical.TryGetProperty("TemporalUnit", out var opcode) ? opcode.GetString() : null) !=
@@ -150,6 +155,49 @@ public static partial class CSharpHlsProducerHost
                 keys[i] = key;
             }
             return (keys, ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? ""), bytes);
+        }
+    }
+
+    // Core serializes the same RamAllocationPlan with PascalCase in the stage and camelCase in the artifact.
+    // Compare every field, including order-sensitive unit uses, guards, version edges and memory lanes.
+    private static void ValidateCheckpointAllocation(ReadOnlyMemory<byte> manifest, byte[]? artifact)
+    {
+        if (artifact is null) throw new InvalidDataException("The approved plan has no published allocation.");
+        using var entry = JsonDocument.Parse(manifest, PartialStageJson);
+        var root = entry.RootElement;
+        using var checkpoint = JsonDocument.Parse(ReadPinnedPayload(root.GetProperty("Payload"),
+            root.GetProperty("PayloadSha256").GetString()!), PartialStageJson);
+        using var published = JsonDocument.Parse(artifact, PartialStageJson);
+        Compare(checkpoint.RootElement.GetProperty("Allocation"), published.RootElement.GetProperty("allocation"));
+
+        static void Compare(JsonElement stage, JsonElement output)
+        {
+            if (stage.ValueKind == output.ValueKind)
+            {
+                if (stage.ValueKind == JsonValueKind.Object &&
+                    stage.EnumerateObject().Count() == output.EnumerateObject().Count())
+                {
+                    foreach (var property in stage.EnumerateObject())
+                    {
+                        if (property.Name.Length == 0 || !char.IsAsciiLetterUpper(property.Name[0]))
+                            throw new InvalidDataException("Noncanonical Architecture allocation field.");
+                        Compare(property.Value, output.GetProperty(JsonNamingPolicy.CamelCase.ConvertName(property.Name)));
+                    }
+                    return;
+                }
+                if (stage.ValueKind == JsonValueKind.Array && stage.GetArrayLength() == output.GetArrayLength())
+                {
+                    var items = output.EnumerateArray();
+                    foreach (var item in stage.EnumerateArray())
+                    {
+                        items.MoveNext();
+                        Compare(item, items.Current);
+                    }
+                    return;
+                }
+                if (JsonElement.DeepEquals(stage, output)) return;
+            }
+            throw new InvalidDataException("Published allocation differs from the approved Architecture checkpoint.");
         }
     }
 

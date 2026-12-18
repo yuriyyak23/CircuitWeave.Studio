@@ -280,6 +280,7 @@ internal sealed class StudioRoot : Component
                 var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token);
                 if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                     SavedRamVariants.RuntimeIdentity(saved.Receipt) != variant.Design.RamRuntimeIdentity ||
+                    saved.PhysicalPins != variant.Design.RamPhysicalPins ||
                     saved.BridgePin?.LocatorSha256() != variant.Design.RamRetentionLocator?.LocatorSha256() ||
                     saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256 ||
                     saved.Architecture.HwirSha256 != variant.Design.RamArchitecture.HwirSha256 ||
@@ -306,11 +307,12 @@ internal sealed class StudioRoot : Component
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
-                var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true };
+                var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
+                    RamStructuralFormat = requested.Intent is not null ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat };
                 var intent = requested.Exact
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedPhysicalAsync(record, saved, inputs.Checkpoint, token), token)
                     : new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
-                        { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget };
+                        { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget, Intent = requested.Intent };
                 token.ThrowIfCancellationRequested();
                 StudioRamStructuralReport.Variant? selectedRow = null;
                 var dispatcher = window.DispatcherQueue;
@@ -336,30 +338,30 @@ internal sealed class StudioRoot : Component
                         {
                             TextWrapping = TextWrapping.Wrap,
                             Text = $"LegacyStrict · {preview.RamApprovalSummary}\nRoot {saved.RootId}\nBIR {saved.Architecture.RamBirSha256}\n" +
-                                $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
+                                $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Intent?.Argument() ?? intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
                                 $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
                                 $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
-                                (intent.Search is not null ? "" : saved.BridgePin is null ?
+                                (intent.Search is not null || intent.Intent is not null ? "" : saved.BridgePin is null ?
                                     "New variant storage · local checkpoint cache only\n" :
                                     "New variant storage · retain exact roots in HardwareBridge\n") +
-                                (intent.Search is null ? selectedRow is null ? requested.Exact ? "Exact saved HWIR · RTL candidate" : "Fresh allocation from BIR · RTL candidate" :
+                                (intent.Search is null && intent.Intent is null ? selectedRow is null ? requested.Exact ? "Exact saved HWIR · RTL candidate" : "Fresh allocation from BIR · RTL candidate" :
                                     $"Resume exact HWIR {selectedRow.HwirSha256} · RTL candidate · verification NotRun" :
-                                    $"Check Core capabilities and explore HWIR including base policies · budget {intent.Budget?.Argument() ?? "none"} · no publication")
+                                    $"Check Core capabilities and explore HWIR including base policies · budget {(intent.Intent?.Budget ?? intent.Budget)?.Argument() ?? "none"} · no publication")
                         } }
                     };
                     using var cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
                     return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
                         !token.IsCancellationRequested && CanUseCurrentPublication();
                 });
-                if (intent.Search is not null)
+                if (intent.Search is not null || intent.Intent is not null)
                 {
                     var exploration = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(profile, host, inputs.Request,
                         intent, ApproveRamAsync, token, mode, report =>
                         HardwareSourceExportDialog.DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, token, async () =>
                         {
                             if (!CanUseCurrentPublication()) return null;
-                            if (report.Report.BirSha256 != saved.Architecture.RamBirSha256 ||
-                                report.Report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
+                            if ((report.BirSha256) != saved.Architecture.RamBirSha256 ||
+                                (report.SnapshotSha256) != saved.Architecture.SnapshotSha256)
                                 throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
                             return await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
                         }));
@@ -368,7 +370,7 @@ internal sealed class StudioRoot : Component
                     if (exploration?.SelectedPlan is not { } plan)
                     {
                         setMessage(exploration is null ? "RAM search cancelled." :
-                            $"HWIR · {exploration.Report.Disposition()} · no selection · publication NotRun");
+                            $"HWIR · {exploration.SearchStatus} · no selection · publication NotRun");
                         return;
                     }
                     selectedRow = plan.Row;

@@ -193,6 +193,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 
         private VariantIdentity Identity(CSharpHlsSavedRamVariant saved)
         {
+            saved.BridgePin?.Validate(saved.CaptureSha256, saved.BirCheckpointSha256, saved.Architecture);
             if (saved.BridgePin is not { } pin || pin.SourceProjectId != sourceId ||
                 !pin.VariantProjectId.StartsWith(Project(saved) + "-", StringComparison.Ordinal) ||
                 !Guid.TryParseExact(pin.VariantProjectId[(Project(saved).Length + 1)..], "N", out _) || pin.CaptureSha256 != saved.CaptureSha256 ||

@@ -50,6 +50,34 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         return text.ToString();
     }
 
+    public static string DescribeSearchV3(StudioRamStructuralReportV3 r)
+    {
+        var text = new StringBuilder()
+            .AppendLine($"{r.Schema} · {r.Status} · {r.EvidenceScope}")
+            .AppendLine($"Request {r.RequestSha256} · snapshot {r.SnapshotSha256}")
+            .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
+            .AppendLine($"Execution {r.ExecutionModel} · {r.TimingUnit} · max edges {r.MaximumEnabledEdges?.ToString() ?? "unbounded"} · max II {r.MaximumInitiationInterval?.ToString() ?? "unbounded"}")
+            .AppendLine($"Budget {r.Budget?.Argument() ?? "none"} · {r.BudgetScope}")
+            .AppendLine($"Candidates {r.Variants.Length} · refused {r.Rejected.Length} · Pareto {r.Pareto.Selections.Length}")
+            .AppendLine("Structural bounds only · publication, verification and target measurements NotRun.");
+        foreach (var (variant, row) in r.Variants.Zip(r.StructuralRows))
+        {
+            text.AppendLine($"{variant.Selection}{(r.Pareto.Selections.Contains(variant.Selection) ? " · Pareto" : "")} · {row.HwirNodes} nodes · {row.Metrics.Operations} operations · {row.Metrics.Registers} registers · {row.Muxes} muxes")
+                .AppendLine($"Completion {row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} enabled edges · II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges}")
+                .AppendLine($"Architecture {variant.ArchitectureCheckpointSha256} · HWIR {variant.HwirCheckpointSha256}");
+            foreach (var memory in row.MemoryReservations ?? [])
+                text.AppendLine($"Bank {memory.Bank} · {memory.Target} · read ports {memory.ReadPorts} · write ports {memory.WritePorts} · peak write lanes {memory.PeakWriteLanes} · max read cycles {memory.MaximumReadCycles}");
+        }
+        foreach (var refusal in r.Rejected)
+        {
+            text.AppendLine($"{refusal.Selection} · {refusal.ReasonCode} · {refusal.Reason}");
+            if (refusal.AtomicWriteDemand is { } demand)
+                text.AppendLine($"Bank {demand.Bank} · phase {demand.Phase} · atomic lanes {demand.Required} / {demand.Available}");
+            if (refusal.Timing is { } timing)
+                text.AppendLine($"Declared completion {timing.MaximumEnabledEdges} enabled edges · II {timing.InitiationInterval}");
+        }
+        return text.ToString();
+    }
     public static string DescribeInput(ReadOnlyMemory<byte> request)
     {
         var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 };

@@ -167,6 +167,7 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
                 (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||
+                 expectedDesign.RamPhysicalPins != reopened.RamPhysicalPins ||
                  expectedDesign.RamRetentionLocator?.LocatorSha256() != reopened.RamRetentionLocator?.LocatorSha256() ||
                  expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
                  !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,

@@ -325,8 +325,9 @@ public static class CSharpHlsGeneratorRouteHost
 
         long minimumFree = checked(runtime.TotalBytes + captureBytes.Length + semanticContextBytes.Length +
             hostPins.LongLength + trustedKey.LongLength + 128L * 1024 * 1024);
-        DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-generator-route-", compactPath: true);
+        DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-generator-route-", compactPath: true);
         string stageRoot = stage.FullName;
+        bool cleanupConfirmed = true;
         try
         {
             string runtimeRoot = Path.Combine(stageRoot, "runtime");
@@ -442,9 +443,15 @@ public static class CSharpHlsGeneratorRouteHost
             return new(attached, attachedSha, request, requestSha, receiptBytes, receiptSha,
                 observationBundle, observationBundleSha, receipt);
         }
+        catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
+        {
+            cleanupConfirmed = false;
+            PrivateWindowsToolStage.AbandonHls(stageRoot);
+            throw;
+        }
         finally
         {
-            CSharpHlsProducerHost.RemoveStage(stageRoot);
+            if (cleanupConfirmed) CSharpHlsProducerHost.RemoveStage(stageRoot);
         }
     }
 
