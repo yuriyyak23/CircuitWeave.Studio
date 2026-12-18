@@ -2389,8 +2389,10 @@ internal sealed class StudioRoot : Component
 
         void Refresh()
         {
-            if (path is not null && !_suspendSelection && DocumentsCurrent())
-                _ = OpenAsync(new(path, WorkspaceOpenKind.Reload));
+            if (path is null || _suspendSelection || !DocumentsCurrent()) return;
+            var catalog = _acceptedWorkspace.Session?.DesignCatalog;
+            string? recordPin = catalog?.DefaultDesign is { } key ? catalog.Find(key)?.RamRecordSha256 : null;
+            _ = OpenAsync(new(path, WorkspaceOpenKind.Reload, ExpectedRamRecordSha256: recordPin));
         }
 
         void CloseActive()

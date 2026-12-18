@@ -276,16 +276,26 @@ public sealed class CSharpHlsScheduledPublication
                     throw new InvalidDataException("Unbound scheduled value.");
                 // Different logical operations can coalesce into a single physical representative.
                 var origin = value.TryGetProperty("logicalOrigin", out var source) ? source : origins[node];
+                if (origin.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object))
+                    throw new InvalidDataException("Malformed scheduled source origin.");
                 if (origin.ValueKind == JsonValueKind.Object)
                 {
                     string? path = origin.GetProperty("path").GetString();
                     if (string.IsNullOrWhiteSpace(path) || !Digest(origin.GetProperty("identityDigest").GetString()) ||
                         path.Length > 4096 || path.Any(char.IsControl) || path.Replace('\\','/').Split('/').Contains(".."))
                         throw new InvalidDataException("Invalid scheduled logical source origin.");
-                    if (origin.TryGetProperty("spanStart", out var from) && from.ValueKind != JsonValueKind.Null &&
-                        (from.GetInt32() < 0 || !origin.TryGetProperty("spanLength",out var count) || count.GetInt32() < 1 ||
-                            session.CapturedSourceTexts.TryGetValue(path,out var text) && (long)from.GetInt32() + count.GetInt32() > text.Length))
-                        throw new InvalidDataException("Scheduled logical origin exceeds captured source.");
+                    bool hasStart = origin.TryGetProperty("spanStart", out var from);
+                    if (hasStart != origin.TryGetProperty("spanLength", out var count))
+                        throw new InvalidDataException("Incomplete scheduled logical origin span.");
+                    if (hasStart)
+                    {
+                        // Core reports the source-relative path. Captured texts use inventory display paths.
+                        var files = session.SourceInventory.CapturedSourceFiles?.Where(f =>
+                            f.RelativePath == path || f.Path == path).Take(2).ToArray();
+                        if (files is not [var file] || !session.CapturedSourceTexts.TryGetValue(file.Path, out var text) ||
+                            from.GetInt32() < 0 || count.GetInt32() < 1 || (long)from.GetInt32() + count.GetInt32() > text.Length)
+                            throw new InvalidDataException("Scheduled logical origin is outside the captured source inventory.");
+                    }
                 }
                 bool mapped = origin.ValueKind == JsonValueKind.Object;
                 values.Add(new(id, operation, node, assignment.GetProperty("startCycle").GetInt32(),

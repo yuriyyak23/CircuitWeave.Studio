@@ -39,6 +39,11 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
     ImmutableArray<StudioRamRefusalV3> Rejected, string EvidenceScope, string BudgetScope, string Verification,
     string Publication, string TargetMeasurements, StudioRamCompilerMetrics? Compiler, StudioRamStoreMetrics Store)
 {
+    public StudioRamDisposition Disposition() =>
+        Enum.TryParse<StudioRamDisposition>(Status, false, out var value) &&
+        value != StudioRamDisposition.LegacyNoCandidate && value.ToString() == Status && Enum.IsDefined(value)
+            ? value : throw new InvalidDataException("Unknown structural v3 disposition.");
+
     public static StudioRamStructuralReportV3 Read(ReadOnlyMemory<byte> bytes, string request, string checkpoint,
         StudioRamIntent intent, int exitCode)
     {
@@ -49,6 +54,10 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
         {
             if (!ok) throw new InvalidDataException("RAM v3 report differs from the approved intent or contract.");
         }
+        if (r.Loop is null || r.Pareto is null || r.Variants.IsDefault || r.StructuralRows.IsDefault ||
+            r.Rejected.IsDefault || r.Banks.IsDefault || r.Fields.IsDefault || r.RequestedSelections.IsDefault ||
+            r.Objectives.IsDefault || r.ReasonCodes.IsDefault || r.Pareto.Selections.IsDefault || r.Pareto.Objectives.IsDefault)
+            throw new InvalidDataException("Incomplete structural v3 inventory.");
         Require(r.Schema == "circuitweave.ram-structural-exploration/v3" && r.ExecutionModel == "TransactionFsm" &&
             r.TimingUnit == "enabledEdges" && r.MaximumEnabledEdges == intent.MaximumEnabledEdges &&
             r.MaximumInitiationInterval == intent.MaximumInitiationInterval && r.Budget == intent.Budget &&
@@ -137,7 +146,8 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
             row.Metrics.Registers, row.Muxes, row.Timing.MaximumEnabledEdges,
             row.DeclaredInitiationIntervalCeilingEnabledEdges];
         static bool Dominates(int[] x, int[] y) => x.Zip(y).All(p => p.First <= p.Second) && x.Zip(y).Any(p => p.First < p.Second);
-        var expectedFront = r.StructuralRows.Where(row => !r.StructuralRows.Any(other => Dominates(Costs(other), Costs(row))))
+        var costs = r.StructuralRows.Select(Costs).ToArray();
+        var expectedFront = r.StructuralRows.Where((_, i) => !costs.Any(other => Dominates(other, costs[i])))
             .Select(row => row.Selection);
         Require(r.Pareto.Selections.SequenceEqual(expectedFront) &&
             (r.Compiler is null || r.Compiler is { Extractions: >= 0, FreshPlans: >= 0, PlanRevalidations: >= 0,

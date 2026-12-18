@@ -40,6 +40,10 @@ public static partial class CSharpHlsProducerHost
         ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
         CSharpHlsStageCheckpoint? retainBir = null, bool retainInBridge = false)
     {
+        token.ThrowIfCancellationRequested();
+        if (request.Length is < 1 or > MaximumRequestBytes ||
+            run.ProducerResponse.Length is < 1 or > MaximumOutputBytesPerStream)
+            throw new InvalidDataException("RAM package inputs exceed the approved transport bounds.");
         if (run.RamArchitecture is not { } architecture || run.RamLoop is null)
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
         retainBir ??= run.RetainedRamBir;
@@ -80,8 +84,9 @@ public static partial class CSharpHlsProducerHost
                 if (!EqualDigest(Convert.ToHexStringLower(hash.GetHashAndReset()), file.Sha256))
                     throw new InvalidDataException("RAM publication bytes changed during save.");
             }
-            await File.WriteAllBytesAsync(Path.Combine(staging, "request.json"), request.ToArray(), token).ConfigureAwait(false);
-            using var responseDoc = JsonDocument.Parse(run.ProducerResponse);
+            await File.WriteAllBytesAsync(Path.Combine(staging, "request.json"), request, token).ConfigureAwait(false);
+            byte[] response = run.ProducerResponse.ToArray();
+            using var responseDoc = JsonDocument.Parse(response, PartialStageJson);
             string publicationFormat = responseDoc.RootElement.GetProperty("schema").GetString() switch
             {
                 "circuitweave.ram-compilation-result/v2" => "ram-compilation-v2",
@@ -98,7 +103,7 @@ public static partial class CSharpHlsProducerHost
             if (publicationFormat == "ram-compilation-v2" && physical is null)
                 throw new InvalidDataException("Staged publication requires the selected physical plan.");
             var record = new RamCatalogRecord(RamCatalogSchema, run.HostReceipt, architecture.SharedOpcode,
-                checkpoint, run.ProducerResponse.ToArray()) { PublicationFormat = publicationFormat, PhysicalPins = physical };
+                checkpoint, response) { PublicationFormat = publicationFormat, PhysicalPins = physical };
             string recordPath = Path.Combine(staging, "variant.cw-ram");
             byte[] metadata = JsonSerializer.SerializeToUtf8Bytes(record);
             string recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
@@ -335,8 +340,10 @@ public static partial class CSharpHlsProducerHost
         if (!EqualDigest(manifest.Sha256, receipt.ManifestSha256))
             throw new InvalidDataException("RAM catalog manifest pin differs.");
         var result = response.RootElement;
+        using var publicationDocument = ParseInspectedManifest(inventory);
         var checkedEvidence = await ValidateManagedCompilationInventoryAsync(Path.Combine(publication, manifest.RelativePath),
-            manifest, inventory, result, root, descriptor.RootElement, ram, token, approvedOpcode: record.Opcode).ConfigureAwait(false);
+            manifest, inventory, publicationDocument.RootElement, result, root, descriptor.RootElement, ram, token,
+            approvedOpcode: record.Opcode).ConfigureAwait(false);
         if (record.PhysicalPins is { } physical &&
             (checkedEvidence.Architecture is not { } arch ||
              physical.Selection != (arch.SharedOpcode ?? "dedicated") ||

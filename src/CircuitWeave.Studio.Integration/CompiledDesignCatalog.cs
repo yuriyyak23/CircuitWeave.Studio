@@ -20,6 +20,8 @@ public sealed record StudioPhysicalVariantIdentity(string RootId, string Profile
 {
     public string? HwirCheckpointSha256 { get; init; }
     public string? BirCheckpointSha256 { get; init; }
+    public string? AllocationSha256 { get; init; }
+    public string? LineageSha256 { get; init; }
 }
 
 // A local locator only. Every operation requires a fresh authoritative comparison.
@@ -88,6 +90,10 @@ public sealed record StudioCompiledDesign(
     public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
     public string? RamRuntimeIdentity { get; internal init; }
     public string? RamRecordSha256 { get; internal init; }
+    public string? RamAllocationSha256 { get; internal init; }
+    public string? RamLineageSha256 { get; internal init; }
+    public string? ScheduledRequestSha256 { get; internal init; }
+    public string? ScheduledSnapshotSha256 { get; internal init; }
     public string? RamBirCheckpointSha256 { get; internal init; }
     public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
     public StudioRamPhysicalPins? RamPhysicalPins { get; internal init; }
@@ -107,10 +113,11 @@ public sealed record StudioCompiledDesign(
                     ram.ArchitectureCheckpointSha256?.ToLowerInvariant(), ScheduleSha256, hwir, Rtl?.RawSha256,
                     ram.RequestSha256, ram.SnapshotSha256, runtime, null, ram.SharedOpcode ?? "dedicated")
                     { HwirCheckpointSha256 = ram.HwirCheckpointSha256?.ToLowerInvariant(),
-                      BirCheckpointSha256 = RamBirCheckpointSha256?.ToLowerInvariant() };
+                      BirCheckpointSha256 = RamBirCheckpointSha256?.ToLowerInvariant(),
+                      AllocationSha256 = RamAllocationSha256, LineageSha256 = RamLineageSha256 };
             return Lineage is { } scheduled
                 ? new(RootId, ProfileId, scheduled.BirId, scheduled.ArchitectureId, ScheduleSha256,
-                    hwir, Rtl?.RawSha256, null, null, null, scheduled.SemanticId, null)
+                    hwir, Rtl?.RawSha256, ScheduledRequestSha256, ScheduledSnapshotSha256, null, scheduled.SemanticId, null)
                 : null;
         }
     }
@@ -158,7 +165,7 @@ public sealed class CompiledDesignCatalog
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
-        if (staged != (physicalPins is not null) || staged &&
+        if (result.Physical != physicalPins || staged != (physicalPins is not null) || staged &&
             (architecture.AllocationSchema != "circuitweave.ram-allocation/v2" ||
              architecture.LineageSchema != "circuitweave.ram-architecture-lineage/v2"))
             throw new InvalidDataException("The staged catalog entry requires its exact v2 allocation and lineage.");
@@ -198,12 +205,18 @@ public sealed class CompiledDesignCatalog
             !Same(loop.HwirSha256, result.HwirSha256) || !Same(architecture.RamBirSha256, loop.BirSha256) ||
             !Same(design.Rtl?.RawSha256, result.RtlSha256))
             throw new InvalidDataException("RAM candidate differs from the loaded design catalog.");
+        string PinnedProvenance(string id) =>
+            PublicationArtifacts.SingleOrDefault(a => a.ArtifactId == id) is
+                { Kind: StudioArtifactKind.CandidateRunProvenance, PinStatus: StudioCatalogArtifactPinStatus.Pinned,
+                    RawSha256: { } sha } ? sha : throw new InvalidDataException("Missing RAM publication pin for " + id);
+        _ = PinnedProvenance("ram-loop-bound");
         return new(ProjectId, ManifestSha256, ManifestSchema, Kind, PreviewGraphSnapshotId, PreviewGraphTopModuleId,
             DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
-                RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256 } }),
+                RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256,
+                RamAllocationSha256 = PinnedProvenance("ram-allocation"), RamLineageSha256 = PinnedProvenance("ram-architecture-lineage") } }),
             PublicationArtifacts);
     }
 
@@ -339,7 +352,8 @@ public sealed class CompiledDesignCatalog
                     scheduled is not null ? "hwp-clocked-fixed-pipeline-v1" :
                         packed ? "hwp-packed-transition-v1" : null, status,
                     hwir, NormalizeOptionalDigest(root.CanonicalHwirSha256), rtl, root.RtlStatus, root.RtlMapping)
-                    { Lineage = scheduled?.Lineage, ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles });
+                    { Lineage = scheduled?.Lineage, ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles,
+                      ScheduledRequestSha256 = scheduled?.RequestSha256, ScheduledSnapshotSha256 = scheduled?.CoreSnapshotSha256 });
             }
             var selected = designs.SingleOrDefault(d => d.Key.DesignId == index.DefaultRootId);
             if (selected is null || selected.Status != StudioCompiledDesignStatus.CandidateHwirPublished)

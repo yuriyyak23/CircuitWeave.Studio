@@ -100,7 +100,8 @@ internal sealed class WorkspaceLoadCoordinator(
             int publicationContexts = (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
                 (request.ProducerReceiptBytes is null ? 0 : 1) + (request.ExpectedScheduledVariant is null ? 0 : 1) +
                 (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1);
-            if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication))
+            bool pinnedReload = request.Kind == WorkspaceOpenKind.Reload && request.ExpectedRamRecordSha256 is not null;
+            if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication && !pinnedReload))
                 return WorkspaceLoadResult.Refused("Conflicting publication admission context.");
             if (request.ExpectedScheduledVariant is { } expectedScheduled &&
                 !string.Equals(Path.GetFullPath(request.Candidate), Path.GetFullPath(expectedScheduled.PublicationPath),
@@ -127,6 +128,11 @@ internal sealed class WorkspaceLoadCoordinator(
                 publication = Path.Combine(Path.GetDirectoryName(ramRecord)!, "publication", "studio.project.json");
             }
             string? expectedPin = request.ExpectedRamRecordSha256 ?? request.ExpectedRamVariant?.Design.RamRecordSha256;
+            if (pinnedReload && ramRecord is null)
+            {
+                string? package = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(publication)));
+                if (package is not null) ramRecord = Path.Combine(package, "variant.cw-ram");
+            }
             if (expectedPin is not null && (ramRecord is null || bindPinnedRam is null))
                 return WorkspaceLoadResult.Refused("Pinned RAM package admission is unavailable.");
             if (request.ExpectedRamVariant is { } expectedRam &&

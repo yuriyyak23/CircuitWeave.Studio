@@ -56,7 +56,7 @@ public enum StudioRamRejection { ChannelUnavailable, PlannedMinimumExceeded, Hwi
 public enum StudioRamDisposition
 {
     CandidateFound, ChannelUnavailable, LowerBoundExceeded, MeasuredBudgetExceeded,
-    SearchExhausted, MixedRejections, LegacyNoCandidate
+    SearchExhausted, MixedRejections, LegacyNoCandidate, DeclaredTimingExceeded, AtomicWriteLanesExceeded
 }
 
 public sealed record StudioRamStructuralCapabilities(string Schema, string ResultSchema, string ResultFormat,
@@ -166,7 +166,8 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         "CandidateOnly" => StudioRamDisposition.CandidateFound,
         "Infeasible" => StudioRamDisposition.LegacyNoCandidate,
         _ when Enum.TryParse<StudioRamDisposition>(Status, false, out var value) &&
-            value != StudioRamDisposition.LegacyNoCandidate && value.ToString() == Status && Enum.IsDefined(value) => value,
+            value is not (StudioRamDisposition.LegacyNoCandidate or StudioRamDisposition.DeclaredTimingExceeded or
+                StudioRamDisposition.AtomicWriteLanesExceeded) && value.ToString() == Status && Enum.IsDefined(value) => value,
         _ => throw new InvalidDataException("Unknown structural search disposition.")
     };
 

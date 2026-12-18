@@ -73,6 +73,7 @@ internal static class SavedScheduledVariants
                 // One stale, malformed or refused recent path cannot block other saved candidates.
             }
         }
+        token.ThrowIfCancellationRequested();
         return entries.AsReadOnly();
     }
 
@@ -106,6 +107,8 @@ internal static class SavedScheduledVariants
                 item.Status == StudioCompiledDesignStatus.CandidateHwirPublished &&
                 item.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } &&
                 item.ProfileId == design.ProfileId &&
+                !string.IsNullOrEmpty(item.ScheduledRequestSha256) &&
+                item.ScheduledRequestSha256 == design.ScheduledRequestSha256 &&
                 item.RootId == design.RootId && item.Lineage is not null &&
                 item.Lineage.SemanticId == design.Lineage.SemanticId &&
                 item.Lineage.BirId == design.Lineage.BirId &&

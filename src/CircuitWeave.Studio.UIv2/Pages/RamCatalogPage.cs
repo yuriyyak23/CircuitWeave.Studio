@@ -27,6 +27,9 @@ internal static class RamCatalogPage
                 "The loop bound is a compiler witness. No independent verification is supplied by this candidate."],
             8 => [$"HWIR {ram.HwirSha256}", "Structural operator counts and declared bounds provide no target timing or area evidence."],
             2 => new[] { $"BIR {ram.RamBirSha256}", $"Allocation · {ram.Strategy} · {ram.SharedOpcode ?? "dedicated"}" }
+                .Concat(ram.MemorySchedule is { } memory
+                    ? [$"Memory schedule · {memory.WritePorts} write ports · {memory.Accesses.Count} accesses · {memory.Dependencies.Count} dependencies"]
+                    : Array.Empty<string>())
                 .Concat(ram.Allocation.Banks.Select(bank => $"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements"))
                 .Concat(ram.Allocation.ChannelPools?.Select(pool =>
                     $"{pool.Opcode} pool · {pool.Capacity} channels · {pool.PeakConcurrentIssues} peak concurrent issues") ?? []),
@@ -42,10 +45,13 @@ internal static class RamCatalogPage
                     ? $"SystemVerilog · CandidateOnly · {rtl}" : "SystemVerilog · EvidenceUnavailable" },
             _ => new[] { $"Structural HWIR metrics · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} shared FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
                     "Mapped PPA, Fmax, and throughput · EvidenceUnavailable",
+                    $"Catalog record · {design.RamRecordSha256 ?? "EvidenceUnavailable"}",
+                    $"Allocation · {design.RamAllocationSha256 ?? "EvidenceUnavailable"}",
+                    $"Architecture lineage · {design.RamLineageSha256 ?? "EvidenceUnavailable"}",
                     $"BIR checkpoint pin · {design.RamBirCheckpointSha256 ?? "EvidenceUnavailable"}",
                     $"Architecture checkpoint pin · {ram.ArchitectureCheckpointSha256 ?? "EvidenceUnavailable"}",
                     $"HWIR checkpoint pin · {ram.HwirCheckpointSha256 ?? "EvidenceUnavailable"}",
-                    $"Completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal} · {timing.StallSemantics}" }
+                    $"Bounded completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal} · {timing.StallSemantics}" }
                 .Concat(ram.Allocation.ChannelCapacity is { } capacity
                     ? [$"Requested capacity · ADD {capacity.Add} · MUL {capacity.Mul}"] : System.Array.Empty<string>())
                 .Concat(ram.Allocation.UnitReservations?.Select(row =>
