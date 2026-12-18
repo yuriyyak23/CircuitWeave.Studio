@@ -181,7 +181,7 @@ internal static class HardwareSourceExportDialog
     }
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
-        Func<string, CancellationToken, Task<bool>> openCandidate,
+        Func<string, string?, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
@@ -229,7 +229,7 @@ internal static class HardwareSourceExportDialog
     }
 
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
-        Func<string, CancellationToken, Task<bool>> openCandidate,
+        Func<string, string?, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
@@ -518,6 +518,9 @@ internal static class HardwareSourceExportDialog
             {
                 string? label = hostError.Kind switch
                 {
+                    CSharpHlsHostFailure.CaptureBindingRefused when
+                        hostError.Message.Contains("sdkClosureComplete=false", StringComparison.Ordinal) =>
+                        "CWHLS3011 · Incomplete SDK/import closure",
                     CSharpHlsHostFailure.CaptureBindingRefused => "CWHLS3011 · Capture binding refused",
                     CSharpHlsHostFailure.ProjectCaptureRefused => "CWHLS3001 · Project capture refused",
                     CSharpHlsHostFailure.GeneratorAdmissionRefused => "CWHLS1017 · Generator or trust evidence refused",
@@ -1145,7 +1148,7 @@ internal static class HardwareSourceExportDialog
                         resultText.Text = "Unqualified ADD sum candidate saved: " + candidate;
                         plan = null;
                         actionToken.ThrowIfCancellationRequested();
-                        if (!await openCandidate(candidate, actionToken)) return;
+                        if (!await openCandidate(candidate, null, actionToken)) return;
                     }
                     else
                     {
@@ -1245,8 +1248,8 @@ internal static class HardwareSourceExportDialog
                     retention = $"HB locator · {pin.SourceProjectId} → {pin.VariantProjectId} · {pin.RetentionId}";
                     try
                     {
-                        _ = await CSharpHlsProducerHost.ReacquireRamVariantAsync(saved, token);
-                        retention += " · reacquired";
+                        // OpenRamVariantAsync already reacquired the authoritative closure.
+                        retention += " · reacquired on open";
                         if (!Retired() && await ConfirmAsync(new ContentDialog
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -1506,7 +1509,6 @@ internal static class HardwareSourceExportDialog
                 {
                     var entry = RamArchitecturePresentation.Capture(candidate);
                     entry = entry with { Details = ramInput + "\n" + entry.Details };
-                    AddRamResult(entry);
                     if (saveVariant.IsChecked == true && candidate.RamArchitecture is not null)
                     {
                         var picker = new FolderPicker(window.AppWindow.Id);
@@ -1515,15 +1517,20 @@ internal static class HardwareSourceExportDialog
                         {
                             string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
                             string destination = Path.Combine(folder.Path, "ram-" + id);
-                            await CSharpHlsProducerHost.SaveRamVariantAsync(destination,
+                            string recordSha = await CSharpHlsProducerHost.SavePinnedRamVariantAsync(destination,
                                 candidate, request, checkpoint?.Sha256, actionToken, retainBir: checkpoint,
                                 retainInBridge: retainBridge.IsChecked == true);
-                            if (Retired()) return;
-                            bool opened = await openCandidate(Path.Combine(destination, "variant.cw-ram"), actionToken);
+                            if (Retired() || actionToken.IsCancellationRequested) return;
+                            bool opened = await openCandidate(Path.Combine(destination, "variant.cw-ram"), recordSha, actionToken);
+                            if (Retired() || actionToken.IsCancellationRequested) return;
+                            if (opened) AddRamResult(entry);
+                            else coreStageActivity.Text = "RAM · Saved · Workspace refused or superseded";
                             if (!Retired()) status.Text = opened ? "Opened RAM candidate · " + id :
                                 "Saved RAM candidate · Workspace did not accept the package · " + id;
+                            if (!opened) return;
                         }
                     }
+                    else if (!Retired()) AddRamResult(entry);
                     if (!Retired()) coreStageActivity.Text = "RAM · CandidateOnly · Verification NotRun";
                 }
                 else coreStageActivity.Text = "RAM · Cancelled before execution";
@@ -2039,7 +2046,7 @@ internal static class HardwareSourceExportDialog
                                 (acceptedRoute.ZeroOutputObserved ? " (zero-output)" : "") +
                                 " · StructuralOnly / NotEstablished"
                             : string.Empty) + " · " + receipt.RequestSha256 + "\nCapture SDK runtime identity " + captureHostReceipt.CaptureRuntimeIdentitySha256 +
-                        "\nProject tree " + captureHostReceipt.ProjectTreeSha256 + "\nPackage closure evidence unavailable" +
+                        "\nProject tree " + captureHostReceipt.ProjectTreeSha256 + "\nSDK/import and package closure evidence unavailable" +
                         (run.HostReceipt.GeneratorRouteReceipt is { } closure ? "\nGenerator attestation " + closure.AttestationSha256 + " · StructuralOnly" : "\nGenerator attestation unavailable");
                     status.Text = run.HostReceipt.GeneratorRouteReceipt is { } routeReceiptForStatus
                         ? "Core project capture, signed generator observation (StructuralOnly / NotEstablished) and producer publication accepted through StudioWorkspaceLoader."

@@ -29,7 +29,13 @@ public static partial class CSharpHlsProducerHost
         public StudioRamPhysicalPins? PhysicalPins { get; init; }
     }
 
-    public static async Task SaveRamVariantAsync(string destination, CSharpHlsProducerRun run,
+    public static Task SaveRamVariantAsync(string destination, CSharpHlsProducerRun run,
+        ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
+        CSharpHlsStageCheckpoint? retainBir = null, bool retainInBridge = false) =>
+        SavePinnedRamVariantAsync(destination, run, request, checkpoint, token, retainBir, retainInBridge);
+
+    // Pin the exact catalog bytes across the save -> workspace admission boundary.
+    public static async Task<string> SavePinnedRamVariantAsync(string destination, CSharpHlsProducerRun run,
         ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
         CSharpHlsStageCheckpoint? retainBir = null, bool retainInBridge = false)
     {
@@ -93,9 +99,10 @@ public static partial class CSharpHlsProducerHost
             var record = new RamCatalogRecord(RamCatalogSchema, run.HostReceipt, architecture.SharedOpcode,
                 checkpoint, run.ProducerResponse.ToArray()) { PublicationFormat = publicationFormat, PhysicalPins = physical };
             string recordPath = Path.Combine(staging, "variant.cw-ram");
-            await File.WriteAllBytesAsync(recordPath, JsonSerializer.SerializeToUtf8Bytes(record), token)
-                .ConfigureAwait(false);
-            var saved = await ReadRamRecordAsync(recordPath, token).ConfigureAwait(false);
+            byte[] metadata = JsonSerializer.SerializeToUtf8Bytes(record);
+            string recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
+            await File.WriteAllBytesAsync(recordPath, metadata, token).ConfigureAwait(false);
+            var saved = await ReadRamRecordAsync(recordPath, token, recordSha).ConfigureAwait(false);
             if (retainBir is not null)
             {
                 if (saved.BirCheckpointSha256 is not { } pin || !EqualDigest(pin, retainBir.Sha256) ||
@@ -127,9 +134,10 @@ public static partial class CSharpHlsProducerHost
                 var pin = await WithBridgeAsync(session => session.Retain(saved, token), token).ConfigureAwait(false);
                 try
                 {
-                    await File.WriteAllBytesAsync(recordPath,
-                        JsonSerializer.SerializeToUtf8Bytes(record with { BridgePin = pin }), token).ConfigureAwait(false);
-                    _ = await OpenRamVariantAsync(recordPath, token).ConfigureAwait(false);
+                    metadata = JsonSerializer.SerializeToUtf8Bytes(record with { BridgePin = pin });
+                    recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
+                    await File.WriteAllBytesAsync(recordPath, metadata, token).ConfigureAwait(false);
+                    _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
 
                     token.ThrowIfCancellationRequested();
                     Directory.Move(staging, destination);
@@ -146,11 +154,13 @@ public static partial class CSharpHlsProducerHost
                     }
                     throw;
                 }
-                return;
+                return recordSha;
             }
             token.ThrowIfCancellationRequested();
-            if (physical is not null) _ = await OpenRamVariantAsync(recordPath, token).ConfigureAwait(false);
+            if (physical is not null) _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
+            return recordSha;
         }
         finally
         {
@@ -245,9 +255,13 @@ public static partial class CSharpHlsProducerHost
         return bytes;
     }
 
-    public static async Task<CSharpHlsSavedRamVariant> OpenRamVariantAsync(string path, CancellationToken token)
+    public static Task<CSharpHlsSavedRamVariant> OpenRamVariantAsync(string path, CancellationToken token) =>
+        OpenRamVariantAsync(path, token, null);
+
+    public static async Task<CSharpHlsSavedRamVariant> OpenRamVariantAsync(string path, CancellationToken token,
+        string? expectedRecordSha256)
     {
-        var saved = await ReadRamRecordAsync(path, token).ConfigureAwait(false);
+        var saved = await ReadRamRecordAsync(path, token, expectedRecordSha256).ConfigureAwait(false);
         if (saved.BridgePin is not null || saved.PhysicalPins is not null)
         {
             var inputs = await TryReadRetainedRamResumeInputsAsync(path, saved, token).ConfigureAwait(false)
@@ -260,11 +274,14 @@ public static partial class CSharpHlsProducerHost
         return saved with { PublishedAllocation = null };
     }
 
-    private static async Task<CSharpHlsSavedRamVariant> ReadRamRecordAsync(string path, CancellationToken token)
+    private static async Task<CSharpHlsSavedRamVariant> ReadRamRecordAsync(string path, CancellationToken token, string? expectedRecordSha256 = null)
     {
         path = SafeToolPaths.RequireCanonicalAbsolute(path);
         string directory = Path.GetDirectoryName(path)!;
         byte[] metadata = await ReadRamCatalogFileAsync(path, 4 * 1024 * 1024, token).ConfigureAwait(false);
+        if (expectedRecordSha256 is not null &&
+            !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(metadata)), expectedRecordSha256))
+            throw new InvalidDataException("RAM package changed since publication. Reopen it explicitly.");
         var record = JsonSerializer.Deserialize<RamCatalogRecord>(metadata, new JsonSerializerOptions
         {
             MaxDepth = 32, AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true,
@@ -288,15 +305,9 @@ public static partial class CSharpHlsProducerHost
         if (root.GetProperty("profileId").GetString() != ram ||
             !EqualDigest(Convert.ToHexString(SHA256.HashData(request)), receipt.RequestSha256))
             throw new InvalidDataException("RAM catalog request differs from its pinned input.");
-        using (var output = JsonDocument.Parse(record.Response, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false }))
-        {
-            string? schema = output.RootElement.GetProperty("schema").GetString();
-            if (schema == "circuitweave.ram-compilation-result/v2" ?
-                record.PublicationFormat != "ram-compilation-v2" :
-                schema != "circuitweave.csharp-hls-compilation-result/v1" ||
-                record.PublicationFormat is not (null or "compilation-v1"))
-                throw new InvalidDataException("Saved RAM publication format differs from its result.");
-        }
+        // The managed reader checks the exact schema against the physical pins below.
+        if (record.PublicationFormat is not (null or "compilation-v1" or "ram-compilation-v2"))
+            throw new InvalidDataException("Unsupported saved RAM publication format.");
         if ((record.PublicationFormat == "ram-compilation-v2") != (record.PhysicalPins is not null))
             throw new InvalidDataException("Saved physical plan pins are missing or unexpected.");
         using var response = ReadManagedCompilationResultResponse(record.Response, request, receipt.RequestSha256,

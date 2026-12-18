@@ -396,11 +396,11 @@ internal sealed class StudioRoot : Component
                 }
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
-                await CSharpHlsProducerHost.SaveRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
+                string recordSha = await CSharpHlsProducerHost.SavePinnedRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
                     token, retainBir: inputs.Checkpoint, retainInBridge: saved.BridgePin is not null);
                 token.ThrowIfCancellationRequested();
                 if (CanUseCurrentPublication()) await OpenAsync(
-                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true), token);
+                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true, ExpectedRamRecordSha256: recordSha), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -1103,7 +1103,7 @@ internal sealed class StudioRoot : Component
                 await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
                     () => _acceptedWorkspace.Identity.Session?.ProjectPath,
                     (path, token) => OpenAsync(new(path, OpenSources: true), token),
-                    (path, token) => OpenAsync(new(path, OpenHwir: true), token),
+                    (path, recordSha, token) => OpenAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token),
                     (path, requestSha, receipt, openToken) => OpenAsync(new(path, OpenSources: true,
                         ProducerRequestSha256: requestSha, ProducerReceiptBytes: receipt), openToken),
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
@@ -1418,7 +1418,7 @@ internal sealed class StudioRoot : Component
                 var coordinator = new WorkspaceLoadCoordinator(
                     _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
                     readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync,
-                    bindSavedRam: SavedRamVariants.BindAsync);
+                    bindSavedRam: SavedRamVariants.BindAsync, bindPinnedRam: SavedRamVariants.BindPinnedAsync);
                 WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
                     _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
                 observedPublication = outcome.ObservedPublication;

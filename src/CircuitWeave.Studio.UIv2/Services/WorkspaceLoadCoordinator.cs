@@ -14,7 +14,7 @@ internal sealed record WorkspaceLoadRequest(
     string? ProducerRequestSha256 = null, byte[]? ProducerReceiptBytes = null,
     CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null,
     StudioSavedScheduledVariant? ExpectedScheduledVariant = null,
-    StudioSavedRamVariant? ExpectedRamVariant = null);
+    StudioSavedRamVariant? ExpectedRamVariant = null, string? ExpectedRamRecordSha256 = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -84,7 +84,8 @@ internal sealed class WorkspaceLoadCoordinator(
     Func<StudioWorkspaceSession, CancellationToken, Task<BindingMatrixSnapshot>> readBindings,
     Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null,
     Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null,
-    Func<StudioWorkspaceSession, string, CancellationToken, Task<StudioWorkspaceSession>>? bindSavedRam = null)
+    Func<StudioWorkspaceSession, string, CancellationToken, Task<StudioWorkspaceSession>>? bindSavedRam = null,
+    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRam = null)
 {
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
@@ -98,7 +99,7 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
             int publicationContexts = (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
                 (request.ProducerReceiptBytes is null ? 0 : 1) + (request.ExpectedScheduledVariant is null ? 0 : 1) +
-                (request.ExpectedRamVariant is null ? 0 : 1);
+                (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1);
             if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication))
                 return WorkspaceLoadResult.Refused("Conflicting publication admission context.");
             if (request.ExpectedScheduledVariant is { } expectedScheduled &&
@@ -125,6 +126,8 @@ internal sealed class WorkspaceLoadCoordinator(
                 ramRecord = Path.GetFullPath(publication);
                 publication = Path.Combine(Path.GetDirectoryName(ramRecord)!, "publication", "studio.project.json");
             }
+            if (request.ExpectedRamRecordSha256 is not null && (ramRecord is null || bindPinnedRam is null))
+                return WorkspaceLoadResult.Refused("Pinned RAM package admission is unavailable.");
             if (request.ExpectedRamVariant is { } expectedRam &&
                 (ramRecord is null || !string.Equals(ramRecord, expectedRam.RecordPath, StringComparison.OrdinalIgnoreCase)))
                 return WorkspaceLoadResult.Refused("Choose the RAM package from the comparison again.");
@@ -137,7 +140,7 @@ internal sealed class WorkspaceLoadCoordinator(
             }
             else
             {
-                if (request.Scheduled is null && request.ExpectedRamVariant is null) ordinaryValidation = publication;
+                if (request.Scheduled is null && request.ExpectedRamVariant is null && request.ExpectedRamRecordSha256 is null) ordinaryValidation = publication;
                 response = await openPublication(publication, token).ConfigureAwait(false);
             }
 
@@ -160,9 +163,11 @@ internal sealed class WorkspaceLoadCoordinator(
                 if (!string.Equals(manifestPath, Path.Combine(Path.GetDirectoryName(ramRecord)!,
                     "publication", "studio.project.json"), StringComparison.OrdinalIgnoreCase))
                     return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
-                if (bindSavedRam is null)
+                if (request.ExpectedRamRecordSha256 is { } recordSha)
+                    session = await bindPinnedRam!(session, ramRecord, recordSha, token).ConfigureAwait(false);
+                else if (bindSavedRam is null)
                     return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
-                session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
+                else session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&

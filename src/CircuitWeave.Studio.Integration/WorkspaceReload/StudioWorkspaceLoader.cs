@@ -261,32 +261,19 @@ public sealed class StudioWorkspaceLoader
             }
 
             string? previewGraphId = project.DefaultGraphArtifactId;
-            if (previewGraphId is null && inspections.Any(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId))
+            CSharpHlsDesignIndexReader.CapturedIndex? capturedIndex = null;
+            if (inspections.Any(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId))
             {
-                // Resolve only the preview pointer here. The complete pinned index is
-                // validated below by ReadCapturedArtifacts before the session is returned.
                 var indexInspection = inspections.Single(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId);
-                if (indexInspection.Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
-                    !indexInspection.HasDeclaredDigest || indexInspection.Artifact.ByteLength is null)
+                if (!indexInspection.HasDeclaredDigest || indexInspection.Artifact.ByteLength != indexInspection.ActualSize)
                     return new(null, "Design index requires a manifest byte pin.");
                 byte[] indexBytes = await ReadBoundedAsync(pinnedFiles[indexInspection.Artifact.Id],
                     2 * 1024 * 1024, cancellationToken).ConfigureAwait(false);
-                using var indexDocument = JsonDocument.Parse(indexBytes, new JsonDocumentOptions
-                    { MaxDepth = 12, AllowDuplicateProperties = false });
-                var indexRoot = indexDocument.RootElement;
-                string? schema = indexRoot.GetProperty("schema").GetString();
-                if (schema is not (CSharpHlsDesignIndexReader.SchemaV2 or CSharpHlsDesignIndexReader.SchemaV3))
-                    return new(null, "Unsupported design index schema.");
-                string? defaultId = indexRoot.GetProperty("defaultRootId").GetString();
-                var roots = indexRoot.GetProperty("roots").EnumerateArray()
-                    .Where(x => x.GetProperty("rootId").GetString() == defaultId).Take(2).ToArray();
-                if (string.IsNullOrWhiteSpace(defaultId) || roots.Length != 1 ||
-                    roots[0].GetProperty("status").GetString() != "CandidateHwirPublished")
-                    return new(null, "Design index default root is unavailable.");
-                previewGraphId = roots[0].GetProperty("designArtifactId").GetString();
-                if (string.IsNullOrWhiteSpace(previewGraphId))
-                    return new(null, "Design index default HWIR is unavailable.");
+                capturedIndex = new(indexBytes, inspections);
+                previewGraphId = capturedIndex.ResolvePreview(previewGraphId);
             }
+            else if (inspections.Any(x => x.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId))
+                return new(null, "RTL location map requires a design index.");
             StudioArtifactInspection? hwirArtifact = previewGraphId is null ? null :
                 inspections.FirstOrDefault(a => a.Artifact.Id == previewGraphId &&
                                                 a.Artifact.Kind == StudioArtifactKind.HardwareIr);
@@ -1507,17 +1494,14 @@ public sealed class StudioWorkspaceLoader
             }
 
             StudioCSharpHlsDesignIndex? csharpHlsDesignIndex = null;
-            if (inspections.Any(item => item.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId))
+            if (capturedIndex is not null)
             {
-                byte[] indexBytes = await ReadBoundedAsync(
-                    pinnedFiles[CSharpHlsDesignIndexReader.ArtifactId], 2 * 1024 * 1024,
-                    cancellationToken).ConfigureAwait(false);
                 byte[] locationMapBytes = Array.Empty<byte>();
                 if (inspections.Any(item => item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId))
                     locationMapBytes = await ReadBoundedAsync(
                         pinnedFiles[CSharpHlsDesignIndexReader.LocationMapArtifactId], 2 * 1024 * 1024,
                         cancellationToken).ConfigureAwait(false);
-                csharpHlsDesignIndex = CSharpHlsDesignIndexReader.ReadCapturedArtifacts(indexBytes, inspections,
+                csharpHlsDesignIndex = capturedIndex.Complete(
                     locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory, pinnedFiles, cancellationToken);
                 diagnostics.Add(csharpHlsDesignIndex.Roots.Any(root => root.ExactRtlLocation is not null)
                     ? "C# HLS roots are candidate inventory; exact source/HWIR/RTL location candidates are pinned to this publication; verification is NotRun."

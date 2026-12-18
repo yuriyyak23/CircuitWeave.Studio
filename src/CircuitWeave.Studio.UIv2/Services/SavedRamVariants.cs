@@ -15,9 +15,13 @@ internal static class SavedRamVariants
             receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
 
     internal static async Task<StudioWorkspaceSession> BindAsync(StudioWorkspaceSession session,
-        string ramRecord, CancellationToken token)
+        string ramRecord, CancellationToken token) =>
+        await BindPinnedAsync(session, ramRecord, null, token).ConfigureAwait(false);
+
+    internal static async Task<StudioWorkspaceSession> BindPinnedAsync(StudioWorkspaceSession session,
+        string ramRecord, string? expectedRecordSha256, CancellationToken token)
     {
-        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token).ConfigureAwait(false);
+        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256).ConfigureAwait(false);
         var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
         var receipt = ram.Receipt;
         string runtimeIdentity = RuntimeIdentity(receipt);

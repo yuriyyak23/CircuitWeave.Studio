@@ -35,6 +35,7 @@ public static class CSharpHlsDesignIndexReader
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = false,
+        AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         WriteIndented = false,
@@ -47,36 +48,69 @@ public static class CSharpHlsDesignIndexReader
         IReadOnlyDictionary<string, string>? capturedSourceTexts = null,
         IReadOnlyList<StudioRtlPreview>? rtlPreviews = null,
         StudioSourceInventory? sourceInventory = null) =>
-        ReadCore(bytes, artifacts, locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory, null);
+        ReadCore(ReadIndex(bytes, artifacts), artifacts, locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory, null);
 
     // Revalidation in the publication readers uses the same parser but must
     // not reopen canonical HWIR through the compatibility path.
     internal static StudioCSharpHlsDesignIndex ReadVerifiedArtifacts(ReadOnlySpan<byte> bytes,
         StudioWorkspaceSession session, ReadOnlySpan<byte> locationMapBytes) =>
-        ReadCore(bytes, session.Artifacts, locationMapBytes, session.CapturedSourceTexts,
+        ReadCore(ReadIndex(bytes, session.Artifacts), session.Artifacts, locationMapBytes, session.CapturedSourceTexts,
             session.RtlPreviews, session.SourceInventory, session);
 
     // The ordinary loader owns these private copies until all parsers finish.
     // Never use the original inspection path for a captured import.
-    internal static StudioCSharpHlsDesignIndex ReadCapturedArtifacts(ReadOnlySpan<byte> bytes,
-        IReadOnlyList<StudioArtifactInspection> artifacts, ReadOnlySpan<byte> locationMapBytes,
-        IReadOnlyDictionary<string, string>? capturedSourceTexts, IReadOnlyList<StudioRtlPreview>? rtlPreviews,
-        StudioSourceInventory? sourceInventory, IReadOnlyDictionary<string, string> pinnedFiles,
-        CancellationToken cancellationToken)
+    internal sealed class CapturedIndex
     {
-        ArgumentNullException.ThrowIfNull(pinnedFiles);
-        cancellationToken.ThrowIfCancellationRequested();
-        StudioCSharpHlsDesignIndex result = ReadCore(bytes, artifacts, locationMapBytes,
-            capturedSourceTexts, rtlPreviews, sourceInventory, null, pinnedFiles, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        return result;
+        private readonly IndexDto _index;
+        private readonly IReadOnlyList<StudioArtifactInspection> _artifacts;
+
+        internal CapturedIndex(ReadOnlySpan<byte> bytes, IReadOnlyList<StudioArtifactInspection> artifacts)
+        {
+            _artifacts = artifacts;
+            _index = ReadIndex(bytes, artifacts);
+            if (_index.Schema == SchemaV3)
+            {
+                foreach (var root in _index.Roots)
+                {
+                    if (root.DesignArtifactId is { } hwir) RequirePin(Unique(artifacts, hwir, StudioArtifactKind.HardwareIr));
+                    if (root.RtlArtifactId is { } rtl) RequirePin(Unique(artifacts, rtl, StudioArtifactKind.SystemVerilog));
+                }
+                RequirePin(Unique(artifacts, LocationMapArtifactId, StudioArtifactKind.CandidateRunProvenance));
+            }
+
+            static void RequirePin(StudioArtifactInspection item)
+            {
+                if (!item.HasDeclaredDigest || item.Artifact.ByteLength != item.ActualSize ||
+                    !EqualDigest(item.ActualSha256, item.Artifact.Sha256))
+                    throw new InvalidDataException("Missing design-index v3 manifest pin for " + item.Artifact.Id);
+            }
+        }
+
+        internal string ResolvePreview(string? preview)
+        {
+            RootDto root = _index.Roots.Single(x => x.RootId == _index.DefaultRootId);
+            // Core can publish a separate visualization graph alongside canonical root HWIR.
+            if (preview is not null && preview != root.DesignArtifactId &&
+                _index.Roots.Any(x => x.DesignArtifactId == preview))
+                throw new InvalidDataException("Manifest preview identifies a different indexed root.");
+            return preview ?? root.DesignArtifactId!;
+        }
+
+        internal StudioCSharpHlsDesignIndex Complete(ReadOnlySpan<byte> locationMapBytes,
+            IReadOnlyDictionary<string, string>? sources, IReadOnlyList<StudioRtlPreview>? previews,
+            StudioSourceInventory? inventory, IReadOnlyDictionary<string, string> pinnedFiles,
+            CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(pinnedFiles);
+            token.ThrowIfCancellationRequested();
+            var result = ReadCore(_index, _artifacts, locationMapBytes, sources, previews,
+                inventory, null, pinnedFiles, token);
+            token.ThrowIfCancellationRequested();
+            return result;
+        }
     }
 
-    private static StudioCSharpHlsDesignIndex ReadCore(ReadOnlySpan<byte> bytes,
-        IReadOnlyList<StudioArtifactInspection> artifacts, ReadOnlySpan<byte> locationMapBytes,
-        IReadOnlyDictionary<string, string>? capturedSourceTexts, IReadOnlyList<StudioRtlPreview>? rtlPreviews,
-        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession,
-        IReadOnlyDictionary<string, string>? pinnedFiles = null, CancellationToken cancellationToken = default)
+    private static IndexDto ReadIndex(ReadOnlySpan<byte> bytes, IReadOnlyList<StudioArtifactInspection> artifacts)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
         if (bytes.Length is < 1 or > MaxBytes)
@@ -87,6 +121,7 @@ public static class CSharpHlsDesignIndexReader
             ?? throw new InvalidDataException("C# HLS design index is empty.");
         if (index.Schema is not (SchemaV2 or SchemaV3) || !Digest(index.SnapshotSha256) || !Digest(index.CompanionSha256) ||
             index.SourceOffsetUnit != "utf16" || index.Roots is null || index.Roots.Count is < 1 or > 60 ||
+            index.Roots.Any(x => x is null) ||
             index.Roots.Select(x => x.RootId).Distinct(StringComparer.Ordinal).Count() != index.Roots.Count ||
             index.Roots.Any(x => !SafeRootId(x.RootId)) ||
             index.Roots.Count(x => x.RootId == index.DefaultRootId) != 1)
@@ -95,6 +130,55 @@ public static class CSharpHlsDesignIndexReader
         { Roots = index.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal).ToArray() }, Options);
         if (!bytes.SequenceEqual(canonicalIndex)) throw new InvalidDataException("C# HLS design index is not canonical.");
 
+        foreach (var root in index.Roots)
+        {
+            if (root.Status is not ("CandidateHwirPublished" or "NeedsContract" or "Refused") ||
+                root.RtlStatus is not ("CandidateOnly" or "NotRun" or "Refused"))
+                throw new InvalidDataException("C# HLS root status is invalid.");
+            if (root.Status == "CandidateHwirPublished")
+                RequireArtifact(artifacts, root.DesignArtifactId, StudioArtifactKind.HardwareIr, root.DesignArtifactSha256, "root HWIR");
+            else if (root.DesignArtifactId is not null || root.DesignArtifactSha256 is not null || root.RootId == index.DefaultRootId)
+                throw new InvalidDataException("Non-published root is the default or declares HWIR.");
+            if (root.RtlStatus == "CandidateOnly")
+                RequireArtifact(artifacts, root.RtlArtifactId, StudioArtifactKind.SystemVerilog, root.RtlArtifactSha256, "root RTL");
+            else if (root.RtlArtifactId is not null || root.RtlArtifactSha256 is not null)
+                throw new InvalidDataException("Root without candidate RTL declares an RTL artifact.");
+            if (index.Schema == SchemaV3) ValidateV3Root(root);
+        }
+        return index;
+    }
+
+    private static void ValidateV3Root(RootDto root)
+    {
+        static bool UnsafePath(string? path) => path is not null &&
+            (string.IsNullOrWhiteSpace(path) || path.Contains('\\') || path.Contains(':') ||
+             path.Split('/').Any(p => p is "" or "." or ".."));
+        bool published = root.Status == "CandidateHwirPublished";
+        if (published && (root.DesignArtifactSha256 != root.CanonicalHwirSha256 || !Digest(root.ValidatorDigest)) ||
+            !published && (root.CanonicalHwirSha256 is not null || root.ValidatorDigest is not null ||
+                root.SourceHwirMappingsOmitted != 0 || root.RtlStatus == "CandidateOnly") ||
+            root.RtlMapping == "ExactLocationCandidate" && root.RtlStatus != "CandidateOnly" ||
+            root.SymbolIdentitySha256 is not null && !Digest(root.SymbolIdentitySha256) ||
+            root.SourceSha256 is not null && !Digest(root.SourceSha256) || UnsafePath(root.SourcePath) ||
+            root.DeclarationStart is < 0 || root.DeclarationLength is < 1 || root.SourceHwirMappings is null ||
+            root.Code is null or { Length: > 64 } || root.Message is null or { Length: > 512 } ||
+            root.RtlCode is null or { Length: > 64 } || root.RtlMessage is null or { Length: > 512 } ||
+            root.Diagnostics is null or { Count: > 8 } || root.Diagnostics.Any(row =>
+                row.Deserialize<DiagnosticDto>(Options) is not { } d ||
+                string.IsNullOrWhiteSpace(d.Code) || d.Code.Length > 64 ||
+                d.Severity is not ("Info" or "Warning" or "Error") || UnsafePath(d.SourcePath) ||
+                string.IsNullOrWhiteSpace(d.Message) || d.Message.Length > 512 || d.Start is < 0 || d.Length is < 1 ||
+                !row.TryGetProperty("sourcePath", out _) || !row.TryGetProperty("start", out _) ||
+                !row.TryGetProperty("length", out _)))
+            throw new InvalidDataException("Design-index v3 root identity, diagnostics or mapping is invalid.");
+    }
+
+    private static StudioCSharpHlsDesignIndex ReadCore(IndexDto index,
+        IReadOnlyList<StudioArtifactInspection> artifacts, ReadOnlySpan<byte> locationMapBytes,
+        IReadOnlyDictionary<string, string>? capturedSourceTexts, IReadOnlyList<StudioRtlPreview>? rtlPreviews,
+        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession,
+        IReadOnlyDictionary<string, string>? pinnedFiles = null, CancellationToken cancellationToken = default)
+    {
         bool isV3 = index.Schema == SchemaV3;
         // A reserved ID is unique across roles, not just within its expected kind.
         StudioArtifactInspection[] maps = artifacts.Where(x => x.Artifact.Id == LocationMapArtifactId).Take(2).ToArray();
@@ -108,11 +192,13 @@ public static class CSharpHlsDesignIndexReader
             RequireSha(locationMapBytes, maps[0].ActualSha256, "RTL location map");
             map = JsonSerializer.Deserialize<LocationMapDto>(locationMapBytes, Options)
                 ?? throw new InvalidDataException("RTL location map is empty.");
+            if (map.Roots is null || map.Roots.Count is < 1 or > 60 || map.Roots.Any(x => x is null))
+                throw new InvalidDataException("RTL location map has invalid rows.");
             byte[] canonicalMap = JsonSerializer.SerializeToUtf8Bytes(map with
-            { Roots = map.Roots?.OrderBy(x => x.RootId, StringComparer.Ordinal).ToArray() }, Options);
+            { Roots = map.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal).ToArray() }, Options);
             if (!locationMapBytes.SequenceEqual(canonicalMap)) throw new InvalidDataException("RTL location map is not canonical.");
             if (map.Schema != LocationMapSchema || !EqualDigest(map.SnapshotSha256, index.SnapshotSha256) ||
-                !EqualDigest(map.CompanionSha256, index.CompanionSha256) || map.Roots is null || map.Roots.Count is < 1 or > 60 ||
+                !EqualDigest(map.CompanionSha256, index.CompanionSha256) ||
                 map.Roots.Select(x => x.RootId).Distinct(StringComparer.Ordinal).Count() != map.Roots.Count ||
                 map.Roots.Any(x => x.Status is not ("Unmapped" or "ExactLocationCandidate")) ||
                 !map.Roots.SequenceEqual(map.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal)) ||
@@ -124,20 +210,7 @@ public static class CSharpHlsDesignIndexReader
 
         StudioCSharpHlsRoot[] roots = index.Roots.Select(root =>
         {
-            if (string.IsNullOrWhiteSpace(root.RootId) || root.RootId.Length > 128 ||
-                root.Status is not ("CandidateHwirPublished" or "NeedsContract" or "Refused") ||
-                root.RtlStatus is not ("CandidateOnly" or "NotRun" or "Refused"))
-                throw new InvalidDataException("C# HLS root status is invalid.");
             string? hwirId = root.DesignArtifactId;
-            if (root.Status == "CandidateHwirPublished")
-                RequireArtifact(artifacts, hwirId, StudioArtifactKind.HardwareIr, root.DesignArtifactSha256, "root HWIR");
-            else if (hwirId is not null || root.DesignArtifactSha256 is not null)
-                throw new InvalidDataException("Non-published root declares a HWIR artifact.");
-            if (root.RtlStatus == "CandidateOnly")
-                RequireArtifact(artifacts, root.RtlArtifactId, StudioArtifactKind.SystemVerilog, root.RtlArtifactSha256, "root RTL");
-            else if (root.RtlArtifactId is not null || root.RtlArtifactSha256 is not null)
-                throw new InvalidDataException("Root without candidate RTL declares an RTL artifact.");
-
             if (isV3)
                 ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory,
                     verifiedSession, pinnedFiles, cancellationToken);
@@ -166,8 +239,6 @@ public static class CSharpHlsDesignIndexReader
                 hwirId, root.DesignArtifactSha256, root.CanonicalHwirSha256, root.RtlStatus, root.RtlMapping,
                 root.RtlArtifactId, root.RtlArtifactSha256, root.RtlCode, Bound(root.RtlMessage), exactLocation);
         }).ToArray();
-        if (roots.Single(x => x.RootId == index.DefaultRootId).Status != "CandidateHwirPublished")
-            throw new InvalidDataException("C# HLS default root is not a published HWIR candidate.");
         return new(index.Schema, index.SnapshotSha256, index.CompanionSha256, index.DefaultRootId, Array.AsReadOnly(roots));
     }
 
@@ -215,7 +286,9 @@ public static class CSharpHlsDesignIndexReader
                     MaxCanonicalHwirBytes, root.CanonicalHwirSha256!);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        string hwirSha = Sha(hwirBytes);
+        // Both file readers above verify the digest on their own handle.
+        // Private loader copies require a fresh hash on this read.
+        string hwirSha = pinnedFiles is null ? hwirArtifact.ActualSha256 : Sha(hwirBytes);
         if (!EqualDigest(hwirSha, root.CanonicalHwirSha256) ||
             !EqualDigest(hwirSha, hwirArtifact.ActualSha256))
             throw new InvalidDataException("Source-to-HWIR mappings are not bound to the exact canonical HWIR bytes.");
@@ -920,6 +993,7 @@ public static class CSharpHlsDesignIndexReader
 
     private sealed record IndexDto(string Schema, string SnapshotSha256, string CompanionSha256,
         string DefaultRootId, IReadOnlyList<RootDto> Roots, string SourceOffsetUnit = "utf16");
+    private sealed record DiagnosticDto(string Code, string Severity, string Message, string? SourcePath, int? Start, int? Length);
     private sealed record RootDto(string RootId, string Status, string Code, string Message,
         string? SymbolIdentitySha256, string? SourcePath, string? SourceSha256, int? DeclarationStart,
         int? DeclarationLength, string? ModuleName, string? DesignArtifactId, string? DesignArtifactSha256,

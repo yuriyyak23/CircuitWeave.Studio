@@ -104,7 +104,8 @@ public static partial class CSharpHlsTransitionResultReader
                 root.TryGetProperty("completionSignal", out _))
                 ValidateLegacyTiming(root, expected.Profile);
             bool scheduled = expected.Profile == StudioCSharpHlsTransitionProfile.Scheduled;
-            int latency = scheduled ? ReadScheduleLatency(expected) :
+            int latency = scheduled ? ReadScheduleLatency(expected,
+                validated is null ? null : root.GetProperty("scheduledArchitecture").GetProperty("timing")) :
                 transactionCompletion?.MaximumCompletionEnabledEdges ?? 1;
             string? constraints = root.TryGetProperty("constraintsSha256", out _) ? NullableHash(root, "constraintsSha256") : null;
             if (constraints is not null && (!scheduled || validated is null))
@@ -306,7 +307,7 @@ public static partial class CSharpHlsTransitionResultReader
             throw new InvalidDataException("Transition expected context is invalid.");
     }
 
-    private static int ReadScheduleLatency(StudioCSharpHlsTransitionExpectedV1 expected)
+    private static int ReadScheduleLatency(StudioCSharpHlsTransitionExpectedV1 expected, JsonElement? publishedTiming)
     {
         byte[] bytes = Freeze(expected.RetainedSchedule.Span, 1024 * 1024);
         Match(Sha(bytes), expected.ScheduleSha256, "retained schedule bytes");
@@ -342,6 +343,7 @@ public static partial class CSharpHlsTransitionResultReader
             assignments.GetArrayLength() is < 1 or > 128)
             throw new InvalidDataException("Invalid fixed schedule bounds.");
         var timingBySignature = new Dictionary<string, int>(StringComparer.Ordinal);
+        var latencyByResource = new Dictionary<string, (int Min, int Max)>(StringComparer.Ordinal);
         foreach (JsonElement timing in root.GetProperty("timing").EnumerateArray())
         {
             Fields(timing, ["signature", "resultLatencyCycles", "combinationalDelayPicoseconds",
@@ -353,7 +355,12 @@ public static partial class CSharpHlsTransitionResultReader
                 !timing.GetProperty("resourceModelKnown").GetBoolean() ||
                 !timingBySignature.TryAdd(signature, resultLatency))
                 throw new InvalidDataException("Invalid or duplicate schedule timing binding.");
+            if (timing.GetProperty("requiredResourceId").GetString() is { } resource)
+                latencyByResource[resource] = latencyByResource.TryGetValue(resource, out var range)
+                    ? (Math.Min(range.Min, resultLatency), Math.Max(range.Max, resultLatency))
+                    : (resultLatency, resultLatency);
         }
+        int earliestCommit = 0, latestCommit = 0;
         var starts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (JsonElement assignment in assignments.EnumerateArray())
         {
@@ -363,11 +370,26 @@ public static partial class CSharpHlsTransitionResultReader
                 throw new InvalidDataException("Invalid fixed pipeline assignment.");
             if (!operationId.StartsWith("op_", StringComparison.Ordinal))
                 throw new InvalidDataException("Schedule operation identity is malformed.");
+            if (publishedTiming is not null)
+            {
+                if (assignment.GetProperty("resourceId").GetString() is not { } resource ||
+                    !latencyByResource.TryGetValue(resource, out var range))
+                    throw new InvalidDataException("Scheduled assignment has no retained resource timing.");
+                earliestCommit = Math.Max(earliestCommit, start + range.Min);
+                latestCommit = Math.Max(latestCommit, start + range.Max);
+            }
         }
-        // Core assigns operation IDs from a digest of the behavioral projection.
-        // Retained timing rows are keyed by signature, so the certificate cannot
-        // associate a row with an operation without the original projection.
-        return starts.Values.Max() + 1;
+        int issueBoundary = starts.Values.Max() + 1;
+        if (publishedTiming is not { } timingClaim) return issueBoundary;
+        // A signature is not an operation id. Accept a later commit only when the
+        // retained bindings determine it uniquely, without guessing a mapping.
+        int commit = Math.Max(issueBoundary, earliestCommit);
+        if (commit > 64 || commit != Math.Max(issueBoundary, latestCommit) ||
+            timingClaim.GetProperty("latencyCycles").GetInt32() != commit ||
+            timingClaim.GetProperty("initiationInterval").GetInt32() != 1 ||
+            timingClaim.GetProperty("clockDomain").GetString() != root.GetProperty("clockPort").GetString())
+            throw new InvalidDataException("Fixed pipeline commit is ambiguous or differs from retained timing.");
+        return commit;
     }
 
     private static void ValidatePackedDescriptor(JsonElement descriptor)
