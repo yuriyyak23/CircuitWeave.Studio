@@ -44,6 +44,15 @@ internal sealed class AcceptedWorkspaceState
         {
             // Integration root selection preserves the admitted manifest and publication path.
             if (Session is null || IsStale || !ReferenceEquals(Session.Project, session.Project) ||
+                !ReferenceEquals(Session.Artifacts, session.Artifacts) ||
+                !ReferenceEquals(Session.DesignCatalog, session.DesignCatalog) ||
+                !ReferenceEquals(Session.CSharpHlsDesignIndex, session.CSharpHlsDesignIndex) ||
+                !ReferenceEquals(Session.CSharpHlsProducerReceipt, session.CSharpHlsProducerReceipt) ||
+                !ReferenceEquals(Session.ScheduledCandidate, session.ScheduledCandidate) ||
+                Session.ProjectManifestSha256 != session.ProjectManifestSha256 ||
+                session.SelectedCSharpHlsRootId is not { } rootId ||
+                session.CSharpHlsDesignIndex?.Roots.Count(root => root.RootId == rootId &&
+                    root.Status == "CandidateHwirPublished") != 1 ||
                 !string.Equals(Session.ProjectPath, session.ProjectPath, StringComparison.Ordinal) ||
                 documents.Revision != Documents.Revision)
                 return null;

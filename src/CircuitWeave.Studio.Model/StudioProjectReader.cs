@@ -11,9 +11,22 @@ public sealed class JsonStudioProjectReader : IStudioProjectReader
     {
         try
         {
-            StudioProjectManifest project = StudioJson.DeserializeStrict<StudioProjectManifest>(
-                await ReadBoundedAsync(projectPath, StudioJson.MaxProjectBytes, cancellationToken),
-                cancellationToken);
+            return ReadCaptured(await ReadBoundedAsync(projectPath, StudioJson.MaxProjectBytes, cancellationToken)
+                .ConfigureAwait(false), cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or InvalidDataException or ArgumentException or NotSupportedException)
+        {
+            return new(null, ex.Message);
+        }
+    }
+
+    public StudioLoadResult<StudioProjectManifest> ReadCaptured(
+        ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            StudioProjectManifest project = StudioJson.DeserializeStrict<StudioProjectManifest>(bytes, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
             int count = 0;

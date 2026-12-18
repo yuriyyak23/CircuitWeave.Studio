@@ -391,6 +391,33 @@ public sealed class SourceWorkspaceIndex
 /// </summary>
 public static class SourceHwirJump
 {
+    // Reverse the exact location map only. No member identity is inferred from a symbol label.
+    public static StudioCSharpHlsRoot? ExactEndpoint(StudioWorkspaceSession session,
+        SourceWorkspaceSelection? selection, long revision, bool stale)
+    {
+        if (stale || selection is null || !selection.IsCurrent(session, revision) ||
+            session.CSharpHlsDesignIndex is not { } index ||
+            selection.Entry is not { TextState: SourceTextState.Available, FileSha256.Length: 64 } entry ||
+            !entry.FileSha256.All(char.IsAsciiHexDigit) ||
+            SourceDocumentIdentity.Capture(session, revision, entry) is null)
+            return null;
+        var files = session.SourceInventory?.CapturedSourceFiles;
+        var matches = files?.Where(file => file.Path == entry.File &&
+            string.Equals(file.Sha256, entry.FileSha256, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (matches is not { Length: 1 } || files!.Count(file => file.RelativePath == matches[0].RelativePath) != 1)
+            return null;
+        var entries = SourceWorkspaceIndex.ForAcceptedSession(session).Entries.Where(candidate =>
+            candidate.TextState == SourceTextState.Available && candidate.File == entry.File &&
+            string.Equals(candidate.FileSha256, entry.FileSha256, StringComparison.OrdinalIgnoreCase) &&
+            candidate.Line == entry.Line && candidate.Column == entry.Column).Take(2).ToArray();
+        if (entries.Length != 1 || entries[0] != entry) return null;
+        var roots = index.Roots.Where(root => root.Status == "CandidateHwirPublished" &&
+            root.RtlStatus == "CandidateOnly" && root.ExactRtlLocation is { } location &&
+            location.SourcePath == matches[0].RelativePath && location.SourceLine == entry.Line &&
+            location.SourceColumn == entry.Column).Take(2).ToArray();
+        return roots.Length == 1 ? roots[0] : null;
+    }
+
     public static string BlockReason(StudioWorkspaceSession session,
         SourceWorkspaceSelection? selection, long revision, bool stale)
     {

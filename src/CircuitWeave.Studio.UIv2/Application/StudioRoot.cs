@@ -48,7 +48,6 @@ internal sealed class StudioRoot : Component
     private readonly ReadOnlyProjectGateway _gateway = new();
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
-    private readonly ProjectLoadGate _rtlEndpointGate = new();
     private readonly ProjectLoadGate _bindingChoiceGate = new();
     private readonly ProjectLoadGate _comparisonGate = new();
     private readonly ProjectLoadGate _templateGate = new();
@@ -493,7 +492,6 @@ internal sealed class StudioRoot : Component
         void InvalidatePublicationToolState()
         {
             _physicalContextEpoch++;
-            TransitionCleanup(_rtlEndpointGate.Cancel);
             TransitionCleanup(() => CancelPhysicalOperation(OperationCancelReason.ContextChanged));
             setPhysicalYosysResult(null);
             setPhysicalNextpnrResult(null);
@@ -882,7 +880,7 @@ internal sealed class StudioRoot : Component
                 .SingleOrDefault(x => x.Identity.HasExactIdentity(
                     key.ProjectId, key.Revision, key.ArtifactId, key.Sha256, "Code"));
             int visible = rtl?.CanDisplay == true
-                ? RtlTextProjection.Create(rtl.Text).Page(0).Count : 0;
+                ? RtlTextProjection.Create(rtl.Text).Lines.Count : 0;
             CommitDocuments(docs.SelectArtifactLine(key, line, visible));
         }
 
@@ -1615,7 +1613,7 @@ internal sealed class StudioRoot : Component
                 outcome = status(result);
                 if (!Enum.IsDefined(outcome)) outcome = ToolRunStatus.ProcessFailed;
             }
-            catch (WslCleanupUnconfirmedException)
+            catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
             {
                 outcome = ToolRunStatus.CleanupUnconfirmed;
             }
@@ -2474,7 +2472,6 @@ internal sealed class StudioRoot : Component
                             "Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker."))),
                         ("manifest watcher", ShutdownDrain.Synchronous(DisposeManifestWatcher)),
                         ("load", ShutdownDrain.Synchronous(_loadGate.Cancel)),
-                        ("RTL endpoint", ShutdownDrain.Synchronous(_rtlEndpointGate.Cancel)),
                         ("binding choice", ShutdownDrain.Synchronous(_bindingChoiceGate.Cancel)),
                         ("comparison", ShutdownDrain.Synchronous(_comparisonGate.Cancel)),
                         ("template", ShutdownDrain.Synchronous(_templateGate.Cancel)),
@@ -2558,7 +2555,6 @@ internal sealed class StudioRoot : Component
                 TransitionCleanup(_toolSettingsGate.Dispose);
                 TransitionCleanup(_setupInspectionGate.Dispose);
                 TransitionCleanup(_setupPathGate.Dispose);
-                TransitionCleanup(_rtlEndpointGate.Dispose);
                 TransitionCleanup(_loadGate.Dispose);
                 TransitionCleanup(_ramPublicationLifetime.Dispose);
             };
@@ -2592,7 +2588,7 @@ internal sealed class StudioRoot : Component
             () => { if (compareInventory is not null) setPreviewComparison(true); },
             CopyComparisonPreview);
 
-        async Task SelectCSharpHlsRootAsync(string rootId, string? mappedNodeId = null)
+        async Task SelectCSharpHlsRootAsync(string rootId, string? mappedNodeId = null, StudioCSharpHlsRoot? rtlEndpoint = null)
         {
             using var owned = _rootOperations.TryEnter("SelectCSharpHlsRootAsync");
             if (owned is null) return;
@@ -2624,6 +2620,34 @@ internal sealed class StudioRoot : Component
                 if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 if (mappedNodeId is not null) rootDocuments = rootDocuments.Open(WorkbenchView.Hwir);
+                if (rtlEndpoint is not null)
+                {
+                    if (rtlEndpoint.ExactRtlLocation is not { } location ||
+                        rtlEndpoint.RtlArtifactId is not { } rtlId ||
+                        current.CSharpHlsDesignIndex.Roots.SingleOrDefault(r => r.RootId == rootId) != rtlEndpoint)
+                        return;
+                    StudioWorkspaceSession candidate = selected.Value;
+                    var artifact = candidate.Artifacts.SingleOrDefault(item =>
+                        item.Artifact.Id == rtlId && item.Artifact.Kind == StudioArtifactKind.SystemVerilog);
+                    var key = artifact is null ? null : ArtifactDocumentIdentity.Capture(candidate, docs.Revision, artifact);
+                    var rtl = RtlWorkspaceProjection.From(candidate, docs.Revision).SingleOrDefault(item =>
+                        item.Identity.HasExactIdentity(candidate.Project.ProjectId, docs.Revision, rtlId,
+                            rtlEndpoint.RtlSha256 ?? string.Empty, "Code"));
+                    var text = rtl?.CanDisplay == true ? RtlTextProjection.Create(rtl.Text) : null;
+                    if (key is null || text is null || location.RtlLine < 1 || location.RtlLine > text.Lines.Count ||
+                        location.RtlColumn < 1 || location.RtlColumn > text.Lines[location.RtlLine - 1].Text.Length)
+                    {
+                        setMessage("REFUSED: exact RTL location is outside the bounded code view. Previous snapshot retained.");
+                        return;
+                    }
+                    rootDocuments = rootDocuments.OpenArtifact(candidate, key)
+                        .SelectArtifactLine(key, location.RtlLine, text.Lines.Count);
+                    if (rootDocuments.ActiveArtifact != key || rootDocuments.Artifacts.LineFor(key) != location.RtlLine)
+                    {
+                        setMessage("REFUSED: could not open the exact RTL document. Previous snapshot retained.");
+                        return;
+                    }
+                }
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
                     renderedWorkspace.Identity, _loadGate, ticket, ticket.Token,
                     selected.Value, projection, rootDocuments, rootSelection: true);
@@ -2757,63 +2781,6 @@ internal sealed class StudioRoot : Component
             _ = SelectCSharpHlsRootAsync(requestedRoot.RootId, "hwir:" + location.HwirOutputNodeId);
         }
 
-        async Task OpenCSharpHlsRtlEndpointAsync(StudioCSharpHlsRoot requestedRoot)
-        {
-            using var owned = _rootOperations.TryEnter("OpenCSharpHlsRtlEndpointAsync");
-            if (owned is null) return;
-            StudioWorkspaceSession? current = workspace;
-            long revision = docs.Revision;
-            if (current?.CSharpHlsDesignIndex is null || !CanUseCurrentPublication() ||
-                requestedRoot.ExactRtlLocation is not { } location || requestedRoot.RtlArtifactId is not { } rtlId)
-                return;
-            StudioCSharpHlsRoot? root = current.CSharpHlsDesignIndex.Roots.SingleOrDefault(item =>
-                item.RootId == requestedRoot.RootId && item.ExactRtlLocation == location);
-            if (root is null) return;
-            OperationTicket ticket;
-            try { ticket = _rtlEndpointGate.Begin(); }
-            catch (ObjectDisposedException) { return; }
-            StudioLoadResult<StudioWorkspaceSession> selected;
-            try
-            {
-                selected = await CSharpHlsRootSelection.SelectAsync(current, root.RootId, ticket.Token);
-            }
-            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { return; }
-            if (!_rtlEndpointGate.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
-            if (!selected.Success || selected.Value is null || docs.Revision != revision)
-            {
-                setMessage("REFUSED: exact RTL endpoint validation failed · previous accepted session retained.");
-                return;
-            }
-            StudioArtifactInspection? rtlArtifact = current.Artifacts.SingleOrDefault(item =>
-                item.Artifact.Id == rtlId && item.Artifact.Kind == StudioArtifactKind.SystemVerilog);
-            ArtifactDocumentIdentity? key = rtlArtifact is null ? null : ArtifactDocumentIdentity.Capture(
-                current, revision, rtlArtifact);
-            RtlArtifactDocument? rtlDocument = RtlWorkspaceProjection.From(current, revision).SingleOrDefault(item =>
-                item.Identity.HasExactIdentity(current.Project.ProjectId, revision, rtlId,
-                    root.RtlSha256 ?? string.Empty, "Code"));
-            if (key is null || rtlDocument?.CanDisplay != true)
-            {
-                setMessage("REFUSED: exact RTL artifact cannot be opened as a bounded code document.");
-                return;
-            }
-            int lineCount = RtlTextProjection.Create(rtlDocument.Text).Page(0).Count;
-            if (location.RtlLine > lineCount)
-            {
-                setMessage("REFUSED: mapped RTL line is outside the bounded code view.");
-                return;
-            }
-            DocumentWorkspace currentDocuments = _acceptedWorkspace.Documents;
-            DocumentWorkspace next = currentDocuments.OpenArtifact(current, key)
-                .SelectArtifactLine(key, location.RtlLine, lineCount);
-            AcceptedWorkspaceState? updated = _acceptedWorkspace.TryWithDocuments(
-                renderedWorkspace.Identity, currentDocuments, next);
-            if (updated is null) return;
-            PublishAccepted(updated);
-            setMessage("Opened exact mapped RTL location · " + location.RtlModule + "." +
-                location.RtlSignal + " @ " + location.RtlLine + ":" + location.RtlColumn +
-                " · CandidateOnly; verification NotRun.");
-        }
-
         Element RenderStage(WorkbenchView view, bool isSelected) => WorkspaceRouter.Render(view, isSelected,
             workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
@@ -2874,7 +2841,9 @@ internal sealed class StudioRoot : Component
             selectCSharpHlsRoot: rootId => _ = SelectCSharpHlsRootAsync(rootId),
             openCSharpHlsSource: OpenCSharpHlsSource,
             openCSharpHlsHwirEndpoint: OpenCSharpHlsHwirEndpoint,
-            openCSharpHlsRtlEndpoint: root => _ = OpenCSharpHlsRtlEndpointAsync(root),
+            openCSharpHlsRtlEndpoint: root => _ = SelectCSharpHlsRootAsync(root.RootId, rtlEndpoint: root),
+            importCSharp: isSelected && !busy && !_closing && !_rootOperations.CleanupUnconfirmed
+                ? () => _ = ShowHardwareImportAsync() : null,
             selectScheduledHwirNode: SelectScheduledHwirNode,
             savedScheduledVariants: variantDiscovery is { } available && ReferenceEquals(available.Session, workspace)
                 ? available.Entries : null,

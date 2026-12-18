@@ -133,7 +133,9 @@ internal static class RunPolicyPresentation
     public static string Availability(StudioCSharpHlsValidationMode mode, UiLanguage language) =>
         CSharpHlsRunPolicyCompatibility.AssessRoute(mode) switch
         {
-            StudioRunPolicyRouteStatus.PolicyPublicationUnavailable => UiStrings.Label("Blocked · NotRun", "Заблокирован · NotRun", language),
+            StudioRunPolicyRouteStatus.PolicyPublicationUnavailable =>
+                UiStrings.Label("Preflight blocked · NotRun", "Запуск заблокирован до исполнения · NotRun", language) +
+                " · CWHLS2010 · " + StudioPolicyRefusal.PublicationBlocker(mode),
             _ => UiStrings.Label("Refused · unknown mode", "Отказ · неизвестный режим", language)
         };
 

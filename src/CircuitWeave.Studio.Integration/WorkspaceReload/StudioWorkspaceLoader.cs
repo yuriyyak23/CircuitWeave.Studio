@@ -24,7 +24,7 @@ public sealed class StudioWorkspaceLoader
     private const int MaxPhysicalReportPreviewTotalBytes = 512 * 1024;
     private const int MaxYosysNetlistPreviews = 4;
     private const int MaxYosysNetlistPreviewTotalBytes = 8 * 1024 * 1024;
-    private readonly IStudioProjectReader _projects = new JsonStudioProjectReader();
+    private readonly JsonStudioProjectReader _projects = new();
     private readonly IStudioArtifactLocator _paths = new WorkspaceArtifactLocator();
     private readonly IStudioGraphReader _hwir = new HwirGraphImport();
     private readonly IVcdSignalCatalogReader _vcd = new VcdCatalogReader();
@@ -70,18 +70,21 @@ public sealed class StudioWorkspaceLoader
             string root = Path.GetDirectoryName(fullPath)!;
             // Read the pointer once. The same bytes are used by the manifest parser,
             // even when a publisher replaces the pointer while we copy artifacts.
-            byte[] pointerBytes = await ReadBoundedAsync(fullPath, 4 * 1024 * 1024,
-                cancellationToken).ConfigureAwait(false);
-            pinnedRoot = Path.Combine(Path.GetTempPath(), "cwstudio-readonly-" +
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(pinnedRoot);
-            string pinnedPointer = Path.Combine(pinnedRoot, "studio.project.json");
-            await File.WriteAllBytesAsync(pinnedPointer, pointerBytes, cancellationToken)
-                .ConfigureAwait(false);
+            using StudioSecureFileTree tree = StudioSecureFileTree.Open(root);
+            byte[] pointerBytes;
+            await using (FileStream pointer = tree.OpenRegularRead(Path.GetFileName(fullPath)))
+            {
+                long length = pointer.Length;
+                if (length is <= 0 or > StudioJson.MaxProjectBytes)
+                    return new(null, "Project manifest is empty or exceeds 4 MiB.");
+                pointerBytes = new byte[(int)length];
+                await pointer.ReadExactlyAsync(pointerBytes, cancellationToken).ConfigureAwait(false);
+                if (pointer.Length != length)
+                    return new(null, "Project manifest changed during capture.");
+            }
             if (_afterManifestCapture is not null)
                 await _afterManifestCapture(fullPath, cancellationToken).ConfigureAwait(false);
-            StudioLoadResult<StudioProjectManifest> manifestResult = await _projects.ReadAsync(pinnedPointer, cancellationToken)
-                .ConfigureAwait(false);
+            StudioLoadResult<StudioProjectManifest> manifestResult = _projects.ReadCaptured(pointerBytes, cancellationToken);
             if (!manifestResult.Success || manifestResult.Value is null)
                 return new(null, manifestResult.Error ?? "Project manifest rejected.");
 
@@ -111,6 +114,7 @@ public sealed class StudioWorkspaceLoader
                     declaredTotal += declared;
                 }
             }
+            pinnedRoot = Directory.CreateTempSubdirectory("cwstudio-readonly-").FullName;
             List<StudioArtifactInspection> inspections = new List<StudioArtifactInspection>();
             Dictionary<string, string> pinnedFiles = new Dictionary<string, string>(StringComparer.Ordinal);
             List<StudioPhysicalReportPreview> physicalReportPreviews = new List<StudioPhysicalReportPreview>();
@@ -140,35 +144,37 @@ public sealed class StudioWorkspaceLoader
                 bool hasYosysPreviewSlot = yosysCandidate && HasExactYosysNetlistPreviewPin(artifact) &&
                     yosysNetlistPreviews.Count < MaxYosysNetlistPreviews;
                 byte[]? yosysCandidateBytes = null;
-                if (allArtifactsPinned)
+                if (artifact.Sha256 is { Length: 64 } && artifact.ByteLength is >= 0)
                 {
                     // Secure reads deliberately fail closed on unsupported OS/architectures.
                     // Resolve the display path separately; it is not used to open bytes.
                     originalPath = _paths.ResolveExistingPath(root, artifact);
-                    relative = artifact.RelativePath.Replace('/', Path.DirectorySeparatorChar);
+                    relative = Path.GetRelativePath(root, originalPath);
                     pinnedPath = Path.Combine(pinnedRoot, relative);
                     if (artifact.ByteLength!.Value > artifactLimit)
                         throw new InvalidDataException(limitMessage);
-                    StudioVerifiedArtifact verified = await (_secureArtifactsForTests ?? _secureArtifacts).ReadVerifiedAsync(
-                        root, artifact, artifactLimit, cancellationToken).ConfigureAwait(false);
+                    StudioVerifiedArtifact verified = await (_secureArtifactsForTests ?? _secureArtifacts).ReadFromTreeAsync(
+                        tree, artifact, artifactLimit, cancellationToken).ConfigureAwait(false);
+                    ReadOnlyMemory<byte> content = verified.Content;
                     count = verified.ByteLength;
                     digest = verified.Sha256;
                     if (hasPreviewSlot && count <= MaxPhysicalReportPreviewBytes &&
                         count <= MaxPhysicalReportPreviewTotalBytes - physicalReportPreviewBytes)
-                        physicalCandidateBytes = verified.Content.ToArray();
+                        physicalCandidateBytes = content.ToArray();
                     if (hasYosysPreviewSlot && count <= YosysNetlistPreviewReader.MaximumBytes &&
                         count <= MaxYosysNetlistPreviewTotalBytes - yosysNetlistPreviewBytes)
-                        yosysCandidateBytes = verified.Content.ToArray();
+                        yosysCandidateBytes = content.ToArray();
                     Directory.CreateDirectory(Path.GetDirectoryName(pinnedPath)!);
-                    await File.WriteAllBytesAsync(pinnedPath, verified.Content, cancellationToken)
-                        .ConfigureAwait(false);
+                    await using FileStream destination = new(pinnedPath, FileMode.CreateNew, FileAccess.Write,
+                        FileShare.None, 64 * 1024, FileOptions.Asynchronous);
+                    await destination.WriteAsync(content, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
                     originalPath = _paths.ResolveExistingPath(root, artifact);
                     relative = Path.GetRelativePath(root, originalPath);
                     pinnedPath = Path.Combine(pinnedRoot, relative);
-                    (digest, count) = await CopyAndHashAsync(originalPath, pinnedPath,
+                    (digest, count) = await CopyAndHashAsync(tree, relative, originalPath, pinnedPath,
                         artifactLimit, cancellationToken, limitMessage, _afterArtifactChunkCopied).ConfigureAwait(false);
                     if (hasPreviewSlot && count <= MaxPhysicalReportPreviewBytes &&
                         count <= MaxPhysicalReportPreviewTotalBytes - physicalReportPreviewBytes)
@@ -269,6 +275,10 @@ public sealed class StudioWorkspaceLoader
                     return new(null, "Design index requires a manifest byte pin.");
                 byte[] indexBytes = await ReadBoundedAsync(pinnedFiles[indexInspection.Artifact.Id],
                     2 * 1024 * 1024, cancellationToken).ConfigureAwait(false);
+                if (indexBytes.LongLength != indexInspection.ActualSize ||
+                    !string.Equals(Convert.ToHexString(SHA256.HashData(indexBytes)), indexInspection.ActualSha256,
+                        StringComparison.OrdinalIgnoreCase))
+                    return new(null, "Design index changed after capture.");
                 capturedIndex = new(indexBytes, inspections);
                 previewGraphId = capturedIndex.ResolvePreview(previewGraphId);
             }
@@ -298,8 +308,7 @@ public sealed class StudioWorkspaceLoader
                 if (!hwir.Success || hwir.Value is null)
                     return new(null, "HWIR import failed: " + hwir.Error);
                 graph = hwir.Value with { Trust = StudioDocumentTrust.StructuralOnly,
-                    Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof.",
-                    Nodes = Array.AsReadOnly(hwir.Value.Nodes.ToArray()), Edges = Array.AsReadOnly(hwir.Value.Edges.ToArray()) };
+                    Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof." };
             }
             if (syntheticAluExperiment is { } experiment &&
                 (!string.Equals(project.ProjectId, "synthetic-8080-style-alu-u4-20261213", StringComparison.Ordinal) ||
@@ -307,7 +316,10 @@ public sealed class StudioWorkspaceLoader
                 return new(null, "Synthetic ALU experiment identity/top does not match the imported project graph.");
 
             StudioImportedSourceMap? sourceMap = null;
-            StudioArtifactInspection? source = inspections.FirstOrDefault(a => a.Artifact.Kind == StudioArtifactKind.SourceMap);
+            var sourceMaps = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.SourceMap).Take(2).ToArray();
+            if (sourceMaps.Length > 1)
+                return new(null, "Ambiguous source maps. A unique source-map artifact is required for graph navigation.");
+            StudioArtifactInspection? source = sourceMaps.SingleOrDefault();
             if (source is not null)
             {
                 sourceMap = await ReadSourceMapAsync(pinnedFiles[source.Artifact.Id], cancellationToken)
@@ -660,7 +672,7 @@ public sealed class StudioWorkspaceLoader
                 "Source-to-RTL names remain unqualified until compiler evidence is available."
             };
             if (!allArtifactsPinned)
-                diagnostics.Add("Legacy artifact admission: one or more artifacts lack a complete SHA-256/byte-length pin; path-based reads were used, filesystem race resistance is unavailable, and artifact-set coherence is unavailable.");
+                diagnostics.Add("Legacy artifact admission: one or more artifacts lack a complete SHA-256/byte-length pin; artifact-set coherence is unavailable.");
             if (sourceInventoryUnavailable)
                 diagnostics.Add("Source inventory/captured-source linkage is unavailable or unsupported; no source bytes were joined to project artifacts.");
             if (mlirArtifacts.Length > 8)
@@ -696,7 +708,7 @@ public sealed class StudioWorkspaceLoader
             StudioPublishedBuildState? buildState = null;
             if (hwirArtifact is not null)
             {
-            await TryCaptureDiagnosticSidecarsAsync(root, pinnedRoot, hwirArtifact.AbsolutePath, cancellationToken).ConfigureAwait(false);
+            await TryCaptureDiagnosticSidecarsAsync(tree, root, pinnedRoot, hwirArtifact.AbsolutePath, cancellationToken).ConfigureAwait(false);
             StudioLoadResult<StudioPublishedBuildState> state = await _buildState.ReadAsync(pinnedRoot, pinnedHwir!, project.ProjectId,
                 cancellationToken).ConfigureAwait(false);
             if (state.Success)
@@ -2210,7 +2222,7 @@ public sealed class StudioWorkspaceLoader
     }
 
     private async Task TryCaptureDiagnosticSidecarsAsync(
-        string root, string pinnedRoot, string originalHwir, CancellationToken cancellationToken)
+        StudioSecureFileTree tree, string root, string pinnedRoot, string originalHwir, CancellationToken cancellationToken)
     {
         string originalDir = Path.GetDirectoryName(originalHwir)!;
         foreach ((string fileName, int maximumBytes) in new[]
@@ -2229,7 +2241,7 @@ public sealed class StudioWorkspaceLoader
                     new StudioArtifactReference("diagnostic-sidecar", StudioArtifactKind.VerificationReport, relative));
                 pinned = Path.Combine(pinnedRoot, Path.GetRelativePath(root, checkedPath));
                 if (!File.Exists(pinned))
-                    await CopyAndHashAsync(checkedPath, pinned, maximumBytes, cancellationToken)
+                    await CopyAndHashAsync(tree, relative, checkedPath, pinned, maximumBytes, cancellationToken)
                         .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -2336,20 +2348,17 @@ public sealed class StudioWorkspaceLoader
     }
 
     private static async Task<(string Hash, long Length)> CopyAndHashAsync(
-        string sourcePath, string pinnedPath, long limit, CancellationToken token,
+        StudioSecureFileTree tree, string relative, string sourcePath, string pinnedPath, long limit, CancellationToken token,
         string limitMessage = "Artifact exceeds 32 MiB inspection limit.",
         Func<string, long, CancellationToken, Task>? afterChunkCopied = null)
     {
-        if ((File.GetAttributes(sourcePath) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("Artifact became a symbolic link.");
-        await using FileStream input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete, 64 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using FileStream input = tree.OpenRegularRead(relative);
+        long initialLength = input.Length;
         token.ThrowIfCancellationRequested();
         // An initial size check avoids creating or writing a staged copy when the
         // current file can never fit. The streaming check below remains authoritative
         // because the source may grow after this observation.
-        if (input.Length > limit) throw new InvalidDataException(limitMessage);
+        if (initialLength > limit) throw new InvalidDataException(limitMessage);
         Directory.CreateDirectory(Path.GetDirectoryName(pinnedPath)!);
         await using FileStream output = new FileStream(pinnedPath, FileMode.CreateNew, FileAccess.Write,
             FileShare.None, 64 * 1024, FileOptions.Asynchronous);
@@ -2357,8 +2366,8 @@ public sealed class StudioWorkspaceLoader
                 limitMessage, afterChunkCopied is null ? null :
                     (length, callbackToken) => afterChunkCopied(sourcePath, length, callbackToken))
             .ConfigureAwait(false);
-        if ((File.GetAttributes(sourcePath) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("Artifact became a symbolic link.");
+        if (captured.Length != initialLength || input.Length != initialLength)
+            throw new InvalidDataException("Artifact changed size during capture.");
         return captured;
     }
 

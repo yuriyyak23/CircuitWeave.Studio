@@ -76,6 +76,9 @@ public sealed record CSharpHlsProjectCaptureRun(byte[] CaptureBytes, string Capt
 /// <summary>Runs Core's evaluated project capture from a separately pinned Linux SDK bundle.</summary>
 public static partial class CSharpHlsProducerHost
 {
+    public static IReadOnlyList<string> CaptureTargetFrameworks { get; } =
+        Array.AsReadOnly(new[] { "net10.0", "net11.0" });
+
     private const string CaptureHostReceiptSchema = "circuitweave.studio.csharp-hls-project-capture-host-receipt/v1";
     private const int MaximumProjectFiles = 2048;
     private const int MaximumProjectDirectories = 20_000;
@@ -101,7 +104,7 @@ public static partial class CSharpHlsProducerHost
         ArgumentNullException.ThrowIfNull(approve);
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("Pinned Core project capture currently supports Windows x64 to WSL x64 only.");
-        if (targetFramework is not ("net10.0" or "net11.0") || configuration is not ("Debug" or "Release"))
+        if (!CaptureTargetFrameworks.Contains(targetFramework, StringComparer.Ordinal) || configuration is not ("Debug" or "Release"))
             throw new InvalidDataException("Core project capture requires net10.0/net11.0 and Debug/Release.");
         if (!string.Equals(producerProfile.Distribution, systemProfile.Distribution, StringComparison.Ordinal))
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
@@ -127,7 +130,7 @@ public static partial class CSharpHlsProducerHost
         YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(
             systemProfile, cancellationToken).ConfigureAwait(false);
 
-        DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-project-capture-", compactPath: true);
+        DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-project-capture-", compactPath: true);
         string stageRoot = stage.FullName;
         bool cleanupConfirmed = true;
         List<PinnedRuntimeLease> leases = new();
@@ -330,13 +333,11 @@ public static partial class CSharpHlsProducerHost
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
             cleanupConfirmed = false;
-            PrivateWindowsToolStage.AbandonHls(stageRoot);
             throw;
         }
         finally
         {
-            foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false);
-            if (cleanupConfirmed) RemoveStage(stageRoot);
+            await PrivateWindowsToolStage.ReleaseStageAsync(stageRoot, cleanupConfirmed, leases).ConfigureAwait(false);
         }
     }
 

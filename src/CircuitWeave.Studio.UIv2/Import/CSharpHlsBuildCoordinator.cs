@@ -81,7 +81,7 @@ internal sealed class CSharpHlsProjectCaptureDraft
 
     // These are current host-supported manual hints, not discovered project TFMs.
     internal static bool IsSupportedTargetHint(string? targetFramework) =>
-        targetFramework is "net10.0" or "net11.0";
+        targetFramework is not null && CSharpHlsProducerHost.CaptureTargetFrameworks.Contains(targetFramework, StringComparer.Ordinal);
 
     internal string RequireTargetHint(string? targetFramework) =>
         IsSupportedTargetHint(targetFramework) ? targetFramework! :

@@ -147,7 +147,8 @@ public static class StudioJson
                 throw new JsonException("Artifact sha256 must be 64 lowercase hex characters.");
             NullableInteger(artifact, "byteLength", 0, long.MaxValue);
             NullableString(artifact, "mediaType", 256);
-            if (path.StartsWith("snapshots/", StringComparison.Ordinal) &&
+            if ((path.StartsWith("snapshots/", StringComparison.Ordinal) ||
+                 path.StartsWith("snapshots\\", StringComparison.Ordinal)) &&
                 (sha is null || !HasNonNull(artifact, "byteLength")))
                 throw new JsonException("Immutable snapshots require sha256 and byteLength.");
         }

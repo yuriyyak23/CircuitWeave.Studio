@@ -100,39 +100,39 @@ internal static class WorkspaceRouter
                 cancelImportTemplate, saveImportTemplate)),
         WorkbenchView.Sources => RamCatalogPage.Wrap(session, stale, 1, Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
-                sourceEditor, saveSourceEditor, language))
-            .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+                sourceEditor, saveSourceEditor, importCSharp, openCSharpHlsHwirEndpoint, openCSharpHlsRtlEndpoint, language))
+            .WithKey("s01:" + StageIdentity(session, revision))),
         WorkbenchView.Bindings => RamCatalogPage.Wrap(session, stale, 2, Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
                 selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts, changeBindingArtifacts,
-                language))
-            .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+                importCSharp, language))
+            .WithKey("bindings:" + StageIdentity(session, revision))),
         WorkbenchView.Hwir => RamCatalogPage.Wrap(session, stale, 3, Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision,
                 language, graphvizReady, runGraphviz, saveGraphvizSvg))
-            .WithKey("s03:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
+            .WithKey("s03:" + StageIdentity(session, revision) +
                 ":graphviz:" + (GraphvizActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable"))),
         WorkbenchView.Optimization => RamCatalogPage.Wrap(session, stale, 4, Microsoft.UI.Reactor.Factories.Component<
-            OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
-            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision, OpenProducer: importCSharp))
+            .WithKey("s04:" + StageIdentity(session, revision)),
             openedRamVariants, ramDiscoveryStatus, discoverRamVariants, openRamVariant, resumeRamVariant),
         WorkbenchView.Rtl => RamCatalogPage.Wrap(session, stale, 5, Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
                 toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,
                 runIverilogCompileCheck, preparePhysical))
-            .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
+            .WithKey("s05:" + StageIdentity(session, revision) +
                 ":verible:" + (VeribleActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable") +
                 ":format:" + (VeribleActionPolicy.FormatProfileIdentity(toolProfile) ?? "unavailable") +
                 ":iverilog:" + (IverilogActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable"))),
         WorkbenchView.Simulation => RamCatalogPage.Wrap(session, stale, 6, Microsoft.UI.Reactor.Factories.Component<
             SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode,
                 toolProfile, toolsLoading, prepareGtkWave, openGtkWave))
-            .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+            .WithKey("s06:" + StageIdentity(session, revision))),
         WorkbenchView.Verification => RamCatalogPage.Wrap(session, stale, 7, Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,
                 selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline))
-            .WithKey("s07:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+            .WithKey("s07:" + StageIdentity(session, revision))),
         WorkbenchView.Physical => RamCatalogPage.Wrap(session, stale, 8, Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,
                 ToolProfile: toolProfile, ToolsLoading: toolsLoading,
@@ -148,7 +148,7 @@ internal static class WorkspaceRouter
                 PowerResult: physicalPowerResult, CancelPower: cancelPhysicalPower,
                 RunOpenSta: runPhysicalOpenSta, OpenStaRunning: physicalOpenStaRunning,
                 OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta, Handoff: physicalHint, Operation: physicalOperation))
-            .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision)),
+            .WithKey("s08:" + StageIdentity(session, revision))),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,
@@ -160,9 +160,12 @@ internal static class WorkspaceRouter
             ComparisonWorkspacePage, ComparisonPageProps>(compareProps),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
             DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale, revision))
-            .WithKey("diagnostics:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            .WithKey("diagnostics:" + StageIdentity(session, revision)),
         _ => Microsoft.UI.Reactor.Factories.TextBlock("Unknown view")
     };
+    private static string StageIdentity(StudioWorkspaceSession? session, long revision) =>
+        $"{revision}:{session?.Project.ProjectId}:{session?.SelectedCSharpHlsRootId}";
+
     internal static Element RenderArtifact(ArtifactDocumentIdentity key,
         StudioWorkspaceSession? session, bool stale, long revision,
         int? line, Action<int> selectLine) => Microsoft.UI.Reactor.Factories.Component<

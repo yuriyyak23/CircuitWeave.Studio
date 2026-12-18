@@ -30,33 +30,57 @@ internal static class PrivateWindowsToolStage
         }
     }
 
-    // Only the HLS hosts transfer a directory between preview, execution and publication.
-    // Keep its no-delete handle alive across all three, including gaps between runtime leases.
+    // Keep a no-delete handle across stage creation, execution and publication, including
+    // gaps between runtime leases. Only the original owner may remove this directory.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,
-        Microsoft.Win32.SafeHandles.SafeFileHandle> HlsRoots = new(StringComparer.Ordinal);
+        Microsoft.Win32.SafeHandles.SafeFileHandle> OwnedRoots = new(StringComparer.Ordinal);
 
     [SupportedOSPlatform("windows")]
-    internal static DirectoryInfo CreateHls(string prefix, bool compactPath = false)
+    internal static DirectoryInfo CreateOwned(string prefix, bool compactPath = false)
     {
         DirectoryInfo stage = Create(prefix, compactPath);
         var lease = PinnedRuntimeLease.HoldStageRoot(stage.FullName);
-        if (HlsRoots.TryAdd(stage.FullName, lease)) return stage;
+        if (OwnedRoots.TryAdd(stage.FullName, lease)) return stage;
         lease.Dispose();
-        throw new IOException("Duplicate private HLS stage ownership.");
+        throw new IOException("Duplicate private tool stage ownership.");
     }
 
     // Never walk or delete a stage while a guest process could still be writing to it.
-    internal static void AbandonHls(string path)
+    internal static void AbandonOwned(string path)
     {
-        if (HlsRoots.TryRemove(path, out var handle)) handle.Dispose();
+        if (OwnedRoots.TryRemove(path, out var handle)) handle.Dispose();
     }
 
-    internal static void RemoveHls(string path)
+    internal static async Task ReleaseStageAsync(string? stageRoot, bool processCleanupConfirmed,
+        IReadOnlyList<PinnedRuntimeLease> leases)
+    {
+        Exception? failure = null;
+        for (int i = leases.Count - 1; i >= 0; i--)
+        {
+            try { await leases[i].DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { failure ??= ex; }
+        }
+        if (failure is not null || !processCleanupConfirmed)
+        {
+            if (stageRoot is not null) AbandonOwned(stageRoot);
+            if (failure is not null)
+                throw new WslCleanupUnconfirmedException("Runtime lease cleanup unconfirmed. Stage retained.", failure);
+            return;
+        }
+        if (stageRoot is null) return;
+        try { RemoveOwned(stageRoot); }
+        catch (Exception ex)
+        {
+            throw new WslCleanupUnconfirmedException("WSL stage cleanup could not be confirmed.", ex);
+        }
+    }
+
+    internal static void RemoveOwned(string path)
     {
         if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("Private HLS staging requires Windows ACLs.");
-        if (!HlsRoots.TryRemove(path, out var lease))
-            throw new UnauthorizedAccessException("No live private HLS stage lease.");
+            throw new PlatformNotSupportedException("Private tool staging requires Windows ACLs.");
+        if (!OwnedRoots.TryRemove(path, out var lease))
+            throw new UnauthorizedAccessException("No live private tool stage lease.");
         using (lease)
         {
             SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
@@ -73,7 +97,7 @@ internal static class PrivateWindowsToolStage
                 foreach (var entry in parent.EnumerateFileSystemInfos())
                 {
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                        throw new UnauthorizedAccessException("Reparse point in private HLS stage.");
+                        throw new UnauthorizedAccessException("Reparse point in private tool stage.");
                     if (entry is DirectoryInfo child) pending.Push(child);
                 }
             }

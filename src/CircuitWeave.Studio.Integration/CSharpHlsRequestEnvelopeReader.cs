@@ -39,7 +39,6 @@ public static class CSharpHlsRequestEnvelopeReader
 {
     private const string ScalarProfile = "hwp-scalar-v1";
     private const string PackedProfile = "hwp-packed-transition-v1";
-    private const string RequestPrefix = "circuitweave.csharp-hls-request/v";
     private static readonly JsonSerializerOptions Wire = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 16,
@@ -70,10 +69,8 @@ public static class CSharpHlsRequestEnvelopeReader
             if (root.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Request envelope must be an object.");
             string schema = Text(root, "schemaVersion"), profile = Text(root, "profileId");
-            if (!schema.StartsWith(RequestPrefix, StringComparison.Ordinal) ||
-                !int.TryParse(schema.AsSpan(RequestPrefix.Length), out int version) || version is < 2 or > 17 ||
-                schema != RequestPrefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
-                profile != (packed ? PackedProfile : ScalarProfile))
+            _ = StudioCSharpHlsRequestCaptureScope.RequestVersion(schema);
+            if (profile != (packed ? PackedProfile : ScalarProfile))
                 throw new InvalidDataException("Unsupported or mismatched request form/schema/profile.");
             if (root.TryGetProperty("transition", out _) || root.TryGetProperty("request", out _) ||
                 root.TryGetProperty("requestSha256", out _))

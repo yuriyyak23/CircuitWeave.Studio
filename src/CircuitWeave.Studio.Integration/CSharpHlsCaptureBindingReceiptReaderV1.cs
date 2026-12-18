@@ -38,8 +38,6 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
     public const string Schema = "hardwarebridge/csc-request-binding-receipt/v1";
     public const string SnapshotDomain = "hardwarebridge/core-hls-compilation-snapshot/v1";
     public const int MaximumReceiptBytes = 32 * 1024;
-    private const int MaximumRequestBytes = 384 * 1024 * 1024;
-    private const string RequestPrefix = "circuitweave.csharp-hls-request/v";
     private static readonly JsonSerializerOptions Wire = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 2,
@@ -106,7 +104,7 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
 
     private static void VerifyRequest(ReadOnlyMemory<byte> bytes, StudioCSharpHlsCaptureBindingExpectedV1 expected)
     {
-        if (bytes.Length is < 1 or > MaximumRequestBytes || Sha(bytes.Span) != expected.RequestSha256)
+        if (bytes.Length is < 1 or > StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes || Sha(bytes.Span) != expected.RequestSha256)
             throw new InvalidDataException("Frozen request byte pin mismatch.");
         if (!Enum.IsDefined(expected.RequestForm))
             throw new InvalidDataException("Unknown capture binding request form.");
@@ -120,9 +118,7 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
         string schema = Text(root, "schemaVersion"), profile = Text(root, "profileId");
         // Capture identity starts at request v10. This is only a digest/profile
         // cross-check, not an extension of the legacy execution version gate.
-        if (!schema.StartsWith(RequestPrefix, StringComparison.Ordinal) ||
-            !int.TryParse(schema.AsSpan(RequestPrefix.Length), out int version) || version is < 10 or > 17 ||
-            schema != RequestPrefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
+        if (StudioCSharpHlsRequestCaptureScope.RequestVersion(schema) < 10 ||
             profile != (expected.RequestForm == StudioCSharpHlsCaptureRequestForm.DirectPacked
                 ? "hwp-packed-transition-v1" : "hwp-scalar-v1"))
             throw new InvalidDataException("Capture binding request schema/profile mismatch.");

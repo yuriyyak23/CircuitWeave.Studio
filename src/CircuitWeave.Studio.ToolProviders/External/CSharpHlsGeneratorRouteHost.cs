@@ -325,7 +325,7 @@ public static class CSharpHlsGeneratorRouteHost
 
         long minimumFree = checked(runtime.TotalBytes + captureBytes.Length + semanticContextBytes.Length +
             hostPins.LongLength + trustedKey.LongLength + 128L * 1024 * 1024);
-        DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-generator-route-", compactPath: true);
+        DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-generator-route-", compactPath: true);
         string stageRoot = stage.FullName;
         bool cleanupConfirmed = true;
         try
@@ -451,7 +451,7 @@ public static class CSharpHlsGeneratorRouteHost
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
             cleanupConfirmed = false;
-            PrivateWindowsToolStage.AbandonHls(stageRoot);
+            PrivateWindowsToolStage.AbandonOwned(stageRoot);
             throw;
         }
         finally

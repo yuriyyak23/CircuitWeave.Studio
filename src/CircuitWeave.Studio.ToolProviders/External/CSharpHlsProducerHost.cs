@@ -762,7 +762,7 @@ public static partial class CSharpHlsProducerHost
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
         if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
         cancellationToken.ThrowIfCancellationRequested();
-        DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-csharp-hls-");
+        DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
             systemProfile, system.IdentitySha256,
@@ -804,7 +804,7 @@ public static partial class CSharpHlsProducerHost
             profile, cancellationToken).ConfigureAwait(false);
         await VerifyWslFirtoolRuntimeAsync(new BoundedProcessRunner(), profile, firtoolRuntime,
             cancellationToken).ConfigureAwait(false);
-        DirectoryInfo stage = PrivateWindowsToolStage.CreateHls("cw-csharp-hls-request-");
+        DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-csharp-hls-request-");
         string stageRoot = stage.FullName;
         bool cleanupConfirmed = true;
         List<PinnedRuntimeLease> leases = new();
@@ -977,14 +977,11 @@ public static partial class CSharpHlsProducerHost
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
             cleanupConfirmed = false;
-            PrivateWindowsToolStage.AbandonHls(stageRoot);
             throw;
         }
         finally
         {
-            foreach (PinnedRuntimeLease lease in leases.AsEnumerable().Reverse())
-                await lease.DisposeAsync().ConfigureAwait(false);
-            if (cleanupConfirmed) RemoveStage(stageRoot);
+            await PrivateWindowsToolStage.ReleaseStageAsync(stageRoot, cleanupConfirmed, leases).ConfigureAwait(false);
         }
     }
 
@@ -1985,7 +1982,7 @@ public static partial class CSharpHlsProducerHost
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
             processCleanupFailure = ex;
-            PrivateWindowsToolStage.AbandonHls(stageRoot);
+            PrivateWindowsToolStage.AbandonOwned(stageRoot);
             throw;
         }
         catch (CSharpHlsHostException error) when (error.Kind is (CSharpHlsHostFailure.PublicationFailed or
@@ -2013,6 +2010,7 @@ public static partial class CSharpHlsProducerHost
                 try { await lease.DisposeAsync().ConfigureAwait(false); }
                 catch (Exception ex) { leaseReleaseFailure ??= ex; }
             }
+            if (leaseReleaseFailure is not null) PrivateWindowsToolStage.AbandonOwned(stageRoot);
             preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure);
         }
     }
@@ -3354,7 +3352,7 @@ public static partial class CSharpHlsProducerHost
     {
         try
         {
-            PrivateWindowsToolStage.RemoveHls(root);
+            PrivateWindowsToolStage.RemoveOwned(root);
         }
         catch (Exception ex)
         { throw new ToolCleanupUnconfirmedException("Core C# HLS staging cleanup unconfirmed.", ex); }

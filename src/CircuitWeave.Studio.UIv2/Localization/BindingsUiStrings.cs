@@ -8,6 +8,9 @@ internal static class BindingsUiStrings
     private static readonly IReadOnlyDictionary<string, string> Russian =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["RAM constraints…"] = "Ограничения RAM…",
+            ["Configure operator budget, enabled edges and II for a new Core request. Accepted bindings remain read-only."] =
+                "Настройте бюджет операторов, активные фронты и II для нового запроса Core. Принятые привязки доступны только для чтения.",
             ["Bindings & IP"] = "Привязки и IP",
             ["No project"] = "Нет проекта",
             ["Open a validated studio.project.json."] = "Откройте проверенный studio.project.json.",

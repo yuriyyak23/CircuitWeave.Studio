@@ -16,7 +16,7 @@ internal sealed record SessionPageProps(StudioWorkspaceSession? Session, bool St
     long Revision = 0, string? SelectedHwirNode = null,
     ToolProfileSnapshot? ToolProfile = null, bool ToolsLoading = false,
     Func<StudioWorkspaceSession, long, string, string, CancellationToken, Task<ViewerOpenResult>>? PrepareGtkWave = null,
-    Func<StudioWorkspaceSession, long, ViewerLaunchPreview, CancellationToken, Task<ViewerOpenResult>>? OpenGtkWave = null);
+    Func<StudioWorkspaceSession, long, ViewerLaunchPreview, CancellationToken, Task<ViewerOpenResult>>? OpenGtkWave = null, Action? OpenProducer = null);
 internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale,
     string? SelectedId, Action<string> SelectNode, long Revision,
     UiLanguage Language = UiLanguage.English, bool GraphvizReady = false,
@@ -26,13 +26,14 @@ internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Sta
     long Revision, Action OpenPublication, Action<SourceWorkspaceSelection?> ShowSourceDetails,
     SourceComparisonPin? Pinned, Action<SourceComparisonPin?> Pin,
     SourceEditorUiState EditorState, Action<SourceEditorUiState> SaveEditorState,
+    Action? OpenProducer, Action<StudioCSharpHlsRoot>? OpenHwirEndpoint, Action<StudioCSharpHlsRoot>? OpenRtlEndpoint,
     UiLanguage Language = UiLanguage.English);
 internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingMatrixSnapshot? Matrix, bool Stale, long Revision,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,
     Action<WorkbenchView> Navigate,
     Action<string, string?> SelectArtifacts, bool ArtifactChoiceBusy,
-    Action CancelArtifactChoice, Action ChangeArtifactChoice,
+    Action CancelArtifactChoice, Action ChangeArtifactChoice, Action? OpenProducer,
     UiLanguage Language = UiLanguage.English);
 internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale, long Revision,
     ToolProfileSnapshot? ToolProfile = null, bool ToolsLoading = false,

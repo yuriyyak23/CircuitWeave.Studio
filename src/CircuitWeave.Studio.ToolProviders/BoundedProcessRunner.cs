@@ -13,7 +13,8 @@ public sealed class ToolLaunchSpec
     public IReadOnlyDictionary<string, string> Environment { get; }
     public int MaximumOutputBytesPerStream { get; }
     public int MaximumInputBytes { get; }
-    public byte[]? StandardInput { get; }
+    private readonly byte[]? _standardInput;
+    public byte[]? StandardInput => _standardInput?.ToArray();
     public string ExecutableSha256 { get; }
     internal External.AppContainerInputTreeManifest? AppContainerInputTree { get; }
 
@@ -32,7 +33,7 @@ public sealed class ToolLaunchSpec
         MaximumInputBytes = maximumInputBytes;
         if (standardInput is { Length: > 0 } && standardInput.Length > maximumInputBytes)
             throw new InvalidDataException("Standard input exceeds its byte budget.");
-        StandardInput = standardInput?.ToArray();
+        _standardInput = standardInput?.ToArray();
         ExecutableSha256 = executableSha256;
         AppContainerInputTree = appContainerInputTree;
     }
@@ -92,27 +93,57 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quotaExceeded.Token);
         PipeCapture stdout = new PipeCapture(launch.MaximumOutputBytesPerStream, quotaExceeded);
         PipeCapture stderr = new PipeCapture(launch.MaximumOutputBytesPerStream, quotaExceeded);
-        Task[] tasks = [];
-        bool completed = false;
         using Process process = new Process { StartInfo = start };
+        List<Task> tasks = new(4);
+        int killFailed = 0;
+        Exception? pumpFailure = null;
+        void Stop()
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or
+                AggregateException or NotSupportedException)
+            {
+                Interlocked.Exchange(ref killFailed, 1);
+            }
+        }
+        bool completed = false;
         if (!process.Start())
             throw new IOException("Native process could not start");
         try
         {
-            using CancellationTokenRegistration termination = linked.Token.Register(() => KillProcessTree(process));
+            using CancellationTokenRegistration termination = linked.Token.Register(Stop);
             _afterProcessStart?.Invoke(launch);
             // Start both readers before pumping input: the child may fill an output pipe
             // before it consumes stdin. Any failed pump must also stop the other pumps.
             Task Guard(Task task) => task.ContinueWith(t =>
             {
-                if (t.IsFaulted) linked.Cancel();
+                if (t.Exception is { } error && !linked.IsCancellationRequested)
+                {
+                    Interlocked.CompareExchange(ref pumpFailure, error.GetBaseException(), null);
+                    linked.Cancel();
+                }
                 return t;
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
-            tasks = [Guard(stdout.DrainAsync(process.StandardOutput.BaseStream, linked.Token)),
-                Guard(stderr.DrainAsync(process.StandardError.BaseStream, linked.Token)),
-                Guard(PumpInputAsync(process, launch.StandardInput, linked.Token)),
-                process.WaitForExitAsync(linked.Token)];
-            await Task.WhenAll(tasks);
+            tasks.Add(Guard(stdout.DrainAsync(process.StandardOutput.BaseStream, linked.Token)));
+            tasks.Add(Guard(stderr.DrainAsync(process.StandardError.BaseStream, linked.Token)));
+            tasks.Add(Guard(PumpInputAsync(process, launch.StandardInput, linked.Token)));
+            tasks.Add(process.WaitForExitAsync(linked.Token));
+            // A pump may remain blocked after cancellation. Enter bounded cleanup even then.
+            Task completion = Task.WhenAll(tasks);
+            try { await completion.WaitAsync(linked.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                _ = completion.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                if (Volatile.Read(ref pumpFailure) is { } failure)
+                    throw new IOException("Tool input or output transfer failed.", failure);
+                throw;
+            }
+            linked.Token.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref killFailed) != 0)
+                throw new ToolCleanupUnconfirmedException("Tool process tree termination unconfirmed.");
             completed = true;
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested || quotaExceeded.IsCancellationRequested)
@@ -124,7 +155,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         {
             if (!completed)
             {
-                KillProcessTree(process);
+                Stop();
                 linked.Cancel();
                 try
                 {
@@ -134,7 +165,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                 catch (Exception) { /* Pump tasks can legitimately finish as cancelled/faulted. */ }
                 // Root exit and completion of the bounded pumps are observable;
                 // detached descendants still require OS containment, not this check.
-                if (!process.HasExited || tasks.Any(task => !task.IsCompleted))
+                if (Volatile.Read(ref killFailed) != 0 || !process.HasExited || tasks.Any(task => !task.IsCompleted))
                     throw new ToolCleanupUnconfirmedException("Bounded process root or pipe cleanup unconfirmed.");
             }
         }
@@ -153,13 +184,6 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             }
         }
         finally { process.StandardInput.Close(); }
-    }
-
-    private static void KillProcessTree(Process process)
-    {
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        catch (InvalidOperationException) { }
-        catch (System.ComponentModel.Win32Exception) { }
     }
 
     private sealed class PipeCapture(int limit, CancellationTokenSource quotaExceeded)

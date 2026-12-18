@@ -1766,8 +1766,8 @@ internal static class HardwareSourceExportDialog
             if (Retired()) return;
 
             ComboBox targetFrameworkPicker = new() { MinWidth = 180, PlaceholderText = "Choose target framework" };
-            targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = "net10.0" });
-            targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = "net11.0" });
+            foreach (string framework in CSharpHlsProducerHost.CaptureTargetFrameworks)
+                targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = framework });
             ContentDialog targetDialog = new()
             {
                 XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -2142,7 +2142,8 @@ internal static class HardwareSourceExportDialog
         header.Children.Add(inputText); header.Children.Add(scopeText);
         string requestedModeLabel = requestedMode is null ? "LegacyStrict" :
             Enum.IsDefined(requestedMode.Value) ? requestedMode.Value.ToString() : "Invalid";
-        string effectiveModeLabel = requestedMode is null ? "NotEstablished" : "null · Blocked";
+        string effectiveModeLabel = requestedMode is null ? "NotEstablished" :
+            "null · " + RunPolicyPresentation.Availability(requestedMode.Value, language);
         header.Children.Add(new TextBlock
         {
             Text = "Requested validation mode: " + requestedModeLabel +

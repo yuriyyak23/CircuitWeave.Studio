@@ -64,6 +64,15 @@ public sealed class StudioSecureArtifactReader
         long maxBytes = HardMaximumBytes,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        using StudioSecureFileTree tree = StudioSecureFileTree.Open(projectDirectory);
+        return await ReadFromTreeAsync(tree, artifact, maxBytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<StudioVerifiedArtifact> ReadFromTreeAsync(
+        StudioSecureFileTree tree, StudioArtifactReference artifact, long maxBytes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(artifact);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -77,21 +86,7 @@ public sealed class StudioSecureArtifactReader
             throw new InvalidDataException(
                 "Secure read requires a SHA-256; snapshots additionally require declared byte length.");
 
-        string root = ArtifactPathPolicy.GetWorkspaceRoot(projectDirectory);
-        SafeFileHandle fileHandle;
-        if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
-        {
-            using SafeFileHandle rootHandle = LinuxOpenAt2.OpenWorkspaceDirectory(root);
-            fileHandle = LinuxOpenAt2.OpenRegularFile(rootHandle, string.Join('/', segments));
-        }
-        else if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
-        {
-            fileHandle = WindowsNoFollowArtifactReader.OpenRegularFile(root, segments, _afterWindowsDirectoryOpen);
-        }
-        else
-            throw new PlatformNotSupportedException(
-                "Secure handle-open requires Linux x64 openat2 or Windows x64 handle-relative no-follow opens.");
-
+        SafeFileHandle fileHandle = tree.OpenHandle(artifact.RelativePath, _afterWindowsDirectoryOpen);
         using (fileHandle)
         {
         int fd = OperatingSystem.IsLinux() ? fileHandle.DangerousGetHandle().ToInt32() : -1;
@@ -178,12 +173,8 @@ public sealed class StudioSecureFileTree : IDisposable
             afterWindowsDirectoryOpen ?? throw new ArgumentNullException(nameof(afterWindowsDirectoryOpen)));
     }
 
-    public StudioSecureFileHash HashRegularFile(string relativePath, long maximumBytes,
-        CancellationToken cancellationToken = default)
+    internal SafeFileHandle OpenHandle(string relativePath, Action<string>? afterDirectoryOpen = null)
     {
-        if (maximumBytes is < 0 or > HardMaximumFileBytes)
-            throw new ArgumentOutOfRangeException(nameof(maximumBytes));
-        cancellationToken.ThrowIfCancellationRequested();
         string[] segments = ArtifactPathPolicy.ParseRelativePath(relativePath);
         bool addedReference = false;
         SafeFileHandle fileHandle;
@@ -194,7 +185,7 @@ public sealed class StudioSecureFileTree : IDisposable
                 throw new ObjectDisposedException(nameof(StudioSecureFileTree));
             fileHandle = OperatingSystem.IsWindows()
                 ? WindowsNoFollowArtifactReader.OpenRegularFile(_directory, segments,
-                    _afterWindowsDirectoryOpen)
+                    afterDirectoryOpen ?? _afterWindowsDirectoryOpen)
                 : LinuxOpenAt2.OpenRegularFile(_directory, string.Join('/', segments));
         }
         finally
@@ -202,6 +193,24 @@ public sealed class StudioSecureFileTree : IDisposable
             if (addedReference) _directory.DangerousRelease();
         }
 
+        return fileHandle;
+    }
+
+    /// <summary>Only the file location and type are checked. The caller must bound and validate the content.</summary>
+    public FileStream OpenRegularRead(string relativePath)
+    {
+        SafeFileHandle handle = OpenHandle(relativePath);
+        try { return new FileStream(handle, FileAccess.Read, 64 * 1024, isAsync: OperatingSystem.IsLinux()); }
+        catch { handle.Dispose(); throw; }
+    }
+
+    public StudioSecureFileHash HashRegularFile(string relativePath, long maximumBytes,
+        CancellationToken cancellationToken = default)
+    {
+        if (maximumBytes is < 0 or > HardMaximumFileBytes)
+            throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        cancellationToken.ThrowIfCancellationRequested();
+        SafeFileHandle fileHandle = OpenHandle(relativePath);
         using (fileHandle)
         {
             long initialSize = OperatingSystem.IsWindows()

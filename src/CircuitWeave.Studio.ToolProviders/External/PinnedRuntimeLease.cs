@@ -76,11 +76,17 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Exception? failure = null;
         foreach (FileStream stream in _streams)
-            await stream.DisposeAsync().ConfigureAwait(false);
+        {
+            try { await stream.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { failure ??= ex; }
+        }
         _streams.Clear();
         foreach (SafeFileHandle directory in _directories) directory.Dispose();
         _directories.Clear();
+        if (failure is not null)
+            throw new ToolCleanupUnconfirmedException("Pinned runtime handles could not be released.", failure);
     }
 
     private static void OpenDirectoryLease(string path, bool allowChildMutation, List<SafeFileHandle> leases,

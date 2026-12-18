@@ -73,9 +73,11 @@ public sealed class HwirGraphImport : IStudioGraphReader
         List<StudioGraphNode> nodes = new List<StudioGraphNode>();
         List<StudioGraphEdge> edges = new List<StudioGraphEdge>();
         HashSet<string> knownModules = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, Dictionary<string, string>> directionsByModule = new(StringComparer.Ordinal);
         Dictionary<string, JsonElement> moduleElements = new(StringComparer.Ordinal);
         foreach (JsonElement module in modules.EnumerateArray())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string? id = Text(module, "id");
             if (string.IsNullOrWhiteSpace(id) ||
                 !knownModules.Add(id))
@@ -85,12 +87,14 @@ public sealed class HwirGraphImport : IStudioGraphReader
         }
         foreach (JsonElement module in modules.EnumerateArray())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string moduleId = Text(module, "id")!;
             if (module.TryGetProperty("ports", out JsonElement ports) &&
                 ports.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement port in ports.EnumerateArray())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string? name = Text(port, "name");
                     if (string.IsNullOrWhiteSpace(name)) continue;
                     string nodeId = $"port:{moduleId}:{name}";
@@ -105,6 +109,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
             if (module.TryGetProperty("nodes", out JsonElement ops) && ops.ValueKind == JsonValueKind.Array)
                 foreach (JsonElement op in ops.EnumerateArray())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string? id = Text(op, "id");
                     if (string.IsNullOrWhiteSpace(id)) continue;
                     string nodeId = $"hwir:{moduleId}:{id}";
@@ -128,6 +133,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                 HashSet<string> declaredOps = new HashSet<string>(StringComparer.Ordinal);
                 foreach (JsonElement op in wires.EnumerateArray())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string? id = Text(op, "id");
                     if (!string.IsNullOrWhiteSpace(id)) declaredOps.Add(id);
                 }
@@ -136,6 +142,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     declared.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement port in declared.EnumerateArray())
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         string? portName = Text(port, "name");
                         if (!string.IsNullOrWhiteSpace(portName))
                             declaredPorts.TryAdd(portName, Text(port, "direction") ?? "");
@@ -208,17 +215,19 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     }
                 }
             }
+            Dictionary<string, string?>? localSignals = null;
             if (module.TryGetProperty("instances", out JsonElement instances) &&
                 instances.ValueKind == JsonValueKind.Array)
                 foreach (JsonElement instance in instances.EnumerateArray())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string? id = Text(instance, "id");
                     string? target = Text(instance, "moduleReference");
                     if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(target)) continue;
                     string instanceId = $"instance:{moduleId}:{id}";
                     nodes.Add(new(instanceId, id, StudioGraphNodeKind.Instance, moduleId, Properties:
                         new Dictionary<string, string>(StringComparer.Ordinal) { ["targetModule"] = target,
-                            ["targetStatus"] = knownModules.Contains(target) ? "present" : "unresolved" }));
+                            ["targetStatus"] = knownModules.Contains(target) ? "present" : "unresolved" }.AsReadOnly()));
                     edges.Add(new("owns:" + instanceId, "module:" + moduleId,
                         instanceId, StudioGraphEdgeKind.Instantiates));
                     if (knownModules.Contains(target))
@@ -230,26 +239,37 @@ public sealed class HwirGraphImport : IStudioGraphReader
                             if (connections.ValueKind != JsonValueKind.Object ||
                                 !moduleElements[target].TryGetProperty("ports", out JsonElement childPorts) || childPorts.ValueKind != JsonValueKind.Array)
                                 return new(null, "Instance pin mapping or target ports are invalid.");
-                            Dictionary<string, string?> localSignals = new Dictionary<string, string?>(StringComparer.Ordinal);
-                            void AddLocal(string? name, string prefix)
+                            // A parent signal table and each target interface are invariant across instances.
+                            if (localSignals is null)
                             {
-                                if (string.IsNullOrWhiteSpace(name)) return;
-                                if (!localSignals.TryAdd(name, $"{prefix}:{moduleId}:{name}")) localSignals[name] = null;
+                                localSignals = new(StringComparer.Ordinal);
+                                void AddLocal(string? name, string prefix)
+                                {
+                                    cancellationToken.ThrowIfCancellationRequested();
+                                    if (string.IsNullOrWhiteSpace(name)) return;
+                                    if (!localSignals.TryAdd(name, $"{prefix}:{moduleId}:{name}")) localSignals[name] = null;
+                                }
+                                if (module.TryGetProperty("ports", out JsonElement parentPorts) && parentPorts.ValueKind == JsonValueKind.Array)
+                                    foreach (JsonElement parentPort in parentPorts.EnumerateArray()) AddLocal(Text(parentPort, "name"), "port");
+                                if (module.TryGetProperty("nodes", out JsonElement parentNodes) && parentNodes.ValueKind == JsonValueKind.Array)
+                                    foreach (JsonElement parentNode in parentNodes.EnumerateArray()) AddLocal(Text(parentNode, "id"), "hwir");
                             }
-                            if (module.TryGetProperty("ports", out JsonElement parentPorts) && parentPorts.ValueKind == JsonValueKind.Array)
-                                foreach (JsonElement parentPort in parentPorts.EnumerateArray()) AddLocal(Text(parentPort, "name"), "port");
-                            if (module.TryGetProperty("nodes", out JsonElement parentNodes) && parentNodes.ValueKind == JsonValueKind.Array)
-                                foreach (JsonElement parentNode in parentNodes.EnumerateArray()) AddLocal(Text(parentNode, "id"), "hwir");
-                            Dictionary<string, string> childDirections = new Dictionary<string, string>(StringComparer.Ordinal);
-                            foreach (JsonElement childPort in childPorts.EnumerateArray())
+                            if (!directionsByModule.TryGetValue(target, out var childDirections))
                             {
-                                string? name = Text(childPort, "name");
-                                if (name is null || !childDirections.TryAdd(name, Text(childPort, "direction") ?? ""))
-                                    return new(null, "Invalid or duplicate child port.");
+                                childDirections = new(StringComparer.Ordinal);
+                                foreach (JsonElement childPort in childPorts.EnumerateArray())
+                                {
+                                    cancellationToken.ThrowIfCancellationRequested();
+                                    string? name = Text(childPort, "name");
+                                    if (name is null || !childDirections.TryAdd(name, Text(childPort, "direction") ?? ""))
+                                        return new(null, "Invalid or duplicate child port.");
+                                }
+                                directionsByModule.Add(target, childDirections);
                             }
                             HashSet<string> seenPins = new HashSet<string>(StringComparer.Ordinal);
                             foreach (JsonProperty pin in connections.EnumerateObject())
                             {
+                                cancellationToken.ThrowIfCancellationRequested();
                                 if (!seenPins.Add(pin.Name) || !childDirections.TryGetValue(pin.Name, out string? direction) ||
                                     pin.Value.ValueKind != JsonValueKind.String || pin.Value.GetString() is not { } local ||
                                     !localSignals.TryGetValue(local, out string? signal) || signal is null)
@@ -266,7 +286,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
         }
         StudioGraphSnapshot snapshot = new StudioGraphSnapshot(
             StudioContractVersions.Graph, "hwir:" + top, "module:" + top,
-            "CircuitWeave HWIR (structural inspection)", nodes, edges,
+            "CircuitWeave HWIR (structural inspection)", nodes.AsReadOnly(), edges.AsReadOnly(),
             null, StudioDocumentTrust.StructuralOnly,
             "Unverified candidate. Visualization does not perform HWIR admission or proof.");
         IReadOnlyList<string> issues = StudioSnapshotValidator.Validate(snapshot);

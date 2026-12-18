@@ -106,6 +106,7 @@ public sealed class IcarusWslSimulationRun
             cancellationToken, wallTimeout.Token);
 
         string? stageRoot = null;
+        bool processCleanupConfirmed = true;
         string sourceSha = "";
         List<PinnedRuntimeLease> leases = new(2);
         IcarusWslRuntimeSnapshot? icarus = null;
@@ -140,7 +141,7 @@ public sealed class IcarusWslSimulationRun
                 throw new InvalidDataException("Icarus guest dependency runtime identity is not the fixed sample pin.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-icarus-wsl-");
+            DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-icarus-wsl-");
             stageRoot = stage.FullName;
             string runtimeRoot = Path.Combine(stageRoot, "runtime");
             string icarusRoot = Path.Combine(runtimeRoot, "icarus");
@@ -293,6 +294,11 @@ public sealed class IcarusWslSimulationRun
                 icarus.IdentitySha256, dependency.Profile.IdentitySha256, cgroupRuntime.IdentitySha256, checks,
                 activityVcd, activityVcdSha256, activityVectors);
         }
+        catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
+        {
+            processCleanupConfirmed = false;
+            return new(ToolRunStatus.CleanupUnconfirmed, "Icarus process cleanup could not be confirmed.", artifactId, top);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         { return new(ToolRunStatus.Cancelled, "Icarus sample simulation cancelled; no result admitted.", artifactId, top); }
         catch (OperationCanceledException) when (wallTimeout.IsCancellationRequested)
@@ -312,15 +318,8 @@ public sealed class IcarusWslSimulationRun
                 ? ": " + ex.Message[..Math.Min(ex.Message.Length, 512)] : "") + ").", artifactId, top); }
         finally
         {
-            try { foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false); }
-            finally
-            {
-                if (stageRoot is not null)
-                {
-                    try { SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true); Directory.Delete(stageRoot, recursive: true); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-                }
-            }
+            await PrivateWindowsToolStage.ReleaseStageAsync(stageRoot, processCleanupConfirmed,
+                leases).ConfigureAwait(false);
         }
     }
 

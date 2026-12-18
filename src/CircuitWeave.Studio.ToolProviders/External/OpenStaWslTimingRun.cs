@@ -58,6 +58,7 @@ public sealed class OpenStaWslTimingRun
         if (!userApproved) return new(ToolRunStatus.Blocked, "No explicit user approval for the standalone OpenSTA experiment.");
         if (cancellationToken.IsCancellationRequested) return new(ToolRunStatus.Cancelled, "OpenSTA experiment cancelled.");
         string? stageRoot = null;
+        bool processCleanupConfirmed = true;
         List<PinnedRuntimeLease> leases = new(3);
         try
         {
@@ -77,7 +78,7 @@ public sealed class OpenStaWslTimingRun
             OpenStaWslRuntimeSnapshot sta = await OpenStaWslRuntimeSnapshot.CaptureAsync(runtimeProfile, cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot cgroup = await YosysWslRuntimeSnapshot.CaptureAsync(cgroupProfile, cancellationToken).ConfigureAwait(false);
             OpenRoadWslRuntimeSnapshot sandbox = await OpenRoadWslRuntimeSnapshot.CaptureAsync(isolationProfile, cancellationToken).ConfigureAwait(false);
-            DirectoryInfo stage = _testOnlyStageFactory?.Invoke() ?? PrivateWindowsToolStage.Create("cw-opensta-wsl-"); stageRoot = stage.FullName;
+            DirectoryInfo stage = _testOnlyStageFactory?.Invoke() ?? PrivateWindowsToolStage.CreateOwned("cw-opensta-wsl-"); stageRoot = stage.FullName;
             string staRoot = Path.Combine(stageRoot, "runtime", "opensta");
             string cgroupRoot = Path.Combine(stageRoot, "runtime", "yosys");
             string sandboxRoot = Path.Combine(stageRoot, "runtime", "openroad");
@@ -162,8 +163,11 @@ public sealed class OpenStaWslTimingRun
                 pathMatch.Success ? pathMatch.Groups["start"].Value.Trim() : null,
                 pathMatch.Success ? pathMatch.Groups["end"].Value.Trim() : null);
         }
-        catch (WslCleanupUnconfirmedException)
-        { return new(ToolRunStatus.CleanupUnconfirmed, "OpenSTA cgroup cleanup could not be confirmed."); }
+        catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
+        {
+            processCleanupConfirmed = false;
+            return new(ToolRunStatus.CleanupUnconfirmed, "OpenSTA process cleanup could not be confirmed.");
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return new(ToolRunStatus.Cancelled, "OpenSTA experiment cancelled."); }
         catch (TimeoutException) { return new(ToolRunStatus.Blocked, "OpenSTA experiment exceeded its " + _wallBudget.TotalSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "-second host wall limit."); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
@@ -176,11 +180,8 @@ public sealed class OpenStaWslTimingRun
         }
         finally
         {
-            try { foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex)
-            { throw new WslCleanupUnconfirmedException("Physical runtime lease cleanup could not be confirmed.", ex); }
-            finally { if (stageRoot is not null) try { SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true); Directory.Delete(stageRoot, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or InvalidOperationException)
-                    { throw new WslCleanupUnconfirmedException("OpenSTA private stage cleanup could not be confirmed.", ex); } }
+            await PrivateWindowsToolStage.ReleaseStageAsync(stageRoot, processCleanupConfirmed,
+                leases).ConfigureAwait(false);
         }
     }
 

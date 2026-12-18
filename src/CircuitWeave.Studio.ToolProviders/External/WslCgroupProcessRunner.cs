@@ -216,6 +216,9 @@ internal static class WslCgroupProcessRunner
                 cgroupShellLoader, cgroupShellLibrary, outerDash, groupPath, workingDirectory, environment,
                 cleanupOutputObserver).ConfigureAwait(false);
         }
+        // Guest cgroup cleanup cannot confirm shutdown of the Windows launcher or its pipes.
+        if (runFailure is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(runFailure).Throw();
         if (runFailure is OperationCanceledException cancelled) throw cancelled;
         if (runFailure is TimeoutException timeoutFailure) throw timeoutFailure;
         if (runFailure is not null) throw new InvalidOperationException("WSL cgroup guest launch failed.", runFailure);

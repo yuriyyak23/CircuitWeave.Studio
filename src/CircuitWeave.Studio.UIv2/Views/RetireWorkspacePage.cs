@@ -21,13 +21,18 @@ internal sealed class SimulationStagePage : Component<SessionPageProps>
     {
         (int selected, Action<int> setSelected) = UseState(0);
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
-            HStack(8,
+            VStack(3,
+                TextBlock(Props.Session?.SelectedCSharpHlsRootId is { } root
+                    ? "Root " + UiSafetyPolicy.Preview(root, 96) + " · functional simulation NotRun · root-specific trace binding unavailable"
+                    : "Published traces · GTKWave opens a viewer only. Icarus simulation is limited to a pinned sample.")
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                HStack(8,
                 Button(selected == 0 ? "● Waveforms" : "Waveforms", () => setSelected(0))
                     .AutomationName("Simulation waveform subview"),
                 Button(selected == 1 ? "● Retire Explorer" : "Retire Explorer", () => setSelected(1))
                     .AutomationName("Simulation retire event subview"),
                 Button(selected == 2 ? "● CPU Inspector" : "CPU Inspector", () => setSelected(2))
-                    .AutomationName("Simulation published processor blocks subview"))
+                    .AutomationName("Simulation published processor blocks subview")))
                 .Padding(4).Grid(row: 0, column: 0),
             (selected switch
             {

@@ -128,8 +128,11 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             return states;
         }, tabIdentity, index);
 
+        Element ProducerAction() => Button(T("Capture C# project…"), () => Props.OpenProducer?.Invoke())
+            .IsEnabled(Props.OpenProducer is not null);
         if (Props.Session is null)
             return VStack(10,
+                ProducerAction(),
                 TextBlock(T("C# Sources")).Bold().FontSize(19),
                 WorkspaceChrome.Empty(T("No accepted project"),
                     T("Open a producer-published studio.project.json. No local C# file is scanned.")),
@@ -185,6 +188,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             document, codeSearch);
         SourceWorkspaceSelection? selection = selected is null ? null :
             SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
+        var endpoint = UseMemo(() => SourceHwirJump.ExactEndpoint(Props.Session, selection, Props.Revision, Props.Stale),
+            Props.Session, selected?.Key ?? string.Empty, Props.Revision, Props.Stale);
         string block = SourceHwirJump.BlockReason(Props.Session, selection,
             Props.Revision, Props.Stale);
 
@@ -715,8 +720,13 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     })
                         .IsEnabled(selection is not null)
                         .AutomationName(T("Open exact source provenance in global Inspector")),
-                    Button(T("Open HWIR"), () => { }).IsEnabled(false)
-                        .ToolTip(block).AutomationName(T("HWIR cross probe blocked: exact member relation unpublished")))
+                    Button(T("Open HWIR"), () => { if (endpoint is not null) Props.OpenHwirEndpoint?.Invoke(endpoint); })
+                        .IsEnabled(endpoint is not null && Props.OpenHwirEndpoint is not null)
+                        .ToolTip(endpoint is null ? block : T("Open exact HWIR output")),
+                    Button(T("Open RTL"), () => { if (endpoint is not null) Props.OpenRtlEndpoint?.Invoke(endpoint); })
+                        .IsEnabled(endpoint is not null && Props.OpenRtlEndpoint is not null)
+                        .ToolTip(endpoint is null ? block : T("Open exact RTL location"))),
+                ProducerAction()
             ).Padding(4).Grid(row: 2, column: 0) : Empty(),
             compareOpen && difference is not null
                 ? Grid(

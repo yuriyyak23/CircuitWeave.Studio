@@ -252,8 +252,12 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             }
         }
 
+        Element ExploreRam() => Button("Configure RAM search…", () => Props.OpenProducer?.Invoke())
+            .IsEnabled(Props.OpenProducer is not null && !Props.Stale)
+            .ToolTip("Choose pinned inputs and constraints in the Core producer dialog. Search requires separate approval.");
         if (session is null)
             return VStack(6,
+                ExploreRam(),
                 WorkspaceChrome.Header("Optimization", "MLIR workbench / read-only", false),
                 WorkspaceChrome.Empty("No project",
                     "Open a validated studio.project.json through File > Open Publication. No tool is run."));
@@ -274,6 +278,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         if (documents.Count == 0)
             return VStack(6,
                 WorkspaceChrome.Header("Optimization", "MLIR workbench / read-only", false),
+                ExploreRam(),
                 WorkspaceChrome.Empty("No MLIR captures",
                     "The accepted publication contains no inspected MLIR artifacts. Publish an MLIR artifact in CircuitWeave and reopen it through File > Open."),
                 NoHistory());
@@ -714,6 +719,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     Field("Evidence", "Unqualified / NotRun"),
                     Field("Tool", "NotInspected"),
                     NoHistory(),
+                    ExploreRam(),
                     TextBlock("Engineering / DSE · read-only").Bold(),
                     Field("Variant and schedule identities", EngineeringReviewAvailability.LockStatus),
                     Field("Latency / II / throughput / resources", EngineeringReviewAvailability.Unknown),

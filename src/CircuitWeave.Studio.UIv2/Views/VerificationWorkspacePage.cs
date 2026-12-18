@@ -472,7 +472,10 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             VStack(3,
                 TextBlock("Verification / Evidence").Bold().FontSize(19),
                 TextBlock(Props.Stale ? "STALE · prior accepted capture" :
-                    "Q Blocked · independent decision NotEstablished")
+                    "Q Blocked · independent decision NotEstablished"),
+                TextBlock(session?.SelectedCSharpHlsRootId is { } root
+                    ? "Root " + UiSafetyPolicy.Preview(root, 96) + " · formal execution unavailable here. Publication reports require a matching root and RTL digest."
+                    : "Publication reports only · formal execution unavailable here. Simulation and timing reports do not establish equivalence.")
                     .FontSize(12).Opacity(0.75).TextWrapping(TextWrapping.Wrap)
             ).Padding(8).Grid(row: 0, column: 0),
             VStack(5,

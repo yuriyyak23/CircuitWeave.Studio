@@ -84,6 +84,9 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         Element ModePicker() => HStack(9,
             ComboBox(s02Views, Math.Clamp(mode, 0, 3), setMode)
                 .Width(220).AutomationName(T("Bindings and IP workspace view")),
+            Button(T("RAM constraints…"), () => Props.OpenProducer?.Invoke())
+                .IsEnabled(Props.OpenProducer is not null)
+                .ToolTip(T("Configure operator budget, enabled edges and II for a new Core request. Accepted bindings remain read-only.")),
             TextBlock(T("Accepted v0.2 authoring / v0.1 lock · not independently qualified"))
                 .FontSize(11).Opacity(0.7));
 

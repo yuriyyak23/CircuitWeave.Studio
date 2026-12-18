@@ -46,6 +46,7 @@ public sealed class NextpnrWslPhysicalRun
         if (cancellationToken.IsCancellationRequested)
             return new(ToolRunStatus.Cancelled, "nextpnr experiment cancelled.");
         string? stageRoot = null;
+        bool processCleanupConfirmed = true;
         List<PinnedRuntimeLease> runtimeLeases = new(2);
         try
         {
@@ -70,7 +71,7 @@ public sealed class NextpnrWslPhysicalRun
                 nextpnrProfile, cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot sandboxSnapshot = await YosysWslRuntimeSnapshot.CaptureAsync(
                 sandboxProfile, cancellationToken).ConfigureAwait(false);
-            DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-nextpnr-wsl-");
+            DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-nextpnr-wsl-");
             stageRoot = stage.FullName;
             string nextpnrRoot = Path.Combine(stageRoot, "nextpnr-runtime");
             string sandboxRoot = Path.Combine(stageRoot, "sandbox-runtime");
@@ -181,8 +182,11 @@ public sealed class NextpnrWslPhysicalRun
                 nextpnrSnapshot.IdentitySha256, Convert.ToHexString(pcfDigest), ascSha, reportSha,
                 Encoding.UTF8.GetString(report), asc);
         }
-        catch (WslCleanupUnconfirmedException)
-        { return new(ToolRunStatus.CleanupUnconfirmed, "nextpnr cgroup cleanup could not be confirmed."); }
+        catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
+        {
+            processCleanupConfirmed = false;
+            return new(ToolRunStatus.CleanupUnconfirmed, "nextpnr process cleanup could not be confirmed.");
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         { return new(ToolRunStatus.Cancelled, "nextpnr experiment cancelled."); }
         catch (TimeoutException)
@@ -194,26 +198,8 @@ public sealed class NextpnrWslPhysicalRun
         { return new(ToolRunStatus.Blocked, "Pinned WSL nextpnr action refused (" + ex.GetType().Name + ")."); }
         finally
         {
-            try
-            {
-                foreach (PinnedRuntimeLease runtimeLease in runtimeLeases)
-                    await runtimeLease.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            { throw new WslCleanupUnconfirmedException("Physical runtime lease cleanup could not be confirmed.", ex); }
-            finally
-            {
-                if (stageRoot is not null)
-                {
-                    try
-                    {
-                        SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true);
-                        Directory.Delete(stageRoot, recursive: true);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or InvalidOperationException)
-                    { throw new WslCleanupUnconfirmedException("nextpnr private stage cleanup could not be confirmed.", ex); }
-                }
-            }
+            await PrivateWindowsToolStage.ReleaseStageAsync(stageRoot, processCleanupConfirmed,
+                runtimeLeases).ConfigureAwait(false);
         }
     }
 

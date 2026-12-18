@@ -184,6 +184,15 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
 {
     public StudioCSharpHlsValidationMode? EffectiveMode => null;
 
+    // Core RefuseUnestablishedPolicyAsync. A preflight explanation alone is never a producer receipt.
+    public static string PublicationBlocker(StudioCSharpHlsValidationMode mode) => mode switch
+    {
+        StudioCSharpHlsValidationMode.Prototype => "ExecutionIsolationReceiptUnavailable",
+        StudioCSharpHlsValidationMode.Engineering => "SessionLockUnavailable",
+        StudioCSharpHlsValidationMode.Qualification => "IndependentQualificationEvidenceUnavailable",
+        _ => throw new InvalidDataException("Unknown policy mode.")
+    };
+
     public static StudioPolicyRefusal Read(JsonElement envelope, string expectedRequest, string image, string source)
     {
         static void Fields(JsonElement value, params string[] names)
@@ -196,7 +205,11 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             value.GetProperty(name).GetString() is { Length: 64 } pin && pin.All(char.IsAsciiHexDigitLower)
                 ? pin : throw new InvalidDataException("Invalid policy refusal digest.");
 
-        bool v2 = envelope.GetProperty("schema").ValueEquals("circuitweave.csharp-hls-policy-refusal/v2");
+        if (envelope.ValueKind != JsonValueKind.Object || !envelope.TryGetProperty("schema", out var schema) ||
+            schema.ValueKind != JsonValueKind.String ||
+            schema.GetString() is not ("circuitweave.csharp-hls-policy-refusal/v1" or "circuitweave.csharp-hls-policy-refusal/v2"))
+            throw new InvalidDataException("Unsupported policy refusal schema.");
+        bool v2 = schema.ValueEquals("circuitweave.csharp-hls-policy-refusal/v2");
         if (v2) Fields(envelope, "schema", "attempt", "sessionSha256", "attemptSha256", "selection", "refusal");
         var refusal = v2 ? envelope.GetProperty("refusal") : envelope;
         Fields(refusal, "schema", "status", "code", "requestedMode", "effectiveMode", "reasonCode",
@@ -220,12 +233,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             "Qualification" => StudioCSharpHlsValidationMode.Qualification,
             _ => throw new InvalidDataException("Unknown refused mode.")
         };
-        string reason = mode switch
-        {
-            StudioCSharpHlsValidationMode.Prototype => "ExecutionIsolationReceiptUnavailable",
-            StudioCSharpHlsValidationMode.Engineering => "SessionLockUnavailable",
-            _ => "IndependentQualificationEvidenceUnavailable"
-        };
+        string reason = PublicationBlocker(mode);
         if (!refusal.GetProperty("reasonCode").ValueEquals(reason))
             throw new InvalidDataException("Unexpected policy refusal reason.");
         var checks = refusal.GetProperty("checks");
@@ -255,7 +263,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             "resume", "resumeSchedule", "forwarding", "packedState", "prototypeProfile", "prototypeRun",
             "schedule", "format", "terminal"];
         Fields(selection, keys);
-        if (attempt == Guid.Empty || selection.GetProperty("architecture").GetString() is not { Length: > 0 } ||
+        if (attempt == Guid.Empty || string.IsNullOrWhiteSpace(selection.GetProperty("architecture").GetString()) ||
             !selection.EnumerateObject().Select(p => p.Name).SequenceEqual(keys) ||
             selection.EnumerateObject().Any(p => p.Value.ValueKind != JsonValueKind.Null &&
                 (p.Value.ValueKind != JsonValueKind.String || p.Value.GetString()!.Length > 32768)))

@@ -189,11 +189,22 @@ internal sealed class ArtifactDocumentPanel : Component<ArtifactDocumentProps>
         ArtifactTextReadState? currentTextRead = readRequest is not null &&
             ReferenceEquals(textRead?.Request, readRequest) && ReferenceEquals(_activeRead, readRequest)
             ? textRead : null;
+        int page = text is null ? 0 : Math.Clamp(((Props.SelectedLine ?? 1) - 1) / RtlTextProjection.LinesPerPage, 0, text.Pages - 1);
+        void ChangePage(int target)
+        {
+            if (Current() && text is not null && target >= 0 && target < text.Pages &&
+                key.IsAdmitted(Props.Session, Props.Revision))
+                Props.SelectLine(target * RtlTextProjection.LinesPerPage + 1);
+        }
         Element artifactContent = text is not null
             ? VStack(4,
                 TextBlock("Bounded, read-only decoded RTL prefix; not proof or original-byte export.")
                     .FontSize(11),
-                ForEach(text.Page(0), line =>
+                HStack(6,
+                    Button("Previous", () => ChangePage(page - 1)).IsEnabled(page > 0),
+                    TextBlock($"Page {page + 1} / {text.Pages}"),
+                    Button("Next", () => ChangePage(page + 1)).IsEnabled(page + 1 < text.Pages)),
+                ForEach(text.Page(page), line =>
                     Button((Props.SelectedLine == line.Number ? "● " : "") +
                         line.Number + "  " + line.Text,
                         () =>

@@ -12,7 +12,7 @@ public static class CSharpHlsRootSelection
     {
         ArgumentNullException.ThrowIfNull(session);
         token.ThrowIfCancellationRequested();
-        try { return await SelectCoreAsync(session, rootId, token).ConfigureAwait(false); }
+        try { return await Task.Run(() => SelectCoreAsync(session, rootId, token), token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
             NotSupportedException or ArgumentException or InvalidOperationException or System.Security.SecurityException)
@@ -68,7 +68,7 @@ public static class CSharpHlsRootSelection
         if (root.ExactRtlLocation is not null && rtlPreview is null)
             return new(null, "The exact RTL location has no manifest-bound candidate RTL artifact.");
         token.ThrowIfCancellationRequested();
-        IReadOnlyList<StudioRtlPreview> previews = rtlPreview is null ? Array.Empty<StudioRtlPreview>() : [rtlPreview];
+        IReadOnlyList<StudioRtlPreview> previews = rtlPreview is null ? Array.Empty<StudioRtlPreview>() : Array.AsReadOnly(new[] { rtlPreview });
         StudioWorkspaceSession selected = session with
         {
             Graph = graph.Value,
@@ -76,7 +76,7 @@ public static class CSharpHlsRootSelection
             RtlArtifactPath = rtlPath,
             RtlPreviews = previews,
             SelectedCSharpHlsRootId = root.RootId,
-            Diagnostics = Array.AsReadOnly(session.Diagnostics.Append(
+            Diagnostics = Array.AsReadOnly(session.Diagnostics.Where(line => !line.StartsWith("Selected Core C# HLS root ", StringComparison.Ordinal)).Append(
                 "Selected Core C# HLS root " + root.RootId + "; RTL mapping remains " + root.RtlMapping +
                 " and independent verification remains NotRun.").ToArray())
         };

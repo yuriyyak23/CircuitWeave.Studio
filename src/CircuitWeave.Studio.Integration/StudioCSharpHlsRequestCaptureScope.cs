@@ -7,6 +7,18 @@ namespace CircuitWeave.Studio.Integration;
 public static class StudioCSharpHlsRequestCaptureScope
 {
     public const int MaximumRequestBytes = 384 * 1024 * 1024;
+    // Byte inspection supports v17. Authorizing the legacy command still stops at v16.
+    internal static int RequestVersion(string schema)
+    {
+        const string prefix = "circuitweave.csharp-hls-request/v";
+        if (!schema.StartsWith(prefix, StringComparison.Ordinal) ||
+            !int.TryParse(schema.AsSpan(prefix.Length), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int version) ||
+            version is < 2 or > 17 || schema != prefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new InvalidDataException("Unsupported C# HLS request schema.");
+        return version;
+    }
+
     private const int MaximumRows = 1_000_000;
 
     public static string Describe(ReadOnlyMemory<byte> requestBytes)
@@ -20,11 +32,9 @@ public static class StudioCSharpHlsRequestCaptureScope
         RequireObject(root, "Core request");
         RequireUniqueProperties(root, "Core request");
         string schema = RequiredString(root, "schemaVersion", "Core request");
-        const string schemaPrefix = "circuitweave.csharp-hls-request/v";
-        if (!schema.StartsWith(schemaPrefix, StringComparison.Ordinal) ||
-            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 16 ||
-            schema != schemaPrefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            throw new InvalidDataException("Core request schema version is not supported by the capture-scope reader.");
+        int version = RequestVersion(schema);
+        if (version > 16)
+            throw new InvalidDataException("Request v17 requires incoming project-edge admission. The current capture approval route supports v2–v16 only.");
         // Core assigns incoming global additions to v17 only, including field presence with null.
         // Do not summarize an older request as if its unsupported compilation context were captured.
         if (ContainsIncomingGlobalProperties(root))
