@@ -6,7 +6,7 @@ CircuitWeave Studio is the desktop companion to [CircuitWeave Core](https://gith
 
 Core owns semantic analysis, executable Behavioral IR (BIR), architecture synthesis, scheduling, HWIR, RTL and publication. [HardwareBridge](https://github.com/yuriyyak23/HybridCPU-Compilers/tree/master/Compilers/HybridCPU_Compiler/HardwareBridge) supplies compiler provenance and persistent capture/stage retention for applicable routes. [HybridCPU-v2](https://github.com/yuriyyak23/HybridCPU-v2) provides the Golden ISE reference for specific scenarios.
 
-> **Development status — 2026-12-17.** UIv2 includes source-level integration of bounded C# HLS builds, scheduled and RAM/FSM architecture variants, checkpoint resume, capacity-controlled RAM requests and saved RAM packages. The Release x64 build passed on the reviewed [Studio revision `b272ff3`](https://github.com/yuriyyak23/CircuitWeave.Studio/commit/b272ff3feaa25c208235ce3a2dbe82e990e45d8e), but [Windows build and smoke](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49955519107) and [non-EDA validation](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49955519005) did not pass overall. This is not native interactive acceptance, unrestricted C# synthesis or independent RTL/physical qualification. See [current status](docs/current/STATUS.md) and [open gates](docs/current/BLOCKERS.md).
+> **Development status.** UIv2 supports bounded C# HLS, scheduled and RAM/FSM variants, structural v3 exploration and exact staged publication v2. The local Integration, ToolProviders and UIv2 x64 builds passed. Native end-to-end acceptance is pending. [Current status](docs/current/STATUS.md) · [Open gates](docs/current/BLOCKERS.md)
 
 UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot and Design Catalog supply the engineering views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Candidate results retain their original scope; independent verification, target qualification and physical signoff each require separate evidence.
 
@@ -44,7 +44,7 @@ Studio implements the consumer side of the [shared Architecture 4.0 strategy](ht
 | Persistent RAM workspace | Saved `.cw-ram` packages with request/receipt, publication and optional pinned BIR; reopening and comparison through normal workspace admission. |
 | Evidence handling | Candidate scope, artifact identities, request/policy binding, explicit external-tool approval and separately scoped verification. |
 
-The RAM and scheduled workflows remain bounded profiles. Full Core RAM variant-set v5/range-search import, structural Pareto integration, cross-profile comparison, authoritative workspace lifecycle and version-compatible partial-failure transport remain integration work. In particular, a backend failure must not replace a last-good publication or promote a retained partial artifact to a qualified result. See the [UIv2 modernization plan](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md) and [eight-stage strategy](src/CircuitWeave.Studio.UIv2/docs/strategy/README.md).
+The staged RAM route uses the selected HWIR checkpoint and separate publication approval. Saved variants bind the manifest, artifacts and the exact plan. Authoritative reopen requires a live HardwareBridge pin. Open integration work covers cross-profile comparison and evidence from end-to-end runs. [Roadmap](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md)
 
 ## Purpose and project goals
 

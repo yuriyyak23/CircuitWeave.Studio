@@ -2,13 +2,11 @@
 
 > Для текущей реализации и приёмки см. [STATUS](../current/STATUS.md). Эта очередь описывает конкретные улучшения UIv2.
 
-**Latest native source-rich publication check · 2026-11-24:** Core assist-reservation manifest SHA-256 `1EE5A059D1476F9DB23798044F31E88726A1A5CADB33AD321ADB3A5E464AE44C` opened in isolated Release x64 UIv2 (apphost SHA-256 `EC74D9E02F5E76E7F61A9B0AD87F36E7927E60B1DD8D1BEF6BBC00F42B1E8E56`). Overview, Physical Design, and Verification → Traceability rendered the matching project. UIA confirmed Physical's absent/unknown/not-supported states and 482 exact SourceMap→HWIR rows with source-artifact and RTL relations `Unmapped`. No tool action or EDA process occurred. Publication opening and UIA status/tree: `Pass`; keyboard/focus traversal, Narrator, High Contrast and DPI remain `NotRun`. Table sizing and wrapping remain deferred behind integration work.
-
 This list tracks UIv2 native acceptance, usability work and cross-repository integration needed to make producer publications available to Studio.
 
 ## Core → Studio C# HLS producer handoff — current acceptance and remaining work
 
-- [ ] **Finish the cyclic RAM integration gate (UI-PUBLISH, UI-LIFE, UI-S02–S04, UI-DSE).** Concrete capacity and the saved-package BIR path are implemented in source. Run the live bounded kernel and verify activation, reopen, cancellation, and last-good preservation. Integrate Core's pinned `ram-variant-set/v5` open/compare and `auto:` search via the existing Host and Catalog. Keep failed-run partial artifact access `EvidenceUnavailable` until Core transports bytes with a bound inventory. See [current results](../current/STATUS.md#cyclic-ram-consumer-update--2026-12-17).
+- [ ] **Validate cyclic RAM end to end (UI-PUBLISH, UI-LIFE, UI-S02–S04, UI-DSE).** Run structural v3 through exact staged v2, workspace acceptance and authoritative reopen. Check refusal on stale pins, cancellation and last-good preservation. Check partial backend evidence against its pinned inventory. [Current status](../current/STATUS.md)
 
 Core owns capture evaluation, generator lineage, semantic request construction, HLS root discovery/admission, lowering, HWIR validation, RTL generation and source mapping. Studio owns typed user input, one-use approvals, launching the hash-pinned Core bundle, validating bounded receipts and opening an admitted publication through `StudioWorkspaceLoader`; it must not duplicate HLS semantics.
 

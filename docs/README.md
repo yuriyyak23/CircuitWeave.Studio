@@ -1,10 +1,8 @@
 # Документация Studio
 
-- [Состояние интеграции](current/STATUS.md)
+- [Текущее состояние интеграции](current/STATUS.md)
+- [Дорожная карта UIv2](../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md)
 - [Открытые границы приёмки](current/BLOCKERS.md)
-- [Очередь проверок](../../CircuitWeave-main/docs/TEST_TODO.md)
 - [Архитектурные решения](adr/README.md)
-- [Публикация файлов](architecture/FILE_PUBLICATION_AND_LAUNCH.md)
+- [Lifecycle публикации](architecture/FILE_PUBLICATION_AND_LAUNCH.md)
 - [Общая стратегия 4.0](../../CircuitWeave-main/docs/roadmap/unified-refactoring/STRATEGY_V4.md)
-
-Scheduled Host и Integration consumer используют CompilationResult/v1 с проверкой manifest, артефактов, всех roots, интерфейсов и retained schedule. Scalar сохраняет отдельную строгую проверку receipt. Type compilation ToolProviders и Integration прошла в памяти. Сквозное принятие Actual8080 ADC и runtime Studio остаются в очереди проверок.
