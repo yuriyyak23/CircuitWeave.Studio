@@ -10,6 +10,16 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     string Snapshot, string? Bir, string Producer, string Runtime, string? Policy, int? Edges,
     int? Units, int? Muxes, int? Registers)
 {
+    internal static string DescribeOperands(StudioRamSharedUnit unit, StudioRamUnitUse use) =>
+        unit is { Timing: not null, Uses.Count: 1 }
+            ? "single registered use · direct operands"
+            : $"mux {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}";
+
+    internal static string DescribeWindow(StudioRamMultiCycleUnit unit, StudioRamMultiCycleUse use) =>
+        unit.Timing.ResultLatency == 2
+            ? $"{use.Result} · launch {use.Launch} · issue {use.Low} · capture {use.High} · commit {use.Commit}"
+            : $"{use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}";
+
     public static string DescribeSearch(CSharpHlsProducerHost.RamExplorationRun run)
     {
         var r = run.Report;
@@ -150,7 +160,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         if (rows.Length < 2) return "Run another allocation on this RAM request to compare Core HWIR counts.";
         return "Same request and BIR · Structural HWIR comparison\n" +
             "Mapped PPA, Fmax, and throughput · EvidenceUnavailable\n" +
-            string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} shared FU · {x.Muxes} mux · {x.Registers} registers"));
+            string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} allocated FU · {x.Muxes} mux · {x.Registers} registers"));
     }
 
     private static string Describe(StudioCSharpHlsTransitionResultV1 result,
@@ -177,7 +187,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"Start · {timing.StartPolicy} · {timing.EnableSignal} · {timing.StallSemantics}")
             .AppendLine($"Loop bound · {loop.MaximumIterations} iterations · {loop.Clock} / {loop.Enable}")
             .AppendLine($"Induction {loop.InductionRegister} · increment {loop.IncrementNode} · compare {loop.CompareNode} · completion {loop.CompletionEdge}")
-            .AppendLine($"Structural HWIR metrics · {metrics.Operations} operations · {metrics.SharedUnits} shared units · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers")
+            .AppendLine($"Structural HWIR metrics · {metrics.Operations} operations · {metrics.SharedUnits} allocated FU · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers")
             .AppendLine("Mapped PPA, Fmax, and throughput · EvidenceUnavailable");
         foreach (var bank in architecture.Allocation.Banks)
             text.AppendLine($"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements");
@@ -186,14 +196,14 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         {
             text.AppendLine($"FU {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")}");
             foreach (var use in unit.Uses)
-                text.AppendLine($"  {use.OriginalNode} → {use.Result} · phase {use.Phase} · {use.Left} / {use.Right} · mux {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}");
+                text.AppendLine($"  {use.OriginalNode} → {use.Result} · phase {use.Phase} · {use.Left} / {use.Right} · {DescribeOperands(unit, use)}");
         }
         text.AppendLine("S04 · Physical allocation timing");
         foreach (var unit in architecture.MultiCycleUnits)
         {
             text.AppendLine($"{unit.Id} → {unit.ResultRegister} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval}");
             foreach (var use in unit.Uses)
-                text.AppendLine($"  {use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}");
+                text.AppendLine("  " + DescribeWindow(unit, use));
         }
         return text.ToString();
     }

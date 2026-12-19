@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.Import;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -72,13 +73,13 @@ internal static class RamCatalogPage
                     $"Loop · {loop.MaximumIterations} iterations · {loop.CompareNode} · {loop.InductionRegister} → {loop.IncrementNode} · {loop.CompletionEdge}" }
                 .Concat(loop.ExecutionMap?.Phases.Select(phase => $"Phase {phase.Phase} · {phase.Action} · {phase.Block}") ?? [])
                 .Concat(ram.Allocation.Units.SelectMany(unit => unit.Uses.Select(use =>
-                    $"{use.OriginalNode} → {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")} · phase {use.Phase} · {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}"))),
+                    $"{use.OriginalNode} → {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")} · phase {use.Phase} · {RamArchitecturePresentation.DescribeOperands(unit, use)}"))),
             5 => new[] { $"BIR {ram.RamBirSha256}",
                 $"Architecture checkpoint · {ram.ArchitectureCheckpointSha256 ?? "EvidenceUnavailable"}",
                 $"HWIR {ram.HwirSha256}",
                 design.Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } rtl }
                     ? $"SystemVerilog · CandidateOnly · {rtl}" : "SystemVerilog · EvidenceUnavailable" },
-            _ => new[] { $"Structural HWIR metrics · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} shared FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
+            _ => new[] { $"Structural HWIR metrics · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} allocated FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
                     "Mapped PPA, Fmax, and throughput · EvidenceUnavailable",
                     $"Catalog record · {design.RamRecordSha256 ?? "EvidenceUnavailable"}",
                     $"Allocation · {design.RamAllocationSha256 ?? "EvidenceUnavailable"}",
@@ -91,7 +92,7 @@ internal static class RamCatalogPage
                     ? [$"Requested capacity · ADD {capacity.Add} · MUL {capacity.Mul}"] : System.Array.Empty<string>())
                 .Concat(ram.MultiCycleUnits.SelectMany(unit => new[]
                     { $"{unit.Id} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval} · {unit.ResultRegister}" }
-                    .Concat(unit.Uses.Select(use => $"{use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}"))))
+                    .Concat(unit.Uses.Select(use => RamArchitecturePresentation.DescribeWindow(unit, use)))))
         };
         if (stage == 4) lines = lines.Concat(CompiledDesignCatalog.DescribeRamPlan(design));
         if (stage == 4 && design.RamRetentionLocator is { } locator)
@@ -136,7 +137,7 @@ internal static class RamCatalogPage
                         return VStack(2,
                             TextBlock($"{selection} · HWIR {variant.HwirSha256[..12]} · " +
                                 $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
-                                $"{variant.Metrics.SharedUnits} shared FU · {variant.Metrics.OperandMuxes} muxes · " +
+                                $"{variant.Metrics.SharedUnits} allocated FU · {variant.Metrics.OperandMuxes} muxes · " +
                                 $"{variant.Metrics.Registers} registers").TextWrapping(TextWrapping.Wrap),
                             variant.Allocation.ChannelCapacity is { } channels
                                 ? TextBlock($"Requested channels · ADD {channels.Add} · MUL {channels.Mul}") : Empty(),

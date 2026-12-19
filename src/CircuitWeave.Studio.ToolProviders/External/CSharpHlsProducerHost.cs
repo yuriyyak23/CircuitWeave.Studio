@@ -2931,13 +2931,11 @@ public static partial class CSharpHlsProducerHost
         }
         using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
         using var evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
-        if (transactionFsm)
-        {
-            using JsonDocument design = await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024)
-                .ConfigureAwait(false);
-            ValidateTransactionCompletionHwir(design.RootElement,
-                result.GetProperty("transactionCompletion"));
-        }
+        using var boundDesign = transactionFsm
+            ? await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024).ConfigureAwait(false)
+            : null;
+        if (boundDesign is not null)
+            ValidateTransactionCompletionHwir(boundDesign.RootElement, result.GetProperty("transactionCompletion"));
         var proof = evidence.RootElement;
         if (approvedMemoryBirResume is not null &&
             (!proof.TryGetProperty("memoryBirCheckpointSha256", out JsonElement memoryCheckpoint) ||
@@ -2989,7 +2987,7 @@ public static partial class CSharpHlsProducerHost
         StudioRamArchitecture? architecture = null;
         StudioRamLoopWitness? loop = null;
         string[] ramIds = ["ram-allocation", "ram-architecture-lineage", "ram-loop-bound"];
-        if (transactionFsm)
+        if (boundDesign is not null)
         {
             if (!ramIds.All(ids.Contains))
                 throw new InvalidDataException("Missing RAM allocation, architecture lineage or loop witness.");
@@ -2998,20 +2996,18 @@ public static partial class CSharpHlsProducerHost
                 using var pinned = await ReadPinnedAsync(id).ConfigureAwait(false);
             }
             byte[] plan = ramBytes[ramIds[0]], lineage = ramBytes[ramIds[1]];
-            architecture = CSharpHlsRamAllocationReader.Read(plan, lineage,
+            loop = CSharpHlsRamLoopReader.Read(ramBytes[ramIds[2]], plan, lineage,
+                result.GetProperty("transactionCompletion").GetProperty("maximumCompletionEnabledEdges").GetInt32());
+            token.ThrowIfCancellationRequested();
+            architecture = CSharpHlsRamAllocationReader.ReadBound(plan, lineage,
                 result.GetProperty("requestSha256").GetString()!, result.GetProperty("snapshotSha256").GetString()!,
-                designSha, artifactDigests.GetValueOrDefault("transition-rtl"), approvedOpcode);
+                designSha, artifactDigests.GetValueOrDefault("transition-rtl"), approvedOpcode, loop,
+                boundDesign.RootElement.GetProperty("modules")[0], result.GetProperty("transactionCompletion"));
             if (approvedMemoryBirResume is { } retainedBir &&
                 (architecture.ArchitectureCheckpointSha256 is not { } architecturePin ||
                  architecture.HwirCheckpointSha256 is not { } hwirPin ||
                  EqualDigest(architecturePin, retainedBir.Sha256) || EqualDigest(hwirPin, retainedBir.Sha256)))
                 throw new InvalidDataException("Resumed RAM result requires distinct BIR, Architecture and HWIR checkpoint pins.");
-            loop = CSharpHlsRamLoopReader.Read(ramBytes[ramIds[2]], plan, lineage,
-                result.GetProperty("transactionCompletion").GetProperty("maximumCompletionEnabledEdges").GetInt32());
-            using var boundDesign = await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024)
-                .ConfigureAwait(false);
-            CSharpHlsRamAllocationReader.BindHardware(architecture, loop,
-                boundDesign.RootElement.GetProperty("modules")[0], result.GetProperty("transactionCompletion"));
         }
         else if (approvedOpcode is not null || ramIds.Any(ids.Contains))
             throw new InvalidDataException("RAM allocation requires the approved transaction FSM profile.");

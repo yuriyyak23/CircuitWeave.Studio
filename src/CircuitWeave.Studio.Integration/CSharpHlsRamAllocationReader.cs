@@ -100,6 +100,24 @@ public static class CSharpHlsRamAllocationReader
 
     public static StudioRamArchitecture Read(ReadOnlyMemory<byte> allocationBytes, ReadOnlyMemory<byte> lineageBytes,
         string requestSha256, string snapshotSha256, string hwirSha256, string? rtlSha256, string? approvedOpcode)
+        => ParsePlan(allocationBytes, lineageBytes, requestSha256, snapshotSha256, hwirSha256, rtlSha256,
+            approvedOpcode, bindHardware: false);
+
+    // A single registered use has no steering mux witness. Never return such a
+    // plan to a caller that has only the allocation and lineage sidecars.
+    public static StudioRamArchitecture ReadBound(ReadOnlyMemory<byte> allocationBytes, ReadOnlyMemory<byte> lineageBytes,
+        string requestSha256, string snapshotSha256, string hwirSha256, string? rtlSha256, string? approvedOpcode,
+        StudioRamLoopWitness loop, JsonElement module, JsonElement completion)
+    {
+        var architecture = ParsePlan(allocationBytes, lineageBytes, requestSha256, snapshotSha256,
+            hwirSha256, rtlSha256, approvedOpcode, bindHardware: true);
+        BindHardware(architecture, loop, module, completion);
+        return architecture;
+    }
+
+    private static StudioRamArchitecture ParsePlan(ReadOnlyMemory<byte> allocationBytes, ReadOnlyMemory<byte> lineageBytes,
+        string requestSha256, string snapshotSha256, string hwirSha256, string? rtlSha256, string? approvedOpcode,
+        bool bindHardware)
     {
         if (allocationBytes.Length is < 1 or > MaximumBytes || lineageBytes.Length is < 1 or > 64 * 1024 ||
             !Digest(requestSha256) || !Digest(snapshotSha256) || !Digest(hwirSha256) ||
@@ -197,7 +215,13 @@ public static class CSharpHlsRamAllocationReader
                 uses.Add(new(result, original, phase, RequiredText(use, "left", 512), RequiredText(use, "right", 512),
                     OptionalText(use, "leftMux", 512), OptionalText(use, "rightMux", 512), System.Array.AsReadOnly(consumer)));
             }
-            if (uses.Count < 2 || uses.Select(x => x.Result).Distinct(StringComparer.Ordinal).Count() != uses.Count ||
+            if (uses.Count == 1 && (!bindHardware || timing is not { ResultLatency: > 1 } ||
+                id != (units.Count == 0 ? "cw_ram_shared_fu" : $"cw_ram_shared_fu_{units.Count}") ||
+                width > 64 || opcode == "mul3" && width is not (32 or 64) ||
+                uses[0].LeftMux is not null || uses[0].RightMux is not null ||
+                !a.TryGetProperty("unitReservations", out _)))
+                throw new InvalidDataException("A single RAM use requires a reserved multi-cycle unit and pinned HWIR binding.");
+            if (uses.Count == 0 || uses.Select(x => x.Result).Distinct(StringComparer.Ordinal).Count() != uses.Count ||
                 !uses.Select(x => x.Phase).SequenceEqual(uses.Select(x => x.Phase).Distinct().Order()))
                 throw new InvalidDataException("RAM shared unit uses are empty or duplicated.");
             units.Add(new(id, width, signed, unitOpcode, timing, uses.AsReadOnly()));
@@ -482,6 +506,13 @@ public static class CSharpHlsRamAllocationReader
             if (Positive(type, "width") != unit.Width || Text(type, "signedness") != (unit.Signed ? "Signed" : "Unsigned"))
                 throw new InvalidDataException("RAM unit result type differs from pinned HWIR.");
             var windows = cycle?.Uses.ToDictionary(w => w.Result, StringComparer.Ordinal);
+            if (unit.Uses.Count == 1)
+            {
+                if (cycle is not { Uses.Count: 1 } || cycle.Uses[0].Result != unit.Uses[0].Result ||
+                    cycle.Uses[0].Commit != unit.Uses[0].Phase || architecture.ExecutionMap is not { } map)
+                    throw new InvalidDataException("Single-use RAM lane lacks a matching execution window.");
+                BindRegisteredLane(unit, cycle, map, nodes, Node);
+            }
             for (int i = 0; i < unit.Uses.Count; i++)
             {
                 var use = unit.Uses[i];
@@ -502,6 +533,85 @@ public static class CSharpHlsRamAllocationReader
         }
         if (muxes.Count != metrics.OperandMuxes)
             throw new InvalidDataException("Incomplete RAM operand mux inventory.");
+    }
+
+    private static void BindRegisteredLane(StudioRamSharedUnit unit, StudioRamMultiCycleUnit cycle,
+        StudioRamExecutionMap map, IReadOnlyDictionary<string, JsonElement> nodes, Func<string, string, JsonElement> node)
+    {
+        var window = cycle.Uses[0];
+        bool split = cycle.Timing.ResultLatency == 3;
+        int issue = split ? window.Launch : window.Low;
+        string prefix = unit.Id.Replace("shared_fu", split ? "mul_stage" : "reg_stage", StringComparison.Ordinal) + "_";
+        string lhs = prefix + "lhs", rhs = prefix + "rhs";
+        static void Require(bool ok)
+        {
+            if (!ok) throw new InvalidDataException("Single-use RAM lane differs from its pinned physical binding.");
+        }
+        void CheckType(JsonElement type, bool output = false) =>
+            Require(Positive(type, "width") == unit.Width &&
+                Text(type, "signedness") == (unit.Signed && (!split || output) ? "Signed" : "Unsigned"));
+        string Capture(string id, int phase)
+        {
+            var register = node(id, "register");
+            var hold = node(RequiredText(register, "nextValue", 1024), "mux");
+            CheckType(register.GetProperty("type"), id == cycle.ResultRegister);
+            CheckType(hold.GetProperty("resultType"), id == cycle.ResultRegister);
+            Require(Text(register, "clock") == map.Clock && Text(register, "enable") == map.Enable &&
+                Text(register, "enablePolicy") == "ResetDominatesHold" &&
+                Text(register.GetProperty("reset"), "value") == new string('0', unit.Width) &&
+                Text(hold, "whenFalse") == id && Text(hold, "condition") == $"cw_pc_{phase}");
+            _ = node($"cw_pc_{phase}", "register");
+            return RequiredText(hold, "whenTrue", 1024);
+        }
+        void Operation(string id, string opcode, params string[] operands)
+        {
+            var op = node(id, "op");
+            CheckType(op.GetProperty("resultType"), id == prefix + "result_bits");
+            Require(Text(op, "opcode") == opcode && Array(op, "operands", 2)
+                .Select(x => x.GetString()).SequenceEqual(operands, StringComparer.Ordinal));
+        }
+        foreach (var input in new[] { lhs, rhs })
+        {
+            string source = Capture(input, issue);
+            if (split)
+            {
+                Require(source == input + "_bits");
+                var cast = node(source, "op");
+                var operands = cast.GetProperty("operands");
+                Require(operands.ValueKind == JsonValueKind.Array && operands.GetArrayLength() == 1);
+                string wire = BoundedString(operands[0], 1024);
+                Operation(source, "bitcast", wire);
+                source = wire;
+            }
+            Require(source != lhs && source != rhs && source != cycle.ResultRegister && source != unit.Id &&
+                !source.StartsWith(prefix, StringComparison.Ordinal) && nodes.ContainsKey(source));
+        }
+        string result = Capture(cycle.ResultRegister, window.High);
+        if (!split)
+        {
+            Operation(unit.Id, unit.Opcode!, lhs, rhs);
+            Require(result == unit.Id);
+            return;
+        }
+        string slice = prefix + "slice", partial = prefix + "partial", shift = prefix + "shift";
+        Operation(unit.Id, "mul", lhs, slice);
+        var selector = node(slice, "mux");
+        CheckType(selector.GetProperty("resultType"));
+        Require(Text(selector, "condition") == $"cw_pc_{window.High}" &&
+            Text(selector, "whenFalse") == prefix + "low_bits" && Text(selector, "whenTrue") == prefix + "high_bits" &&
+            Capture(partial, window.Low) == unit.Id && result == prefix + "result_bits");
+        var amount = node(shift, "const");
+        var mask = node(prefix + "mask", "const");
+        CheckType(mask.GetProperty("type"));
+        int half = unit.Width / 2;
+        Require(Positive(amount.GetProperty("type"), "width") == 32 &&
+            Text(amount, "bitPattern") == Convert.ToString(half, 2).PadLeft(32, '0') &&
+            Text(mask, "bitPattern") == new string('0', half) + new string('1', half));
+        Operation(prefix + "low_bits", "and", rhs, prefix + "mask");
+        Operation(prefix + "high_bits", unit.Width == 32 ? "lshr32_mask5" : "lshr64_mask6", rhs, shift);
+        Operation(prefix + "shifted", unit.Width == 32 ? "shl32_mask5" : "shl64_mask6", unit.Id, shift);
+        Operation(prefix + "sum", "add", partial, prefix + "shifted");
+        Operation(result, "bitcast", prefix + "sum");
     }
 
     private static void Fields(JsonElement row, string[] required, string[]? optional = null)
