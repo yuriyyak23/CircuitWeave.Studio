@@ -35,7 +35,11 @@ internal sealed class PreparedScalarPublication
             !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
             throw new InvalidDataException("Core publication requires Sources, HWIR and RTL in one snapshot.");
         var parsed = CSharpHlsProducerReceiptReader.Read(receipt, host.RequestSha256, session,
-            host.ProducerImageSha256, host.ProducerSourceSnapshotSha256);
+            host.ProducerImageSha256, host.ProducerSourceSnapshotSha256, run.AtomicReceiptSha256);
+        if (!string.Equals(host.ManifestSha256, parsed.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+            session.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root => root.RootId == parsed.DefaultRootId)
+                is not { Status: "CandidateHwirPublished", RtlStatus: "CandidateOnly", RtlArtifactId: not null })
+            throw new InvalidDataException("The approved scalar root requires HWIR and candidate RTL in the host manifest.");
         token.ThrowIfCancellationRequested();
         return new(session with { CSharpHlsProducerReceipt = parsed }, receipt);
     }

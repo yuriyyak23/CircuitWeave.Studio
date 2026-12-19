@@ -55,6 +55,13 @@ internal static class HardwareSourceExportDialog
         var choices = new ComboBox { Header = "Feasible selection for exact HWIR resume",
             PlaceholderText = "Select an allocation", Visibility = rows.IsEmpty ? Visibility.Collapsed : Visibility.Visible };
         foreach (var row in rows) choices.Items.Add(row.Selection + (run.Pareto.Selections.Contains(row.Selection) ? " · Pareto" : ""));
+        var priority = new ComboBox { Header = "First comparison metric · manual selection only",
+            Visibility = run.ReportV3 is null ? Visibility.Collapsed : Visibility.Visible };
+        if (run.ReportV3 is { } structural)
+        {
+            foreach (var name in structural.Pareto.Objectives) priority.Items.Add(name);
+            priority.SelectedIndex = 0;
+        }
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
             Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run) };
         var dialog = new ContentDialog
@@ -62,7 +69,7 @@ internal static class HardwareSourceExportDialog
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
             Title = "Core structural exploration · " + run.SearchStatus,
             Content = new StackPanel { Spacing = 8, Children = {
-                new ScrollViewer { Content = details, MaxHeight = 290 }, baseline, choices } },
+                new ScrollViewer { Content = details, MaxHeight = 250 }, priority, baseline, choices } },
             PrimaryButtonText = rows.IsEmpty ? "" : "Review exact resume",
             IsPrimaryButtonEnabled = false, CloseButtonText = "Close"
         };
@@ -84,12 +91,19 @@ internal static class HardwareSourceExportDialog
                     $"HWIR nodes {Delta(metrics.HwirNodes, reference.HwirNodes)} · muxes {Delta(metrics.Muxes, reference.Muxes)} · " +
                     $"registers {Delta(metrics.Metrics.Registers, reference.Metrics.Registers)}\n";
             }
-            details.Text = comparison + $"Selected {selection} · {metrics.Metrics.Operations} operations · {metrics.Metrics.Registers} registers · {metrics.Muxes} muxes\n" +
+            string review = "";
+            if (run.ReportV3 is { } admitted && priority.SelectedItem is string first)
+            {
+                var intent = CompilerExplorationIntent.RankedRam.ForReview(admitted, first);
+                review = $"{intent.Describe(metrics)}\n{intent.UnavailableReason}\n";
+            }
+            details.Text = $"Selected {selection} · exact HWIR {rows[choices.SelectedIndex].HwirSha256}\n" + review + comparison +
                 $"Completion {metrics.Timing.MinimumEnabledEdges}–{metrics.Timing.MaximumEnabledEdges} enabled edges · II ceiling {metrics.DeclaredInitiationIntervalCeilingEnabledEdges}\n" +
                 report;
         }
         choices.SelectionChanged += (_, _) => RefreshSelection();
         baseline.SelectionChanged += (_, _) => RefreshSelection();
+        priority.SelectionChanged += (_, _) => RefreshSelection();
         var dialogDispatcher = window.DispatcherQueue;
         using var hide = token.Register(() => dialogDispatcher.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested ||
@@ -101,23 +115,33 @@ internal static class HardwareSourceExportDialog
         int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int value) && value > 0
             ? value : throw new InvalidDataException("Timing bounds must be positive integer enabled-edge counts.");
 
+    private static int Count(string value) => int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
+        System.Globalization.CultureInfo.InvariantCulture, out int result) ? result :
+        throw new InvalidDataException("Expected nonnegative integer counts.");
+
+    private static StudioRamBudget? ParseBudget(string limits)
+    {
+        if (string.IsNullOrWhiteSpace(limits)) return null;
+        return limits.Split(',') is [var add, var mul] ? new(Count(add), Count(mul)) :
+            throw new InvalidDataException("Enter both operator budgets, for example 4,2.");
+    }
+
+    private static StudioRamIntent ParseStructuralIntent(string policies, string limits, string edges, string ii)
+    {
+        var intent = new StudioRamIntent(["dedicated", "add,mul", "mul3",
+            .. policies.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)],
+            ParseBudget(limits), ParseBound(edges), ParseBound(ii));
+        intent.Validate();
+        return intent;
+    }
+
     private static (StudioRamSearch Search, StudioRamBudget? Budget) ParseSearch(string ranges, string limits)
     {
-        StudioRamSearch search;
-        StudioRamBudget? budget = null;
-        static int Count(string value) => int.TryParse(value.Trim(), System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture, out int result) ? result :
-            throw new InvalidDataException("Expected nonnegative integer counts.");
+        var budget = ParseBudget(limits);
         if (ranges.Split(',') is not [var add, var mul] ||
             add.Split('-') is not [var a, var b] || mul.Split('-') is not [var m, var n])
             throw new InvalidDataException("Enter two capacity ranges, for example 1-2,1-2.");
-        search = new(Count(a), Count(b), Count(m), Count(n), true);
-        if (!string.IsNullOrWhiteSpace(limits))
-        {
-            if (limits.Split(',') is not [var x, var y])
-                throw new InvalidDataException("Enter both operator budgets, for example 4,2.");
-            budget = new(Count(x), Count(y));
-        }
+        var search = new StudioRamSearch(Count(a), Count(b), Count(m), Count(n), true);
         search.Validate(budget);
         return (search, budget);
     }
@@ -158,23 +182,7 @@ internal static class HardwareSourceExportDialog
         };
         v3.Checked += (_, _) => { channels.Visibility = maxEdges.Visibility = maxII.Visibility = Visibility.Visible; ranges.Visibility = Visibility.Collapsed; };
         v3.Unchecked += (_, _) => { channels.Visibility = maxEdges.Visibility = maxII.Visibility = Visibility.Collapsed; ranges.Visibility = Visibility.Visible; };
-        StudioRamIntent ReadIntent()
-        {
-            StudioRamBudget? budget = null;
-            if (!string.IsNullOrWhiteSpace(limits.Text))
-            {
-                if (limits.Text.Split(',') is not [var a, var b] ||
-                    !int.TryParse(a.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int add) ||
-                    !int.TryParse(b.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int mul))
-                    throw new InvalidDataException("Enter nonnegative ADD and MUL budgets.");
-                budget = new(add, mul);
-            }
-            var intent = new StudioRamIntent(System.Collections.Immutable.ImmutableArray.CreateRange(
-                new[] { "dedicated", "add,mul", "mul3" }.Concat(channels.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))),
-                budget, ParseBound(maxEdges.Text), ParseBound(maxII.Text));
-            intent.Validate();
-            return intent;
-        }
+        StudioRamIntent ReadIntent() => ParseStructuralIntent(channels.Text, limits.Text, maxEdges.Text, maxII.Text);
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -230,7 +238,7 @@ internal static class HardwareSourceExportDialog
         string? policy = input.Text == "dedicated" ? null : input.Text;
         if (StudioRamStagedPolicy.Parse(policy) is not null)
             throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
-                "Memory ports and registered units require a negotiated Architecture/HWIR stage route. RTL publication is unavailable.");
+                "Select a staged policy through structural v3 and approve exact HWIR resume for RTL publication.");
         if (!CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(policy))
             throw new InvalidDataException("Unsupported concrete RAM allocation policy.");
         return (true, policy, null, null, false, null);
@@ -300,6 +308,7 @@ internal static class HardwareSourceExportDialog
         List<string> additionalRoots = new List<string>();
         HashSet<(string Project, string File)> selected = new HashSet<(string Project, string File)>();
         WorkspaceInventory? inventory = null;
+        (InventoryProject Project, string? File)[] entries = [];
         ExportPlan? plan = null;
         string? destination = null;
         string? destinationError = null;
@@ -513,8 +522,6 @@ internal static class HardwareSourceExportDialog
         {
             updating = true;
             rows.Items.Clear(); projectChecks.Clear(); fileChecks.Clear();
-            var entries = inventory?.Projects.SelectMany(p =>
-                new[] { (Project: p, File: (string?)null) }.Concat(p.SourceFiles.Select(f => (Project: p, File: (string?)f)))).ToArray() ?? [];
             int pages = Math.Max(1, (entries.Length + PageSize - 1) / PageSize);
             page = Math.Clamp(page, 0, pages - 1);
             pageText.Text = $"Page {page + 1} / {pages}";
@@ -554,7 +561,7 @@ internal static class HardwareSourceExportDialog
         }
         void InvalidateInventory()
         {
-            inventory = null; page = 0; selected.Clear(); rows.Items.Clear(); results.Items.Clear(); diagnosticLines.Clear();
+            inventory = null; entries = []; page = 0; selected.Clear(); rows.Items.Clear(); results.Items.Clear(); diagnosticLines.Clear();
             projectChecks.Clear(); fileChecks.Clear(); InvalidatePlan();
         }
         void ShowIssues(IEnumerable<InventoryIssue> issues)
@@ -1091,9 +1098,16 @@ internal static class HardwareSourceExportDialog
             {
                 WorkspaceScope scope = new WorkspaceScope(workspaceRoot, additionalRoots);
                 status.Text = "Discovering projects and files without executing MSBuild…";
-                var found = await Task.Run(() => WorkspaceInventoryReader.Discover(input, scope, token), token);
+                var (found, discoveredEntries) = await Task.Run(() =>
+                {
+                    var result = WorkspaceInventoryReader.Discover(input, scope, token);
+                    var items = result.Projects.SelectMany(p => p.SourceFiles.Select(file => (p, (string?)file))
+                        .Prepend((p, (string?)null))).ToArray();
+                    token.ThrowIfCancellationRequested();
+                    return (result, items);
+                }, token);
                 if (Retired()) return;
-                inventory = found; Populate(); ShowIssues(found.Issues);
+                inventory = found; entries = discoveredEntries; Populate(); ShowIssues(found.Issues);
                 status.Text = $"Found {found.Projects.Length} projects and {found.Issues.Length} issues. Select projects or files. Read roots are distinct from the export folder.";
             }
             catch (OperationCanceledException) { }
@@ -1447,27 +1461,18 @@ internal static class HardwareSourceExportDialog
                 target.SelectionChanged += (_, _) => UpdateSearch();
                 UpdateSearch();
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-                    Text = "Choose a RAM request JSON or select capture first, then semantic context. Sharing requires a compatible cyclic FSM." });
+                    Text = "Choose a RAM request JSON or select capture first, then semantic context. Cyclic RAM publication accepts 2–16 initial bytes per bank. Sharing requires a compatible cyclic FSM." });
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                     Title = "RAM architecture", Content = new ScrollViewer { Content = options, MaxHeight = 440 }, PrimaryButtonText = "Choose inputs", CloseButtonText = "Cancel" }, actionToken)) return;
                 bool bir = target.SelectedIndex == 1;
                 bool batch = target.SelectedIndex == 2;
                 StudioRamSearch? search = null;
-                StudioRamBudget? budget = null;
-                if (batch)
-                {
-                    if (useV3.IsChecked == true)
-                    {
-                        if (!string.IsNullOrWhiteSpace(limits.Text))
-                        {
-                            if (limits.Text.Split(',') is not [var a, var b] ||
-                                !int.TryParse(a, out int add) || !int.TryParse(b, out int mul) || add < 0 || mul < 0)
-                                throw new InvalidDataException("Enter nonnegative ADD and MUL budgets.");
-                            budget = new(add, mul);
-                        }
-                    }
-                    else (search, budget) = ParseSearch(ranges.Text, limits.Text);
-                }
+                StudioRamIntent? structuralIntent = batch && useV3.IsChecked == true
+                    ? ParseStructuralIntent(policies.Text, limits.Text, maxEdges.Text, maxIi.Text) : null;
+                StudioRamBudget? budget = structuralIntent?.Budget;
+                if (batch && structuralIntent is null) (search, budget) = ParseSearch(ranges.Text, limits.Text);
+                TimeSpan? searchTime = structuralIntent is not null && ParseBound(timeBudget.Text) is { } seconds
+                    ? seconds <= 300 ? TimeSpan.FromSeconds(seconds) : throw new InvalidDataException("Host search budget exceeds 300 seconds.") : null;
                 bool retainBir = !bir && !batch && saveVariant.IsChecked == true;
                 string? opcode = bir || batch ? null : policy.SelectedIndex == opcodes.Length ? capacity.Text : opcodes[policy.SelectedIndex];
                 if (!bir && !batch && policy.SelectedIndex == opcodes.Length && StudioRamChannelCapacity.Parse(opcode) is null)
@@ -1497,7 +1502,7 @@ internal static class HardwareSourceExportDialog
                     if (Retired()) return;
                     request = derived.CopyRequestBytes();
                 }
-                string ramInput = await Task.Run(() => RamArchitecturePresentation.DescribeInput(request), actionToken);
+                string ramInput = await Task.Run(() => RamArchitecturePresentation.DescribeInput(request, batch), actionToken);
                 if (origin is not null)
                 {
                     if (!string.Equals(origin.RequestSha256, await Task.Run(() =>
@@ -1507,12 +1512,7 @@ internal static class HardwareSourceExportDialog
                 }
                 var intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir,
                     Search = search, Budget = search is null ? null : budget,
-                    Intent = batch && useV3.IsChecked == true ? new StudioRamIntent(
-                        System.Collections.Immutable.ImmutableArray.CreateRange(new[] { "dedicated", "add,mul", "mul3" }.Concat(policies.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))),
-                        budget, ParseBound(maxEdges.Text), ParseBound(maxIi.Text)) : null,
-                    SearchTimeBudget = batch && useV3.IsChecked == true && ParseBound(timeBudget.Text) is { } seconds
-                        ? seconds <= 300 ? TimeSpan.FromSeconds(seconds) : throw new InvalidDataException("Host search budget exceeds 300 seconds.") : null };
-                intent.Intent?.Validate();
+                    Intent = structuralIntent, SearchTimeBudget = searchTime };
                 string allocation = intent.Intent is { } explicitIntent ? $"Structural v3 · {explicitIntent.Argument()} · max edges {explicitIntent.MaximumEnabledEdges} · max II {explicitIntent.MaximumInitiationInterval} · budget {budget?.Argument() ?? "none"} · host time {intent.SearchTimeBudget?.TotalSeconds.ToString() ?? "default"} s" : search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :
                     $"Check Core capabilities, then explore dedicated, shared ADD/MUL, mul3 + {search.Argument()} · operator budget {budget?.Argument() ?? "none"} · no publication";
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
@@ -1580,6 +1580,12 @@ internal static class HardwareSourceExportDialog
                     {
                         var picker = new FolderPicker(window.AppWindow.Id);
                         var folder = await picker.PickSingleFolderAsync();
+                        if (folder is null && !Retired())
+                        {
+                            AddRamResult(entry);
+                            coreStageActivity.Text = "RAM · Save cancelled · candidate summary only · workspace unchanged";
+                            return;
+                        }
                         if (folder is not null && !Retired())
                         {
                             string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
@@ -1656,9 +1662,11 @@ internal static class HardwareSourceExportDialog
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
                         directPacked = preview.IsDirectPacked;
-                        string requestSummary = directPacked
-                            ? SummarizeRequest(preview.CopyRequestBytes()) + "\nPacked clocked RTL candidate"
-                            : SummarizeCaptureAndContext(captureBytes, contextBytes);
+                        if (directPacked && preview.ProjectCaptureReceipt is null)
+                            throw new InvalidDataException("Packed publication requires the approved project capture receipt. Use Capture project and build Core C# HLS.");
+                        string requestSummary = await Task.Run(preview.DescribeRequest, actionToken);
+                        if (Retired() || actionToken.IsCancellationRequested) return false;
+                        if (directPacked) requestSummary += "\nPacked clocked RTL candidate";
                         if (scheduled is not null)
                         {
                             approvedRequest = preview.CopyRequestBytes();
@@ -1670,9 +1678,9 @@ internal static class HardwareSourceExportDialog
                             Title = requestedMode is null
                                 ? "Run pinned Core C# HLS producer (legacy strict route)?"
                                 : "Run pinned Core C# HLS producer (" + requestedMode + ")?",
-                            Content = new TextBlock
+                            Content = new ScrollViewer { MaxHeight = 440, Content = new TextBlock
                             {
-                                TextWrapping = TextWrapping.Wrap,
+                                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
                                 Text = requestSummary + "\nCapture SHA-256: " + captureSha256 +
                                     "\nRequest SHA-256: " + preview.RequestSha256 +
                                     "\nCore image SHA-256: " + preview.ProducerImageSha256 +
@@ -1680,7 +1688,7 @@ internal static class HardwareSourceExportDialog
                                     "\nCore runtime identity: " + preview.ProducerIdentitySha256 +
                                     "\nIsolation: " + preview.Boundary +
                                     "\nThis runs the frozen Core request. It does not build from the selected draft checkboxes."
-                            },
+                            } },
                             PrimaryButtonText = "Run once",
                             CloseButtonText = "Cancel"
                         };
@@ -1727,27 +1735,12 @@ internal static class HardwareSourceExportDialog
                     var preparedScalar = await PreparedScalarPublication.CaptureAsync(run, actionToken);
                     StudioWorkspaceSession session = preparedScalar.Session;
                     StudioCSharpHlsProducerReceipt receipt = session.CSharpHlsProducerReceipt!;
-                    if (run.HostReceipt.ProjectCaptureReceipt is { } captureHostReceipt)
-                    {
-                        string captureHostReceiptSha = Convert.ToHexString(SHA256.HashData(
-                            JsonSerializer.SerializeToUtf8Bytes(captureHostReceipt,
-                                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false })))
-                            .ToLowerInvariant();
-                        if (!string.Equals(captureHostReceiptSha, run.HostReceipt.ProjectCaptureReceiptSha256,
-                                StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(captureHostReceipt.CaptureSha256, receipt.CaptureSha256,
-                                StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("Producer host receipt is not bound to the exact Core project capture used by this publication.");
-                    }
+                    if (run.HostReceipt.ProjectCaptureReceipt is not null)
+                        VerifyProjectLineage(run, receipt.CaptureSha256, receipt.RequestSha256);
                     string publicationDirectory = Directory.GetParent(
                         Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
                     string receiptPath = Path.Combine(publicationDirectory, "producer-receipt.json");
-                    await using (FileStream receiptStream = new(receiptPath, FileMode.CreateNew,
-                        FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
-                    {
-                        await receiptStream.WriteAsync(preparedScalar.ReceiptBytes, actionToken);
-                        await receiptStream.FlushAsync(actionToken);
-                    }
+                    await WriteReceiptAsync(receiptPath, preparedScalar.ReceiptBytes, actionToken);
                     bool opened = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
                         openToken => openCSharpHls(preparedScalar, openToken),
                         actionToken, run.KeepPublication);
@@ -1785,9 +1778,25 @@ internal static class HardwareSourceExportDialog
         {
             // The outer gate rejects busy/reentry before RunActionAsync sets busy for its owned lease.
             if (sampleDirectory is null || !coreProjectCaptureAvailable) return;
-            FileOpenPicker projectPicker = new(window.AppWindow.Id);
-            projectPicker.FileTypeFilter.Add(".csproj");
-            string? selectedProject = (await projectPicker.PickSingleFileAsync())?.Path;
+            bool replay = reuseCapture.IsChecked == true;
+            var retained = replay ? projectSnapshot.Receipt : null;
+            string? selectedProject;
+            if (replay)
+            {
+                if (retained is null || !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRoot)),
+                    Path.TrimEndingDirectorySeparator(retained.ProjectSourceRoot), StringComparison.OrdinalIgnoreCase))
+                {
+                    status.Text = "The retained project belongs to a different read root. Select the original root or clear reuse.";
+                    return;
+                }
+                selectedProject = Path.Combine(retained.ProjectSourceRoot, retained.ProjectRelativePath);
+            }
+            else
+            {
+                FileOpenPicker projectPicker = new(window.AppWindow.Id);
+                projectPicker.FileTypeFilter.Add(".csproj");
+                selectedProject = (await projectPicker.PickSingleFileAsync())?.Path;
+            }
             if (selectedProject is null || Retired()) return;
             try { _ = CSharpHlsProjectCaptureDraft.ResolveRelativeProject(workspaceRoot, selectedProject); }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException)
@@ -1804,7 +1813,10 @@ internal static class HardwareSourceExportDialog
             try
             {
                 byte[] contextBytes = await CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextPath, token);
-                draft = CSharpHlsProjectCaptureDraft.Create(workspaceRoot, selectedProject, contextBytes);
+                draft = await Task.Run(() => CSharpHlsProjectCaptureDraft.Create(workspaceRoot, selectedProject, contextBytes), token);
+                if (Retired()) return;
+                if (retained is not null && draft.Configuration != retained.Configuration)
+                    throw new InvalidDataException($"The retained project uses {retained.Configuration}. Choose a matching semantic context or capture again.");
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             {
@@ -1819,8 +1831,8 @@ internal static class HardwareSourceExportDialog
             ContentDialog targetDialog = new()
             {
                 XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                Title = "Select Core capture target",
-                Content = new StackPanel
+                Title = replay ? "Review retained Core capture" : "Select Core capture target",
+                Content = new ScrollViewer { MaxHeight = 440, Content = new StackPanel
                 {
                     Spacing = 8,
                     Children =
@@ -1828,10 +1840,15 @@ internal static class HardwareSourceExportDialog
                         new TextBlock { Text = "Project: " + draft.ProjectPath, TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = "Approved read root: " + draft.ReadRoot, TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = "Configuration comes from semantic-context v1: " + draft.Configuration, TextWrapping = TextWrapping.Wrap },
-                        new TextBlock { Text = "Choose a manual TFM hint supported by the pinned capture host. Project evaluation is not established yet.", TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Requested component · " + draft.Component, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                        new TextBlock { Text = $"HardwareBridge retention · {CSharpHlsProducerHost.BridgeStatus} · Core resolves the component after capture.", TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = retained is null
+                            ? "Choose a manual TFM hint supported by the pinned capture host. Project evaluation is not established yet."
+                            : $"Frozen capture {retained.CaptureSha256} · {retained.CapturedSourceCount} sources · disk changes excluded",
+                            TextWrapping = TextWrapping.Wrap },
                         targetFrameworkPicker
                     }
-                },
+                } },
                 PrimaryButtonText = "Review capture",
                 IsPrimaryButtonEnabled = false,
                 CloseButtonText = "Cancel"
@@ -1839,6 +1856,17 @@ internal static class HardwareSourceExportDialog
             targetFrameworkPicker.SelectionChanged += (_, _) =>
                 targetDialog.IsPrimaryButtonEnabled = CSharpHlsProjectCaptureDraft.IsSupportedTargetHint(
                     (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString());
+            if (retained is not null)
+            {
+                targetFrameworkPicker.SelectedItem = targetFrameworkPicker.Items.OfType<ComboBoxItem>()
+                    .SingleOrDefault(item => item.Content?.ToString() == retained.TargetFramework);
+                targetFrameworkPicker.IsEnabled = false;
+                if (targetFrameworkPicker.SelectedItem is null)
+                {
+                    status.Text = "The capture host no longer supports the retained target framework.";
+                    return;
+                }
+            }
             if (!await ConfirmAsync(targetDialog, token) || Retired()) return;
             string targetFramework = draft.RequireTargetHint(
                 (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString());
@@ -1878,7 +1906,6 @@ internal static class HardwareSourceExportDialog
                 if (scheduled is { ResumeCheckpoint: not null } ||
                     stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
                     producerProfile = producerProfile with { EnableStageCheckpoints = true };
-                bool replay = reuseCapture.IsChecked == true;
                 status.Text = replay ? "Reusing frozen project " + projectSnapshot.CaptureSha256 :
                     "Preparing the bounded project snapshot and pinned evaluator preview…";
                 Task<CSharpHlsProjectCaptureApproval?> ApproveCaptureAsync(CSharpHlsProjectCapturePreview capturePreview) =>
@@ -1919,13 +1946,12 @@ internal static class HardwareSourceExportDialog
                                 " · ProjectEvaluated · " + projectCaptureReceipt.CapturedSourceCount + " source(s)"
                             : "Frozen Core capture · semantic context v1";
                         directPacked = preview.IsDirectPacked;
-                        if (directPacked)
-                            requestSummary += "\n" + SummarizeRequest(preview.CopyRequestBytes()) + "\nPacked clocked RTL candidate";
+                        requestSummary += "\n" + await Task.Run(preview.DescribeRequest, actionToken);
+                        if (Retired() || actionToken.IsCancellationRequested) return false;
+                        if (directPacked) requestSummary += "\nPacked clocked RTL candidate";
                         if (scheduled is not null)
                         {
                             approvedRequest = preview.CopyRequestBytes();
-                            if (stage is not null && !directPacked)
-                                requestSummary += "\n" + SummarizeRequest(approvedRequest);
                             requestSummary += DescribeStageInputs(scheduled);
                         }
                         if (replay) requestSummary += "\nFrozen project replay. Changes on disk are excluded.";
@@ -1940,9 +1966,9 @@ internal static class HardwareSourceExportDialog
                             Title = requestedMode is null
                                 ? "Run pinned Core C# HLS producer (legacy strict route)?"
                                 : "Run pinned Core C# HLS producer (" + requestedMode + ")?",
-                            Content = new TextBlock
+                            Content = new ScrollViewer { MaxHeight = 440, Content = new TextBlock
                             {
-                                TextWrapping = TextWrapping.Wrap,
+                                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
                                 Text = requestSummary +
                                     "\nProject input SHA-256: " + (preview.ProjectCaptureReceipt?.ProjectTreeSha256 ?? "unavailable") +
                                     "\nCapture SHA-256: " + (preview.ProjectCaptureReceipt?.CaptureSha256 ?? "unavailable") +
@@ -1952,7 +1978,7 @@ internal static class HardwareSourceExportDialog
                                     "\nIsolation: " + preview.Boundary +
                                     generatorSummary +
                                     (stage is null ? "\nThe publication will open only after receipt and manifest checks pass." : "")
-                            },
+                            } },
                             PrimaryButtonText = "Run once",
                             CloseButtonText = "Cancel"
                         };
@@ -2190,6 +2216,7 @@ internal static class HardwareSourceExportDialog
         {
             Text = "Requested validation mode: " + requestedModeLabel +
                 " · effective mode: " + effectiveModeLabel +
+                (producerRouteAvailable ? "" : " · applied policy unavailable · outcome NotRun · publication NotRun") +
                 " · " + producerRouteReason,
             TextWrapping = TextWrapping.Wrap
         });
@@ -2205,6 +2232,15 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(prepare); controls.Children.Add(TwoButtons(chooseDestination, export));
         controls.Children.Add(TwoButtons(exportAndRun, cancelBridge));
         controls.Children.Add(coreTarget);
+        var temporalBound = new TextBox { Header = "Maximum enabled edges · scalar root", MaxLength = 10,
+            PlaceholderText = "Enter a bound to check availability" };
+        var temporalStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Temporal exploration · SDK only · NotRun" };
+        temporalBound.TextChanged += (_, _) => temporalStatus.Text =
+            int.TryParse(temporalBound.Text, out int bound)
+                ? new CompilerExplorationIntent.Temporal(bound).UnavailableReason
+                : "Enter an integer edge bound. No compiler action will be started.";
+        controls.Children.Add(new Expander { Header = "Temporal exploration availability",
+            Content = new StackPanel { Spacing = 6, Children = { temporalBound, temporalStatus } } });
         controls.Children.Add(useSchedule);
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(compareForwarding);
@@ -2322,93 +2358,6 @@ internal static class HardwareSourceExportDialog
             appWindow.Closing -= OnClosing;
             window.Closed -= OnClosed;
         }
-    }
-
-    private static string SummarizeRequest(ReadOnlyMemory<byte> requestBytes)
-    {
-        using JsonDocument document = JsonDocument.Parse(requestBytes, new JsonDocumentOptions { MaxDepth = 32 });
-        JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object ||
-            !root.TryGetProperty("schemaVersion", out JsonElement schema) ||
-            schema.ValueKind != JsonValueKind.String ||
-            schema.GetString() is not { } schemaVersion ||
-            !schemaVersion.StartsWith("circuitweave.csharp-hls-request/v", StringComparison.Ordinal))
-            throw new InvalidDataException("Selected JSON is not a versioned Core C# HLS request.");
-        string captureScope = StudioCSharpHlsRequestCaptureScope.Describe(requestBytes);
-        JsonElement snapshot = RequiredRequestObject(root, "snapshot");
-        JsonElement symbol = RequiredRequestObject(root, "root");
-        JsonElement intent = RequiredRequestObject(root, "intent");
-        string Text(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
-            value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "(missing)";
-        string companionSha = root.TryGetProperty("companion", out JsonElement companion)
-            ? Text(companion, "sha256") : "(missing)";
-        return "Frozen Core request · " + Text(root, "schemaVersion") + " · profile " + Text(root, "profileId") +
-            "\n" + captureScope +
-            "\nTarget framework: " + Text(snapshot, "targetFramework") +
-            "\nSource root: " + Text(snapshot, "sourceRoot") +
-            "\nSelected root: " + Text(symbol, "metadataType") + "." + Text(symbol, "member") +
-            " · module " + Text(intent, "moduleName") + " · semantic ID " + Text(intent, "semanticId") +
-            "\nCompanion SHA-256: " + companionSha;
-    }
-
-    private static string SummarizeCaptureAndContext(ReadOnlyMemory<byte> captureBytes,
-        ReadOnlyMemory<byte> semanticContextBytes)
-    {
-        using JsonDocument capture = JsonDocument.Parse(captureBytes,
-            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
-        using JsonDocument context = JsonDocument.Parse(semanticContextBytes,
-            new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
-        JsonElement captureRoot = capture.RootElement;
-        JsonElement contextRoot = context.RootElement;
-        string RequiredText(JsonElement owner, string name, string label)
-        {
-            if (owner.ValueKind != JsonValueKind.Object || !owner.TryGetProperty(name, out JsonElement value) ||
-                value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
-                throw new InvalidDataException(label + " is missing string " + name + ".");
-            return value.GetString()!;
-        }
-
-        string captureSchema = RequiredText(captureRoot, "schemaVersion", "Core capture");
-        if (captureSchema is not ("circuitweave.csharp-hls-sdk-project-capture/v1" or
-            "circuitweave.csharp-hls-sdk-project-capture/v2") ||
-            RequiredText(captureRoot, "status", "Core capture") != "CapturedSdkEvaluatedCompileItems")
-            throw new InvalidDataException("Selected file is not a supported evaluated Core project capture.");
-        string coverage = RequiredText(captureRoot, "coverage", "Core capture");
-        if (coverage != "ProjectEvaluated" || !captureRoot.TryGetProperty("snapshot", out JsonElement snapshot) ||
-            snapshot.ValueKind != JsonValueKind.Object || RequiredText(snapshot, "coverage", "Core capture snapshot") != coverage)
-            throw new InvalidDataException("Selected Core capture does not contain a consistent ProjectEvaluated snapshot.");
-        if (RequiredText(contextRoot, "schemaVersion", "Core semantic context") !=
-            "circuitweave.csharp-hls-semantic-context/v1")
-            throw new InvalidDataException("Selected semantic context is not a supported Core C# HLS context.");
-        JsonElement root = RequiredRequestObject(contextRoot, "root");
-        JsonElement intent = RequiredRequestObject(contextRoot, "intent");
-        string profile = RequiredText(contextRoot, "profileId", "Core semantic context");
-        string configuration = RequiredText(contextRoot, "configuration", "Core semantic context");
-        string selectedRoot = RequiredText(root, "metadataType", "Core semantic root") + "." +
-            RequiredText(root, "member", "Core semantic root");
-        string module = RequiredText(intent, "moduleName", "Core HLS intent");
-        string companionSha = RequiredText(contextRoot, "companionSha256", "Core semantic context");
-
-        using MemoryStream requestScopeBytes = new();
-        using (Utf8JsonWriter writer = new(requestScopeBytes))
-        {
-            writer.WriteStartObject();
-            writer.WriteString("schemaVersion", "circuitweave.csharp-hls-request/v9");
-            writer.WritePropertyName("snapshot");
-            snapshot.WriteTo(writer);
-            writer.WriteEndObject();
-        }
-        string scope = StudioCSharpHlsRequestCaptureScope.Describe(requestScopeBytes.ToArray());
-        return "Core semantic request · profile " + profile + " · " + configuration +
-            "\n" + scope + "\nSelected root: " + selectedRoot + " · module " + module +
-            "\nCompanion SHA-256: " + companionSha;
-    }
-
-    private static JsonElement RequiredRequestObject(JsonElement owner, string property)
-    {
-        if (!owner.TryGetProperty(property, out JsonElement value) || value.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException("Core C# HLS request is missing object '" + property + "'.");
-        return value;
     }
 
     private static bool GeneratorRouteReceiptBytesAgree(ReadOnlySpan<byte> bytes,

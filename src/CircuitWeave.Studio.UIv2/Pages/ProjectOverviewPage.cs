@@ -422,7 +422,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                     ramCatalog.Find(ramKey) is { RamArchitecture: { } ram } ramDesign
                         ? Border(VStack(5,
                             TextBlock("RAM architecture · CandidateOnly").Bold(),
-                            TextBlock($"{ramDesign.RootId} · {ram.Strategy} · {ram.SharedOpcode ?? "dedicated"}"),
+                            TextBlock($"{ramDesign.RootId} · {ram.Strategy} · {ramDesign.RamPhysicalPins?.Selection ?? ram.SharedOpcode ?? "dedicated"}"),
                             TextBlock("BIR " + ram.RamBirSha256).TextWrapping(TextWrapping.Wrap),
                             HStack(6,
                                 Button("Bindings", () => Props.Navigate(WorkbenchView.Bindings)),
@@ -556,6 +556,10 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                     Props.Session.CSharpHlsProducerReceipt is { } producerReceipt
                         ? Border(VStack(3,
                             TextBlock(T("Core producer receipt · CandidateOnly")).Bold(),
+                            TextBlock($"Receipt root · {producerReceipt.DefaultRootId} · selected root · {Props.Session.SelectedCSharpHlsRootId ?? "unselected"}")
+                                .TextWrapping(TextWrapping.Wrap),
+                            TextBlock($"Manifest SHA-256 · {producerReceipt.ManifestSha256}\nAtomic receipt SHA-256 · {producerReceipt.AtomicReceiptSha256 ?? "unavailable"}")
+                                .TextWrapping(TextWrapping.Wrap).FontSize(11),
                             TextBlock(T("Profile") + ": " + producerReceipt.ProfileId + " · " + producerReceipt.Configuration + " · " + producerReceipt.TargetFramework),
                             TextBlock(T("Snapshot SHA-256") + ": " + producerReceipt.SnapshotSha256).FontSize(11),
                             TextBlock(T("Request SHA-256") + ": " + producerReceipt.RequestSha256).FontSize(11),

@@ -164,7 +164,7 @@ internal static class WorkspaceRouter
         _ => Microsoft.UI.Reactor.Factories.TextBlock("Unknown view")
     };
     private static string StageIdentity(StudioWorkspaceSession? session, long revision) =>
-        $"{revision}:{session?.Project.ProjectId}:{session?.SelectedCSharpHlsRootId}";
+        $"{revision}:{session?.ProjectManifestSha256}:{session?.Project.ProjectId}:{session?.SelectedCSharpHlsRootId}";
 
     internal static Element RenderArtifact(ArtifactDocumentIdentity key,
         StudioWorkspaceSession? session, bool stale, long revision,

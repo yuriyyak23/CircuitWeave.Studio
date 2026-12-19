@@ -85,7 +85,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         }
         return text.ToString();
     }
-    public static string DescribeInput(ReadOnlyMemory<byte> request)
+    public static string DescribeInput(ReadOnlyMemory<byte> request, bool structuralSearch = false)
     {
         var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 };
         using var document = JsonDocument.Parse(request, options);
@@ -105,7 +105,27 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             !value.Any(char.IsControl) ? value : throw new InvalidDataException("Invalid RAM descriptor field " + key);
         if (Field("schema") != "circuitweave.ram-transition/v1")
             throw new InvalidDataException("Unsupported RAM descriptor.");
-        return $"{Field("assemblyName")} · {Field("sourcePath")}\nRoot symbol {Field("symbolSha256")}\nSource {Field("sourceSha256")}\nClock {Field("clockPort")} · read data {Field("readDataPort")}\nInitial image {Field("initialBytesSha256")}";
+        string Image(JsonElement image, bool cyclic)
+        {
+            byte[] data = image.GetProperty("initialBytes").GetBytesFromBase64();
+            string sha = Convert.ToHexStringLower(SHA256.HashData(data));
+            if (data.Length is < 2 or > 4096 || !System.Numerics.BitOperations.IsPow2(data.Length) ||
+                image.GetProperty("initialBytesSha256").GetString() != sha)
+                throw new InvalidDataException("RAM image depth or SHA-256 differs from the declared input.");
+            if (cyclic && data.Length > 16)
+                throw new InvalidDataException($"RAM image depth {data.Length} exceeds the cyclic Studio limit of 16. Core SDK register banks support up to 32.");
+            return $"{data.Length} bytes · {sha}";
+        }
+        bool multiple = row.TryGetProperty("additionalImages", out var extra) && extra.ValueKind != JsonValueKind.Null;
+        var images = new StringBuilder(Image(row, structuralSearch || multiple));
+        if (multiple)
+        {
+            if (extra.ValueKind != JsonValueKind.Array || extra.GetArrayLength() is < 1 or > 3)
+                throw new InvalidDataException("Invalid RAM image inventory.");
+            foreach (var image in extra.EnumerateArray())
+                images.Append($"\nParameter {image.GetProperty("parameterOrdinal").GetInt32()} · {Image(image, true)}");
+        }
+        return $"{Field("assemblyName")} · {Field("sourcePath")}\nRoot symbol {Field("symbolSha256")}\nSource {Field("sourceSha256")}\nClock {Field("clockPort")} · read data {Field("readDataPort")}\nInitial image {images}";
     }
 
     public static RamArchitecturePresentation Capture(CSharpHlsProducerRun run)

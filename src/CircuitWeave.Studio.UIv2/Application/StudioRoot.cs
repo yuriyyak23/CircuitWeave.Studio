@@ -258,6 +258,11 @@ internal sealed class StudioRoot : Component
 
         async Task ResumeRamVariantAsync(StudioSavedRamVariant variant)
         {
+            if (_rootOperations.CleanupUnconfirmed)
+            {
+                if (!_closing) setMessage("RAM resume blocked · inspect the previous host cleanup before launching another process.");
+                return;
+            }
             if (!CanUseCurrentPublication() || workspace?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
                 catalog.Find(key) is not { RamArchitecture: not null } current ||
                 !CompiledDesignCatalog.CanCompareRam(current, variant.Design)) return;
@@ -362,7 +367,8 @@ internal sealed class StudioRoot : Component
                             if ((report.BirSha256) != saved.Architecture.RamBirSha256 ||
                                 (report.SnapshotSha256) != saved.Architecture.SnapshotSha256)
                                 throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
-                            return await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
+                            selectedRow = await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
+                            return selectedRow;
                         }));
                     token.ThrowIfCancellationRequested();
                     if (!CanUseCurrentPublication()) return;
@@ -372,7 +378,8 @@ internal sealed class StudioRoot : Component
                             $"HWIR · {exploration.SearchStatus} · no selection · publication NotRun");
                         return;
                     }
-                    selectedRow = plan.Row;
+                    if (selectedRow is null || selectedRow != plan.Row)
+                        throw new InvalidDataException("Core retained a different RAM selection. Review the search again.");
                     intent = exploration.Resume(inputs.Checkpoint);
                 }
                 var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
@@ -384,8 +391,12 @@ internal sealed class StudioRoot : Component
                     run.TransitionResult?.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
                     !string.Equals(run.HostReceipt.SystemRuntimeIdentitySha256, saved.Receipt.SystemRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(run.HostReceipt.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+                    rebuilt.RequestSha256 != saved.Architecture.RequestSha256 ||
                     rebuilt.SnapshotSha256 != saved.Architecture.SnapshotSha256 ||
                     rebuilt.RamBirSha256 != saved.Architecture.RamBirSha256 ||
+                    (requested.Exact && (rebuilt.HwirSha256 != saved.Architecture.HwirSha256 ||
+                        rebuilt.ArchitectureCheckpointSha256 != saved.Architecture.ArchitectureCheckpointSha256 ||
+                        rebuilt.HwirCheckpointSha256 != saved.Architecture.HwirCheckpointSha256)) ||
                     rebuilt.SharedOpcode != intent.SharedOpcode)
                     throw new InvalidDataException("The resumed candidate differs from the retained BIR, requested allocation, or expected reproducible HWIR.");
                 if (string.Equals(run.HostReceipt.ManifestSha256, saved.Receipt.ManifestSha256, StringComparison.OrdinalIgnoreCase))
@@ -414,6 +425,21 @@ internal sealed class StudioRoot : Component
             catch (CSharpHlsBackendException error)
             {
                 if (!token.IsCancellationRequested && CanUseCurrentPublication()) setMessage(error.Message);
+            }
+            catch (StudioRunPolicyRouteRefusedException error)
+            {
+                if (!token.IsCancellationRequested && CanUseCurrentPublication())
+                    setMessage((error.Status == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable
+                        ? "CWHLS2010 · policy preflight blocked" : "Invalid requested policy") +
+                        " · effectiveMode=null · publication NotRun · " + error.Message);
+            }
+            catch (CSharpHlsHostException error)
+            {
+                if (token.IsCancellationRequested || !CanUseCurrentPublication()) return;
+                string reason = error.PolicyRefusal is { } refusal
+                    ? $"CWHLS2010 · {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode}"
+                    : error.Message;
+                setMessage($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established");
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or InvalidOperationException or FormatException or KeyNotFoundException or
@@ -1428,6 +1454,24 @@ internal sealed class StudioRoot : Component
                         "The current publication changed. Reload it before switching variants."));
 
                 StudioWorkspaceSession accepted = prepared.Session;
+                PublicationCommitLease commitLease;
+                try
+                {
+                    commitLease = await PublicationCommitLease.AcquireAsync(accepted,
+                        request.PreparedScalar is not null, loadToken);
+                }
+                catch (Exception ex) when (!loadToken.IsCancellationRequested)
+                {
+                    return ReportUnprepared(WorkspaceLoadResult.Refused(
+                        "Publication revalidation failed · " + ex.Message, accepted.ProjectPath, accepted)
+                        .AtDelivery(OwnsLoad(), loadToken));
+                }
+                using var heldPublication = commitLease;
+                if (!OwnsLoad() || loadToken.IsCancellationRequested)
+                    return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
+                if ((request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null) &&
+                    _acceptedWorkspace.IsStale)
+                    return ReportUnprepared(WorkspaceLoadResult.Refused("Reload the current publication before switching variants."));
                 BindingMatrixSnapshot projection = prepared.Bindings;
                 DocumentWorkspace nextDocuments = prepared.CreateDocuments(_acceptedWorkspace.Documents);
                 // Settings is a global document, not a retired publication tab.
@@ -2617,6 +2661,22 @@ internal sealed class StudioRoot : Component
                     return;
                 }
                 BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
+                if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                PublicationCommitLease rootLease;
+                try
+                {
+                    rootLease = await PublicationCommitLease.AcquireAsync(selected.Value, false, ticket.Token);
+                }
+                catch (Exception) when (_loadGate.IsCurrent(ticket) && DocumentsCurrent())
+                {
+                    if (_acceptedWorkspace.TryMarkStale(renderedWorkspace.Identity) is { } staleWorkspace)
+                    {
+                        PublishAccepted(staleWorkspace);
+                        RetirePublicationContext(replaced: false);
+                    }
+                    throw;
+                }
+                using var heldRoot = rootLease;
                 if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 // Artifact tabs belong to the selected root's graph and RTL.

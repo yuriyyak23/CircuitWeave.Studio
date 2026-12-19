@@ -150,7 +150,7 @@ internal sealed class WorkspaceLoadCoordinator(
             }
             else
             {
-                if (request.Scheduled is null && request.ExpectedRamVariant is null && request.ExpectedRamRecordSha256 is null) ordinaryValidation = publication;
+                if (request.Scheduled is null) ordinaryValidation = publication;
                 response = await openPublication(publication, token).ConfigureAwait(false);
             }
 
@@ -163,11 +163,12 @@ internal sealed class WorkspaceLoadCoordinator(
             if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or "ram-architecture-lineage"))
             {
                 if (request.Scheduled is not null || request.Packed is not null || request.PreparedScalar is not null || request.ProducerReceiptBytes is not null)
-                    return WorkspaceLoadResult.Refused("Conflicting RAM publication context.");
+                    return WorkspaceLoadResult.Refused("Conflicting RAM publication context.", observedPublication: observed);
                 if (request.ExpectedScheduledVariant is not null || session.Artifacts.Any(a =>
                     a.Artifact.Id == "retained-schedule" && a.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
                     return WorkspaceLoadResult.Refused("RAM publication also claims scheduled lineage.", observedPublication: observed);
                 string manifestPath = Path.GetFullPath(publication);
+                ordinaryValidation = manifestPath;
                 string package = Path.GetDirectoryName(Path.GetDirectoryName(manifestPath)!)!;
                 ramRecord ??= Path.Combine(package, "variant.cw-ram");
                 if (!string.Equals(manifestPath, Path.Combine(Path.GetDirectoryName(ramRecord)!,
@@ -178,6 +179,7 @@ internal sealed class WorkspaceLoadCoordinator(
                 else if (bindSavedRam is null)
                     return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
                 else session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
+                ordinaryValidation = null;
             }
             token.ThrowIfCancellationRequested();
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
@@ -187,7 +189,8 @@ internal sealed class WorkspaceLoadCoordinator(
                  expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
                  !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,
                      StringComparison.OrdinalIgnoreCase)))
-                return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.");
+                return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.",
+                    observedPublication: observed);
             if (ramRecord is null && request.Scheduled is null && request.Packed is null &&
                 request.PreparedScalar is null && request.ProducerReceiptBytes is null && readScheduledReopen is not null)
             {
@@ -222,9 +225,17 @@ internal sealed class WorkspaceLoadCoordinator(
 
             // Commit the physical identity and its verified graph/RTL as one snapshot.
             // A manifest default alone never selects a root.
+            string? selectedRoot = session.CSharpHlsProducerReceipt?.DefaultRootId;
             if (session.DesignCatalog?.Designs is [{ PhysicalVariant: { } physical }])
             {
-                var selection = await CSharpHlsRootSelection.SelectAsync(session, physical.RootId, token)
+                if (selectedRoot is not null && selectedRoot != physical.RootId)
+                    return WorkspaceLoadResult.Refused("Producer and physical variant select different roots.",
+                        observedPublication: observed);
+                selectedRoot = physical.RootId;
+            }
+            if (selectedRoot is not null)
+            {
+                var selection = await CSharpHlsRootSelection.SelectAsync(session, selectedRoot, token)
                     .ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!selection.Success || selection.Value is null)

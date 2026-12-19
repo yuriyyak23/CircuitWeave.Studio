@@ -108,6 +108,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             }
         }
         bool completed = false;
+        cancellationToken.ThrowIfCancellationRequested();
         if (!process.Start())
             throw new IOException("Native process could not start");
         try
@@ -161,7 +162,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                 try
                 {
                     await Task.WhenAll(tasks.Append(process.WaitForExitAsync(CancellationToken.None)))
-                        .WaitAsync(TimeSpan.FromSeconds(2));
+                        .WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 }
                 catch (Exception) { /* Pump tasks can legitimately finish as cancelled/faulted. */ }
                 // Root exit and completion of the bounded pumps are observable;
@@ -170,6 +171,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                     throw new ToolCleanupUnconfirmedException("Bounded process root or pipe cleanup unconfirmed.");
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         return new ToolProcessResult(process.HasExited ? process.ExitCode : -1,
             stdout.Bytes, stderr.Bytes, stdout.Truncated || stderr.Truncated || quotaExceeded.IsCancellationRequested);
     }
@@ -180,8 +182,8 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         {
             if (input is { Length: > 0 })
             {
-                await process.StandardInput.BaseStream.WriteAsync(input, token);
-                await process.StandardInput.BaseStream.FlushAsync(token);
+                await process.StandardInput.BaseStream.WriteAsync(input, token).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
             }
         }
         finally { process.StandardInput.Close(); }
@@ -198,7 +200,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             byte[] buffer = new byte[8192];
             while (true)
             {
-                int read = await stream.ReadAsync(buffer, cancellationToken);
+                int read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
                 if (read == 0) return;
                 int allowed = Math.Min(read, limit - (int)_captured.Length);
                 if (allowed > 0)

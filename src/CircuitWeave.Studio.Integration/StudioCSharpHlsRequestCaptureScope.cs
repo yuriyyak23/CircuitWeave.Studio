@@ -7,7 +7,8 @@ namespace CircuitWeave.Studio.Integration;
 public static class StudioCSharpHlsRequestCaptureScope
 {
     public const int MaximumRequestBytes = 384 * 1024 * 1024;
-    // Byte inspection supports v17. Authorizing the legacy command still stops at v16.
+    // The legacy scope reader stops at v16. Frozen host previews additionally
+    // require incoming-edge validation for v17. Neither reader grants execution.
     internal static int RequestVersion(string schema)
     {
         const string prefix = "circuitweave.csharp-hls-request/v";
@@ -21,23 +22,60 @@ public static class StudioCSharpHlsRequestCaptureScope
 
     private const int MaximumRows = 1_000_000;
 
-    public static string Describe(ReadOnlyMemory<byte> requestBytes)
+    public static string Describe(ReadOnlyMemory<byte> requestBytes) => Describe(requestBytes, false);
+
+    public static string DescribeApproval(ReadOnlyMemory<byte> requestBytes) => Describe(requestBytes, true);
+
+    private static string Describe(ReadOnlyMemory<byte> requestBytes, bool approval)
     {
         if (requestBytes.Length is < 1 or > MaximumRequestBytes)
             throw new InvalidDataException("Core request is empty or exceeds the capture-scope reader bound.");
 
         using JsonDocument document = JsonDocument.Parse(requestBytes,
-            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement root = document.RootElement;
+        string scope = DescribeScope(root, approval);
+        if (!approval) return scope;
+
+        JsonElement intent = RequiredObject(root, "intent", "Core request");
+        JsonElement companion = RequiredObject(root, "companion", "Core request");
+        JsonElement snapshot = RequiredObject(root, "snapshot", "Core request");
+        static string Field(JsonElement owner, string name) => RequiredString(owner, name, "Core request");
+        return $"Frozen Core request · {Field(root, "schemaVersion")} · {Field(root, "profileId")} · {Field(root, "configuration")}\n" +
+            $"{scope}\nTarget framework · {Field(snapshot, "targetFramework")}\nSource root · {Field(snapshot, "sourceRoot")}\n" +
+            $"Requested component · {DescribeComponent(root)} · module {Field(intent, "moduleName")}\n" +
+            $"Semantic ID · {Field(intent, "semanticId")}\nCompanion SHA-256 · {Field(companion, "sha256")}";
+    }
+
+    public static string DescribeComponent(JsonElement root)
+    {
+        var selector = RequiredObject(root, "root", "Core request");
+        if (!selector.TryGetProperty("parameterTypes", out var parameters) ||
+            parameters.ValueKind != JsonValueKind.Array || parameters.GetArrayLength() > 16 ||
+            selector.TryGetProperty("genericArity", out var arity) &&
+                (arity.ValueKind != JsonValueKind.Number || !arity.TryGetInt32(out int count) || count != 0))
+            throw new InvalidDataException("A non-generic Core component with at most 16 parameters is required.");
+        static string Name(JsonElement value, int limit) =>
+            value.ValueKind == JsonValueKind.String && value.GetString() is { } name &&
+            !string.IsNullOrWhiteSpace(name) && name.Length <= limit && !name.Any(char.IsControl)
+                ? name : throw new InvalidDataException("Invalid Core component signature.");
+        string Part(string field, int limit) =>
+            Name(selector.TryGetProperty(field, out var value) ? value : default, limit);
+        string arguments = string.Join(", ", parameters.EnumerateArray().Select(value => Name(value, 256)));
+        return $"{Part("metadataType", 512)}.{Part("member", 512)}({arguments}) → {Part("returnType", 256)}";
+    }
+
+    private static string DescribeScope(JsonElement root, bool approval)
+    {
         RequireObject(root, "Core request");
         RequireUniqueProperties(root, "Core request");
         string schema = RequiredString(root, "schemaVersion", "Core request");
         int version = RequestVersion(schema);
-        if (version > 16)
+        if (version > 16 && !approval)
             throw new InvalidDataException("Request v17 requires incoming project-edge admission. The current capture approval route supports v2–v16 only.");
         // Core assigns incoming global additions to v17 only, including field presence with null.
         // Do not summarize an older request as if its unsupported compilation context were captured.
-        if (ContainsIncomingGlobalProperties(root))
+        if (version != 17 && ContainsIncomingGlobalProperties(root))
             throw new InvalidDataException("Incoming ProjectReference globalPropertiesToAdd requires request v17.");
         string captureIdentity = "";
         if (version >= 10)
@@ -51,6 +89,18 @@ public static class StudioCSharpHlsRequestCaptureScope
 
         JsonElement snapshot = RequiredObject(root, "snapshot", "Core request");
         RequireUniqueProperties(snapshot, "Core request snapshot");
+        if (version == 17)
+        {
+            var edges = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(root, requireNonemptyEdge: false);
+            ValidateIncomingVersionSnapshot(root, snapshot);
+            captureIdentity += $" · {edges.Count} incoming edges · {edges.Sum(edge => edge.Properties.Count)} global additions";
+        }
+        else ValidateLegacySnapshot(root, snapshot, version);
+        return DescribeCoverage(snapshot, captureIdentity);
+    }
+
+    private static void ValidateLegacySnapshot(JsonElement root, JsonElement snapshot, int version)
+    {
         if (version >= 12)
             ValidateLanguageVersions(snapshot, depth: 0);
         else if (ContainsLanguageVersion(snapshot, depth: 0))
@@ -88,6 +138,10 @@ public static class StudioCSharpHlsRequestCaptureScope
             throw new InvalidDataException("Per-node targetFramework and globalPropertiesToRemove require request v15.");
         else
             ValidateLegacyProjectNodeTfms(snapshot, RequiredString(snapshot, "targetFramework", "Core request snapshot"), 0);
+    }
+
+    private static string DescribeCoverage(JsonElement snapshot, string captureIdentity)
+    {
         string coverage = RequiredString(snapshot, "coverage", "Core request snapshot");
         int sourceFiles = CountArrayRecursively(snapshot, "sources", depth: 0);
         int metadataReferences = CountArrayRecursively(snapshot, "metadataReferences", depth: 0);

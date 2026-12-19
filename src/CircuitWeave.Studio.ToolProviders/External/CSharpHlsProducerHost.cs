@@ -372,6 +372,9 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public bool IsDirectPacked { get; internal init; }
     public string? ClockedProfile { get; internal init; }
     public byte[] CopyRequestBytes() => RequestBytes.ToArray();
+    public string DescribeRequest() => ClockedProfile == "hwp-clocked-sync-enable-v1"
+        ? CSharpHlsProducerHost.DescribeTransition(RequestBytes)
+        : StudioCSharpHlsRequestCaptureScope.DescribeApproval(RequestBytes);
     internal CSharpHlsProducerRuntimeProfile Profile { get; }
     internal YosysWslRuntimeProfile SystemProfile { get; }
     internal string PreviewDigest { get; }
@@ -574,8 +577,23 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
 
         cancellationToken.ThrowIfCancellationRequested();
-        byte[] frozenRequest = requestBytes.ToArray();
-        var inspected = InspectRequest(frozenRequest, profile);
+        return await PrepareFrozenAsync(profile, systemProfile, requestBytes.ToArray(), cancellationToken,
+            projectCaptureReceipt, generatorRouteRun, scheduled, memoryBir, null).ConfigureAwait(false);
+    }
+
+    // Only private arrays enter here. The factory has already read its output
+    // into an owned, bounded buffer and checked the producer's response digest.
+    private static async Task<CSharpHlsProducerRunPreview> PrepareFrozenAsync(
+        CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile, byte[] frozenRequest,
+        CancellationToken cancellationToken, CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt,
+        CSharpHlsGeneratorRouteRun? generatorRouteRun, CSharpHlsScheduledInput? scheduled,
+        CSharpHlsMemoryBirInput? memoryBir, string? expectedCaptureSha256)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (frozenRequest.Length is < 1 or > MaximumRequestBytes)
+            throw new InvalidDataException("Invalid Core request length.");
+        var inspected = InspectRequest(frozenRequest, profile, expectedCaptureSha256);
+        string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
         byte[] semanticRequest = inspected.Semantic;
         string? clockedProfile = !ReferenceEquals(semanticRequest, frozenRequest) ? "hwp-clocked-sync-enable-v1" :
             inspected.Profile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? inspected.Profile : null;
@@ -639,7 +657,7 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Retained schedule differs from the selected input.");
             using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             if (!string.Equals(scheduleDocument.RootElement.GetProperty("requestSha256").GetString(),
-                    Convert.ToHexString(SHA256.HashData(frozenRequest)), StringComparison.OrdinalIgnoreCase))
+                    requestSha, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule belongs to another request.");
             if (scheduled.StopAfter is { } stop && (!Enum.IsDefined(stop) || scheduled.EmitRtl != (stop == CSharpHlsStopStage.Rtl)))
                 throw new InvalidDataException("Stage-only RTL intent is inconsistent.");
@@ -685,7 +703,6 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Project capture receipt evaluator runtime identity differs from the current locked SDK closure.");
         }
 
-        string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
         ValidateGeneratorAttestationTrust(profile, inspected.RequiresAttestation);
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
             cancellationToken).ConfigureAwait(false);
@@ -971,8 +988,8 @@ public static partial class CSharpHlsProducerHost
                 !EqualDigest(system.IdentitySha256, systemAfter.IdentitySha256) ||
                 !EqualDigest(firtoolRuntime.IdentitySha256, firtoolAfter.IdentitySha256))
                 throw new InvalidDataException("STALE: Core, host, or firtool runtime changed while creating the semantic request.");
-            return await PrepareAsync(profile, systemProfile, requestBytes, cancellationToken,
-                projectCaptureReceipt, scheduled: scheduled).ConfigureAwait(false);
+            return await PrepareFrozenAsync(profile, systemProfile, requestBytes, cancellationToken,
+                projectCaptureReceipt, null, scheduled, null, expectedCaptureSha256).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
@@ -3019,14 +3036,26 @@ public static partial class CSharpHlsProducerHost
     // Keep the exact legacy support range aligned with Studio's capture-scope reader.
     // A single document per trust boundary. No parsed graph survives the approval wait.
     private static (byte[] Semantic, string? Profile, bool RequiresAttestation) InspectRequest(
-        byte[] request, CSharpHlsProducerRuntimeProfile profile)
+        byte[] request, CSharpHlsProducerRuntimeProfile profile, string? expectedCaptureSha256 = null)
     {
         using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         byte[] semantic = UnwrapTransition(request, document.RootElement);
         var root = ReferenceEquals(request, semantic) ? document.RootElement : document.RootElement.GetProperty("request");
         ValidateLegacyRequestVersion(root);
+        if (expectedCaptureSha256 is not null &&
+            (!root.TryGetProperty("captureSha256", out var capture) || capture.ValueKind != JsonValueKind.String ||
+             !EqualDigest(capture.GetString()!, expectedCaptureSha256)))
+            throw new InvalidDataException("Core returned a request for a different capture.");
         ValidateRequestToolchain(root, profile);
         return (semantic, root.GetProperty("profileId").GetString(), RequestUsesGeneratorAttestation(root));
+    }
+
+    internal static string DescribeTransition(byte[] request)
+    {
+        var inner = UnwrapTransition(request);
+        if (ReferenceEquals(inner, request)) throw new InvalidDataException("Missing explicit transition envelope.");
+        return "Explicit clocked transition · inner request " + Convert.ToHexStringLower(SHA256.HashData(inner)) +
+            "\n" + StudioCSharpHlsRequestCaptureScope.DescribeApproval(inner);
     }
 
     private static byte[] UnwrapTransition(byte[] request)

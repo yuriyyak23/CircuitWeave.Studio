@@ -14,18 +14,25 @@ internal static class RamCatalogPage
         Action<bool>? discover = null, Action<StudioSavedRamVariant>? openVariant = null,
         Action<StudioSavedRamVariant>? resumeVariant = null)
     {
-        if (stale || session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
+        if (session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
             catalog.Find(key) is not { RamArchitecture: { } ram, RamLoop: { } loop, RamCompletion: { } timing } design)
             return page;
+        if (stale || design.RootId != session.SelectedCSharpHlsRootId)
+            return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
+                TextBlock(stale
+                    ? $"Last accepted RAM candidate · {design.RootId} · stale · reload before comparison or resume"
+                    : "RAM allocation belongs to another root. Comparison and resume are unavailable.")
+                    .TextWrapping(TextWrapping.Wrap).Grid(row: 0, column: 0),
+                Border(page).Grid(row: 1, column: 0));
 
         IEnumerable<string> lines = stage switch
         {
-            1 => [$"Request {ram.RequestSha256}", $"Reported snapshot {ram.SnapshotSha256}", $"BIR {ram.RamBirSha256}"],
-            6 => [$"HWIR {ram.HwirSha256}", $"Declared completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}",
+            1 => (string[])[$"Request {ram.RequestSha256}", $"Reported snapshot {ram.SnapshotSha256}", $"BIR {ram.RamBirSha256}"],
+            6 => (string[])[$"HWIR {ram.HwirSha256}", $"Declared completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}",
                 "Simulation results require separate trace evidence."],
-            7 => [$"BIR {ram.RamBirSha256} → HWIR {ram.HwirSha256}",
+            7 => (string[])[$"BIR {ram.RamBirSha256} → HWIR {ram.HwirSha256}",
                 "The loop bound is a compiler witness. No independent verification is supplied by this candidate."],
-            8 => [$"HWIR {ram.HwirSha256}", "Structural operator counts and declared bounds provide no target timing or area evidence."],
+            8 => (string[])[$"HWIR {ram.HwirSha256}", "Structural operator counts and declared bounds provide no target timing or area evidence."],
             2 => new[] { $"BIR {ram.RamBirSha256}", $"Allocation · {ram.Strategy} · {ram.SharedOpcode ?? "dedicated"}" }
                 .Concat(ram.MemorySchedule is { } memory
                     ? [$"Memory schedule · {memory.WritePorts} write ports · {memory.Accesses.Count} accesses · {memory.Dependencies.Count} dependencies"]
@@ -76,7 +83,8 @@ internal static class RamCatalogPage
             (displayed.Length > 256 ? "\nShowing the first 256 entries." : "");
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             ScrollView(VStack(4,
-                TextBlock($"RAM publication · {design.RootId} · CandidateOnly · Verification NotRun").Bold(),
+                TextBlock($"RAM · {design.RootId} · {design.RamPhysicalPins?.Selection ?? ram.SharedOpcode ?? "dedicated"} · CandidateOnly · Verification NotRun")
+                    .TextWrapping(TextWrapping.Wrap).Bold(),
                 stage == 4 && discover is not null ? HStack(6,
                     Button("Find saved RAM variants", () => discover(false)),
                     Button("Search another folder…", () => discover(true))) : Empty(),
@@ -89,9 +97,11 @@ internal static class RamCatalogPage
                     ForEach(compatible, entry =>
                     {
                         var variant = entry.Design.RamArchitecture!;
-                        bool current = entry.Design.Key == design.Key;
+                        bool current = entry.Design.Key == design.Key &&
+                            entry.Design.RamRecordSha256 == design.RamRecordSha256;
+                        string selection = entry.Design.RamPhysicalPins?.Selection ?? variant.SharedOpcode ?? "dedicated";
                         return VStack(2,
-                            TextBlock($"{variant.SharedOpcode ?? "dedicated"} · HWIR {variant.HwirSha256[..12]} · " +
+                            TextBlock($"{selection} · HWIR {variant.HwirSha256[..12]} · " +
                                 $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
                                 $"{variant.Metrics.SharedUnits} shared FU · {variant.Metrics.OperandMuxes} muxes · " +
                                 $"{variant.Metrics.Registers} registers").TextWrapping(TextWrapping.Wrap),
@@ -100,12 +110,12 @@ internal static class RamCatalogPage
                             current ? TextBlock("Current variant") :
                                 entry.RecordPath is not null && openVariant is not null
                                     ? Button("Open variant", () => openVariant(entry))
-                                        .AutomationName("Open RAM variant " + (variant.SharedOpcode ?? "dedicated"))
+                                        .AutomationName("Open RAM variant " + selection)
                                     : Empty(),
                             !current && entry.RecordPath is not null && resumeVariant is not null
                                 ? Button("Resume from BIR…", () => resumeVariant(entry))
-                                    .AutomationName("Resume RAM variant " + (variant.SharedOpcode ?? "dedicated"))
-                                : Empty()).WithKey(entry.Design.Key.ManifestSha256);
+                                    .AutomationName("Resume RAM variant " + selection)
+                                : Empty()).WithKey(entry.Design.Key.ManifestSha256 + ":" + entry.Design.RamRecordSha256);
                     })) : Empty()
             ).Padding(8)).Height(stage == 4 ? 220 : 155).Grid(row: 0, column: 0),
             Border(page).Grid(row: 1, column: 0));

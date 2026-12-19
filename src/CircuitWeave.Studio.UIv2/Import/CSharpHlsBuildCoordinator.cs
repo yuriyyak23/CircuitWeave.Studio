@@ -24,6 +24,7 @@ internal sealed class CSharpHlsProjectCaptureDraft
     internal string ProjectPath { get; }
     internal string RelativeProject { get; }
     internal string Configuration { get; }
+    internal string Component { get; private init; } = "";
 
     internal static string ResolveRelativeProject(string readRoot, string projectPath)
     {
@@ -65,6 +66,7 @@ internal sealed class CSharpHlsProjectCaptureDraft
             throw new InvalidDataException("Semantic context must be a non-empty JSON file no larger than 12 MiB.");
         byte[] frozen = semanticContext.ToArray();
         string configuration;
+        string component;
         try
         {
             using JsonDocument document = JsonDocument.Parse(frozen,
@@ -78,9 +80,11 @@ internal sealed class CSharpHlsProjectCaptureDraft
                 config.ValueKind != JsonValueKind.String || config.GetString() is not ("Debug" or "Release"))
                 throw new InvalidDataException("Semantic context must be v1 and explicitly select Debug or Release.");
             configuration = config.GetString()!;
+            component = StudioCSharpHlsRequestCaptureScope.DescribeComponent(root);
         }
         catch (JsonException ex) { throw new InvalidDataException("Semantic context JSON refused.", ex); }
-        return new(Path.GetFullPath(readRoot), Path.GetFullPath(projectPath), relative, configuration, frozen);
+        return new(Path.GetFullPath(readRoot), Path.GetFullPath(projectPath), relative, configuration, frozen)
+            { Component = component };
     }
 
     // These are current host-supported manual hints, not discovered project TFMs.
@@ -104,6 +108,7 @@ internal static class CSharpHlsBuildCoordinator
     {
         private CSharpHlsProjectCaptureRun? frozen;
         public string? CaptureSha256 => frozen?.CaptureSha256;
+        internal CSharpHlsProjectCaptureHostReceipt? Receipt => frozen?.HostReceipt;
 
         internal Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token) =>
             CSharpHlsProducerHost.RetainObservedProjectAsync(
