@@ -14,6 +14,7 @@ public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTran
     public string PublicationFormat { get; internal init; } = "compilation-v1";
     public StudioRamPhysicalPins? PhysicalPins { get; internal init; }
     public string? RankedReportSha256 { get; internal init; }
+    public string? RankedSummary { get; internal init; }
     internal byte[]? PublishedAllocation { get; init; }
 }
 
@@ -387,9 +388,10 @@ public static partial class CSharpHlsProducerHost
         if (record.Response.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("RAM response exceeds the host bound.");
         using var outer = JsonDocument.Parse(record.Response, PartialStageJson);
-        var ranking = outer.RootElement.GetProperty("schema").ValueEquals(StudioRankedPublication.Schema)
-            ? new StudioRankedPublication(outer.RootElement,
-                await ReadRankedReportAsync(directory, token).ConfigureAwait(false)) : null;
+        byte[]? rankedBytes = outer.RootElement.GetProperty("schema").ValueEquals(StudioRankedPublication.Schema)
+            ? await ReadRankedReportAsync(directory, token).ConfigureAwait(false) : null;
+        var ranking = rankedBytes is not null
+            ? new StudioRankedPublication(outer.RootElement, rankedBytes) : null;
         var compilation = ranking?.Compilation ?? record.Response;
         using var response = ReadManagedCompilationResultResponse(compilation, root, companion, descriptor.RootElement, receipt.RequestSha256,
             receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256, null, ram, record.PhysicalPins);
@@ -435,6 +437,7 @@ public static partial class CSharpHlsProducerHost
             { RecordSha256 = recordSha, BirCheckpointSha256 = checkpoint, BridgePin = record.BridgePin,
                 PublicationFormat = record.PublicationFormat ?? "compilation-v1",
                 RankedReportSha256 = ranking is null ? null : outer.RootElement.GetProperty("reportSha256").GetString(),
+                RankedSummary = ranking?.DescribeRanking(),
                 PhysicalPins = record.PhysicalPins, PublishedAllocation = checkedEvidence.Allocation,
                 CaptureSha256 = root.GetProperty("captureSha256").GetString() };
     }

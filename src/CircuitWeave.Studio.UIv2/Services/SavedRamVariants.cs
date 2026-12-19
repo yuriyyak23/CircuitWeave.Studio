@@ -75,7 +75,7 @@ internal static class SavedRamVariants
         string runtimeIdentity = RuntimeIdentity(receipt);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
             ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256,
-            ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256) };
+            ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256, ram.RankedSummary) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(

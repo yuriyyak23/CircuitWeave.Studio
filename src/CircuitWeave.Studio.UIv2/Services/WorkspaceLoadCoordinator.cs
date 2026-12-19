@@ -183,6 +183,12 @@ internal sealed class WorkspaceLoadCoordinator(
                 else if (bindSavedRam is null)
                     return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
                 else session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (session.DesignCatalog is not { DefaultDesign: { } ramKey } catalog ||
+                    catalog.Find(ramKey) is not { RamArchitecture: not null, RamRecordSha256: { } actualPin } ||
+                    expectedPin is not null && !string.Equals(actualPin, expectedPin, StringComparison.OrdinalIgnoreCase))
+                    return WorkspaceLoadResult.Refused("RAM admission did not bind the selected package pin.",
+                        ordinaryValidation, observed);
                 ordinaryValidation = null;
             }
             token.ThrowIfCancellationRequested();

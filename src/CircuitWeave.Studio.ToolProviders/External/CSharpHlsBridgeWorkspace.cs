@@ -73,8 +73,10 @@ public static partial class CSharpHlsProducerHost
     public static string? ReopenDescription => Volatile.Read(ref bridgeSession)?.ReopenDescription;
 
     public static async Task<CSharpHlsProducerRunPreview> PrepareReopenedAsync(CSharpHlsProducerRuntimeProfile producer,
-        YosysWslRuntimeProfile system, CancellationToken token)
+        YosysWslRuntimeProfile system, CancellationToken token, StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
+        token.ThrowIfCancellationRequested();
         if (producer.Distribution != system.Distribution || !OperatingSystem.IsWindows() ||
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64)
             throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Reopen requires the pinned Windows x64 WSL host.");
@@ -115,8 +117,9 @@ public static partial class CSharpHlsProducerHost
 
         public async Task<CSharpHlsProducerRunPreview> PrepareAsync(CSharpHlsProducerRuntimeProfile producer,
             YosysWslRuntimeProfile system, CSharpHlsProjectCaptureHostReceipt receipt,
-            CSharpHlsScheduledInput? scheduled, CancellationToken token)
+            CSharpHlsScheduledInput? scheduled, CancellationToken token, StudioCSharpHlsValidationMode? requestedMode = null)
         {
+            CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
             token.ThrowIfCancellationRequested();
             if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture !=
                 System.Runtime.InteropServices.Architecture.X64 || producer.Distribution != system.Distribution ||

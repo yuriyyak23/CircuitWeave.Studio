@@ -579,8 +579,9 @@ public static partial class CSharpHlsProducerHost
         ReadOnlyMemory<byte> requestBytes, CancellationToken cancellationToken = default,
         CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null,
         CSharpHlsGeneratorRouteRun? generatorRouteRun = null, CSharpHlsScheduledInput? scheduled = null,
-        CSharpHlsMemoryBirInput? memoryBir = null)
+        CSharpHlsMemoryBirInput? memoryBir = null, StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(systemProfile);
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
@@ -603,6 +604,8 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsGeneratorRouteRun? generatorRouteRun, CSharpHlsScheduledInput? scheduled,
         CSharpHlsMemoryBirInput? memoryBir, string? expectedCaptureSha256, string? expectedRequestSha256 = null)
     {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("The C# HLS producer requires the Windows x64 host.");
         cancellationToken.ThrowIfCancellationRequested();
         if (frozenRequest.Length is < 1 or > MaximumRequestBytes)
             throw new InvalidDataException("Invalid Core request length.");
@@ -881,8 +884,10 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile,
         ReadOnlyMemory<byte> captureBytes, string expectedCaptureSha256,
         ReadOnlyMemory<byte> semanticContextBytes, CancellationToken cancellationToken = default,
-        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null)
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null, CSharpHlsScheduledInput? scheduled = null,
+        StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(systemProfile);
         cancellationToken.ThrowIfCancellationRequested();

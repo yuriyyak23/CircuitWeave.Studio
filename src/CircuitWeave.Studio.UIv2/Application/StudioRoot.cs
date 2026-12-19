@@ -281,9 +281,23 @@ internal sealed class StudioRoot : Component
             if (record is null || variant.Design.Key != key && !CurrentRamChoices().Contains(variant)) return;
             using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
             if (owned is null) return;
+            if (_gates.BeginAdmission() is not { } producerTicket) return;
             var operationLifetime = _ramPublicationLifetime;
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token);
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token, producerTicket.Token);
             var token = cancellation.Token;
+            async Task ReportPartialAsync(string message, IReadOnlyList<CSharpHlsPartialRamStage> stages)
+            {
+                if (token.IsCancellationRequested || !CanUseCurrentPublication()) return;
+                setMessage(message);
+                if (stages.Count == 0 || ReactorApp.PrimaryWindow?.NativeWindow is not { } owner) return;
+                try { await HardwareSourceExportDialog.InspectPartialAsync(owner, stages, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    if (!token.IsCancellationRequested && CanUseCurrentPublication())
+                        setMessage(message + " · Partial display unavailable · " + ex.Message);
+                }
+            }
             try
             {
                 var mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
@@ -409,11 +423,11 @@ internal sealed class StudioRoot : Component
                     token, retainBir: inputs.Checkpoint, retainInBridge: saved.BridgePin is not null);
                 token.ThrowIfCancellationRequested();
                 if (CanUseCurrentPublication()) await OpenAsync(
-                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true, ExpectedRamRecordSha256: recordSha), token);
+                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true, ExpectedRamRecordSha256: recordSha), token, producer: producerTicket);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                if (CanUseCurrentPublication() && ReferenceEquals(_ramPublicationLifetime, operationLifetime))
+                if (_gates.Load.IsCurrent(producerTicket) && CanUseCurrentPublication() && ReferenceEquals(_ramPublicationLifetime, operationLifetime))
                     setMessage("RAM resume cancelled.");
             }
             catch (Exception error) when (error is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
@@ -423,7 +437,7 @@ internal sealed class StudioRoot : Component
             }
             catch (CSharpHlsBackendException error)
             {
-                if (!token.IsCancellationRequested && CanUseCurrentPublication()) setMessage(error.Message);
+                await ReportPartialAsync(error.Message, error.RetainedStages);
             }
             catch (SavedRamVariants.RevalidationFailure error)
             {
@@ -442,7 +456,8 @@ internal sealed class StudioRoot : Component
                 string reason = error.PolicyRefusal is { } refusal
                     ? $"CWHLS2010 · {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode}"
                     : error.Message;
-                setMessage($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established");
+                await ReportPartialAsync($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established",
+                    error.RetainedStages);
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or InvalidOperationException or FormatException or KeyNotFoundException or
@@ -1123,24 +1138,25 @@ internal sealed class StudioRoot : Component
         {
             using var owned = _rootOperations.TryEnter("hardware-import", exclusive: true);
             if (owned is null || !DocumentsCurrent() || _rootOperations.CleanupUnconfirmed) return;
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owned.Token);
+            if (_suspendSelection || _gates.BeginAdmission() is not { } producerTicket) return;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, producerTicket.Token);
             _hardwareImportLifetime = lifetime;
             try
             {
                 await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
                     () => _acceptedWorkspace.Identity.Session?.ProjectPath,
-                    (path, token) => OpenAsync(new(path, OpenSources: true), token),
-                    (path, recordSha, token) => OpenAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token),
+                    (path, token) => OpenAsync(new(path, OpenSources: true), token, producer: producerTicket),
+                    (path, recordSha, token) => OpenAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token, producer: producerTicket),
                     (scalar, openToken) => OpenAsync(new(scalar.Session.ProjectPath, OpenSources: true,
-                        PreparedScalar: scalar), openToken),
+                        PreparedScalar: scalar), openToken, producer: producerTicket),
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
                     lifetime.Token, () =>
                     {
                         _rootOperations.ReportCleanupUnconfirmed();
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
                     }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
-                    (path, scheduled, openToken) => OpenAsync(new(path, OpenSources: true, Scheduled: scheduled), openToken),
-                    (path, packed, openToken) => OpenAsync(new(path, OpenSources: true, Packed: packed), openToken));
+                    (path, scheduled, openToken) => OpenAsync(new(path, OpenSources: true, Scheduled: scheduled), openToken, producer: producerTicket),
+                    (path, packed, openToken) => OpenAsync(new(path, OpenSources: true, Packed: packed), openToken, producer: producerTicket));
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -1403,15 +1419,13 @@ internal sealed class StudioRoot : Component
 
         async Task<bool> OpenAsync(WorkspaceLoadRequest request,
             CancellationToken externalCancellationToken = default,
-            IReadOnlyList<StudioSavedRamVariant>? retainedRamVariants = null)
+            IReadOnlyList<StudioSavedRamVariant>? retainedRamVariants = null, OperationTicket? producer = null)
         {
             using var owned = _rootOperations.TryEnter("OpenAsync");
             if (owned is null) return false;
             if (externalCancellationToken.IsCancellationRequested || !DocumentsCurrent()) return false;
             var expectedIdentity = _acceptedWorkspace.Identity;
-            OperationTicket ticket;
-            try { ticket = _gates.Load.Begin(); }
-            catch (ObjectDisposedException) { return false; }
+            if (_gates.BeginAdmission(producer) is not { } ticket) return false;
             using CancellationTokenSource loadCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, externalCancellationToken, owned.Token);
             CancellationToken loadToken = loadCancellation.Token;
@@ -2635,9 +2649,7 @@ internal sealed class StudioRoot : Component
             if (owned is null) return;
             StudioWorkspaceSession? current = workspace;
             if (current?.CSharpHlsDesignIndex is null || !CanUseCurrentPublication()) return;
-            OperationTicket ticket;
-            try { ticket = _gates.Load.Begin(); }
-            catch (ObjectDisposedException) { return; }
+            if (_gates.BeginAdmission() is not { } ticket) return;
             _suspendSelection = true;
             setBusy(true);
             setMessage("Validating selected Core C# HLS root artifacts…");

@@ -187,6 +187,9 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         };
     }
 
+    internal static T DecodeField<T>(JsonElement field) where T : class =>
+        field.Deserialize<T>(Wire) ?? throw new InvalidDataException("Missing structural RAM field.");
+
     internal static T Decode<T>(ReadOnlyMemory<byte> bytes, int limit, bool v2 = false) where T : class
     {
         if (bytes.Length < 1 || bytes.Length > limit) throw new InvalidDataException("Invalid RAM response size.");

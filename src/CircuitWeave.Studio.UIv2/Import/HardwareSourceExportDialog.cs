@@ -23,6 +23,53 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
+    internal static async Task InspectPartialAsync(Window owner, IReadOnlyList<CSharpHlsPartialRamStage> stages,
+        CancellationToken token)
+    {
+        if (stages.Count == 0 || token.IsCancellationRequested) return;
+        var panel = new StackPanel { Spacing = 8 };
+        foreach (var stage in stages) panel.Children.Add(PartialStage(stage));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)owner.Content).XamlRoot,
+            Title = "Partial RAM stages · RTL publication unavailable",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 420 },
+            CloseButtonText = "Close"
+        };
+        var dispatcher = owner.DispatcherQueue;
+        using var hide = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
+        await dialog.ShowAsync();
+    }
+
+    private static Expander PartialStage(CSharpHlsPartialRamStage stage)
+    {
+        var expander = new Expander { Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes · {stage.CheckpointSha256}" };
+        expander.Expanding += (_, _) =>
+        {
+            if (expander.Content is not null) return;
+            int page = 0;
+            var text = new TextBox { IsReadOnly = true, AcceptsReturn = true, MaxHeight = 240,
+                TextWrapping = TextWrapping.Wrap };
+            var previous = new Button { Content = "Previous page" };
+            var next = new Button { Content = "Next page" };
+            var position = new TextBlock();
+            void Display()
+            {
+                text.Text = stage.ReadPage(page);
+                position.Text = $"{page + 1} / {stage.PageCount}";
+                previous.IsEnabled = page > 0;
+                next.IsEnabled = page + 1 < stage.PageCount;
+            }
+            previous.Click += (_, _) => { page--; Display(); };
+            next.Click += (_, _) => { page++; Display(); };
+            Display();
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+                Children = { previous, position, next } };
+            expander.Content = new StackPanel { Children = { text, controls } };
+        };
+        return expander;
+    }
+
     internal static async Task<T> DispatchAsync<T>(Microsoft.UI.Dispatching.DispatcherQueue dispatcher,
         CancellationToken token, Func<Task<T>> callback)
     {
@@ -368,6 +415,8 @@ internal static class HardwareSourceExportDialog
             requestedMode, DateTimeOffset.UtcNow);
         bool producerRouteAvailable = RunPolicyPresentation.CanStartImportProducer(producerRoute);
         string producerRouteReason = RunPolicyPresentation.ImportProducerReason(producerRoute, language);
+        if (producerRoute.RouteStatus == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable)
+            producerRouteReason = "CWHLS2010 · policy preflight · effectiveMode=null · " + producerRouteReason;
         bool coreHlsProfileFilesPresent = producerRouteAvailable && sampleDirectory is not null &&
             File.Exists(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json")) &&
             File.Exists(Path.Combine(sampleDirectory, "external-tools.local.json"));
@@ -643,31 +692,7 @@ internal static class HardwareSourceExportDialog
                     ((CSharpHlsHostException)ex).RetainedStages;
                 foreach (var stage in stages)
                 {
-                    var expander = new Expander { Header = $"Partial {stage.Stage} · {stage.ByteLength:N0} bytes · {stage.CheckpointSha256}" };
-                    expander.Expanding += (_, _) =>
-                    {
-                        if (expander.Content is not null) return;
-                        int page = 0;
-                        var text = new TextBox { IsReadOnly = true, AcceptsReturn = true, MaxHeight = 240,
-                            TextWrapping = TextWrapping.Wrap };
-                        var previous = new Button { Content = "Previous page" };
-                        var next = new Button { Content = "Next page" };
-                        var position = new TextBlock();
-                        void Display()
-                        {
-                            text.Text = stage.ReadPage(page);
-                            position.Text = $"{page + 1} / {stage.PageCount}";
-                            previous.IsEnabled = page > 0;
-                            next.IsEnabled = page + 1 < stage.PageCount;
-                        }
-                        previous.Click += (_, _) => { page--; Display(); };
-                        next.Click += (_, _) => { page++; Display(); };
-                        Display();
-                        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
-                            Children = { previous, position, next } };
-                        expander.Content = new StackPanel { Children = { text, controls } };
-                    };
-                    results.Items.Add(expander);
+                    results.Items.Add(PartialStage(stage));
                 }
                 status.Text = ex is CSharpHlsBackendException ? "Core backend failed." : "RAM resume refused · previous publication unchanged.";
                 return;
@@ -1465,7 +1490,7 @@ internal static class HardwareSourceExportDialog
         {
             CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
             await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
-                producer, host, request, ct, captureReceipt, scheduled: schedule, memoryBir: memory), ct);
+                producer, host, request, ct, captureReceipt, scheduled: schedule, memoryBir: memory, requestedMode: requestedMode), ct);
             string input = await Task.Run(preview.DescribeRequest, ct);
             if (Retired() || !await ConfirmAsync(new ContentDialog
             {
@@ -1663,7 +1688,7 @@ internal static class HardwareSourceExportDialog
                     }
                     if (!await ApproveRequestAsync(producer, capturePin, context, actionToken)) return;
                     await using var derived = await Task.Run(() => CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host,
-                        capture, capturePin, context, actionToken, captureReceipt), actionToken);
+                        capture, capturePin, context, actionToken, captureReceipt, requestedMode: requestedMode), actionToken);
                     if (Retired()) return;
                     request = await Task.Run(derived.CopyRequestBytes, actionToken);
                 }
@@ -2571,7 +2596,9 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(useSchedule);
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Text = "Explicit checkpoint or Schedule only. Automatic scalar-resume-v1 is blocked until the pinned Core host can access the authoritative HB stage store." });
+            Text = "Explicit checkpoint or Schedule only. scalar-resume-v1 is blocked because this host has no authorized HB stage store. " +
+                "Automatic reuse needs the original semantic and BIR stage keys and compatible fixed constraints. " +
+                "After changing inputs or constraints, start a fresh run or select a compatible checkpoint." });
         controls.Children.Add(compareForwarding);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
         controls.Children.Add(reopenProject);

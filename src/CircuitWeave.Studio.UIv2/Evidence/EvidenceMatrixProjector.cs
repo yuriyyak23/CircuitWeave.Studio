@@ -99,7 +99,7 @@ public static class EvidenceMatrixProjector
 
     // Index ALL bounded identities before selecting the display prefix. A
     // duplicate beyond MaxRows must still invalidate the visible report.
-    private sealed class Inventory(StudioWorkspaceSession session)
+    internal sealed class Inventory(StudioWorkspaceSession session)
     {
         private readonly ILookup<string, StudioArtifactInspection> _inspections =
             session.Artifacts.ToLookup(x => x.Artifact.Id, StringComparer.Ordinal);

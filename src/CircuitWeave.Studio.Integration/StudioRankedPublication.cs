@@ -56,9 +56,41 @@ public sealed class StudioRankedPublication
             report.GetProperty("evidenceScope").ValueEquals("EnumeratedStructuralCandidates") &&
             report.GetProperty("publication").ValueEquals("NotRun") && report.GetProperty("partialHwir").ValueKind == JsonValueKind.Null &&
             report.GetProperty("selected").GetProperty("rtlSha256").ValueKind == JsonValueKind.Null);
+        StudioRankedRamReader.ValidatePublishedInventory(report);
         Same(report, inner.GetProperty("physical"), "birSha256", "birCheckpointSha256", "hwirSha256", "rtlSha256");
+        Require(inner.GetProperty("physical").GetProperty("rtlSha256").GetString() is { Length: 64 } rtl &&
+            rtl.All(char.IsAsciiHexDigitLower));
+        Same(report.GetProperty("selected"), inner.GetProperty("physical"), "selection", "birSha256",
+            "birCheckpointSha256", "architectureCheckpointSha256", "hwirCheckpointSha256", "hwirSha256");
         envelope = response.Clone();
         Compilation = Encoding.UTF8.GetBytes(inner.GetRawText());
+    }
+
+    public string DescribeRanking()
+    {
+        static string List(JsonElement items)
+        {
+            var names = items.EnumerateArray().Take(12).Select(x => x.GetString());
+            return string.Join(", ", names) + (items.GetArrayLength() > 12 ? $" … ({items.GetArrayLength()} total)" : "");
+        }
+        string Limit(string name) => report.GetProperty(name) is { ValueKind: JsonValueKind.Null } ? "unbounded" :
+            report.GetProperty(name).GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var budget = report.GetProperty("operatorBudget");
+        string operators = budget.ValueKind == JsonValueKind.Null ? "unbounded" :
+            $"add {budget.GetProperty("add")} · mul {budget.GetProperty("mul")}";
+        var summary = new StringBuilder()
+            .AppendLine($"Core selected {report.GetProperty("selected").GetProperty("selection")} · {report.GetProperty("reason")}")
+            .AppendLine($"Priorities {List(report.GetProperty("priorities"))} · operator budget {operators}")
+            .AppendLine($"Maximum enabled edges {Limit("maximumEnabledEdges")} · maximum II {Limit("maximumInitiationInterval")}")
+            .AppendLine($"Pareto {List(report.GetProperty("pareto").GetProperty("selections"))}");
+        foreach (var group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
+        {
+            string reason = group.Key == "searchExhausted" ? "Search exhausted · feasibility unresolved" : $"Rejected · {group.Key}";
+            summary.AppendLine($"{reason} ({group.Count()}) · " +
+                string.Join(", ", group.Take(6).Select(r => r.GetProperty("selection").GetString())) +
+                (group.Count() > 6 ? " …" : ""));
+        }
+        return summary.Append("Structural candidates only · verification and target measurements NotRun").ToString();
     }
 
     public void ValidateLineage(JsonElement lineage, string inspectedSha256)
@@ -76,7 +108,7 @@ public sealed class StudioRankedPublication
         Same(physical, lineage, "rtlSha256");
         Same(physical, lineage.GetProperty("selected"), "selection", "birSha256", "birCheckpointSha256",
             "architectureCheckpointSha256", "hwirCheckpointSha256", "hwirSha256");
-        Same(report, lineage, "selected", "rtlSha256", "priorities", "objectives", "requestSha256",
+        Same(report, lineage, "selected", "priorities", "objectives", "requestSha256",
             "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256",
             "verification", "targetMeasurements", "policy");
         var constraints = lineage.GetProperty("constraints");

@@ -96,6 +96,7 @@ public sealed record StudioCompiledDesign(
     public string? RamRuntimeIdentity { get; internal init; }
     public string? RamRecordSha256 { get; internal init; }
     public string? RankedReportSha256 { get; internal init; }
+    public string? RankedSummary { get; internal init; }
     public string? RankingLineageSha256 { get; internal init; }
     public string? RamAllocationSha256 { get; internal init; }
     public string? RamLineageSha256 { get; internal init; }
@@ -214,7 +215,7 @@ public sealed class CompiledDesignCatalog
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
         string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null,
-        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null, string? rankedReportSha256 = null)
+        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null, string? rankedReportSha256 = null, string? rankedSummary = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
@@ -272,7 +273,7 @@ public sealed class CompiledDesignCatalog
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
                 RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256,
-                RankedReportSha256 = rankedReportSha256,
+                RankedReportSha256 = rankedReportSha256, RankedSummary = rankedSummary,
                 RankingLineageSha256 = rankedReportSha256 is null ? null : PinnedProvenance("ram-ranking-lineage"),
                 RamAllocationSha256 = PinnedProvenance("ram-allocation"), RamLineageSha256 = PinnedProvenance("ram-architecture-lineage") } }),
             PublicationArtifacts);

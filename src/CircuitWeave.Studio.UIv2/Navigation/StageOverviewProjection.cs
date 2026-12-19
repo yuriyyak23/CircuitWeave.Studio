@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Evidence;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
@@ -38,9 +39,11 @@ public static class StageOverviewProjector
 {
     public static IReadOnlyList<StageOverviewRow> Build(StudioWorkspaceSession? session, bool stale, long revision = 0)
     {
+        var inventory = session is not null && EvidenceMatrixProjector.WithinInventoryBudget(session)
+            ? new EvidenceMatrixProjector.Inventory(session) : null;
         return StageCatalog.All.Select(stage =>
         {
-            StageAvailability available = StageAvailabilityProjector.For(stage.Id, session, stale, revision);
+            StageAvailability available = StageAvailabilityProjector.For(stage.Id, session, stale, revision, inventory);
             int displayItems = available.CurrentItems;
             OverviewArtifactState artifact = available.State == StageDataState.NoProject
                 ? OverviewArtifactState.NoProject
@@ -82,7 +85,7 @@ public static class StageOverviewProjector
                             ? "Inspect target, corner and report prerequisites inside Physical Design."
                             : stage.Id == StageId.Hwir && available.InspectionRefusal is { } refusal
                                 ? "HWIR unavailable: " + refusal
-                                : MissingInput(stage.Id);
+                                : available.Detail + " " + MissingInput(stage.Id);
 
             return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
                 evidence, OverviewToolState.NotInspected,

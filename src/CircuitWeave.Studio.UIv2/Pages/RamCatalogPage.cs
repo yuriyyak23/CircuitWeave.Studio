@@ -75,6 +75,7 @@ internal static class RamCatalogPage
                 "Retention must be confirmed by HardwareBridge on resume.");
         if (design.RankedReportSha256 is { } report)
             lines = lines.Prepend($"Core structural ranking · report {report}\nRanking lineage {design.RankingLineageSha256} · policy NotEstablished");
+        if (stage == 4 && design.RankedSummary is { } summary) lines = lines.Prepend(summary);
         lines = lines.Prepend($"Accepted manifest {design.Key.ManifestSha256} · request {ram.RequestSha256}");
         var compatible = stage == 4 && openedVariants is not null
             ? openedVariants.Where(item => CompiledDesignCatalog.CanCompareRam(design, item.Design)).ToArray()

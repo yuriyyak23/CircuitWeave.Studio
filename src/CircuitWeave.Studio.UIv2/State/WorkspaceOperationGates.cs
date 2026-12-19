@@ -7,6 +7,18 @@ namespace CircuitWeave.Studio.UIv2.State;
 internal sealed class WorkspaceOperationGates
 {
     internal ProjectLoadGate Load { get; } = new();
+    // A producer owns its place in the load order before the first approval.
+    // A late publication must never create a fresh ticket over a newer open.
+    internal OperationTicket? BeginAdmission(OperationTicket? producer = null)
+    {
+        try
+        {
+            var ticket = producer ?? Load.Begin();
+            return Load.IsCurrent(ticket) ? ticket : null;
+        }
+        catch (ObjectDisposedException) { return null; }
+    }
+
     internal ProjectLoadGate BindingChoice { get; } = new();
     internal ProjectLoadGate Comparison { get; } = new();
     internal ProjectLoadGate Template { get; } = new();

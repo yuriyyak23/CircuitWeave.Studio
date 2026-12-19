@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.Evidence;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
@@ -32,6 +33,10 @@ public static class StageAvailabilityProjector
         For(stage, session, stale: false, revision: 0);
 
     public static StageAvailability For(StageId stage, StudioWorkspaceSession? session, bool stale, long revision)
+        => For(stage, session, stale, revision, null);
+
+    internal static StageAvailability For(StageId stage, StudioWorkspaceSession? session, bool stale, long revision,
+        EvidenceMatrixProjector.Inventory? inventory)
     {
         if (session is null) return new(stage, StageDataState.NoProject, 0, "Open a validated publication.");
         StageFreshness freshness = stale ? StageFreshness.Stale : StageFreshness.AcceptedSnapshot;
@@ -50,8 +55,18 @@ public static class StageAvailabilityProjector
             found = capture?.Graph.Nodes.Count ?? 0;
             if (found == 0) refusal = reason;
         }
+        else if (!EvidenceMatrixProjector.WithinInventoryBudget(session))
+            return new(stage, StageDataState.NotAssessed, 0, "Artifact inventory exceeds the inspection limit.")
+            { Freshness = freshness };
         else
         {
+            int Count(StudioWorkspaceSession current, params StudioArtifactKind[] kinds)
+            {
+                inventory ??= new(current);
+                return current.Artifacts.Count(a => kinds.Contains(a.Artifact.Kind) &&
+                    inventory.Unique(a.Artifact.Id) is not null && inventory.IsManifestMember(a) &&
+                    EvidenceMatrixProjector.IsPinned(a));
+            }
             found = stage switch
             {
                 StageId.Sources => (session.SourceInventory is null ? 0 : 1) +
@@ -70,11 +85,21 @@ public static class StageAvailabilityProjector
             StageDataState.NoArtifact, found, stale
             ? "Retained snapshot is stale; revalidation is required."
             : found > 0
-                ? "Published data available · NOT a verified execution result."
-                : "No matching admitted artifact in this snapshot.")
+                ? "Published data available · execution and independent evidence are not established."
+                : Missing(stage))
         { Freshness = freshness, InspectionRefusal = refusal };
     }
 
-    private static int Count(StudioWorkspaceSession s, params StudioArtifactKind[] kinds) =>
-        s.Artifacts.Count(a => kinds.Contains(a.Artifact.Kind));
+    private static string Missing(StageId stage) => stage switch
+    {
+        StageId.Sources => "No captured source inventory in this snapshot.",
+        StageId.Bindings => "No pinned bindings artifact in this snapshot.",
+        StageId.Hwir => "No matching HWIR graph for the selected publication.",
+        StageId.Optimization => "No pinned MLIR artifact. Search and ranking require a supported producer route.",
+        StageId.Rtl => "No pinned SystemVerilog artifact. A partial HWIR result cannot establish RTL publication.",
+        StageId.Simulation => "No pinned waveform or retire trace. Simulation execution is not established.",
+        StageId.Verification => "No pinned verification report. Independent verification is not established.",
+        _ => "Stage data is not assessed."
+    };
+
 }

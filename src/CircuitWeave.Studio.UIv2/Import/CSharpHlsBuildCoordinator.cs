@@ -107,6 +107,7 @@ internal static class CSharpHlsBuildCoordinator
     internal sealed class ProjectSnapshot : IDisposable
     {
         private readonly object gate = new();
+        private bool disposed;
         private volatile CSharpHlsProjectCaptureRun? frozen;
         private CSharpHlsProducerHost.ObservedLease? lease;
         private CSharpHlsProducerHost.ObservedPin? previousPin;
@@ -121,6 +122,8 @@ internal static class CSharpHlsBuildCoordinator
             CSharpHlsProjectCaptureRun capture;
             lock (gate)
             {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                token.ThrowIfCancellationRequested();
                 if (lease is not null) throw new InvalidOperationException("The capture is already leased.");
                 if (!ReferenceEquals(approvedPrevious, previousPin))
                     throw new InvalidOperationException("Project pin changed after approval.");
@@ -132,11 +135,13 @@ internal static class CSharpHlsBuildCoordinator
             {
                 lock (gate)
                 {
-                    token.ThrowIfCancellationRequested();
                     if (!ReferenceEquals(frozen, capture) || lease is not null)
                         throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
-                    lease = acquired;
+                    // RetainProject has committed. Even if cancellation won during
+                    // delivery, the next conditional update must use HB's new pin.
                     previousPin = acquired.Pin;
+                    token.ThrowIfCancellationRequested();
+                    lease = acquired;
                 }
             }
             catch { acquired.Dispose(); throw; }
@@ -168,6 +173,7 @@ internal static class CSharpHlsBuildCoordinator
             var pin = System.Security.Cryptography.SHA256.HashData(context.Span);
             lock (gate)
             {
+                ObjectDisposedException.ThrowIf(disposed, this);
                 lease?.Dispose();
                 lease = null;
                 if (frozen?.HostReceipt is not { } prior ||
@@ -179,18 +185,23 @@ internal static class CSharpHlsBuildCoordinator
             }
         }
 
-        public void Dispose() => Clear();
+        public void Dispose() => Clear(retire: true);
 
-        internal void Clear()
+        internal void Clear() => Clear(retire: false);
+
+        private void Clear(bool retire)
         {
+            CSharpHlsProducerHost.ObservedLease? released;
             lock (gate)
             {
-                lease?.Dispose();
+                disposed |= retire;
+                released = lease;
                 lease = null;
                 semanticPin = null;
                 previousPin = null;
                 frozen = null;
             }
+            released?.Dispose();
         }
 
         internal async Task<CSharpHlsProjectCaptureRun> ReopenAsync(CSharpHlsCaptureRuntimeProfile profile,
@@ -210,12 +221,13 @@ internal static class CSharpHlsBuildCoordinator
                 !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(capture.CaptureBytes)),
                     receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained capture or SDK runtime identity changed.");
+            var reopened = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(frozen, capture))
                     throw new InvalidDataException("The selected capture was released during replay.");
-                return capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+                return reopened;
             }
         }
     }
@@ -251,7 +263,7 @@ internal static class CSharpHlsBuildCoordinator
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareFromCaptureAsync(
             producerProfile, hostProfile, capture, captureSha256, semanticContext, cancellationToken,
-            projectCaptureReceipt, scheduled);
+            projectCaptureReceipt, scheduled, requestedMode);
         return await RunAfterApprovalAsync(preview, approve, cancellationToken, run).ConfigureAwait(false);
     }
 
@@ -348,13 +360,13 @@ internal static class CSharpHlsBuildCoordinator
             CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
             await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
                 producerProfile, hostProfile, route.FinalRequestBytes, cancellationToken,
-                capture.HostReceipt, route, scheduled).ConfigureAwait(false);
+                capture.HostReceipt, route, scheduled, requestedMode: requestedMode).ConfigureAwait(false);
             return await RunAfterApprovalAsync(preview, approveProducer, cancellationToken, run).ConfigureAwait(false);
         }
         if (reuseSnapshot && snapshot?.ForReplay(semanticContext) is { } retained)
         {
             await using var preview = await retained.PrepareAsync(producerProfile, hostProfile,
-                capture.HostReceipt, scheduled, cancellationToken).ConfigureAwait(false);
+                capture.HostReceipt, scheduled, cancellationToken, requestedMode).ConfigureAwait(false);
             return await RunAfterApprovalAsync(preview, approveProducer, cancellationToken, run).ConfigureAwait(false);
         }
         return await RunFromCaptureAsync(producerProfile, hostProfile,
@@ -372,7 +384,7 @@ internal static class CSharpHlsBuildCoordinator
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
-            producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent), token).ConfigureAwait(false);
+            producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent, requestedMode: requestedMode), token).ConfigureAwait(false);
         return await RunAfterApprovalAsync(preview, approve, token,
             (run, grant, ct) => CSharpHlsProducerHost.ExploreRamAsync(run, grant, cancellationToken: ct,
                 choose: choose))
@@ -388,7 +400,7 @@ internal static class CSharpHlsBuildCoordinator
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(intent);
         await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
-            producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent), token).ConfigureAwait(false);
+            producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent, requestedMode: requestedMode), token).ConfigureAwait(false);
         if (intent.StopAfterBir)
             return (await RunAfterApprovalAsync(preview, approve, token, RunStageAsync), null);
         var candidate = await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync);
@@ -414,7 +426,7 @@ internal static class CSharpHlsBuildCoordinator
         StudioCSharpHlsValidationMode? requestedMode)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
-        await using var preview = await CSharpHlsProducerHost.PrepareReopenedAsync(producer, host, token).ConfigureAwait(false);
+        await using var preview = await CSharpHlsProducerHost.PrepareReopenedAsync(producer, host, token, requestedMode).ConfigureAwait(false);
         if (preview.ClockedProfile is not null || preview.IsDirectPacked)
             throw new InvalidDataException("This HardwareBridge reopen command accepts scalar publications only.");
         return await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync).ConfigureAwait(false);
@@ -428,7 +440,7 @@ internal static class CSharpHlsBuildCoordinator
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
-            producerProfile, hostProfile, request, cancellationToken);
+            producerProfile, hostProfile, request, cancellationToken, requestedMode: requestedMode);
         return await RunAfterApprovalAsync(preview, approve, cancellationToken, RunPublicationAsync)
             .ConfigureAwait(false);
     }
