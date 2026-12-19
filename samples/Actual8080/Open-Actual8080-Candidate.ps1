@@ -1,7 +1,7 @@
 param(
     [Parameter(Position=0)][ValidateSet('GetLow','GetHigh','GetValue')][string]$Method,
     [switch]$VerifyOnly,
-    [ValidateSet('cwsolution','cwproject')][string]$Container='cwsolution'
+    [ValidateSet('allstages','cwsolution','cwproject')][string]$Container='allstages'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +38,7 @@ foreach ($pinned in $rootManifest.files) {
 $indexPath = Get-ContainedFullPath -Path (Join-Path $base 'candidate-projects/index-b107.json') -Root $base -Description 'Fresh candidate project index'
 $indexInfo = Get-Item -LiteralPath $indexPath
 $indexHash = (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($indexInfo.Length -ne 2798 -or $indexHash -cne '10daa67e10460b27a34208350007499cef392b0e1e2afb0939d0e9de0cb3f5d8') {
+if ($indexInfo.Length -ne 2904 -or $indexHash -cne 'b0ca82a4fcf15cd6c8e0ca93ec85c5395d4f39327e95ec3996c1723a82d0683d') {
     throw 'Fresh b107 candidate index size/SHA-256 pin mismatch.'
 }
 $index = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json
@@ -106,7 +106,7 @@ foreach ($entry in $index.entries) {
 
 $defaultEntry = $validatedEntries[$index.defaultMethod].Entry
 $containers = @{}
-foreach ($containerName in @('Actual8080-b107.cwsolution','Actual8080-b107.cwproject')) {
+foreach ($containerName in @('Actual8080-AllStages.cwsolution','Actual8080-b107.cwsolution','Actual8080-b107.cwproject')) {
     $containerPin = @($index.containers | Where-Object { $_.path -ceq $containerName })
     if ($containerPin.Count -ne 1) { throw "No unique exact pin for $containerName." }
     $containerPath = Get-ContainedFullPath -Path (Join-Path $base $containerName) -Root $base -Description "Studio container $containerName"
@@ -124,7 +124,11 @@ foreach ($containerName in @('Actual8080-b107.cwsolution','Actual8080-b107.cwpro
 
 if ([string]::IsNullOrWhiteSpace($Method)) {
     $entry = $defaultEntry
-    $containerName = if ($Container -eq 'cwsolution') { 'Actual8080-b107.cwsolution' } else { 'Actual8080-b107.cwproject' }
+    $containerName = switch ($Container) {
+        'cwsolution' { 'Actual8080-b107.cwsolution' }
+        'cwproject' { 'Actual8080-b107.cwproject' }
+        'allstages' { 'Actual8080-AllStages.cwsolution' }
+    }
     $openPath = $containers[$containerName].Path
 } else {
     $entry = $validatedEntries[$Method].Entry
@@ -136,7 +140,7 @@ if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "non-WinUI U
 $historical = $entry.evidenceScope -ceq 'HistoricalSnapshot'
 if ($historical) { $selected = "Historical $Method snapshot (run $($entry.runId))" }
 else { $selected = "GetLow fresh CandidateOnly default (run $($entry.runId))" }
-if ($VerifyOnly) { Write-Host "Verified $selected project and container pins; no UI launched."; exit 0 }
+if ($VerifyOnly) { Write-Host "Verified $selected; selected entry point: $openPath"; exit 0 }
 Write-Host "Opening Intel 8080 $selected / StructuralOnly (project SHA-256 $($validatedEntries[$entry.method].ProjectHash)); canonical HWIR=$($entry.canonicalHwir)."
 & $launcher --project ([IO.Path]::GetFullPath($openPath))
 exit $LASTEXITCODE

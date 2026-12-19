@@ -53,6 +53,11 @@
   ],
   "containers": [
     {
+      "path": "Actual8080-AllStages.cwsolution",
+      "byteLength": 394,
+      "sha256": "5b5ca30f14217cbc91a32db6412a625974f054794b8f5e9a9a345537510df7eb"
+    },
+    {
       "path": "Actual8080-b107.cwsolution",
       "byteLength": 337,
       "sha256": "8ffbd1676c082bd3cb549b406561b4713a90886cbea3164f33994ddb993cc435"

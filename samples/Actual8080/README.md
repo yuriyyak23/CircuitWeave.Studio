@@ -1,4 +1,22 @@
-# Actual8080 current snapshot
+# Actual8080
+
+## Launch catalog
+
+Run `Open-Actual8080.cmd` to open the indexed GetLow b107 candidate in UIv2 with Overview and all eight stage tabs. The initial tab is HWIR. Use `Open-Actual8080.cmd -VerifyOnly` to check the artifact pins and print the selected path.
+
+| File or command | Purpose |
+|---|---|
+| `Open-Actual8080-Candidate.ps1` / `.cmd` | Validates the evidence, candidate index, containers and artifacts, then opens the candidate. `-Container cwsolution` or `-Container cwproject` chooses the compact b107 container. |
+| `Open-Actual8080.cmd GetHigh` / `GetValue` | Opens a pinned historical method candidate. |
+| `Actual8080-AllStages.cwsolution` | Default container. Its optional C# project link resolves in the sibling `8080-emulator-net-master` checkout. |
+| `candidate-projects/index-b107.json` | Candidate launch inventory, including the AllStages container pin. |
+| `current.json` / `manifest.json` | Historical b45 evidence pointer and byte inventory. |
+| `Open-Actual8080-UIv2.ps1` / `.cmd` | Validates the historical evidence and opens UIv2 without importing it. |
+| `Open-Actual8080-Publication.ps1` / `.cmd` | Reserved for an admitted publication. The current evidence pointer blocks this route. |
+| `Update-Actual8080.ps1` / `.cmd` | Checks the evidence refresh input against the pinned run. |
+| `external-tools.local.json` | Local tool profile for separate tool operations. |
+
+The default GetLow run is `20261210T221615475Z-5692af86d0554ea5a906c0834368103f`. It remains `CandidateOnly / StructuralOnly`, with canonical HWIR `NotRun:Refused(HWI0301)` and Source→RTL `Unmapped`.
 
 ## Artifact currency recheck · 2026-12-15
 
@@ -109,7 +127,7 @@ No-argument `Open-Actual8080.cmd` now opens the fresh GetLow project through `Ac
 
 The additive `candidate-projects/index-b107.json` v2 index records a run ID and evidence scope per method. GetLow is the fresh Core run `20261210T221615475Z-5692af86d0554ea5a906c0834368103f`. Explicit `GetHigh` and `GetValue` selections still open their unchanged immutable project folders and are identified as historical run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd`.
 
-The v2 index is 2,798 B / SHA-256 `10daa67e10460b27a34208350007499cef392b0e1e2afb0939d0e9de0cb3f5d8`, and the default opener enforces this exact pin as well as every indexed project, artifact, run-manifest and container pin. `Actual8080-b107.cwsolution` is 337 B / `8ffbd1676c082bd3cb549b406561b4713a90886cbea3164f33994ddb993cc435`; `Actual8080-b107.cwproject` is 243 B / `905cb4513f2ede76a7a02d17c451364e69033d2a1e6fb4145e56cef05203fe37`.
+The opener checks the exact v2 index pin and all indexed project, artifact, run-manifest and container pins. The index includes both compact b107 containers and the default AllStages solution.
 
 All three projects remain `CandidateOnly` / `StructuralOnly`. The fresh GetLow canonical HWIR route is `NotRun:Refused(HWI0301)`, source revision is `NotEstablished`, and Source→RTL is `Unmapped`. These states are not promoted by the new default route. The root `current.json`, evidence `manifest.json`, and the two original container files remain on their historical `EvidenceOnly` snapshot with `studioLoadable=false`; they are not refreshed by the candidate index.
 
