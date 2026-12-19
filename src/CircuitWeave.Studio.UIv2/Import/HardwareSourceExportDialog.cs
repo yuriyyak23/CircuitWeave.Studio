@@ -371,6 +371,7 @@ internal static class HardwareSourceExportDialog
         CheckBox resumeCoreStage = new() { Content = "Resume from saved Schedule or checkpoint" };
         Button runRamRequest = new() { Content = "Run RAM architecture request…", IsEnabled = false };
         AutomationProperties.SetHelpText(runRamRequest, producerRouteReason);
+        Button temporalRun = new() { Content = "Review temporal search…", IsEnabled = false };
         CheckBox compareForwarding = new() { Content = "Compare forwarding allocation" };
         TextBlock coreStageActivity = new() { TextWrapping = TextWrapping.Wrap };
         TextBlock coreStageResult = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -439,6 +440,7 @@ internal static class HardwareSourceExportDialog
             cancelCoreHls.IsEnabled = busy && producerCancellation is { IsCancellationRequested: false } && !closing;
             runCoreHls.IsEnabled = producerRouteAvailable && !busy && coreHlsProfileFilesPresent;
             runRamRequest.IsEnabled = producerRouteAvailable && !busy && coreHlsProfileFilesPresent;
+            temporalRun.IsEnabled = runRamRequest.IsEnabled;
             runCoreProjectHls.IsEnabled = producerRouteAvailable && !busy && coreProjectCaptureAvailable;
             reuseCapture.IsEnabled = runCoreProjectHls.IsEnabled && projectSnapshot.CaptureSha256 is not null;
             keepSnapshot.IsEnabled = !busy;
@@ -1361,6 +1363,26 @@ internal static class HardwareSourceExportDialog
                 if (!Retired()) AddRamResult(entry with { Details = $"Root {saved.RootId}\n{retention}\n{entry.Details}" });
             }
         });
+        async Task<string?> SearchAsync(CSharpHlsProducerRuntimeProfile producer, YosysWslRuntimeProfile host,
+            byte[] request, CSharpHlsMemoryBirInput? memory, CSharpHlsScheduledInput? schedule,
+            string scope, CancellationToken ct)
+        {
+            CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
+            await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
+                producer, host, request, ct, scheduled: schedule, memoryBir: memory), ct);
+            string input = await Task.Run(preview.DescribeRequest, ct);
+            if (Retired() || !await ConfirmAsync(new ContentDialog
+            {
+                XamlRoot = ((FrameworkElement)window.Content).XamlRoot, Title = "Approve Core architecture search",
+                Content = new ScrollViewer { MaxHeight = 420, Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true, Text = $"{scope}\n{input}\nRequest {preview.RequestSha256}\nImage {preview.ProducerImageSha256}\nSource {preview.ProducerSourceSnapshotSha256}\nRuntime {preview.ProducerIdentitySha256}\n{preview.Boundary}\nProbe architecture-capabilities/v1 and run once if supported. No publication or verification." } },
+                PrimaryButtonText = "Probe and run once", CloseButtonText = "Cancel"
+            }, ct) || Retired()) return null;
+            ct.ThrowIfCancellationRequested();
+            coreStageActivity.Text = "Checking Core architecture capabilities and running approved search…";
+            return await Task.Run(() => CSharpHlsProducerHost.RunArchitectureSearchAsync(preview, preview.ApproveOnce(), ct), ct);
+        }
+
         runRamRequest.Click += (_, _) => _ = RunProducerActionAsync(async () =>
         {
             if (sampleDirectory is null || !producerRouteAvailable || !coreHlsProfileFilesPresent) return;
@@ -1438,6 +1460,10 @@ internal static class HardwareSourceExportDialog
                 var timeBudget = new TextBox { Header = "Host search time budget (seconds, 1–300)", PlaceholderText = "Host default", MaxLength = 3 };
                 policies.Visibility = maxEdges.Visibility = maxIi.Visibility = timeBudget.Visibility = Visibility.Collapsed;
                 options.Children.Add(useV3);
+                var priorityOrder = new TextBox { Header = "Optional ranked RTL preview · ordered objectives",
+                    PlaceholderText = "maximumEnabledEdges,registers,muxes", MaxLength = 512,
+                    Description = "Leave empty for manual resume. Ranking requires separate approval and cannot publish." };
+                options.Children.Add(priorityOrder);
                 options.Children.Add(policies);
                 options.Children.Add(maxEdges);
                 options.Children.Add(maxIi);
@@ -1451,12 +1477,16 @@ internal static class HardwareSourceExportDialog
                     useV3.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
                     policies.Visibility = maxEdges.Visibility = maxIi.Visibility = timeBudget.Visibility = batch && useV3.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                     if (batch && useV3.IsChecked == true) ranges.Visibility = Visibility.Collapsed;
+                    priorityOrder.Visibility = policies.Visibility;
+                    saveVariant.Visibility = retainBridge.Visibility = batch && useV3.IsChecked == true &&
+                        !string.IsNullOrWhiteSpace(priorityOrder.Text) ? Visibility.Collapsed : Visibility.Visible;
                     resume.Visibility = batch ? Visibility.Collapsed : Visibility.Visible;
                     birSource.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
                     saveVariant.IsEnabled = target.SelectedIndex != 1;
                     if (!saveVariant.IsEnabled) saveVariant.IsChecked = false;
                 }
                 useV3.Checked += (_, _) => UpdateSearch();
+                priorityOrder.TextChanged += (_, _) => UpdateSearch();
                 useV3.Unchecked += (_, _) => UpdateSearch();
                 target.SelectionChanged += (_, _) => UpdateSearch();
                 UpdateSearch();
@@ -1470,6 +1500,8 @@ internal static class HardwareSourceExportDialog
                 StudioRamIntent? structuralIntent = batch && useV3.IsChecked == true
                     ? ParseStructuralIntent(policies.Text, limits.Text, maxEdges.Text, maxIi.Text) : null;
                 StudioRamBudget? budget = structuralIntent?.Budget;
+                string? ranking = structuralIntent is null || string.IsNullOrWhiteSpace(priorityOrder.Text)
+                    ? null : string.Join(",", priorityOrder.Text.Split(',', StringSplitOptions.TrimEntries));
                 if (batch && structuralIntent is null) (search, budget) = ParseSearch(ranges.Text, limits.Text);
                 TimeSpan? searchTime = structuralIntent is not null && ParseBound(timeBudget.Text) is { } seconds
                     ? seconds <= 300 ? TimeSpan.FromSeconds(seconds) : throw new InvalidDataException("Host search budget exceeds 300 seconds.") : null;
@@ -1554,7 +1586,7 @@ internal static class HardwareSourceExportDialog
                         {
                             if (origin is not null && !string.Equals(origin.SnapshotSha256, report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
                                 throw new InvalidDataException("Structural search differs from the BIR semantic snapshot.");
-                            return Retired() || report.Variants.IsEmpty
+                            return Retired() || report.Variants.IsEmpty || ranking is not null
                                 ? null : await SelectStructuralVariantAsync(window, report, actionToken);
                         }));
                     actionToken.ThrowIfCancellationRequested();
@@ -1564,6 +1596,19 @@ internal static class HardwareSourceExportDialog
                     structuralPanel.Visibility = Visibility.Visible;
                     structuralPanel.IsExpanded = true;
                     coreStageActivity.Text = $"RAM · {run.SearchStatus} · HWIR search · Publication NotRun";
+                    if (ranking is not null && run.ReportV3 is { } prior && !prior.Variants.IsEmpty)
+                    {
+                        string? summary = await SearchAsync(producer, host, request,
+                            intent with { RankedPriorities = ranking, RankedBaseline = run }, null,
+                            $"ram-ranked-v1 · RTL CandidateOnly\nPriorities {ranking}\n{allocation}\nBIR {prior.BirCheckpointSha256}\nSnapshot {prior.SnapshotSha256}",
+                            actionToken);
+                        if (!Retired() && !actionToken.IsCancellationRequested)
+                        {
+                            if (summary is not null) structuralText.Text = summary + "\n\n" + structuralText.Text;
+                            coreStageActivity.Text = summary is null ? "Ranking cancelled · v3 retained" : "Core ranking · publication NotRun";
+                        }
+                        return;
+                    }
                     if (run.SelectedPlan?.Row is not { } selected) return;
                     intent = run.Resume(checkpoint!);
                     allocation = $"{selected.Selection} · exact selected HWIR · separate RTL publication approval\nArchitecture {selected.ArchitectureCheckpointSha256}\nHWIR checkpoint {selected.HwirCheckpointSha256}\nHWIR {selected.HwirSha256}";
@@ -2234,13 +2279,56 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(coreTarget);
         var temporalBound = new TextBox { Header = "Maximum enabled edges · scalar root", MaxLength = 10,
             PlaceholderText = "Enter a bound to check availability" };
-        var temporalStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Temporal exploration · SDK only · NotRun" };
+        var temporalStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Select a scalar request and interface schedule · 4–18 edges" };
         temporalBound.TextChanged += (_, _) => temporalStatus.Text =
             int.TryParse(temporalBound.Text, out int bound)
                 ? new CompilerExplorationIntent.Temporal(bound).UnavailableReason
                 : "Enter an integer edge bound. No compiler action will be started.";
-        controls.Children.Add(new Expander { Header = "Temporal exploration availability",
-            Content = new StackPanel { Spacing = 6, Children = { temporalBound, temporalStatus } } });
+        controls.Children.Add(new Expander { Header = "Temporal exploration · HWIR",
+            Content = new StackPanel { Spacing = 6, Children = { temporalBound, temporalStatus, temporalRun } } });
+        temporalRun.Click += (_, _) => _ = RunProducerActionAsync(async () =>
+        {
+            if (sampleDirectory is null || !coreHlsProfileFilesPresent) return;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            producerCancellation = lifetime;
+            var ct = lifetime.Token;
+            UpdateExportState();
+            try
+            {
+                if (ParseBound(temporalBound.Text) is not int bound || bound is < 4 or > 18)
+                    throw new InvalidDataException("Choose 4–18 enabled edges.");
+                async Task<byte[]?> PickInput(string prompt, int maximum)
+                {
+                    coreStageActivity.Text = prompt;
+                    var picker = new FileOpenPicker(window.AppWindow.Id);
+                    picker.FileTypeFilter.Add(".json");
+                    string? path = (await picker.PickSingleFileAsync())?.Path;
+                    ct.ThrowIfCancellationRequested();
+                    return path is null || Retired() ? null : await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(path, maximum, ct);
+                }
+                if (await PickInput("Choose scalar request JSON", CSharpHlsProducerHost.MaximumRequestBytes) is not { } request ||
+                    await PickInput("Choose interface schedule JSON", 1024 * 1024) is not { } bytes)
+                { if (!Retired()) coreStageActivity.Text = "Temporal search cancelled"; return; }
+                var schedule = new CSharpHlsScheduledInput(bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)), false)
+                    { StopAfter = CSharpHlsStopStage.Hwir, TemporalEdges = bound };
+                var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), ct);
+                var external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), ct);
+                var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+                string? summary = await SearchAsync(local.ToRuntimeProfile() with { EnableStageCheckpoints = false },
+                    host, request, null, schedule, $"temporal-structural-v1 · ≤ {bound} enabled edges\nSchedule {schedule.Sha256}", ct);
+                if (Retired() || ct.IsCancellationRequested) return;
+                coreStageActivity.Text = summary is null ? "Temporal search cancelled" : "Temporal search · publication NotRun";
+                if (summary is null) return;
+                structuralText.Text = summary;
+                structuralPanel.Visibility = Visibility.Visible;
+                structuralPanel.IsExpanded = true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            { if (!Retired()) coreStageActivity.Text = "Temporal search cancelled"; }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException))
+            { if (!Retired()) { coreStageActivity.Text = "Temporal search refused"; ShowError(ex); } }
+            finally { producerCancellation = null; if (!Retired()) UpdateExportState(); }
+        });
         controls.Children.Add(useSchedule);
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(compareForwarding);

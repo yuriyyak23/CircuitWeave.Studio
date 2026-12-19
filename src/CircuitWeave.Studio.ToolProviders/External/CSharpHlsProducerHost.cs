@@ -34,6 +34,7 @@ public sealed class CSharpHlsBackendException(StudioCSharpHlsBackendFailure fail
 }
 public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl)
 {
+    public int? TemporalEdges { get; init; }
     public CSharpHlsStopStage? StopAfter { get; init; }
     public bool CompareForwarding { get; init; }
     public CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
@@ -43,6 +44,8 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 /// <summary>RAM semantic BIR checkpoint control, independent of scalar schedule input.</summary>
 public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null)
 {
+    public string? RankedPriorities { get; init; }
+    public CSharpHlsProducerHost.RamExplorationRun? RankedBaseline { get; init; }
     public string? SharedOpcode { get; init; }
     public bool RetainBir { get; init; }
     public CSharpHlsProducerHost.RamPlan? SelectedPlan { get; init; }
@@ -352,11 +355,14 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal string StageRoot { get; }
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
+    internal bool ArchitectureSearch => Schedule?.TemporalEdges is not null || MemoryBir?.RankedPriorities is not null;
     internal CSharpHlsMemoryBirInput? MemoryBir { get; init; }
     internal CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
     public StudioRamStructuralCapabilities? StructuralContract => MemoryBir?.Search is null && MemoryBir?.Intent is null ? null :
         StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat);
-    public string RamApprovalSummary => StructuralContract is { } contract
+    public string RamApprovalSummary => MemoryBir?.RankedPriorities is { } priorities
+        ? $"ram-ranked-v1 · RTL CandidateOnly · priorities {priorities} · publication NotRun"
+        : StructuralContract is { } contract
         ? $"{contract.ResultFormat} · {contract.ResultSchema} · contract SHA-256 {contract.ContractSha256()}"
         : MemoryBir?.SelectedPlan is { } plan
             ? $"{plan.Physical.PublicationFormat} · {plan.Contract.ResultSchema} · contract {plan.Contract.ContractSha256()} · report {plan.ResponseSha256}\nArchitecture {plan.Row.ArchitectureCheckpointSha256}\nHWIR checkpoint {plan.Row.HwirCheckpointSha256}\nHWIR {plan.Row.HwirSha256}"
@@ -367,7 +373,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public CSharpHlsProducerRunPreviewRamIntent? RamIntent => MemoryBir is { } input
         ? new(input.StopAfterBir, input.RetainBir, input.SharedOpcode, input.Search, input.Budget) { Intent = input.Intent, SearchTimeBudget = input.SearchTimeBudget } : null;
     public string? ScheduleSha256 => Schedule?.Sha256;
-    public CSharpHlsStopStage? StopAfter => MemoryBir?.Search is not null || MemoryBir?.Intent is not null ? CSharpHlsStopStage.Hwir :
+    public CSharpHlsStopStage? StopAfter => MemoryBir?.RankedPriorities is not null ? CSharpHlsStopStage.Rtl :
+        MemoryBir?.Search is not null || MemoryBir?.Intent is not null ? CSharpHlsStopStage.Hwir :
         MemoryBir?.StopAfterBir == true ? CSharpHlsStopStage.Bir : Schedule?.StopAfter;
     public bool IsDirectPacked { get; internal init; }
     public string? ClockedProfile { get; internal init; }
@@ -594,6 +601,20 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Invalid Core request length.");
         var inspected = InspectRequest(frozenRequest, profile, expectedCaptureSha256);
         string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
+        if (memoryBir?.RankedPriorities is not null || memoryBir?.RankedBaseline is not null)
+        {
+            if (memoryBir is not { RankedBaseline.ReportV3: { } prior, RankedPriorities: { Length: > 0 and <= 512 } order,
+                    Intent: { } searchIntent, ResumeCheckpoint: { } checkpoint } ||
+                !EqualDigest(prior.RequestSha256, requestSha) || !EqualDigest(prior.BirCheckpointSha256, checkpoint.Sha256) ||
+                !prior.RequestedSelections.SequenceEqual(searchIntent.Policies) || prior.Budget != searchIntent.Budget ||
+                prior.MaximumEnabledEdges != searchIntent.MaximumEnabledEdges ||
+                prior.MaximumInitiationInterval != searchIntent.MaximumInitiationInterval)
+                throw new InvalidDataException("Ranked search requires the original v3 request, BIR and bounds.");
+            var names = order.Split(',');
+            if (names.Length > 6 || names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
+                names.Any(n => !prior.Pareto.Objectives.Contains(n) || !n.All(char.IsAsciiLetter)))
+                throw new InvalidDataException("Invalid ordered Core priorities.");
+        }
         byte[] semanticRequest = inspected.Semantic;
         string? clockedProfile = !ReferenceEquals(semanticRequest, frozenRequest) ? "hwp-clocked-sync-enable-v1" :
             inspected.Profile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? inspected.Profile : null;
@@ -640,6 +661,8 @@ public static partial class CSharpHlsProducerHost
                 if (!EqualDigest(actual, memoryResume.Sha256))
                     throw new InvalidDataException("Memory BIR checkpoint bytes differ from the selected SHA-256.");
                 var inspectedBir = InspectRamBir(frozen)!;
+                if (memoryBir.RankedBaseline is { } baseline && !EqualDigest(inspectedBir.BoundarySha256, baseline.BirSha256))
+                    throw new InvalidDataException("Ranked baseline differs from the pinned BIR.");
                 if (memoryBir.PhysicalPlan is { } physical && !EqualDigest(physical.Metrics.BirSha256, inspectedBir.BoundarySha256))
                     throw new InvalidDataException("Selected physical plan belongs to a different BIR boundary.");
                 memoryBir = memoryBir with { ResumeCheckpoint = new(actual.ToLowerInvariant(), frozen) };
@@ -656,6 +679,21 @@ public static partial class CSharpHlsProducerHost
             if (!string.Equals(pin, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule differs from the selected input.");
             using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            if (scheduled.TemporalEdges is { } bound)
+            {
+                if (bound is < 4 or > 18 || scheduled.StopAfter != CSharpHlsStopStage.Hwir || scheduled.EmitRtl ||
+                    scheduled.CompareForwarding || scheduled.RetainSchedule || scheduled.ResumeSchedule is not null ||
+                    scheduled.ResumeCheckpoint is not null || profile.EnableStageCheckpoints)
+                    throw new InvalidDataException("Temporal exploration requires a scalar interface schedule and no stage store.");
+                RequireScheduleConstraints(scheduleDocument.RootElement);
+                var constraints = scheduleDocument.RootElement;
+                if (constraints.GetProperty("periodPicoseconds").GetInt32() != 0 ||
+                    constraints.GetProperty("timing").GetArrayLength() != 0 ||
+                    constraints.GetProperty("resources").GetArrayLength() != 0 ||
+                    constraints.TryGetProperty("additionalResults", out var extra) && extra.ValueKind != JsonValueKind.Null ||
+                    constraints.TryGetProperty("dedicatedForwarding", out var forwarding) && forwarding.ValueKind != JsonValueKind.False)
+                    throw new InvalidDataException("Temporal search requires interface-only constraints with zero period and empty timing/resources.");
+            }
             if (!string.Equals(scheduleDocument.RootElement.GetProperty("requestSha256").GetString(),
                     requestSha, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule belongs to another request.");
@@ -779,6 +817,16 @@ public static partial class CSharpHlsProducerHost
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
         if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
         cancellationToken.ThrowIfCancellationRequested();
+        if (scheduled?.TemporalEdges is { } edges)
+            previewDigest = HashText($"{previewDigest}\ntemporal-structural-v1\n{edges}");
+        if (memoryBir?.RankedBaseline is { } rankedOrigin)
+        {
+            if (rankedOrigin.RuntimeIdentitySha256 != producer.IdentitySha256 || rankedOrigin.SystemRuntime != system.IdentitySha256 ||
+                rankedOrigin.FirtoolRuntime != firtoolRuntime.IdentitySha256 || rankedOrigin.ProducerImageSha256 != producer.ImageIdentitySha256 ||
+                rankedOrigin.ProducerSourceSnapshotSha256 != producer.SourceSnapshotSha256)
+                throw new InvalidDataException("Ranked search requires the original structural runtime.");
+            previewDigest = HashText($"{previewDigest}\nram-ranked-v1\n{memoryBir.RankedPriorities}\n{rankedOrigin.SnapshotSha256}\n{rankedOrigin.StdoutSha256}");
+        }
         DirectoryInfo stage = PrivateWindowsToolStage.CreateOwned("cw-csharp-hls-");
         return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
             producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
@@ -1219,11 +1267,23 @@ public static partial class CSharpHlsProducerHost
         return (await ExecuteApprovedAsync(preview, approval, processRunner, cancellationToken, choose).ConfigureAwait(false)).Exploration!;
     }
 
+    public static async Task<string> RunArchitectureSearchAsync(CSharpHlsProducerRunPreview preview,
+        CSharpHlsRunApproval approval, CancellationToken token)
+    {
+        string? summary = null;
+        await ExecuteApprovedAsync(preview, approval, null, token, describe: value => summary = value).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return summary ?? throw new InvalidDataException("Missing architecture search response.");
+    }
+
     private static async Task<(CSharpHlsProducerRun? Publication, CSharpHlsStageObservation? Observation,
         RamExplorationRun? Exploration)> ExecuteApprovedAsync(
         CSharpHlsProducerRunPreview preview, CSharpHlsRunApproval approval, IToolProcessRunner? processRunner,
-        CancellationToken cancellationToken, Func<RamExplorationRun, Task<StudioRamStructuralReport.Variant?>>? choose = null)
+        CancellationToken cancellationToken, Func<RamExplorationRun, Task<StudioRamStructuralReport.Variant?>>? choose = null,
+        Action<string>? describe = null)
     {
+        if (preview.ArchitectureSearch != (describe is not null))
+            throw new InvalidOperationException("Architecture search requires its own approved execution route.");
         string stageRoot = preview.StageRoot;
         List<PinnedRuntimeLease> leases = new();
         bool success = false;
@@ -1435,13 +1495,18 @@ public static partial class CSharpHlsProducerHost
             if (useScheduleStore) guestArgs.AddRange(["--schedule-store", "/output/schedules"]);
             if (preview.Schedule?.ResumeSchedule is { } savedSchedule)
                 guestArgs.AddRange(["--resume-schedule", savedSchedule.StageKey]);
-            if (preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2")
+            if (preview.MemoryBir?.RankedPriorities is { } priorities)
+                guestArgs.AddRange(["--stop-after", "rtl", "--clocked-rtl", "CandidateOnly", "--ram-priorities", priorities]);
+            else if (preview.Schedule?.TemporalEdges is { } bound)
+                guestArgs.AddRange(["--result-format", "temporal-structural-v1", "--stop-after", "hwir",
+                    "--architecture", "temporal", "--temporal-max-edges", bound.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            else if (preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2")
                 guestArgs.AddRange(["--result-format", "ram-compilation-v2"]);
             else if (preview.StopAfter is { } terminal) guestArgs.AddRange(["--stop-after", terminal.ToString().ToLowerInvariant()]);
             else guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.MemoryBir?.Intent is { } explicitIntent)
             {
-                guestArgs.AddRange(["--result-format", preview.StructuralContract!.ResultFormat, "--architecture", "ram-variants",
+                guestArgs.AddRange(["--result-format", preview.ArchitectureSearch ? "ram-ranked-v1" : preview.StructuralContract!.ResultFormat, "--architecture", "ram-variants",
                     "--architecture-unit", explicitIntent.Argument()]);
                 if (explicitIntent.Budget is { } budget) guestArgs.AddRange(["--ram-operator-budget", budget.Argument()]);
                 if (explicitIntent.MaximumEnabledEdges is { } edges) guestArgs.AddRange(["--ram-max-edges", edges.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
@@ -1497,7 +1562,7 @@ public static partial class CSharpHlsProducerHost
             Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery) =>
                 WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
                 systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, arguments, stageRoot,
-                environment, discovery ? 16384 : (preview.StructuralContract?.MaximumBytes ?? MaximumOutputBytesPerStream),
+                environment, discovery ? 16384 : preview.ArchitectureSearch ? 8 * 1024 * 1024 : (preview.StructuralContract?.MaximumBytes ?? MaximumOutputBytesPerStream),
                 discovery ? TimeSpan.FromSeconds(15) : preview.MemoryBir?.SearchTimeBudget ?? (preview.MemoryBir?.Intent is null ? TimeSpan.FromMinutes(2) : TimeSpan.FromSeconds(300)), cancellationToken,
                 memoryLimitBytes: 4L * 1024 * 1024 * 1024,
                 shellLoaderWsl: "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
@@ -1512,6 +1577,16 @@ public static partial class CSharpHlsProducerHost
                 writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray());
 
             StudioRamStructuralCapabilities? negotiated = null;
+            if (preview.ArchitectureSearch)
+            {
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "architecture-capabilities"]);
+                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (response.ExitCode != 0 || response.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability, "Architecture capability probe failed.");
+                StudioArchitectureCapabilities.Validate(response.StandardOutput);
+            }
             if (preview.MemoryBir?.Search is not null || preview.MemoryBir?.Intent is not null ||
                 preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2")
             {
@@ -1563,6 +1638,24 @@ public static partial class CSharpHlsProducerHost
             // Freeze the runner's response once before parsing and recording the same bytes.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
             string stdoutSha256 = process.CapturedStdoutSha256;
+            if (describe is not null)
+            {
+                if (process.ExitCode is not (0 or 2) || process.StandardOutput.Length == 0 ||
+                    Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
+                    throw new InvalidDataException($"Architecture search returned no admissible preview (exit {process.ExitCode}).");
+                string image = preview.ProducerImageSha256.ToLowerInvariant();
+                string source = preview.ProducerSourceSnapshotSha256.ToLowerInvariant();
+                string report = preview.MemoryBir is { RankedBaseline.ReportV3: { } baseline } ranked
+                    ? StudioRankedRamReader.Describe(process.StandardOutput, process.ExitCode, requestSha,
+                        baseline.SnapshotSha256, image, source, ranked.ResumeCheckpoint!.Sha256, ranked.Intent!,
+                        ranked.RankedPriorities!, baseline)
+                    : StudioTemporalReader.Describe(process.StandardOutput, process.ExitCode, requestSha,
+                        ReadApprovedCompanionSnapshot(preview.RequestBytes), image, source,
+                        preview.Schedule!.Sha256, preview.Schedule.TemporalEdges!.Value);
+                cancellationToken.ThrowIfCancellationRequested();
+                describe($"{report}\nRequest {requestSha}\nReport {stdoutSha256}");
+                return (null, null, null);
+            }
             if (process.ExitCode == 2)
             {
                 // Core writes admission failures to stdout and publication failures to stderr.

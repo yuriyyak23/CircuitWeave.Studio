@@ -1,0 +1,89 @@
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.Integration;
+
+public static class StudioArchitectureCapabilities
+{
+    public static void Validate(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid architecture capabilities size.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        { MaxDepth = 8, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        Fields(root, "schema maximumBytes publication verification targetMeasurements policy timingUnit ranked temporal");
+        Match(root, "schema", "circuitweave.architecture-capabilities/v1");
+        Number(root, "maximumBytes", 8388608);
+        foreach (var name in new[] { "publication", "verification", "targetMeasurements" }) Match(root, name, "NotRun");
+        Match(root, "policy", "NotEstablished");
+        Match(root, "timingUnit", "enabledEdges");
+        var ranked = root.GetProperty("ranked");
+        Fields(ranked, "resultFormat schema architecture stopAfter clockedRtl resume exactReplay executionModel maximumSearchSeconds priorities separator direction objectives selection searchContract maximumBankElements");
+        Match(ranked, "resultFormat", "ram-ranked-v1");
+        Match(ranked, "schema", "circuitweave.ram-ranked/v1");
+        Match(ranked, "architecture", "ram-variants");
+        Match(ranked, "stopAfter", "rtl");
+        Match(ranked, "clockedRtl", "CandidateOnly");
+        Match(ranked, "resume", "Bir");
+        Match(ranked, "exactReplay", "Hwir");
+        Match(ranked, "executionModel", "TransactionFsm");
+        Number(ranked, "maximumSearchSeconds", 300);
+        Match(ranked, "priorities", "--ram-priorities");
+        Match(ranked, "separator", ",");
+        Match(ranked, "direction", "Minimize");
+        Match(ranked, "selection", "boundedParetoLexicographic");
+        Match(ranked, "searchContract", "circuitweave.ram-structural-capabilities/v3");
+        Number(ranked, "maximumBankElements", 16);
+        var objectives = ranked.GetProperty("objectives");
+        string[] names = ["hwirNodes", "operations", "registers", "muxes", "maximumEnabledEdges", "declaredInitiationIntervalCeilingEnabledEdges"];
+        string[] units = ["nodes", "operations", "registers", "muxes", "enabledEdges", "enabledEdges"];
+        if (objectives.ValueKind != JsonValueKind.Array || objectives.GetArrayLength() != names.Length)
+            throw new InvalidDataException("Invalid ranked objectives.");
+        int index = 0;
+        foreach (var objective in objectives.EnumerateArray())
+        {
+            Fields(objective, "name unit");
+            Match(objective, "name", names[index]);
+            Match(objective, "unit", units[index++]);
+        }
+        var temporal = root.GetProperty("temporal");
+        Fields(temporal, "resultFormat schema architecture stopAfter schedule bound minimum maximum opcodes order roots checkpoint");
+        Match(temporal, "resultFormat", "temporal-structural-v1");
+        Match(temporal, "schema", "circuitweave.temporal-structural/v1");
+        Match(temporal, "architecture", "temporal");
+        Match(temporal, "stopAfter", "hwir");
+        Match(temporal, "schedule", "interfaceOnly");
+        Match(temporal, "bound", "--temporal-max-edges");
+        Number(temporal, "minimum", 4);
+        Number(temporal, "maximum", 18);
+        Number(temporal, "roots", 1);
+        Match(temporal, "order", "enabledEdgesThenOpcode");
+        Match(temporal, "checkpoint", "Unsupported");
+        var opcodes = temporal.GetProperty("opcodes");
+        string[] expected = ["add", "sub", "mul", "and", "or", "xor"];
+        if (opcodes.ValueKind != JsonValueKind.Array || opcodes.GetArrayLength() != expected.Length ||
+            !opcodes.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null).SequenceEqual(expected))
+            throw new InvalidDataException("Invalid temporal opcodes.");
+    }
+
+    private static void Fields(JsonElement element, string fields)
+    {
+        string[] expected = fields.Split(' ');
+        if (element.ValueKind != JsonValueKind.Object || element.EnumerateObject().Count() != expected.Length ||
+            expected.Any(name => !element.TryGetProperty(name, out _)))
+            throw new InvalidDataException("Invalid architecture capabilities fields.");
+    }
+
+    private static void Match(JsonElement element, string name, string expected)
+    {
+        var value = element.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.String || value.GetString() != expected)
+            throw new InvalidDataException("Unsupported architecture capability: " + name);
+    }
+
+    private static void Number(JsonElement element, string name, int expected)
+    {
+        var value = element.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int actual) || actual != expected)
+            throw new InvalidDataException("Unsupported architecture capability: " + name);
+    }
+}
