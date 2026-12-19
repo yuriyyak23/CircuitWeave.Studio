@@ -39,6 +39,37 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
     ImmutableArray<StudioRamRefusalV3> Rejected, string EvidenceScope, string BudgetScope, string Verification,
     string Publication, string TargetMeasurements, StudioRamCompilerMetrics? Compiler, StudioRamStoreMetrics Store)
 {
+    internal static void ValidateRow(StudioRamStructuralReport.Row row, StudioRamStructuralReport.LoopWitness loop,
+        IReadOnlyList<StudioRamStructuralReport.Bank> banks)
+    {
+        var policy = StudioRamStagedPolicy.Parse(row.Selection);
+        if (!(row.Metrics is { Operations: >= 0, Registers: >= 0, SharedUnits: >= 0, OperandMuxes: >= 0 } &&
+            row.Metrics.BirSha256 == loop.BirSha256 && row.Metrics.HwirSha256 is { Length: 64 } hwir &&
+            hwir.All(char.IsAsciiHexDigitLower) &&
+            row.Metrics.SharedOpcode == (row.Selection == "dedicated" ? null : row.Selection) &&
+            row.PhysicalPhases >= loop.Phases.Length && row.PhysicalPhases <= 128 &&
+            row.HwirNodes > 0 && row.Muxes >= 0 &&
+            row.Timing is { TimingKind: 0, LaunchPolicy: 0, CompletionProtocol: 0, StallPolicy: 0,
+                CompletionPort: "out_valid", MinimumEnabledEdges: > 0 } &&
+            !string.IsNullOrWhiteSpace(row.Timing.ClockPort) && !string.IsNullOrWhiteSpace(row.Timing.EnablePort) &&
+            row.Timing.MinimumEnabledEdges <= row.Timing.MaximumEnabledEdges &&
+            row.Timing.MaximumEnabledEdges == 1L + (loop.MaximumIterations + 1L) * row.PhysicalPhases &&
+            row.DeclaredInitiationIntervalCeilingEnabledEdges == row.Timing.MaximumEnabledEdges &&
+            !row.ChannelPools.IsDefault && !row.UnitReservations.IsDefault &&
+            row.ChannelPools.All(p => p is { Width: > 0, Capacity: > 0, PeakConcurrentIssues: > 0 } &&
+                p.PeakConcurrentIssues <= p.Capacity && !p.ChannelIds.IsDefault &&
+                p.ChannelIds.Length == p.Capacity && !p.ChannelIds.Any(string.IsNullOrWhiteSpace)) &&
+            row.UnitReservations.All(u => u is { Capacity: > 0, Timing.Occupancy: > 0, Timing.IssueInterval: > 0 }) &&
+            (policy?.WritePorts is null) == (row.MemoryReservations is null) &&
+            (row.MemoryReservations is null || row.MemoryReservations is { IsDefault: false } memory &&
+                memory.Length == banks.Count && memory.Select((m, n) => m is not null && m.Bank == n &&
+                    m.Target == banks[n].Target && m.ReadPorts == 1 && m.WritePorts == policy!.WritePorts &&
+                    m.ReadCaptures >= 0 && m.MaximumReadCycles >= 0 &&
+                    m.PeakWriteLanes >= 0 && m.PeakWriteLanes <= m.WritePorts).All(valid => valid))))
+            throw new InvalidDataException("RAM structural row differs from its allocation or timing contract.");
+        StudioRamStructuralReport.ValidateReservations(row, policy);
+    }
+
     public StudioRamDisposition Disposition() =>
         Enum.TryParse<StudioRamDisposition>(Status, false, out var value) &&
         value != StudioRamDisposition.LegacyNoCandidate && value.ToString() == Status && Enum.IsDefined(value)
@@ -75,35 +106,16 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
         var pending = intent.Policies.ToHashSet(StringComparer.Ordinal);
         foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
         {
-            var policy = StudioRamStagedPolicy.Parse(v.Selection);
+            ValidateRow(row, r.Loop, r.Banks);
             Require(StudioRamStructuralReport.ValidVariant(v, checkpoint, r.BirSha256) &&
                 v.LogicalMaximumEnabledEdges == r.Loop.MaximumEnabledEdges &&
-                v.PhysicalMaximumEnabledEdges == 1L + (r.Loop.MaximumIterations + 1L) * row.PhysicalPhases &&
-                row.PhysicalPhases >= r.Loop.Phases.Length && row.PhysicalPhases <= 128 &&
-                row.Timing is { TimingKind: 0, LaunchPolicy: 0, CompletionProtocol: 0, StallPolicy: 0 } &&
-                !string.IsNullOrWhiteSpace(row.Timing.ClockPort) && !string.IsNullOrWhiteSpace(row.Timing.EnablePort) &&
-                row.Timing.CompletionPort == "out_valid" && row.Timing.MaximumEnabledEdges == v.PhysicalMaximumEnabledEdges &&
-                row.DeclaredInitiationIntervalCeilingEnabledEdges == v.PhysicalMaximumEnabledEdges &&
-                row.ChannelPools.All(p => p.Width > 0 && !p.ChannelIds.Any(string.IsNullOrWhiteSpace)) &&
-                (policy?.WritePorts is null) == (row.MemoryReservations is null) &&
-                (row.MemoryReservations is null || row.MemoryReservations.Value.All(m => m.WritePorts == policy!.WritePorts)) &&
-                v.Metrics.SharedOpcode == (v.Selection == "dedicated" ? null : v.Selection) &&
+                row.Timing.MaximumEnabledEdges == v.PhysicalMaximumEnabledEdges &&
                 pending.Remove(v.Selection) && row.Selection == v.Selection &&
-                v.BirCheckpointSha256 == checkpoint && v.BirSha256 == r.BirSha256 &&
                 Pin(v.ArchitectureCheckpointSha256) && Pin(v.HwirCheckpointSha256) && Pin(v.HwirSha256) &&
-                v.RtlSha256 is null && v.Metrics == row.Metrics && row.Metrics.BirSha256 == r.BirSha256 &&
-                row.Metrics.HwirSha256 == v.HwirSha256 && row.HwirNodes > 0 && row.Muxes >= 0 &&
-                row.PhysicalPhases > 0 && row.PhysicalOperators is { Add: >= 0, Mul: >= 0 } &&
+                v.Metrics == row.Metrics && row.PhysicalOperators is { Add: >= 0, Mul: >= 0 } &&
                 (intent.Budget is null || intent.Budget.Allows(row.PhysicalOperators)) &&
-                row.Timing.MinimumEnabledEdges > 0 && row.Timing.MaximumEnabledEdges >= row.Timing.MinimumEnabledEdges &&
-                row.DeclaredInitiationIntervalCeilingEnabledEdges > 0 &&
                 (intent.MaximumEnabledEdges is null || row.Timing.MaximumEnabledEdges <= intent.MaximumEnabledEdges) &&
-                (intent.MaximumInitiationInterval is null || row.DeclaredInitiationIntervalCeilingEnabledEdges <= intent.MaximumInitiationInterval) &&
-                row.ChannelPools.All(p => p.Capacity > 0 && p.PeakConcurrentIssues > 0 && p.PeakConcurrentIssues <= p.Capacity &&
-                    p.ChannelIds.Length == p.Capacity) &&
-                row.UnitReservations.All(u => u.Capacity > 0 && u.Timing.Occupancy > 0 && u.Timing.IssueInterval > 0) &&
-                (row.MemoryReservations is null || row.MemoryReservations is { IsDefault: false } memory && memory.Length == r.Banks.Length && memory.Select(m => m.Bank).SequenceEqual(Enumerable.Range(0, r.Banks.Length)) && memory.All(m => m.Bank >= 0 && m.Bank < r.Banks.Length && m.Target == r.Banks[m.Bank].Target && m.ReadPorts == 1 && m.WritePorts is >= 1 and <= 4 && m.ReadCaptures >= 0 && m.PeakWriteLanes >= 0 && m.PeakWriteLanes <= m.WritePorts && m.MaximumReadCycles >= 0)));
-            StudioRamStructuralReport.ValidateReservations(v, row, policy);
+                (intent.MaximumInitiationInterval is null || row.DeclaredInitiationIntervalCeilingEnabledEdges <= intent.MaximumInitiationInterval));
         }
         foreach (var rejection in r.Rejected)
         {

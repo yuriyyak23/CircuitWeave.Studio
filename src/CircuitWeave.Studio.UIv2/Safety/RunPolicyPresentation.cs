@@ -161,11 +161,11 @@ internal static class RunPolicyPresentation
     // Accepted publications have no admitted policy-v1 binding in this reader.
     // Do not infer either mode from the local UI/profile, a semanticProfile label or a receipt.
     public static string AcceptedPolicy(UiLanguage language) => UiStrings.Label(
-        "Accepted snapshot · requested/effective validation mode: NotEstablished (no admitted policy binding)",
-        "Принятый снимок · запрошенный/фактический режим: NotEstablished (нет принятой привязки политики)", language);
+        "Accepted snapshot · requestedMode unknown · effectiveMode=null (no admitted policy binding)",
+        "Принятый снимок · requestedMode неизвестен · effectiveMode=null (нет принятой привязки политики)", language);
 
     public static string CompactAcceptedPolicy(UiLanguage language) =>
-        UiStrings.Label("Policy mode: NotEstablished", "Режим: NotEstablished", language);
+        UiStrings.Label("Policy NotEstablished · effectiveMode=null", "Политика NotEstablished · effectiveMode=null", language);
 
     public static string AcceptedExecution(UiLanguage language) => UiStrings.Label(
         "Execution model: not resolved by policy v1. No inference from validation mode or semantic profile.",

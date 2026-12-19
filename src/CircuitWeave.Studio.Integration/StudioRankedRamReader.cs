@@ -33,6 +33,12 @@ public static class StudioRankedRamReader
         var intent = new StudioRamIntent([.. policies], budget, Limit("maximumEnabledEdges"), Limit("maximumInitiationInterval"));
         intent.Validate();
         var pending = policies.ToHashSet(StringComparer.Ordinal);
+        var loop = Read<StudioRamStructuralReport.LoopWitness>("loop");
+        var banks = Read<StudioRamStructuralReport.Bank[]>("banks");
+        Check(loop.MaximumIterations > 0 && loop.BirSha256 == root.GetProperty("birSha256").GetString() &&
+            !loop.Phases.IsDefault && !loop.Banks.IsDefault && banks.Length is >= 1 and <= 4);
+        // Ranked v1 omits the field inventory. Only the bank and loop layout is available here.
+        StudioRamStructuralReport.ValidateLayout(loop, [.. banks], []);
         var rows = Read<StudioRamStructuralReport.Row[]>("structuralRows");
         var selected = Read<StudioRamStructuralReport.Variant>("selected");
         var front = Read<StudioRamStructuralReport.Front>("pareto");
@@ -44,7 +50,8 @@ public static class StudioRankedRamReader
             priorities.All(Objectives.Contains) && front.Direction == "Minimize" && front.Objectives.SequenceEqual(Objectives));
         Check(StudioRamStructuralReport.ValidVariant(selected, root.GetProperty("birCheckpointSha256").GetString()!,
             root.GetProperty("birSha256").GetString()!) && StudioRamStagedPolicy.Parse(selected.Selection) is not null);
-        Check(rows.Length <= policies.Length && front.Selections.Length <= rows.Length);
+        Check(rows.Length <= policies.Length && front.Selections.Length <= rows.Length &&
+            selected.LogicalMaximumEnabledEdges == loop.MaximumEnabledEdges);
         foreach (var row in rows)
         {
             Check(row is { PhysicalOperators: { Add: >= 0, Mul: >= 0 }, Timing.MaximumEnabledEdges: > 0,
@@ -52,6 +59,7 @@ public static class StudioRankedRamReader
                 (budget is null || budget.Allows(row.PhysicalOperators)) &&
                 !(row.Timing.MaximumEnabledEdges > intent.MaximumEnabledEdges) &&
                 !(row.DeclaredInitiationIntervalCeilingEnabledEdges > intent.MaximumInitiationInterval));
+            StudioRamStructuralReportV3.ValidateRow(row, loop, banks);
             if (row.Selection == selected.Selection)
                 Check(row.Metrics == selected.Metrics && row.Timing.MaximumEnabledEdges == selected.PhysicalMaximumEnabledEdges);
         }
@@ -142,6 +150,19 @@ public static class StudioRankedRamReader
         var selected = root.GetProperty("selected");
         var rows = root.GetProperty("structuralRows");
         string scope = $"Ranked RAM · {status} · {search} · {Text(root, "reason")}\nPriorities {priorities}\nPublication, verification and target measurements NotRun";
+        if (search == "ProvenInfeasible")
+        {
+            Require(rows.ValueKind == JsonValueKind.Array && Text(root, "reason") == "enumeratedPlanLowerBounds" &&
+                !baseline.Rejected.IsEmpty && baseline.Rejected.All(item =>
+                    item.IsLowerBound || item.AtomicWriteDemand is not null));
+            scope += "\nCore reports infeasibility for the enumerated implementations only.";
+        }
+        else if (search == "SearchExhausted")
+        {
+            Require(Text(root, "reason") == (rows.ValueKind == JsonValueKind.Null
+                ? "timeBudgetExceeded" : "noFeasiblePlanFound"));
+            scope += "\nFeasibility unresolved. No proof of infeasibility.";
+        }
         if (rows.ValueKind == JsonValueKind.Null)
         {
             Require(status is "Refused" or "BackendFailed" &&
@@ -191,10 +212,15 @@ public static class StudioRankedRamReader
         var inventory = rows.EnumerateArray().Select(x => Text(x, "selection"))
             .Concat(root.GetProperty("rejected").EnumerateArray().Select(x => Text(x, "selection"))).ToArray();
         Require(inventory.Length == intent.Policies.Length &&
+            inventory.Distinct(StringComparer.Ordinal).Count() == inventory.Length &&
+            baseline.Pareto.Selections.All(name => baseline.Variants.Any(v => v.Selection == name)) &&
             inventory.ToHashSet(StringComparer.Ordinal).SetEquals(intent.Policies));
         if (status == "Refused")
         {
-            Require(selected.ValueKind == JsonValueKind.Null && baseline.Variants.IsEmpty && root.GetProperty("rtlSha256").ValueKind == JsonValueKind.Null);
+            Require(selected.ValueKind == JsonValueKind.Null && baseline.Variants.IsEmpty &&
+                root.GetProperty("rtlSha256").ValueKind == JsonValueKind.Null &&
+                root.GetProperty("hwirSha256").ValueKind == JsonValueKind.Null &&
+                root.GetProperty("partialHwir").ValueKind == JsonValueKind.Null);
             return new(scope);
         }
         var choice = baseline.Variants.SingleOrDefault(x => x.Selection == Text(selected,"selection"))

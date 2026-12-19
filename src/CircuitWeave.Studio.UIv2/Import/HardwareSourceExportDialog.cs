@@ -674,8 +674,9 @@ internal static class HardwareSourceExportDialog
                     CSharpHlsHostFailure.PolicyRefused when hostError.PolicyRefusal is { } refusal =>
                         $"CWHLS2010 · requested {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode}" +
                         $"\nRequest {refusal.RequestSha256}\nSnapshot {refusal.SnapshotSha256}\nPolicy {refusal.PolicySha256}" +
-                        $"\nSession {refusal.SessionSha256 ?? "EvidenceUnavailable"}\nAttempt {refusal.AttemptSha256 ?? "EvidenceUnavailable"}",
-                    CSharpHlsHostFailure.PolicyRefused => "CWHLS2010 · Validation policy refused",
+                        $"\nSession {refusal.SessionSha256 ?? "EvidenceUnavailable"}\nAttempt {refusal.Attempt?.ToString() ?? "EvidenceUnavailable"}" +
+                        $"\nAttempt digest {refusal.AttemptSha256 ?? "EvidenceUnavailable"} · diagnostic only",
+                    CSharpHlsHostFailure.PolicyRefused => hostError.Message,
                     CSharpHlsHostFailure.SearchTimedOut => "Host search time budget exhausted",
                     CSharpHlsHostFailure.UnsupportedCapability => "Required producer capability unavailable",
                     _ => null
@@ -785,8 +786,15 @@ internal static class HardwareSourceExportDialog
                     }, actionToken)) return null;
                     if (source.SelectedIndex > 0)
                     {
-                        selectOrigin(previous);
+                        // A retained certificate is stripped for Core resume. Compare
+                        // the original selection before conversion and the resulting
+                        // constraints if the origin was itself a resumed run.
+                        string selectedInput = scheduled.Sha256;
                         scheduled = ResumeConstraints(scheduled);
+                        if (!string.Equals(previous.ScheduleInputSha256, selectedInput, StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(previous.ScheduleInputSha256, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Schedule input changed. Start a fresh run or explicitly select a compatible file for Core to validate.");
+                        selectOrigin(previous);
                         return canResumeCheckpoint && source.SelectedIndex == 1
                             ? scheduled with { ResumeCheckpoint = new(previous.CheckpointSha256!, previous.CheckpointBytes!) }
                             : scheduled with { ResumeSchedule = previous.StoredSchedule! };
@@ -860,6 +868,8 @@ internal static class HardwareSourceExportDialog
             string summary = "\nSchedule input SHA-256 " + scheduled.Sha256;
             if (origin is not null)
             {
+                if (!string.Equals(preview.ScheduleSha256, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The prepared schedule differs from the selected constraints.");
                 if (origin.RequestSha256 != preview.RequestSha256 ||
                     origin.ProducerImageSha256 != preview.ProducerImageSha256 ||
                     origin.ProducerSourceSnapshotSha256 != preview.ProducerSourceSnapshotSha256 ||
@@ -1469,7 +1479,9 @@ internal static class HardwareSourceExportDialog
                             PrimaryButtonText = "Release this HB pin"
                         }, token))
                         {
-                            var current = await CSharpHlsProducerHost.OpenRamVariantAsync(file.Path, token);
+                            if (saved.RecordSha256 is not { Length: 64 } approvedRecord)
+                                throw new InvalidDataException("Missing approved RAM record pin.");
+                            var current = await CSharpHlsProducerHost.OpenRamVariantAsync(file.Path, token, approvedRecord);
                             if (current.BridgePin?.LocatorSha256() != pin.LocatorSha256() ||
                                 current.Receipt.ManifestSha256 != saved.Receipt.ManifestSha256)
                                 throw new InvalidDataException("RAM variant changed during release approval. Reopen the current package.");
@@ -2035,6 +2047,8 @@ internal static class HardwareSourceExportDialog
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             }, token);
             if (Retired()) return null;
+            if (choices.Distinct(StringComparer.OrdinalIgnoreCase).Count() != choices.Length)
+                throw new InvalidDataException("Ambiguous project paths differing only by case. Select the exact .csproj directly.");
             var projects = new ComboBox { Header = "Project under the approved read root", ItemsSource = choices,
                 HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = choices.Length == 1 ? 0 : -1 };
             var browse = new CheckBox { Content = "Choose a .csproj manually", IsChecked = choices.Length == 0 };
@@ -2512,9 +2526,9 @@ internal static class HardwareSourceExportDialog
 
         StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
-        string requestedModeLabel = requestedMode is null ? "LegacyStrict" :
+        string requestedModeLabel = requestedMode is null ? "null · LegacyStrict route" :
             Enum.IsDefined(requestedMode.Value) ? requestedMode.Value.ToString() : "Invalid";
-        string effectiveModeLabel = requestedMode is null ? "NotEstablished" :
+        string effectiveModeLabel = requestedMode is null ? "null · policy NotEstablished" :
             "null · " + RunPolicyPresentation.Availability(requestedMode.Value, language);
         header.Children.Add(new TextBlock
         {
@@ -2596,12 +2610,20 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(useSchedule);
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Text = "Explicit checkpoint or Schedule only. scalar-resume-v1 is blocked because this host has no authorized HB stage store. " +
+            Text = (CSharpHlsProducerHost.ScalarResumeAdvertised switch
+            {
+                true => "Deployment reports scalar-resume-v1. The isolated Core run has no authorized HB workspace and stage store. ",
+                false => "The deployment's Core build reports scalar-resume-v1 unavailable. ",
+                null => "No scalar-resume-v1 capability from the deployment. "
+            }) + "Automatic resume disabled. Explicit checkpoint or Schedule only. " +
                 "Automatic reuse needs the original semantic and BIR stage keys and compatible fixed constraints. " +
                 "After changing inputs or constraints, start a fresh run or select a compatible checkpoint." });
         controls.Children.Add(compareForwarding);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
         controls.Children.Add(reopenProject);
+        if (CSharpHlsProducerHost.ReopenDescription is null)
+            controls.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = $"HB reopen unavailable · {CSharpHlsProducerHost.BridgeStatus} · requires a pinned project selection, deployment pins and a live input lease." });
         controls.Children.Add(reopenReason);
         controls.Children.Add(runRamRequest);
         controls.Children.Add(openRamVariant);

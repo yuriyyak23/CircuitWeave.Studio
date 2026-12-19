@@ -104,6 +104,8 @@ internal sealed class WorkspaceLoadCoordinator(
             bool pinnedReload = request.Kind == WorkspaceOpenKind.Reload && request.ExpectedRamRecordSha256 is not null;
             if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication && !pinnedReload))
                 return WorkspaceLoadResult.Refused("Conflicting publication admission context.");
+            if (request.OpenSources && request.OpenHwir)
+                return WorkspaceLoadResult.Refused("Select a single initial workspace view.");
             if (request.ExpectedScheduledVariant is { } expectedScheduled &&
                 !string.Equals(Path.GetFullPath(request.Candidate), Path.GetFullPath(expectedScheduled.PublicationPath),
                     StringComparison.OrdinalIgnoreCase))
@@ -161,6 +163,9 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!response.Success || response.Value is null)
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
+            if (!string.Equals(Path.GetFullPath(publication), Path.GetFullPath(response.Value.ProjectPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return WorkspaceLoadResult.Refused("The loader returned a different publication path.", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
             if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or
@@ -203,6 +208,13 @@ internal sealed class WorkspaceLoadCoordinator(
                      StringComparison.OrdinalIgnoreCase)))
                 return WorkspaceLoadResult.Refused("The saved RAM variant changed. Refresh the comparison.",
                     observedPublication: observed);
+            bool hasSchedule = session.Artifacts.Any(artifact => artifact.Artifact.Id == "retained-schedule" &&
+                artifact.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+            if (hasSchedule && request.Scheduled is null &&
+                (request.Packed is not null || request.PreparedScalar is not null || request.ProducerReceiptBytes is not null ||
+                 readScheduledReopen is null))
+                return WorkspaceLoadResult.Refused("Scheduled lineage requires a dedicated admission or recovery record.",
+                    observedPublication: observed);
             if (ramRecord is null && request.Scheduled is null && request.Packed is null &&
                 request.PreparedScalar is null && request.ProducerReceiptBytes is null && readScheduledReopen is not null)
             {
@@ -215,9 +227,7 @@ internal sealed class WorkspaceLoadCoordinator(
                         return WorkspaceLoadResult.Refused("Saved scheduled publication has no bound architecture variant.",
                             observedPublication: observed);
                 }
-                else if (session.CSharpHlsDesignIndex is not null && session.Artifacts.Any(artifact =>
-                    artifact.Artifact.Id == "retained-schedule" &&
-                    artifact.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
+                else if (hasSchedule)
                 {
                     return WorkspaceLoadResult.Refused("No trusted local recovery record for this scheduled publication. Open it through an approved Core run.",
                         observedPublication: observed);
@@ -271,7 +281,7 @@ internal sealed class WorkspaceLoadCoordinator(
                     observedPublication: observed);
 
             return WorkspaceLoadResult.Ready(new(session, bindings, solution, request.OpenSources, request.OpenHwir,
-                OpenOptimization: request.ExpectedRamVariant is not null));
+                OpenOptimization: request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

@@ -10,6 +10,39 @@ public static class StudioArchitectureCapabilities
     public static void Validate(ReadOnlyMemory<byte> bytes)
         => _ = ReadLimits(bytes);
 
+    // Core Program.cs, architecture-capabilities --result-format scalar-resume-v1.
+    // The response identifies a build feature only. No selection, authority or run is admitted.
+    public static bool ReadScalarResumeV1(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid scalar resume capability size.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+            { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        Fields(root, "schema resultSchema architecture option keys stops authority available ambiguity missingSchedule publication verification rtl");
+        Match(root, "schema", "circuitweave.scalar-resume-capabilities/v1");
+        Match(root, "resultSchema", "circuitweave.compiler-stage-result/v1");
+        Match(root, "architecture", "fixed");
+        Match(root, "option", "--resume-compatible");
+        Match(root, "keys", "semanticStageSha256,birStageSha256");
+        Match(root, "authority", "HardwareBridge");
+        Match(root, "ambiguity", "Refused");
+        Match(root, "missingSchedule", "Refused");
+        Match(root, "publication", "NotRun");
+        Match(root, "verification", "NotRun");
+        Match(root, "rtl", "CandidateOnly");
+        var stops = root.GetProperty("stops");
+        if (stops.ValueKind != JsonValueKind.Array || stops.GetArrayLength() != 3 ||
+            !stops.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null)
+                .SequenceEqual(new[] { "schedule", "hwir", "rtl" }))
+            throw new InvalidDataException("Unsupported scalar resume stops.");
+        return root.GetProperty("available").ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidDataException("Invalid scalar resume availability.")
+        };
+    }
+
     public static Limits ReadLimits(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid architecture capabilities size.");

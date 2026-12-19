@@ -240,7 +240,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                     p.PeakConcurrentIssues <= p.Capacity && p.ChannelIds.Length == p.Capacity &&
                     !p.ChannelIds.Any(string.IsNullOrWhiteSpace)) &&
                 row.UnitReservations.All(u => u is { Capacity: > 0, Timing: { ResultLatency: >= 0, Occupancy: > 0, IssueInterval: > 0 } }));
-            ValidateReservations(v, row, null);
+            ValidateReservations(row, null);
         }
         ValidateRefusals(r.Infeasible, pending, budget, v2);
         Require(r.Status == (v2 ? r.ExpectedDisposition().ToString() :
@@ -290,7 +290,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         }
     }
 
-    internal static void ValidateReservations(Variant v, Row row, StudioRamStagedPolicy? policy)
+    internal static void ValidateReservations(Row row, StudioRamStagedPolicy? policy)
     {
         var lanes = row.ChannelPools.SelectMany(pool => pool.ChannelIds).ToArray();
         Require(row.ChannelPools.Select(p => (p.Opcode, p.Width, p.Signed)).Distinct().Count() == row.ChannelPools.Length &&
@@ -303,20 +303,20 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                     StudioRamRegisteredOperations.Multiply => ["mul"],
                     StudioRamRegisteredOperations.AddAndMultiply => ["add", "mul"],
                     _ => throw new InvalidDataException("Unsupported registered operations.")
-                }) : v.Selection switch
+                }) : row.Selection switch
             {
                 "dedicated" => lanes.Length == 0,
                 "mul3" => lanes.Length > 0 && row.ChannelPools.All(p => p.Opcode == "mul"),
                 _ => row.ChannelPools.Select(p => p.Opcode).ToHashSet(StringComparer.Ordinal).SetEquals(["add", "mul"])
             }));
-        var expectedTiming = policy is not null ? new StudioRamUnitTiming(2, 2, 3) : v.Selection == "mul3" ? new StudioRamUnitTiming(3, 3, 4) : new StudioRamUnitTiming(0, 1, 1);
+        var expectedTiming = policy is not null ? new StudioRamUnitTiming(2, 2, 3) : row.Selection == "mul3" ? new StudioRamUnitTiming(3, 3, 4) : new StudioRamUnitTiming(0, 1, 1);
         Require(lanes.Length == row.UnitReservations.Length && lanes.Length == row.Metrics.SharedUnits &&
             lanes.Distinct(StringComparer.Ordinal).Count() == lanes.Length &&
             lanes.ToHashSet(StringComparer.Ordinal).SetEquals(row.UnitReservations.Select(u => u.UnitId)) &&
             row.UnitReservations.All(u => u.Capacity == 1 && u.Timing == expectedTiming &&
                 (u.StructuralMinimumIntraTransactionIssueGapEnabledEdges is not { } gap ||
                     gap >= Math.Max(u.Timing.IssueInterval, u.Timing.Occupancy))));
-        if (StudioRamChannelCapacity.Parse(v.Selection) is { } capacity)
+        if (StudioRamChannelCapacity.Parse(row.Selection) is { } capacity)
             Require(row.ChannelPools is [{ Opcode: "add" } add, { Opcode: "mul" } mul] &&
                 add.Capacity == capacity.Add && mul.Capacity == capacity.Mul);
     }

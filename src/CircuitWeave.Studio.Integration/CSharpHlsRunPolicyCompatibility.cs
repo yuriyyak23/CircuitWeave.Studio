@@ -13,7 +13,7 @@ public enum StudioRunPolicyStageOutcome { NotRun, Passed, Refused, Failed, Cance
 
 public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteStatus status,
     StudioCSharpHlsValidationMode? requested = null)
-    : InvalidOperationException($"C# HLS · {requested} · {status} · " + (requested switch
+    : InvalidOperationException($"CWHLS2010 · local preflight · requestedMode={requested} · effectiveMode=null · {status} · " + (requested switch
     {
         StudioCSharpHlsValidationMode.Prototype => "Core lacks the execution-bound isolation receipt required for policy publication.",
         StudioCSharpHlsValidationMode.Engineering => "Core has no Engineering session/result publication route.",
@@ -23,6 +23,7 @@ public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteSta
 {
     public StudioCSharpHlsValidationMode? RequestedMode { get; } = requested;
     public StudioRunPolicyRouteStatus Status { get; } = status;
+    public StudioCSharpHlsValidationMode? EffectiveMode => null;
 }
 
 /// <summary>Caller-owned frozen identity inputs for the existing proposed Core v1

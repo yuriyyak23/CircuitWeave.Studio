@@ -281,6 +281,15 @@ public sealed record DocumentWorkspace(
             : Activate(next.Stage!.View);
     }
 
+    // A root changes the selected graph in the same accepted publication.
+    // Keep stage keys and source navigation, retire the previous root's artifact keys.
+    internal DocumentWorkspace ChangeRoot() => this with
+    {
+        Artifacts = ArtifactTabState.Empty,
+        DocumentMru = DocumentMru.Where(entry => entry.Stage is { } stage &&
+            stage.IsCurrent(ProjectId, Revision) && Tabs.Contains(stage.View)).ToArray()
+    };
+
     public DocumentWorkspace NewSnapshot(string? projectId = null) =>
         new([WorkbenchView.Overview], WorkbenchView.Overview, checked(Revision + 1))
         {

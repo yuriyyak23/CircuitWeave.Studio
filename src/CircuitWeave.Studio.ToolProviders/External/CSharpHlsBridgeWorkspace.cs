@@ -20,6 +20,7 @@ public sealed class BridgeRetentionException(BridgeRetentionStatus status, strin
 internal interface IBridgeVariantSession
 {
     string? ReopenDescription => null;
+    bool? ScalarResumeAdvertised => null;
     (byte[] Bytes, string Capture, string Request) ReopenApproved(CancellationToken token) =>
         throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "No approved HB project selection.");
     string? ObservedProjectId { get; }
@@ -70,6 +71,7 @@ public static partial class CSharpHlsProducerHost
         }, token);
 
     public static string? ObservedProjectId => Volatile.Read(ref bridgeSession)?.ObservedProjectId;
+    public static bool? ScalarResumeAdvertised => Volatile.Read(ref bridgeSession)?.ScalarResumeAdvertised;
     public static string? ReopenDescription => Volatile.Read(ref bridgeSession)?.ReopenDescription;
 
     public static async Task<CSharpHlsProducerRunPreview> PrepareReopenedAsync(CSharpHlsProducerRuntimeProfile producer,
@@ -146,9 +148,9 @@ public static partial class CSharpHlsProducerHost
             lock (gate)
             {
                 if (disposed) return;
-                release();
                 disposed = true;
             }
+            release();
         }
     }
 
@@ -253,25 +255,41 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         ArgumentNullException.ThrowIfNull(deployment);
         ArgumentNullException.ThrowIfNull(approved);
         ArgumentNullException.ThrowIfNull(acquireCurrent);
-        if (approved.Project.ProjectId != sourceProjectId ||
-            CoreHlsCaptureEngineV1.ProjectRequestReuseSchema != "hardwarebridge/project-request-reuse/v1")
-            throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Incompatible HB project or reuse schema.");
         AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent);
+    }
+
+    // Optional diagnostic from the deployment's Core probe. The unversioned
+    // overloads make no assertion about scalar resume, including on restart.
+    public void AttachCatalog(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1 deployment,
+        CoreHlsProjectReusePinsV1 approved,
+        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)> acquireCurrent,
+        ReadOnlyMemory<byte> scalarResumeV1)
+    {
+        ArgumentNullException.ThrowIfNull(deployment);
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(acquireCurrent);
+        bool advertised = StudioArchitectureCapabilities.ReadScalarResumeV1(scalarResumeV1);
+        AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent, advertised);
     }
 
     private void AttachCatalogCore(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
         Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1? deployment,
         CoreHlsProjectReusePinsV1? approved = null,
-        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)>? acquireCurrent = null)
+        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)>? acquireCurrent = null,
+        bool? scalarResumeAdvertised = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceProjectId);
+        if (approved is not null && (approved.Project.ProjectId != sourceProjectId ||
+            CoreHlsCaptureEngineV1.ProjectRequestReuseSchema != "hardwarebridge/project-request-reuse/v1"))
+            throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Incompatible HB project or reuse schema.");
         if (sourceProjectId.Length > 128 || sourceProjectId.Any(char.IsControl))
             throw new ArgumentException("Invalid HB project identifier.", nameof(sourceProjectId));
         ArgumentNullException.ThrowIfNull(resolveContext);
         if (bridge.WorkspaceTrust is not (CoreHlsWorkspaceTrustV1.MachineHead or
             CoreHlsWorkspaceTrustV1.HttpsAuthority or CoreHlsWorkspaceTrustV1.PinnedHttpsAuthority))
             throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "A recognized durable HB workspace authority is required.");
-        var session = new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent);
+        var session = new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent, scalarResumeAdvertised);
         using var lease = session.AcquireDeployment(CancellationToken.None);
         CSharpHlsProducerHost.AttachBridge(session);
     }
@@ -280,8 +298,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         Func<string, string, CoreHlsRequestInputV2> context,
         Func<string, CancellationToken, ObservedGraph>? observations, CoreHlsDeploymentPinsV1? deployment,
         CoreHlsProjectReusePinsV1? approved,
-        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)>? acquireCurrent) : IBridgeVariantSession
+        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)>? acquireCurrent,
+        bool? scalarResumeAdvertised) : IBridgeVariantSession
     {
+        public bool? ScalarResumeAdvertised => scalarResumeAdvertised;
         // The original overload delegates runtime protection to the external owner of the engine.
         public IDisposable? AcquireDeployment(CancellationToken token) => deployment is null ? null :
             CoreHlsCaptureEngineV1.AcquireDeploymentLease(deployment, token);
@@ -558,6 +578,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 var lease = new CSharpHlsProducerHost.ObservedLease(receipt, pin, token =>
                 {
                     using var protection = deployment(token);
+                    // A long-lived dialog may outlast its original lease. Only HB
+                    // can renew a live run. Expiry is a refusal, never a recapture.
+                    engine.RenewLease(run, token);
                     var result = engine.ReuseProjectRequest(project, run, pin, root, intent, target, companion, token);
                     if (!ReferenceEquals(result.Run, run) || result.RequestSha256 != pin)
                         throw new InvalidDataException("HB returned a different lease or scalar identity.");
@@ -621,9 +644,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             lock (gate)
             {
                 if (released) return;
-                owner.Release(request.Run);
                 released = true;
             }
+            owner.Release(request.Run);
         }
     }
 
@@ -669,8 +692,13 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         if (prefix.Length > 256 || prefix.Length != corePrefixArtifacts.Count ||
             prefix.Any(p => p is not { Length: 64 } || !p.All(char.IsAsciiHexDigitLower)))
             throw new InvalidDataException("Invalid compiler prefix addresses.");
+        if (prefix.Distinct(StringComparer.Ordinal).Count() != prefix.Length)
+            throw new InvalidDataException("Duplicate compiler prefix address.");
         var found = bridge.FindCompilerCheckpoints(project, prefix, token);
-        if (found.Roots.Count > 1024 || found.Roots.Any(root => root is not { WorkspaceOwned: true, Stage: "checkpoint" }))
+        if (found.Roots.Count > 1024 || found.Roots.Any(root => root is not
+                { WorkspaceOwned: true, Stage: "checkpoint", StageKeySha256: { Length: 64 } digest } ||
+                !digest.All(char.IsAsciiHexDigitLower)) ||
+            found.Roots.Select(root => root.StageKeySha256).Distinct(StringComparer.Ordinal).Count() != found.Roots.Count)
             throw new InvalidDataException("Invalid authoritative compiler checkpoint selection.");
         return found.Roots.ToImmutableArray();
     }

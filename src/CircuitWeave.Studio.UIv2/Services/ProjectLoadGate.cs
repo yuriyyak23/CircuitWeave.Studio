@@ -65,6 +65,7 @@ internal sealed class ProjectLoadGate : IDisposable
         int revokedEpoch = _epoch;
         // Revoke commit eligibility before invoking user callbacks. Callbacks are
         // synchronous and may re-enter this gate or throw.
+        _current = null;
         _epoch++;
         if (current is not null) CancelSource(current, "supersede", revokedEpoch);
     }

@@ -2049,6 +2049,7 @@ public static partial class CSharpHlsProducerHost
                     ProducerImageSha256 = preview.ProducerImageSha256,
                     ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
                     ProducerRuntimeIdentitySha256 = producer.IdentitySha256,
+                    SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
                     FirtoolRuntimeIdentitySha256 = firtoolRuntime.IdentitySha256,
                     ResumedCheckpointSha256 = preview.ResumeCheckpoint?.Sha256,
                     ResumedScheduleKey = preview.Schedule.ResumeSchedule?.StageKey, StoredSchedule = storedSchedule,
@@ -2439,12 +2440,13 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Compiler stage graph differs from the requested terminal stage.");
 
         var keys = new CSharpHlsStageKey[count];
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < count; index++)
         {
             JsonElement row = rows[index];
             if (row.GetProperty("step").GetInt32() != index ||
-                row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
-                throw new InvalidDataException("Unexpected compiler stage key.");
+                row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit) || !unique.Add(digest))
+                throw new InvalidDataException("Unexpected or duplicate compiler stage key.");
 
             string[] expected = parents[index].Select(parent => keys[parent].Sha256).ToArray();
             if (!row.GetProperty("dependencies").EnumerateArray().Select(value => value.GetString())
@@ -2490,6 +2492,28 @@ public static partial class CSharpHlsProducerHost
                 !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String) return;
             string? reason = root.TryGetProperty("reasonCode", out var reasonCode) &&
                 reasonCode.ValueKind == JsonValueKind.String ? reasonCode.GetString() : null;
+            // Early Core preflight has no run/session binding. Never promote it
+            // to StudioPolicyRefusal, even when the reported mode is recognized.
+            if (root.TryGetProperty("code", out var policyCode) && policyCode.ValueKind == JsonValueKind.String &&
+                policyCode.ValueEquals("CWHLS2010"))
+            {
+                bool IsText(string name, string expected) => root.TryGetProperty(name, out var field) &&
+                    field.ValueKind == JsonValueKind.String && field.ValueEquals(expected);
+                string? mode = root.TryGetProperty("requestedMode", out var requested) &&
+                    requested.ValueKind == JsonValueKind.String ? requested.GetString() : null;
+                if (root.EnumerateObject().Count() != 8 || !status.ValueEquals("Refused") ||
+                    !root.TryGetProperty("requestedMode", out _) ||
+                    requested.ValueKind is not (JsonValueKind.String or JsonValueKind.Null) ||
+                    !root.TryGetProperty("effectiveMode", out var effective) || effective.ValueKind != JsonValueKind.Null ||
+                    !IsText("publication", "NotRun") || !IsText("verification", "NotRun") ||
+                    !root.TryGetProperty("message", out var description) || description.ValueKind != JsonValueKind.String ||
+                    reason is not { Length: > 0 and <= 128 } || !reason.All(char.IsAsciiLetterOrDigit))
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
+                        "CWHLS2010 · malformed policy diagnostic · policy and execution unconfirmed.");
+                string label = mode is "Prototype" or "Engineering" or "Qualification" ? mode : "unknown";
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
+                    $"CWHLS2010 · unbound diagnostic · requestedMode={label} · effectiveMode=null · {reason} · publication and verification reported NotRun.");
+            }
             if (status.ValueEquals("SearchExhausted") && reason == "timeBudgetExceeded" &&
                 root.EnumerateObject().Count() == 3 && root.TryGetProperty("publication", out var state) &&
                 state.ValueKind == JsonValueKind.String && state.ValueEquals("NotRun"))
@@ -2521,7 +2545,6 @@ public static partial class CSharpHlsProducerHost
                 "CWHLS3001" => CSharpHlsHostFailure.ProjectCaptureRefused,
                 "CWHLS1017" => CSharpHlsHostFailure.GeneratorAdmissionRefused,
                 "CWHLS4001" => CSharpHlsHostFailure.GeneratorRouteRefused,
-                "CWHLS2010" => CSharpHlsHostFailure.PolicyRefused,
                 "CWHLS2003" when reason == "incompatibleMemoryCheckpoint" => CSharpHlsHostFailure.FreshRunRequired,
                 _ => kind
             };

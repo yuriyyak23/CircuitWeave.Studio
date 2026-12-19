@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.Evidence;
+using CircuitWeave.Studio.UIv2.Physical;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
@@ -22,6 +23,9 @@ public sealed record StageAvailability(StageId Stage, StageDataState State, int 
         State == StageDataState.AvailableUnqualified ? Artifacts : 0;
     public StageObservationTrust Trust => CurrentItems > 0
         ? StageObservationTrust.Unqualified : StageObservationTrust.Unknown;
+    // An admitted allocation or schedule does not imply a published MLIR pass.
+    public string? PlanSummary { get; init; }
+    public int PhysicalReportCandidates { get; init; }
     public string? InspectionRefusal { get; init; }
 }
 
@@ -40,10 +44,6 @@ public static class StageAvailabilityProjector
     {
         if (session is null) return new(stage, StageDataState.NoProject, 0, "Open a validated publication.");
         StageFreshness freshness = stale ? StageFreshness.Stale : StageFreshness.AcceptedSnapshot;
-        if (stage == StageId.Physical)
-            return new(stage, StageDataState.NotAssessed, 0,
-                "Physical report admission is not connected in UIv2; no signoff can be inferred.")
-            { Freshness = freshness };
 
         // Reuse the graph workspace guard for exact manifest identity, digest,
         // size, selected root and top. A graph DTO alone is not data availability.
@@ -60,12 +60,21 @@ public static class StageAvailabilityProjector
             { Freshness = freshness };
         else
         {
-            int Count(StudioWorkspaceSession current, params StudioArtifactKind[] kinds)
+            bool Pinned(StudioArtifactInspection item)
             {
-                inventory ??= new(current);
-                return current.Artifacts.Count(a => kinds.Contains(a.Artifact.Kind) &&
-                    inventory.Unique(a.Artifact.Id) is not null && inventory.IsManifestMember(a) &&
-                    EvidenceMatrixProjector.IsPinned(a));
+                inventory ??= new(session);
+                return inventory.Unique(item.Artifact.Id) == item && inventory.IsManifestMember(item) &&
+                    EvidenceMatrixProjector.IsPinned(item);
+            }
+            int Count(StudioWorkspaceSession current, params StudioArtifactKind[] kinds) =>
+                current.Artifacts.Count(a => kinds.Contains(a.Artifact.Kind) && Pinned(a));
+            if (stage == StageId.Physical)
+            {
+                int candidates = stale ? 0 : session.Artifacts.Count(item =>
+                    PhysicalWorkspaceProjection.IsKnownPhysicalCandidate(item.Artifact) && Pinned(item));
+                return new(stage, StageDataState.NotAssessed, 0,
+                    "Physical report admission is not connected in UIv2; no signoff can be inferred.")
+                { Freshness = freshness, PhysicalReportCandidates = candidates };
             }
             found = stage switch
             {
@@ -76,9 +85,24 @@ public static class StageAvailabilityProjector
                 StageId.Rtl => Count(session, StudioArtifactKind.SystemVerilog),
                 StageId.Simulation => Count(session, StudioArtifactKind.VcdWaveform,
                     StudioArtifactKind.FstWaveform, StudioArtifactKind.RetireTrace),
-                StageId.Verification => Count(session, StudioArtifactKind.VerificationReport),
+                StageId.Verification => session.Artifacts.Count(item =>
+                    EvidenceMatrixProjector.IsVerificationReport(item.Artifact) && Pinned(item)),
                 _ => 0
             };
+        }
+
+        string? plan = null;
+        if (!stale && stage == StageId.Optimization &&
+            session.DesignCatalog is { DefaultDesign: { } key } catalog &&
+            catalog.Find(key) is { PhysicalVariant: not null, RootId: { } root } design &&
+            root == session.SelectedCSharpHlsRootId &&
+            string.Equals(session.ProjectManifestSha256, key.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            if (design.RamArchitecture is not null && design.RamRecordSha256 is { Length: 64 } &&
+                design.RamCompletion is { } timing)
+                plan = $"RAM allocation · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · structural only";
+            else if (design.Lineage is not null && design.ScheduleSha256 is { Length: 64 })
+                plan = $"Schedule · latency {design.LatencyCycles?.ToString() ?? "—"} cycles · II {design.InitiationIntervalCycles?.ToString() ?? "—"} cycles · declared";
         }
 
         return new(stage, found > 0 ? StageDataState.AvailableUnqualified :
@@ -87,7 +111,7 @@ public static class StageAvailabilityProjector
             : found > 0
                 ? "Published data available · execution and independent evidence are not established."
                 : Missing(stage))
-        { Freshness = freshness, InspectionRefusal = refusal };
+        { Freshness = freshness, InspectionRefusal = refusal, PlanSummary = plan };
     }
 
     private static string Missing(StageId stage) => stage switch

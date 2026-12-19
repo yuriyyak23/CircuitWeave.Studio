@@ -108,6 +108,18 @@ internal static class CSharpHlsBuildCoordinator
     {
         private readonly object gate = new();
         private bool disposed;
+        private long generation;
+        private bool retaining;
+
+        internal long BeginCapture()
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (retaining) throw new InvalidOperationException("HardwareBridge pin update in progress.");
+                return ++generation;
+            }
+        }
         private volatile CSharpHlsProjectCaptureRun? frozen;
         private CSharpHlsProducerHost.ObservedLease? lease;
         private CSharpHlsProducerHost.ObservedPin? previousPin;
@@ -128,23 +140,31 @@ internal static class CSharpHlsBuildCoordinator
                 if (!ReferenceEquals(approvedPrevious, previousPin))
                     throw new InvalidOperationException("Project pin changed after approval.");
                 capture = frozen ?? throw new InvalidOperationException("No captured project is available.");
+                if (retaining) throw new InvalidOperationException("HardwareBridge pin update in progress.");
+                retaining = true;
+                ++generation;
             }
-            var acquired = await CSharpHlsProducerHost.LeaseObservedProjectAsync(capture, approved, approvedPrevious, token)
-                .ConfigureAwait(false);
+            CSharpHlsProducerHost.ObservedLease? acquired = null;
             try
             {
+                acquired = await CSharpHlsProducerHost.LeaseObservedProjectAsync(capture, approved, approvedPrevious, token)
+                    .ConfigureAwait(false);
                 lock (gate)
                 {
-                    if (!ReferenceEquals(frozen, capture) || lease is not null)
-                        throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
-                    // RetainProject has committed. Even if cancellation won during
-                    // delivery, the next conditional update must use HB's new pin.
-                    previousPin = acquired.Pin;
+                    // Releasing a live capture cannot undo HB's durable commit.
+                    if (!disposed) previousPin = acquired.Pin;
                     token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(frozen, capture) || disposed)
+                        throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
                     lease = acquired;
+                    acquired = null;
                 }
             }
-            catch { acquired.Dispose(); throw; }
+            finally
+            {
+                lock (gate) retaining = false;
+                acquired?.Dispose();
+            }
         }
 
         internal enum ReplayRoute { FrozenCapture, ObservedLease, ChangedSemanticContext }
@@ -167,22 +187,25 @@ internal static class CSharpHlsBuildCoordinator
                 return AssessReplay(digest) == ReplayRoute.ObservedLease ? lease : null;
         }
 
-        internal void Retain(CSharpHlsProjectCaptureRun capture, ReadOnlyMemory<byte> context)
+        internal void Retain(CSharpHlsProjectCaptureRun capture, ReadOnlyMemory<byte> context, long ticket, CancellationToken token)
         {
             var next = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
             var pin = System.Security.Cryptography.SHA256.HashData(context.Span);
+            CSharpHlsProducerHost.ObservedLease? released;
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
-                lease?.Dispose();
+                token.ThrowIfCancellationRequested();
+                if (ticket != generation || retaining)
+                    throw new InvalidOperationException("Capture superseded during preparation.");
+                released = lease;
                 lease = null;
-                if (frozen?.HostReceipt is not { } prior ||
-                    !string.Equals(prior.ProjectSourceRoot, capture.HostReceipt.ProjectSourceRoot, StringComparison.OrdinalIgnoreCase) ||
-                    prior.ProjectRelativePath != capture.HostReceipt.ProjectRelativePath)
+                if (previousPin?.ProjectId != CSharpHlsProducerHost.ObservedProjectId)
                     previousPin = null;
                 semanticPin = pin;
                 frozen = next;
             }
+            released?.Dispose();
         }
 
         public void Dispose() => Clear(retire: true);
@@ -195,10 +218,11 @@ internal static class CSharpHlsBuildCoordinator
             lock (gate)
             {
                 disposed |= retire;
+                ++generation;
                 released = lease;
                 lease = null;
                 semanticPin = null;
-                previousPin = null;
+                if (retire) previousPin = null;
                 frozen = null;
             }
             released?.Dispose();
@@ -333,6 +357,7 @@ internal static class CSharpHlsBuildCoordinator
                 ResumeSchedule = scheduled.ResumeSchedule is { } entry ? entry with { Bytes = entry.Bytes.ToArray() } : null
             };
         }
+        long captureTicket = reuseSnapshot ? 0 : snapshot?.BeginCapture() ?? 0;
         CSharpHlsProjectCaptureRun? capture = reuseSnapshot
             ? await (snapshot ?? throw new InvalidDataException("Missing capture owner.")).ReopenAsync(
                 captureProfile, projectRoot, projectRelativePath, targetFramework, configuration, cancellationToken)
@@ -344,7 +369,7 @@ internal static class CSharpHlsBuildCoordinator
         cancellationToken.ThrowIfCancellationRequested();
         CSharpHlsProducerHost.ValidateCaptureSemanticContext(capture.CaptureBytes, semanticContext);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!reuseSnapshot) snapshot?.Retain(capture, semanticContext);
+        if (!reuseSnapshot) snapshot?.Retain(capture, semanticContext, captureTicket, cancellationToken);
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         CSharpHlsGeneratorRouteNeed routeNeed = CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes);
         if (routeNeed is CSharpHlsGeneratorRouteNeed.RequiredForRoot or CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)

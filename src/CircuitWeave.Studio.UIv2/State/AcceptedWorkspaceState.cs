@@ -54,7 +54,9 @@ internal sealed class AcceptedWorkspaceState
                 session.CSharpHlsDesignIndex?.Roots.Count(root => root.RootId == rootId &&
                     root.Status == "CandidateHwirPublished") != 1 ||
                 !string.Equals(Session.ProjectPath, session.ProjectPath, StringComparison.Ordinal) ||
-                documents.Revision != Documents.Revision)
+                documents.Revision != Documents.Revision ||
+                !ReferenceEquals(Session.SourceInventory, session.SourceInventory) ||
+                !ReferenceEquals(Session.CapturedSourceTexts, session.CapturedSourceTexts))
                 return null;
         }
         else if (Documents.Revision == long.MaxValue || documents.Revision != Documents.Revision + 1)

@@ -56,6 +56,10 @@ public sealed class StudioRankedPublication
             report.GetProperty("evidenceScope").ValueEquals("EnumeratedStructuralCandidates") &&
             report.GetProperty("publication").ValueEquals("NotRun") && report.GetProperty("partialHwir").ValueKind == JsonValueKind.Null &&
             report.GetProperty("selected").GetProperty("rtlSha256").ValueKind == JsonValueKind.Null);
+        Require(report.GetProperty("verification").ValueEquals("NotRun") &&
+            report.GetProperty("targetMeasurements").ValueEquals("NotRun") &&
+            report.GetProperty("policy").ValueEquals("NotEstablished"));
+        Same(report, inner, "requestSha256", "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256");
         StudioRankedRamReader.ValidatePublishedInventory(report);
         Same(report, inner.GetProperty("physical"), "birSha256", "birCheckpointSha256", "hwirSha256", "rtlSha256");
         Require(inner.GetProperty("physical").GetProperty("rtlSha256").GetString() is { Length: 64 } rtl &&
@@ -81,7 +85,7 @@ public sealed class StudioRankedPublication
         var summary = new StringBuilder()
             .AppendLine($"Core selected {report.GetProperty("selected").GetProperty("selection")} · {report.GetProperty("reason")}")
             .AppendLine($"Priorities {List(report.GetProperty("priorities"))} · operator budget {operators}")
-            .AppendLine($"Maximum enabled edges {Limit("maximumEnabledEdges")} · maximum II {Limit("maximumInitiationInterval")}")
+            .AppendLine($"Maximum enabled edges {Limit("maximumEnabledEdges")} · declared II ceiling (enabled edges) {Limit("maximumInitiationInterval")}")
             .AppendLine($"Pareto {List(report.GetProperty("pareto").GetProperty("selections"))}");
         foreach (var group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
         {

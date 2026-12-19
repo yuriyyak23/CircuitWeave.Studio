@@ -139,6 +139,18 @@ public sealed record StudioCompiledDesign(
             metrics.Add(new("Shared units", a.Metrics.SharedUnits, b.Metrics.SharedUnits));
             metrics.Add(new("Operand muxes", a.Metrics.OperandMuxes, b.Metrics.OperandMuxes));
             metrics.Add(new("Registers", a.Metrics.Registers, b.Metrics.Registers));
+            if (a.Allocation.ChannelCapacity is { } ac && b.Allocation.ChannelCapacity is { } bc)
+            {
+                metrics.Add(new("Requested ADD channels", ac.Add, bc.Add));
+                metrics.Add(new("Requested MUL channels", ac.Mul, bc.Mul));
+            }
+            if (a.MemorySchedule is { } am && b.MemorySchedule is { } bm)
+                metrics.Add(new("Write ports", am.WritePorts, bm.WritePorts));
+            if (baseline.RamCompletion is { } at && candidate.RamCompletion is { } bt)
+            {
+                metrics.Add(new("Minimum enabled edges", at.MinimumCompletionEnabledEdges, bt.MinimumCompletionEnabledEdges));
+                metrics.Add(new("Maximum enabled edges", at.MaximumCompletionEnabledEdges, bt.MaximumCompletionEnabledEdges));
+            }
         }
         else if (baseline.Lineage is not { } x || candidate.Lineage is not { } y ||
             baseline.RootId != candidate.RootId || baseline.ProfileId != candidate.ProfileId ||

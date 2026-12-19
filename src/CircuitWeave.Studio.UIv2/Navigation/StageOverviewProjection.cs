@@ -9,7 +9,7 @@ namespace CircuitWeave.Studio.UIv2.Navigation;
 /// <summary>Artifact inspection is distinct from execution, evidence and tool readiness.</summary>
 public enum OverviewArtifactState { NoProject, Absent, Inspected, NotAssessed, Stale }
 public enum OverviewExecutionState { Unknown }
-public enum OverviewEvidenceState { Unknown, Unqualified }
+public enum OverviewEvidenceState { Unknown, Unqualified, NotAssessed }
 public enum OverviewToolState { NotInspected }
 
 public sealed record OverviewGuidedTask(string Title, string Detail, bool CanOpen);
@@ -70,6 +70,7 @@ public static class StageOverviewProjector
             };
 
             OverviewEvidenceState evidence =
+                artifact == OverviewArtifactState.NotAssessed ? OverviewEvidenceState.NotAssessed :
                 stage.Id == StageId.Verification &&
                 available.Trust == StageObservationTrust.Unqualified
                     ? OverviewEvidenceState.Unqualified
@@ -87,22 +88,31 @@ public static class StageOverviewProjector
                                 ? "HWIR unavailable: " + refusal
                                 : available.Detail + " " + MissingInput(stage.Id);
 
+            if (available.PhysicalReportCandidates > 0)
+                action = $"{available.PhysicalReportCandidates} pinned physical report candidates · inspect metadata in Physical Design. Target and signoff NotAssessed.";
+            if (available.PlanSummary is { } plan)
+            {
+                if (artifact == OverviewArtifactState.Absent) artifactText = "MLIR absent";
+                action = plan + " · Inspect Optimization. Target measurements require separate evidence.";
+            }
+
             return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
                 evidence, OverviewToolState.NotInspected,
                 artifact == OverviewArtifactState.Inspected ? displayItems : 0,
                 artifactText, action)
             {
-                Guide = GuideFor(stage.Id, session, revision, artifact, action),
+                Guide = GuideFor(stage.Id, session, revision, artifact, action, available.PlanSummary is not null),
                 Availability = available
             };
         }).ToArray();
     }
 
     private static OverviewGuidedTask? GuideFor(StageId stage, StudioWorkspaceSession? session,
-        long revision, OverviewArtifactState artifact, string nextAction)
+        long revision, OverviewArtifactState artifact, string nextAction, bool hasPlan)
     {
         string? title = stage switch
         {
+            StageId.Optimization => "Inspect allocation and schedule",
             StageId.Hwir => "Explore hardware structure",
             StageId.Sources => "Browse source inventory",
             StageId.Simulation => "Inspect the VCD preview",
@@ -122,6 +132,8 @@ public static class StageOverviewProjector
             StageId.Sources when session.SourceInventory?.Symbols.Count > 0 ||
                 session.CapturedSourceTexts?.Count > 0 =>
                 new(title, "Browse published symbols or captured source. Opening text requires an exact capture.", true),
+            StageId.Optimization => new(title, nextAction, artifact == OverviewArtifactState.Inspected ||
+                hasPlan),
             StageId.Simulation when session.Timeline?.Catalog.Signals.Count > 0 =>
                 new(title, "Inspect captured VCD signals in the bounded timeline.", true),
             StageId.Simulation =>
@@ -130,7 +142,7 @@ public static class StageOverviewProjector
             StageId.Rtl => HasExactArtifact(session, revision, StudioArtifactKind.SystemVerilog)
                 ? new(title, "Inspect the published artifact inventory and any captured SystemVerilog text.", true)
                 : new(title, "Requires an inspected SystemVerilog artifact with matching manifest SHA and size.", false),
-            StageId.Verification => HasExactArtifact(session, revision, StudioArtifactKind.VerificationReport)
+            StageId.Verification => artifact == OverviewArtifactState.Inspected && HasExactArtifact(session, revision, StudioArtifactKind.VerificationReport)
                 ? new(title, "Review report metadata and its independent evidence status.", true)
                 : new(title, "Requires an inspected verification report with matching manifest SHA and size.", false),
             StageId.Physical => new(title, "Review the required target, corner, constraints and report scope.", true),
@@ -141,6 +153,7 @@ public static class StageOverviewProjector
     private static bool HasExactArtifact(StudioWorkspaceSession session, long revision,
         StudioArtifactKind kind) => session.Artifacts.Any(inspection =>
         inspection.Artifact.Kind == kind &&
+        (kind != StudioArtifactKind.VerificationReport || EvidenceMatrixProjector.IsVerificationReport(inspection.Artifact)) &&
         ArtifactDocumentIdentity.Capture(session, revision, inspection) is not null);
 
     private static string MissingInput(StageId stage) => stage switch

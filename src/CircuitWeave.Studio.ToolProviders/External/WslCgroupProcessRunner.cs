@@ -97,6 +97,9 @@ internal static class WslCgroupProcessRunner
         IReadOnlyList<string>? writableOutputDirectoriesWsl = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
+        token.ThrowIfCancellationRequested();
+        if (wallBudget <= TimeSpan.Zero || wallBudget.TotalMilliseconds > uint.MaxValue - 1)
+            throw new ArgumentOutOfRangeException(nameof(wallBudget));
         long memoryLimit = memoryLimitBytes ?? MemoryLimitBytes;
         if (memoryLimit is < 64L * 1024 * 1024 or > 16L * 1024 * 1024 * 1024)
             throw new ArgumentOutOfRangeException(nameof(memoryLimitBytes));
@@ -190,6 +193,9 @@ internal static class WslCgroupProcessRunner
         ToolLaunchSpec launch = new(wslExe, workingDirectory, launchArguments, environment,
             maximumOutputBytes, "", (rootRuntimeModePlan ?? bindDataSourcesInput)?.Length ?? 0,
             standardInput: rootRuntimeModePlan ?? bindDataSourcesInput);
+        // Before launch there is no guest group to clean up. A cancelled
+        // preparation must not start a separate privileged cleanup process.
+        token.ThrowIfCancellationRequested();
         Exception? runFailure = null;
         ToolProcessResult? result = null;
         try
@@ -199,6 +205,8 @@ internal static class WslCgroupProcessRunner
             try
             {
                 result = await runner.RunAsync(launch, linked.Token).ConfigureAwait(false);
+                if (result.StartedAndRunning)
+                    throw new WslCleanupUnconfirmedException("The WSL launcher returned without confirming exit.");
                 token.ThrowIfCancellationRequested();
                 if (timeout.IsCancellationRequested) throw new TimeoutException("WSL cgroup guest run exceeded its wall budget.");
             }
@@ -222,6 +230,9 @@ internal static class WslCgroupProcessRunner
         if (runFailure is OperationCanceledException cancelled) throw cancelled;
         if (runFailure is TimeoutException timeoutFailure) throw timeoutFailure;
         if (runFailure is not null) throw new InvalidOperationException("WSL cgroup guest launch failed.", runFailure);
+        // Cleanup is intentionally independent of user cancellation. Delivery
+        // still belongs to the original token after that asynchronous interval.
+        token.ThrowIfCancellationRequested();
         return result ?? throw new InvalidOperationException("WSL cgroup guest returned no process result.");
     }
 
@@ -259,6 +270,8 @@ internal static class WslCgroupProcessRunner
         { throw new WslCleanupUnconfirmedException("WSL cgroup cleanup could not be confirmed.", ex); }
         if (timeout.IsCancellationRequested)
             throw new WslCleanupUnconfirmedException("WSL cgroup cleanup could not be confirmed before its wall limit.");
+        if (result.StartedAndRunning)
+            throw new WslCleanupUnconfirmedException("The WSL cleanup launcher is still running.");
         if (result.OutputTruncated || result.ExitCode != 0 || result.StandardError.Length != 0)
         {
             string diagnostic = (DecodeDiagnostic(result.StandardError) + " " +

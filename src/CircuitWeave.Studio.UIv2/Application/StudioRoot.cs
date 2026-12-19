@@ -2401,24 +2401,27 @@ internal sealed class StudioRoot : Component
         async Task BrowseAsync()
         {
             using var owned = _rootOperations.TryEnter("BrowseAsync", exclusive: true);
-            if (owned is null) return;
+            if (owned is null || _suspendSelection || !DocumentsCurrent() ||
+                _gates.BeginAdmission() is not { } ticket) return;
             try
             {
                 string? chosen = await ProjectPicker.PickAsync();
                 if (chosen is not null && !owned.Token.IsCancellationRequested && DocumentsCurrent())
-                    await OpenAsync(new(chosen));
+                    await OpenAsync(new(chosen), owned.Token, producer: ticket);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
                 UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
             {
-                setMessage("Open cancelled or refused: " + ex.Message);
+                if (DocumentsCurrent() && _gates.Load.IsCurrent(ticket)) setMessage("Open cancelled or refused: " + ex.Message);
             }
         }
 
         async Task BrowseSolutionAsync(bool save)
         {
             using var owned = _rootOperations.TryEnter("BrowseSolutionAsync", exclusive: true);
-            if (owned is null) return;
+            if (owned is null || _suspendSelection || !DocumentsCurrent()) return;
+            OperationTicket? ticket = save ? null : _gates.BeginAdmission();
+            if (!save && ticket is null) return;
             try
             {
                 if (save && (workspace is null || !CanUseCurrentPublication())) return;
@@ -2427,10 +2430,12 @@ internal sealed class StudioRoot : Component
                 string? chosen = await ProjectPicker.PickStudioSolutionAsync(save,
                     save ? "Studio solution" : "Studio");
                 if (chosen is null || owned.Token.IsCancellationRequested || !DocumentsCurrent()) return;
-                if (solution is null) await OpenAsync(new(chosen, WorkspaceOpenKind.Solution));
+                if (solution is null) await OpenAsync(new(chosen, WorkspaceOpenKind.Solution), owned.Token, producer: ticket);
                 else
                 {
-                    await Task.Run(() => solution.Write(chosen));
+                    if (!CanUseCurrentPublication()) return;
+                    await Task.Run(() => solution.Write(chosen), owned.Token);
+                    if (!CanUseCurrentPublication()) return;
                     setMessage("Studio solution saved · " + System.IO.Path.GetFileName(chosen));
                 }
             }
@@ -2438,7 +2443,8 @@ internal sealed class StudioRoot : Component
                 UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException or
                 System.Runtime.InteropServices.COMException)
             {
-                setMessage("Studio solution refused: " + ex.Message);
+                if (DocumentsCurrent() && (ticket is null || _gates.Load.IsCurrent(ticket.Value)))
+                    setMessage("Studio solution refused: " + ex.Message);
             }
         }
 
@@ -2664,6 +2670,11 @@ internal sealed class StudioRoot : Component
                     setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
                     return;
                 }
+                if (selected.Value.SelectedCSharpHlsRootId != rootId)
+                {
+                    setMessage("REFUSED: root identity changed before selection. Previous snapshot retained.");
+                    return;
+                }
                 if (mappedNodeId is not null && selected.Value.Graph.Nodes.Count(node => node.Id == mappedNodeId) != 1)
                 {
                     setMessage("REFUSED: exact HWIR node is missing or ambiguous in the selected root · previous snapshot retained.");
@@ -2691,13 +2702,17 @@ internal sealed class StudioRoot : Component
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 // Artifact tabs belong to the selected root's graph and RTL.
                 // Retire their history before opening an endpoint in the new root.
-                if (current.SelectedCSharpHlsRootId != rootId)
-                    rootDocuments = rootDocuments with
+                bool changedRoot = current.SelectedCSharpHlsRootId != rootId;
+                if (changedRoot) rootDocuments = rootDocuments.ChangeRoot();
+                if (rtlEndpoint is null)
+                {
+                    rootDocuments = rootDocuments.Open(WorkbenchView.Hwir);
+                    if (rootDocuments.Active != WorkbenchView.Hwir)
                     {
-                        Artifacts = ArtifactTabState.Empty,
-                        DocumentMru = rootDocuments.DocumentMru.Where(entry => entry.Stage is not null).ToArray()
-                    };
-                if (mappedNodeId is not null) rootDocuments = rootDocuments.Open(WorkbenchView.Hwir);
+                        setMessage("Close a tab before opening HWIR. Previous root retained.");
+                        return;
+                    }
+                }
                 if (rtlEndpoint is not null)
                 {
                     if (rtlEndpoint.ExactRtlLocation is not { } location ||
@@ -2707,9 +2722,9 @@ internal sealed class StudioRoot : Component
                     StudioWorkspaceSession candidate = selected.Value;
                     var artifact = candidate.Artifacts.SingleOrDefault(item =>
                         item.Artifact.Id == rtlId && item.Artifact.Kind == StudioArtifactKind.SystemVerilog);
-                    var key = artifact is null ? null : ArtifactDocumentIdentity.Capture(candidate, docs.Revision, artifact);
-                    var rtl = RtlWorkspaceProjection.From(candidate, docs.Revision).SingleOrDefault(item =>
-                        item.Identity.HasExactIdentity(candidate.Project.ProjectId, docs.Revision, rtlId,
+                    var key = artifact is null ? null : ArtifactDocumentIdentity.Capture(candidate, rootDocuments.Revision, artifact);
+                    var rtl = RtlWorkspaceProjection.From(candidate, rootDocuments.Revision).SingleOrDefault(item =>
+                        item.Identity.HasExactIdentity(candidate.Project.ProjectId, rootDocuments.Revision, rtlId,
                             rtlEndpoint.RtlSha256 ?? string.Empty, "Code"));
                     var text = rtl?.CanDisplay == true ? RtlTextProjection.Create(rtl.Text) : null;
                     if (key is null || text is null || location.RtlLine < 1 || location.RtlLine > text.Lines.Count ||
@@ -2730,7 +2745,7 @@ internal sealed class StudioRoot : Component
                     renderedWorkspace.Identity, _gates.Load, ticket, ticket.Token,
                     selected.Value, projection, rootDocuments, rootSelection: true);
                 if (nextAccepted is null) return;
-                // Same revision still changes accepted session identity. Commit
+                // The new root and its document keys become visible together. Commit
                 // first, then retire only the replaced context.
                 committed = true;
                 try
