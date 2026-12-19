@@ -36,7 +36,8 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
         if (schedule.Bytes.Length > 1024 * 1024 || !Digest(schedule.Sha256) ||
             schedule.ResumeCheckpoint is not null || schedule.ResumeSchedule is not null ||
             schedule.TemporalEdges is not null || schedule.TemporalTimeoutSeconds is not null ||
-            schedule.Elastic is not null || schedule.ElasticReplay is not null || schedule.CompareForwarding || schedule.RetainSchedule ||
+            schedule.Elastic is not null || schedule.ElasticReplay is not null || schedule.ElasticParent is not null ||
+            schedule.CompareForwarding || schedule.RetainSchedule ||
             schedule.StopAfter is { } stop && stop != request.Stop ||
             schedule.EmitRtl != (request.Stop == CSharpHlsStopStage.Rtl))
             throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Inconsistent fixed schedule or mixed resume routes.");
@@ -82,6 +83,10 @@ internal interface IBridgeVariantSession
 {
     string? ReopenDescription => null;
     bool? ScalarResumeAdvertised => null;
+    bool? ProjectReuseAvailable => null;
+    bool? ScalarHostAvailable => null;
+    bool? TransitionHostAvailable => null;
+    string? ApprovedRequestSha256 => null;
     (byte[] Bytes, string Capture, string Request) ReopenApproved(CancellationToken token) =>
         throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "No approved HB project selection.");
     string? ObservedProjectId { get; }
@@ -147,12 +152,30 @@ public static partial class CSharpHlsProducerHost
     /// <summary>A capability response alone cannot authorize an isolated Core
     /// invocation or resolve a workspace-owned checkpoint. No such invocation
     /// is attached by the current catalog contract.</summary>
+    public static string TransitionStageStatus => Volatile.Read(ref bridgeSession) switch
+    {
+        null => "Blocked · no HB authority",
+        { TransitionHostAvailable: false } => "Blocked · Core transition-stage-v1 unavailable",
+        { TransitionHostAvailable: null } => "Blocked · transition-stage-v1 capability unknown",
+        { ProjectReuseAvailable: false } => "Blocked · atomic project reuse unavailable",
+        _ => "Blocked · CompileReopenedTransitionAsync requires an isolated Host, approved transition digest and live HB lease. HWIR or CandidateOnly RTL only."
+    };
+
     public static ScalarResumeRoute ScalarResumeRoute => Volatile.Read(ref bridgeSession) switch
     {
         null => new(ScalarResumeRouteState.AuthorityUnavailable, "A durable HB workspace authority must be attached."),
         { ReopenDescription: null } => new(ScalarResumeRouteState.ProjectApprovalUnavailable,
             "The deployment must provide approved project reuse pins and a current input lease provider."),
-        { ScalarResumeAdvertised: null } => new(ScalarResumeRouteState.CapabilityUnknown, "Probe Core scalar-resume-capabilities/v1."),
+        { ProjectReuseAvailable: false } => new(ScalarResumeRouteState.Unsupported,
+            "Core project-reuse-v2 lacks CompileReopenedAsync or atomic lease revision checking."),
+        { RequiresReopen: true } => new(ScalarResumeRouteState.ProjectApprovalUnavailable,
+            "Reopen the authoritative HB project before resuming after a pin conflict or uncertain commit."),
+        { ScalarHostAvailable: false } => new(ScalarResumeRouteState.Unsupported, "Core does not expose ResumeScalarAsync."),
+        { ScalarHostAvailable: true } => new(ScalarResumeRouteState.InvocationUnavailable,
+            "Core advertises ResumeScalarAsync. Blocked until an isolated Host binds the HB revision, input lease, schedule and stage store."),
+        { ProjectReuseAvailable: true } => new(ScalarResumeRouteState.CapabilityUnknown,
+            "CompileReopenedAsync alone does not establish scalar resume. Probe scalar-resume-v2."),
+        { ScalarResumeAdvertised: null } => new(ScalarResumeRouteState.CapabilityUnknown, "Probe Core scalar-resume-v1 or project-reuse-v2."),
         { ScalarResumeAdvertised: false } => new(ScalarResumeRouteState.Unsupported, "Core does not advertise scalar resume."),
         _ => new(ScalarResumeRouteState.InvocationUnavailable,
             "An isolated HB-owned Core invocation with pinned schedule and stage store is required.")
@@ -162,6 +185,10 @@ public static partial class CSharpHlsProducerHost
     /// an isolated invocation, this route refuses without starting a process.</summary>
     public static Task<CSharpHlsProducerRunPreview> PrepareScalarResumeAsync(ScalarResumeRequest request, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(request);
+        if (Volatile.Read(ref bridgeSession)?.ApprovedRequestSha256 is { } approved && approved != request.RequestSha256)
+            throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Scalar resume request differs from the approved HB project.");
         throw ScalarResumeRoute.Refusal(request, token);
     }
     public static string? ReopenDescription => Volatile.Read(ref bridgeSession)?.ReopenDescription;
@@ -260,7 +287,9 @@ public static partial class CSharpHlsProducerHost
     public static Task<ObservedLease> LeaseObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
         CSharpHlsProducerRunPreview approved, ObservedPin? previous, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (ObservedProjectId is null || approved.ProjectCaptureReceipt != capture.HostReceipt ||
+            capture.CaptureBytes.LongLength != capture.HostReceipt.CaptureBytes || capture.CaptureBytes.Length == 0 ||
             capture.CaptureSha256 != capture.HostReceipt.CaptureSha256)
             throw new BridgeRetentionException(BridgeStatus, "No approved graph observations for this capture.");
         var frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
@@ -291,6 +320,16 @@ public static partial class CSharpHlsProducerHost
 /// Operations are synchronous SDK calls and must be made off the UI dispatcher.</summary>
 public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 {
+    private static bool ValidRevision(CoreHlsProjectPinV1 revision, string projectId, CoreHlsWorkspaceTrustV1 trust) =>
+        revision.Schema == CoreHlsCaptureEngineV1.ProjectPinSchema && revision.ProjectId == projectId &&
+        revision.LedgerSha256 is { Length: 64 } ledger && ledger.All(char.IsAsciiHexDigitLower) &&
+        (trust switch
+        {
+            CoreHlsWorkspaceTrustV1.MachineHead => revision.Generation is null,
+            CoreHlsWorkspaceTrustV1.HttpsAuthority or CoreHlsWorkspaceTrustV1.PinnedHttpsAuthority => revision.Generation is > 0,
+            _ => false
+        });
+
     private readonly CoreHlsCaptureEngineV1 bridge = VerifySdk(engine);
 
     private static CoreHlsCaptureEngineV1 VerifySdk(CoreHlsCaptureEngineV1 engine)
@@ -366,11 +405,42 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent, advertised);
     }
 
+    public void AttachCatalog(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1 deployment,
+        CoreHlsProjectReusePinsV1 approved,
+        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)> acquireCurrent,
+        ReadOnlyMemory<byte> scalarResumeV1, ReadOnlyMemory<byte> projectReuseV2)
+    {
+        ArgumentNullException.ThrowIfNull(deployment);
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(acquireCurrent);
+        AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent,
+            StudioArchitectureCapabilities.ReadScalarResumeV1(scalarResumeV1),
+            StudioArchitectureCapabilities.ReadProjectReuseV2(projectReuseV2));
+    }
+
+    public void AttachCatalog(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
+        Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1 deployment,
+        CoreHlsProjectReusePinsV1 approved,
+        Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)> acquireCurrent,
+        ReadOnlyMemory<byte> scalarResumeV2, ReadOnlyMemory<byte> projectReuseV2, ReadOnlyMemory<byte>? transitionStageV1)
+    {
+        ArgumentNullException.ThrowIfNull(deployment);
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(acquireCurrent);
+        bool scalar = StudioArchitectureCapabilities.ReadScalarResumeV2(scalarResumeV2);
+        bool reuse = StudioArchitectureCapabilities.ReadProjectReuseV2(projectReuseV2);
+        AttachCatalogCore(sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent,
+            scalar && reuse, reuse, scalar, transitionStageV1 is { } probe
+                ? StudioArchitectureCapabilities.ReadTransitionStageV1(probe) : null);
+    }
+
     private void AttachCatalogCore(string sourceProjectId, Func<string, string, CoreHlsRequestInputV2> resolveContext,
         Func<string, CancellationToken, ObservedGraph>? approvedObservations, CoreHlsDeploymentPinsV1? deployment,
         CoreHlsProjectReusePinsV1? approved = null,
         Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)>? acquireCurrent = null,
-        bool? scalarResumeAdvertised = null)
+        bool? scalarResumeAdvertised = null, bool? projectReuseAvailable = null,
+        bool? scalarHostAvailable = null, bool? transitionHostAvailable = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceProjectId);
         if (approved is not null && (approved.Project.ProjectId != sourceProjectId ||
@@ -382,7 +452,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         if (bridge.WorkspaceTrust is not (CoreHlsWorkspaceTrustV1.MachineHead or
             CoreHlsWorkspaceTrustV1.HttpsAuthority or CoreHlsWorkspaceTrustV1.PinnedHttpsAuthority))
             throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "A recognized durable HB workspace authority is required.");
-        var session = new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations, deployment, approved, acquireCurrent, scalarResumeAdvertised);
+        var session = new CatalogSession(this, sourceProjectId, resolveContext, approvedObservations, deployment,
+            approved, acquireCurrent, scalarResumeAdvertised, projectReuseAvailable, scalarHostAvailable, transitionHostAvailable);
         using var lease = session.AcquireDeployment(CancellationToken.None);
         CSharpHlsProducerHost.AttachBridge(session);
     }
@@ -392,9 +463,14 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         Func<string, CancellationToken, ObservedGraph>? observations, CoreHlsDeploymentPinsV1? deployment,
         CoreHlsProjectReusePinsV1? approved,
         Func<CancellationToken, (string Selection, CoreHlsCaptureEngineV1.InputLease Inputs)>? acquireCurrent,
-        bool? scalarResumeAdvertised) : IBridgeVariantSession
+        bool? scalarResumeAdvertised, bool? projectReuseAvailable, bool? scalarHostAvailable,
+        bool? transitionHostAvailable) : IBridgeVariantSession
     {
         public bool? ScalarResumeAdvertised => scalarResumeAdvertised;
+        public bool? ProjectReuseAvailable => projectReuseAvailable;
+        public bool? ScalarHostAvailable => scalarHostAvailable;
+        public bool? TransitionHostAvailable => transitionHostAvailable;
+        public string? ApprovedRequestSha256 => approved?.RequestSha256;
         private int updating;
         private volatile bool requiresReopen;
         private volatile CSharpHlsProducerHost.ObservedPin? confirmed;
@@ -414,7 +490,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             CoreHlsCaptureEngineV1.AcquireDeploymentLease(deployment, token);
 
         public string? ObservedProjectId => observations is null ? null : sourceId;
-        public string? ReopenDescription => approved is null ? null :
+        public string? ReopenDescription { get; } = approved is null ? null :
             $"{sourceId} · {approved.TargetFramework} / {approved.Configuration} · RID {approved.RuntimeIdentifier ?? "unspecified"}\nSelection {approved.SelectionSha256}\nSnapshot {approved.Project.SnapshotSha256}\nCapture {approved.Project.CaptureSha256}\nCompiler graph {approved.Project.CompilerGraphSha256}\nRequest {approved.RequestSha256}\nFresh Csc evidence is not transferred.";
 
         public (byte[] Bytes, string Capture, string Request) ReopenApproved(CancellationToken token) =>
@@ -431,9 +507,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             try
             {
                 var revision = workspace.bridge.ReadProjectPin(sourceId, token);
-                if (revision.Schema != CoreHlsCaptureEngineV1.ProjectPinSchema ||
-                    revision.ProjectId != sourceId || revision.Retention != approved.Project ||
-                    revision.Generation is <= 0 || !ValidDigest(revision.LedgerSha256))
+                if (!ValidRevision(revision, sourceId, workspace.bridge.WorkspaceTrust) ||
+                    revision.Retention != approved.Project)
                     throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Approved project revision provenance is unavailable or changed.");
                 var request = workspace.bridge.ReopenProjectRequest(revision, approved, current.Selection, inputs, input,
                     requireFreshCscEvidence: false, token: token);
@@ -458,9 +533,6 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             }
         }
 
-        private static bool ValidDigest(string? value) =>
-            value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
-
         public CSharpHlsProducerHost.ObservedLease RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token) =>
             CommitObserved(capture, requestSha256, null, token);
 
@@ -469,12 +541,21 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         {
             if (previous.ProjectId != sourceId)
                 throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Project authority changed.");
-            return CommitObserved(capture, requestSha256, (previous.SnapshotSha256, previous.CaptureSha256), token);
+            return CommitObserved(capture, requestSha256, previous, token);
         }
 
         private CSharpHlsProducerHost.ObservedLease CommitObserved(CSharpHlsProjectCaptureRun capture, string requestSha256,
-            (string Snapshot, string Capture)? expected, CancellationToken token) =>
-            SerializeProjectUpdate(() => CommitCore(capture, requestSha256, expected, token), token);
+            CSharpHlsProducerHost.ObservedPin? reviewed, CancellationToken token) =>
+            SerializeProjectUpdate(() =>
+            {
+                // Reopen can replace the reviewed approval even when the capture
+                // digest repeats. Check the original identity inside the update lane.
+                if (!ReferenceEquals(reviewed, confirmed))
+                    throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                        "The reviewed HB pin was superseded. Review the current project before replacement.");
+                return CommitCore(capture, requestSha256, reviewed is null ? null :
+                    (reviewed.SnapshotSha256, reviewed.CaptureSha256), token);
+            }, token);
 
         private CSharpHlsProducerHost.ObservedLease CommitCore(CSharpHlsProjectCaptureRun capture, string requestSha256,
             (string Snapshot, string Capture)? expected, CancellationToken token)
@@ -497,8 +578,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 // Binding acquires a lease and can advance the ledger itself.
                 // Compare the reviewed project identity after that acquisition.
                 var revision = workspace.bridge.ReadProjectPin(sourceId, token);
-                if (revision.Schema != CoreHlsCaptureEngineV1.ProjectPinSchema || revision.ProjectId != sourceId ||
-                    revision.Generation is <= 0 || !ValidDigest(revision.LedgerSha256) ||
+                if (!ValidRevision(revision, sourceId, workspace.bridge.WorkspaceTrust) ||
                     (expected is null ? revision.Retention is not null :
                         revision.Retention is not { } prior || prior.ProjectId != sourceId ||
                         prior.SnapshotSha256 != expected.Value.Snapshot || prior.CaptureSha256 != expected.Value.Capture ||
@@ -535,8 +615,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 }
                 // Durable CAS has returned. Delivery cancellation, lease transfer
                 // or dialog disposal cannot roll back the authority's decision.
-                confirmed = new(project.ProjectId, project.SnapshotSha256, project.CaptureSha256, project.CompilerGraphSha256);
-                return bound.TransferLease(project, requestSha256, capture.HostReceipt, input, AcquireDeployment);
+                var acceptedPin = new CSharpHlsProducerHost.ObservedPin(project.ProjectId, project.SnapshotSha256,
+                    project.CaptureSha256, project.CompilerGraphSha256);
+                confirmed = acceptedPin;
+                return bound.TransferLease(project, requestSha256, capture.HostReceipt, input, AcquireDeployment, acceptedPin);
             }
             catch { bound.Dispose(); throw; }
         }
@@ -735,7 +817,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 
         internal CSharpHlsProducerHost.ObservedLease TransferLease(CoreHlsProjectRetentionV1 project,
             string pin, CSharpHlsProjectCaptureHostReceipt receipt, CoreHlsRequestInputV2 input,
-            Func<CancellationToken, IDisposable?> deployment)
+            Func<CancellationToken, IDisposable?> deployment, CSharpHlsProducerHost.ObservedPin acceptedPin)
         {
             lock (gate)
             {
@@ -759,7 +841,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     return result.RequestBytes;
                 }, () => engine.Release(run))
                 {
-                    Pin = new(project.ProjectId, project.SnapshotSha256, project.CaptureSha256, project.CompilerGraphSha256)
+                    Pin = acceptedPin
                 };
                 released = true;
                 return lease;
@@ -778,13 +860,12 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         }
         private CoreHlsProjectRetentionV1 ValidateCommit(CoreHlsProjectPinV1 before, CoreHlsProjectPinV1 after)
         {
-            if (after.Schema != CoreHlsCaptureEngineV1.ProjectPinSchema || after.ProjectId != before.ProjectId ||
-                after.LedgerSha256 is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigitLower) ||
+            if (!ValidRevision(after, before.ProjectId, owner.WorkspaceTrust) ||
                 after.Retention is not { } pin || pin.ProjectId != before.ProjectId ||
                 pin.SnapshotSha256 != SnapshotSha256 || pin.CaptureSha256 != CaptureSha256 ||
                 pin.CompilerGraphSha256 is not { Length: 64 } graph || !graph.All(char.IsAsciiHexDigitLower) ||
                 (before.Generation is null) != (after.Generation is null) ||
-                (before != after && (before.LedgerSha256 == hash || after.Generation <= before.Generation)))
+                (before != after && (before.LedgerSha256 == after.LedgerSha256 || after.Generation <= before.Generation)))
                 throw new InvalidDataException("HB returned a mismatched project or ledger revision.");
             return pin;
         }

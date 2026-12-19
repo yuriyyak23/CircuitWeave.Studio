@@ -38,6 +38,7 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 {
     public ElasticIntent? Elastic { get; init; }
     public CSharpHlsStageCheckpoint? ElasticReplay { get; init; }
+    public CSharpHlsStageCheckpoint? ElasticParent { get; init; }
     public bool ScalarV2 { get; init; }
     public int? TemporalEdges { get; init; }
     public int? TemporalTimeoutSeconds { get; init; }
@@ -727,18 +728,25 @@ public static partial class CSharpHlsProducerHost
                 scheduled.TemporalEdges is not null || scheduled.CompareForwarding || scheduled.RetainSchedule ||
                 scheduled.ResumeSchedule is not null || !profile.EnableStageCheckpoints))
                 throw new InvalidDataException("Scalar v2 requires one fixed checkpoint stop.");
-            if ((scheduled.Elastic?.ReplaySha256 is null) != (scheduled.ElasticReplay is null))
-                throw new InvalidDataException("Elastic replay requires both the approved address and entry.");
+            if ((scheduled.Elastic?.ReplaySha256 is null) != (scheduled.ElasticReplay is null) ||
+                (scheduled.ElasticReplay is null) != (scheduled.ElasticParent is null))
+                throw new InvalidDataException("Elastic replay requires the approved entry and its exact RTL parent.");
             if (scheduled.ElasticReplay is { } replay)
             {
                 if (scheduled.Elastic is not { Persistent: true } || scheduled.ResumeCheckpoint is not null ||
                     replay.Bytes.Length is < 1 or > 32 * 1024 * 1024)
                     throw new InvalidDataException("Choose exactly one bounded elastic replay entry.");
                 var entry = replay.Bytes.ToArray();
-                var address = Convert.ToHexStringLower(SHA256.HashData(entry));
-                if (address != scheduled.Elastic.ReplaySha256 || address != replay.Sha256)
-                    throw new InvalidDataException("Elastic checkpoint differs from its address.");
-                scheduled = scheduled with { ElasticReplay = new(address, entry) };
+                var frozen = new CSharpHlsStageCheckpoint(replay.Sha256, entry);
+                var parentPin = CSharpHlsElasticStore.ParentAddress(frozen, cancellationToken);
+                if (replay.Sha256 != scheduled.Elastic.ReplaySha256 ||
+                    scheduled.ElasticParent is not { Bytes.Length: > 0 and <= 32 * 1024 * 1024 } parent ||
+                    parent.Sha256 != parentPin)
+                    throw new InvalidDataException("Elastic replay addresses do not match the selected checkpoint.");
+                var parentBytes = parent.Bytes.ToArray();
+                if (Convert.ToHexStringLower(SHA256.HashData(parentBytes)) != parentPin)
+                    throw new InvalidDataException("Elastic RTL parent digest mismatch.");
+                scheduled = scheduled with { ElasticReplay = frozen, ElasticParent = new(parentPin, parentBytes) };
             }
             if (scheduled.Elastic is { } topology &&
                 (scheduled.StopAfter != CSharpHlsStopStage.Rtl || !scheduled.EmitRtl ||
@@ -889,6 +897,8 @@ public static partial class CSharpHlsProducerHost
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
                 previewDigest = HashText($"{previewDigest}\nresume-memory-bir-v1\n{memoryResume.Sha256}");
         }
+        if (scheduled?.ElasticParent is { } parentEntry)
+            previewDigest = HashText($"{previewDigest}\nelastic-rtl-parent\n{parentEntry.Sha256}");
         if (scheduled?.RetainSchedule == true)
             previewDigest = HashText($"{previewDigest}\nschedule-store-v1");
         if (scheduled?.ResumeSchedule is { } resumeSchedule)
@@ -1425,6 +1435,9 @@ public static partial class CSharpHlsProducerHost
                 preview.ResumeCheckpoint is not null || preview.MemoryBir?.RetainBir == true;
             string stageStoreRoot = Path.Combine(publicationRoot, "stages");
             if (useStageStore) Directory.CreateDirectory(stageStoreRoot);
+            if (preview.Schedule?.ElasticParent is { } rtlParent)
+                await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, rtlParent.Sha256 + ".cw-stage"),
+                    rtlParent.Bytes, cancellationToken).ConfigureAwait(false);
             if (preview.Schedule?.ElasticReplay is { } replayEntry)
                 await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, replayEntry.Sha256 + ".cw-stage"),
                     replayEntry.Bytes, cancellationToken).ConfigureAwait(false);
@@ -1971,13 +1984,17 @@ public static partial class CSharpHlsProducerHost
                         using var elasticDoc = JsonDocument.Parse(process.StandardOutput,
                             new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
                         observed = ReadPersistentElastic(elasticDoc.RootElement, preview.Schedule.Elastic!, preview, stdoutSha256, approval.Nonce);
-                        _ = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot,
-                            elasticDoc.RootElement.GetProperty("coreCheckpointSha256").GetString()!,
+                        string parentPin = elasticDoc.RootElement.GetProperty("coreCheckpointSha256").GetString()!;
+                        var parentBytes = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, parentPin,
                             observed.StageKeys.Take(6).ToArray(), cancellationToken).ConfigureAwait(false);
+                        observed = observed with { Elastic = observed.Elastic! with { RtlParent = new(parentPin, parentBytes) } };
                     }
                     var address = observed.Elastic?.CheckpointSha256 ?? observed.CheckpointSha256 ??
                         throw new InvalidDataException("Missing retained stage address.");
                     var entry = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, address, observed.StageKeys, cancellationToken).ConfigureAwait(false);
+                    if (observed.Elastic?.RtlParent is { } retainedParent &&
+                        CSharpHlsElasticStore.ParentAddress(new(address, entry), cancellationToken) != retainedParent.Sha256)
+                        throw new InvalidDataException("Elastic checkpoint and reported RTL parent differ.");
                     return (null, observed with { CheckpointSha256 = address, CheckpointBytes = entry, ProducerReport = process.StandardOutput,
                         ResumedCheckpointSha256 = preview.Schedule.Elastic?.ReplaySha256 ?? preview.ResumeCheckpointSha256 }, null);
                 }

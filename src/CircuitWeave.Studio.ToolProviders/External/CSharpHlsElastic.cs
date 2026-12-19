@@ -10,11 +10,15 @@ public sealed record ElasticObservation(string Module, int OutputStages, int Max
 {
     public string? CheckpointSha256 { get; init; }
     public bool Replayed { get; init; }
+    public CSharpHlsStageCheckpoint? RtlParent { get; internal init; }
     public IReadOnlyList<string> BufferSummary { get; internal init; } = Array.Empty<string>();
 }
 
 public static partial class CSharpHlsProducerHost
 {
+    public static Task<string> ElasticParentAddressAsync(CSharpHlsStageCheckpoint entry, CancellationToken token) =>
+        Task.Run(() => CSharpHlsElasticStore.ParentAddress(entry, token), token);
+
     private static bool SupportsElastic(byte[] bytes)
     {
         if (bytes.Length is < 1 or > 16384) return false;

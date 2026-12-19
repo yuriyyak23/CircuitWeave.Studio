@@ -2730,7 +2730,7 @@ internal sealed class StudioRoot : Component
                     current.SelectedCSharpHlsRootId == rootId && CSharpHlsRootSelection.IsSelectedView(current)
                         ? new(current with { }, null)
                         : await CSharpHlsRootSelection.SelectAsync(current, rootId, ticket.Token);
-                if (!_gates.Load.IsCurrent(ticket)) return;
+                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
                 if (!selected.Success || selected.Value is null)
                 {
                     setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
@@ -2750,8 +2750,7 @@ internal sealed class StudioRoot : Component
                     return;
                 }
                 BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
-                heldRoot.Claim(ticket.Token);
-                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 // Artifact tabs belong to the selected root's graph and RTL.
                 // Retire their history before opening an endpoint in the new root.
@@ -2798,6 +2797,7 @@ internal sealed class StudioRoot : Component
                     renderedWorkspace.Identity, _gates.Load, ticket, ticket.Token,
                     selected.Value, projection, rootDocuments, rootSelection: true);
                 if (nextAccepted is null) return;
+                heldRoot.Claim(ticket.Token);
                 // The new root and its document keys become visible together. Commit
                 // first, then retire only the replaced context.
                 committed = true;

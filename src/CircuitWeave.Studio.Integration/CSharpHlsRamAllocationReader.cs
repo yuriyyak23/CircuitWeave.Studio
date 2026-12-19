@@ -400,9 +400,31 @@ public static class CSharpHlsRamAllocationReader
             PositiveOrZero(a, "cycle"), PositiveOrZero(a, "lane")); }).ToArray();
         var dependencies = Array(schedule, "dependencies", 16384).Select(d => { Fields(d, ["from", "to", "hazard", "acrossIteration"]); return new StudioRamMemoryDependency(
             PositiveOrZero(d, "from"), PositiveOrZero(d, "to"), PositiveOrZero(d, "hazard"), Bool(d, "acrossIteration")); }).ToArray();
-        if (accesses.Any(a => a.Cycle >= 128 || !phases.Contains(a.Phase) || a.Lane >= ports || a.OutputVersion is null && a.Lane != 0) ||
-            accesses.GroupBy(a => (a.Phase, a.Bank, a.Cycle)).Any(g => g.Count(a => a.OutputVersion is null) > 1) ||
-            accesses.GroupBy(a => a.Bank).Any(g => g.Select(a => a.Region).Distinct(StringComparer.Ordinal).Count() != 1) ||
+        var regions = new Dictionary<int, string>();
+        var reads = new Dictionary<(int Phase, int Bank), int>();
+        var writes = new Dictionary<(int Phase, int Bank), int>();
+        (int Phase, int Order) previous = (0, -1);
+        foreach (var a in accesses)
+        {
+            var key = (a.Phase, a.Bank);
+            if (previous.CompareTo((a.Phase, a.Order)) >= 0 || a.Cycle >= 128 || !phases.Contains(a.Phase) ||
+                a.Lane >= ports || !regions.TryAdd(a.Bank, a.Region) && regions[a.Bank] != a.Region ||
+                (a.OutputVersion is null ? a.Lane != 0 || a.Cycle < reads.GetValueOrDefault(key)
+                                         : a.Lane != writes.GetValueOrDefault(key)))
+                throw new InvalidDataException("Invalid RAM access order or port reservation.");
+            previous = (a.Phase, a.Order);
+            if (a.OutputVersion is null) reads[key] = a.Cycle + 1;
+            else writes[key] = a.Lane + 1;
+        }
+        (int From, int To, bool Carried) lastEdge = (-1, -1, false);
+        foreach (var d in dependencies)
+        {
+            var edge = (d.From, d.To, d.AcrossIteration);
+            if (lastEdge.CompareTo(edge) >= 0)
+                throw new InvalidDataException("Duplicate or unordered RAM dependency.");
+            lastEdge = edge;
+        }
+        if (regions.Values.Distinct(StringComparer.Ordinal).Count() != regions.Count ||
             dependencies.Any(d => d.From >= accesses.Length || d.To >= accesses.Length || d.Hazard > 2 ||
                 accesses[d.From].Bank != accesses[d.To].Bank ||
                 accesses[d.From].OutputVersion is null && accesses[d.To].OutputVersion is null ||

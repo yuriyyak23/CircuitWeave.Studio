@@ -10,6 +10,77 @@ public static class StudioArchitectureCapabilities
     public static void Validate(ReadOnlyMemory<byte> bytes)
         => _ = ReadLimits(bytes);
 
+    public static bool ReadScalarResumeV2(ReadOnlyMemory<byte> bytes) => ReadReopenHost(bytes, false);
+    public static bool ReadTransitionStageV1(ReadOnlyMemory<byte> bytes) => ReadReopenHost(bytes, true);
+
+    private static bool ReadReopenHost(ReadOnlyMemory<byte> bytes, bool transition)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid reopen capability size.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+            { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        Fields(root, "schema resultSchema hostMethod stops hostAvailable requiresCurrentInputLease publication verification " +
+            (transition ? "clockedRtl requiresTransitionPin" :
+                "refusalSchema architecture scheduleMaximumBytes automaticRetry hasFreshCscEvidence"));
+        Match(root, "schema", transition ? "circuitweave.transition-stage-capabilities/v1" : "circuitweave.scalar-resume-capabilities/v2");
+        Match(root, "resultSchema", transition ? "circuitweave.transition-stage-result/v1" : "circuitweave.compiler-stage-result/v2");
+        Match(root, "hostMethod", transition ? "CompileReopenedTransitionAsync" : "ResumeScalarAsync");
+        Match(root, "publication", "NotRun");
+        Match(root, "verification", "NotRun");
+        string[] expected = transition ? ["hwir", "rtl"] : ["schedule", "hwir", "rtl"];
+        var stops = root.GetProperty("stops");
+        if (stops.ValueKind != JsonValueKind.Array || stops.GetArrayLength() != expected.Length ||
+            !stops.EnumerateArray().Select(s => s.ValueKind == JsonValueKind.String ? s.GetString() : null).SequenceEqual(expected) ||
+            root.GetProperty("requiresCurrentInputLease").ValueKind != JsonValueKind.True ||
+            root.GetProperty("hostAvailable").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Unsupported reopen stops or input lease contract.");
+        if (transition)
+        {
+            Match(root, "clockedRtl", "CandidateOnly");
+            if (root.GetProperty("requiresTransitionPin").ValueKind != JsonValueKind.True)
+                throw new InvalidDataException("Missing transition approval requirement.");
+        }
+        else
+        {
+            Match(root, "refusalSchema", "circuitweave.project-reuse-refusal/v1");
+            Match(root, "architecture", "fixed");
+            var limit = root.GetProperty("scheduleMaximumBytes");
+            if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out int size) || size != 1024 * 1024 ||
+                root.GetProperty("automaticRetry").ValueKind != JsonValueKind.False ||
+                root.GetProperty("hasFreshCscEvidence").ValueKind != JsonValueKind.False)
+                throw new InvalidDataException("Unsupported scalar resume admission contract.");
+        }
+        return root.GetProperty("hostAvailable").GetBoolean();
+    }
+
+    public static bool ReadProjectReuseV2(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid project reuse capability size.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+            { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        Fields(root, "schema projectPin reuse refusalSchema hostMethod hostFormats hostAvailable atomicLeaseRevisionCheck conflictReason automaticRetry requiresCurrentInputLease hasFreshCscEvidence publication verification");
+        Match(root, "schema", "circuitweave.project-reuse-capabilities/v2");
+        Match(root, "projectPin", "hardwarebridge/project-pin/v1");
+        Match(root, "reuse", "hardwarebridge/project-request-reuse/v1");
+        Match(root, "refusalSchema", "circuitweave.project-reuse-refusal/v1");
+        Match(root, "hostMethod", "CompileReopenedAsync");
+        Match(root, "conflictReason", "Stale");
+        Match(root, "publication", "NotRun");
+        Match(root, "verification", "NotRun");
+        var formats = root.GetProperty("hostFormats");
+        if (formats.ValueKind != JsonValueKind.Array || formats.GetArrayLength() != 2 ||
+            formats[0].ValueKind != JsonValueKind.String || !formats[0].ValueEquals("scalar-stage-v2") ||
+            formats[1].ValueKind != JsonValueKind.String || !formats[1].ValueEquals("elastic-v2") ||
+            root.GetProperty("automaticRetry").ValueKind != JsonValueKind.False ||
+            root.GetProperty("requiresCurrentInputLease").ValueKind != JsonValueKind.True ||
+            root.GetProperty("hasFreshCscEvidence").ValueKind != JsonValueKind.False ||
+            root.GetProperty("hostAvailable").ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+            root.GetProperty("atomicLeaseRevisionCheck").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Unsupported Core project reuse contract.");
+        return root.GetProperty("hostAvailable").GetBoolean() && root.GetProperty("atomicLeaseRevisionCheck").GetBoolean();
+    }
+
     // Core Program.cs, architecture-capabilities --result-format scalar-resume-v1.
     // The response identifies a build feature only. No selection, authority or run is admitted.
     public static bool ReadScalarResumeV1(ReadOnlyMemory<byte> bytes)

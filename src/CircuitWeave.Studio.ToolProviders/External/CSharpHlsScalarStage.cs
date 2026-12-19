@@ -20,6 +20,7 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
     string RequestSha256, string SnapshotSha256, string ResultSha256, JsonElement Result)
 {
     internal const string Schema = "circuitweave.compiler-stage-result/v2";
+    private byte[]? VerifiedBindings { get; init; }
 
     internal static bool Supports(byte[] bytes)
     {
@@ -28,7 +29,8 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         {
             using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var r = doc.RootElement;
-            return r.GetProperty("schema").ValueEquals("circuitweave.scalar-stage-capabilities/v2") &&
+            return r.ValueKind == JsonValueKind.Object && r.EnumerateObject().Count() == 9 &&
+                r.GetProperty("schema").ValueEquals("circuitweave.scalar-stage-capabilities/v2") &&
                 r.GetProperty("resultSchema").ValueEquals(Schema) && r.GetProperty("architecture").ValueEquals("fixed") &&
                 r.GetProperty("schedulePinRequired").ValueKind == JsonValueKind.True &&
                 r.GetProperty("stops").EnumerateArray().Select(e => e.GetString()).SequenceEqual(new[] { "bir", "architecture", "schedule", "hwir", "rtl" }) &&
@@ -103,29 +105,40 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         string checkpoint = Pin("checkpointSha256");
         Require(!row.GetProperty("partialHwir").GetBoolean(), "A partial stage cannot be a completed candidate.");
         FixedBindingObservation? plan = null;
-        if (row.GetProperty("bindingsBase64").ValueKind == JsonValueKind.String)
+        if (parsed.VerifiedBindings is { } verified)
         {
-            using var doc = JsonDocument.Parse(row.GetProperty("bindingsBase64").GetBytesFromBase64(),
+            using var doc = JsonDocument.Parse(verified,
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var bindings = doc.RootElement.GetProperty("bindings");
             Require(keys.Count >= 4 && doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v1") &&
                 bindings.GetProperty("architectureStageSha256").ValueEquals(keys[2].Sha256) &&
                 bindings.GetProperty("scheduleStageSha256").ValueEquals(keys[3].Sha256) &&
                 Digest(bindings.GetProperty("problemDigest").GetString()), "Unbound fixed operation plan.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
             var operations = bindings.GetProperty("operations").EnumerateArray().Select(op =>
             {
                 var unit = op.GetProperty("unit");
+                var issue = op.GetProperty("issue");
                 string Text(JsonElement element, string name) => element.GetProperty(name).GetString() is { Length: > 0 } text
                     ? text : throw new InvalidDataException("Missing fixed operation identity.");
-                return new FixedOperationObservation(Text(op, "operationId"), Text(op, "logicalValue"), Text(op, "physicalNode"),
+                var operation = new FixedOperationObservation(Text(op, "operationId"), Text(op, "logicalValue"), Text(op, "physicalNode"),
                     Text(unit, "resourceId"), unit.GetProperty("instance").GetInt32(),
-                    op.GetProperty("issue").GetProperty("startCycle").GetInt32(), op.GetProperty("readyCycle").GetInt32(),
+                    issue.GetProperty("startCycle").GetInt32(), op.GetProperty("readyCycle").GetInt32(),
                     unit.GetProperty("occupancy").GetInt32(), unit.GetProperty("resultLatency").GetInt32(),
                     unit.GetProperty("issueInterval").GetInt32());
+                Require(ids.Add(operation.Id) && issue.GetProperty("operationId").ValueEquals(operation.Id) &&
+                    !string.IsNullOrWhiteSpace(operation.Resource) && operation.Instance >= 0 &&
+                    operation.Instance < unit.GetProperty("capacity").GetInt32() &&
+                    operation.Issue >= 0 && operation.Ready >= operation.Issue && operation.ResultLatency >= 0 &&
+                    operation.Occupancy > 0 && operation.IssueInterval > 0 &&
+                    unit.GetProperty("feasible").ValueKind == JsonValueKind.True,
+                    "Invalid physical reservation or duplicate fixed operation.");
+                return operation;
             }).ToArray();
             plan = new(Pin("bindingsSha256"), bindings.GetProperty("latencyEnabledEdges").GetInt32(),
                 bindings.GetProperty("initiationIntervalEnabledEdges").GetInt32(), bindings.GetProperty("dedicatedForwarding").GetBoolean(),
                 bindings.GetProperty("forwarding").GetArrayLength(), Array.AsReadOnly(operations));
+            Require(plan.EnabledEdges >= 0 && plan.InitiationInterval > 0, "Invalid fixed pipeline timing.");
         }
         return new(stage, parsed.Invocation, parsed.RequestSha256, parsed.SnapshotSha256, Pin("semanticId"),
             Pin("birId"), architecture, Optional("hwirSha256", stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
@@ -187,15 +200,17 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         var invocation = result.GetProperty("invocation").GetGuid();
         Require(invocation != Guid.Empty);
         var bindings = result.GetProperty("bindingsBase64");
+        byte[]? data = null;
         if (bindings.ValueKind != JsonValueKind.Null)
         {
-            byte[] data = bindings.GetBytesFromBase64();
-            Require(data.Length <= 96 * 1024 && result.GetProperty("bindingsBytes").GetInt32() == data.Length &&
+            data = bindings.GetBytesFromBase64();
+            Require(data.Length is > 0 and <= 96 * 1024 && result.GetProperty("bindingsBytes").GetInt32() == data.Length &&
                 Value("bindingsSha256") == Convert.ToHexStringLower(SHA256.HashData(data)));
         }
         else Require(Value("bindingsSha256") is null
             ? result.GetProperty("bindingsBytes").ValueKind == JsonValueKind.Null
             : Digest(Value("bindingsSha256")) && result.GetProperty("bindingsBytes").GetInt32() > 96 * 1024);
-        return new(Value("status")!, requestedStage, invocation, requestSha256, snapshotSha256, digest!, result.Clone());
+        return new(Value("status")!, requestedStage, invocation, requestSha256, snapshotSha256, digest!, result.Clone())
+            { VerifiedBindings = data };
     }
 }

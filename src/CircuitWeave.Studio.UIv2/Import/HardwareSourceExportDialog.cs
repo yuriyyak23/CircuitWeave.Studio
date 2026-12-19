@@ -449,11 +449,20 @@ internal static class HardwareSourceExportDialog
         TextBlock coreStageActivity = new() { TextWrapping = TextWrapping.Wrap };
         TextBlock coreStageResult = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         TextBlock coreScheduleAssignments = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        Button previousBindings = new() { Content = "Previous page" };
+        Button nextBindings = new() { Content = "Next page" };
+        var bindingPages = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        bindingPages.Children.Add(previousBindings);
+        bindingPages.Children.Add(nextBindings);
+        var bindingDetails = new StackPanel { Spacing = 6 };
+        bindingDetails.Children.Add(bindingPages);
+        var bindingScroll = new ScrollViewer { Content = coreScheduleAssignments, MaxHeight = 160 };
+        bindingDetails.Children.Add(bindingScroll);
         Expander coreScheduleEvidence = new()
         {
-            Header = "Schedule certificate assignments",
+            Header = "Schedule assignments and physical bindings",
             Visibility = Visibility.Collapsed,
-            Content = new ScrollViewer { Content = coreScheduleAssignments, MaxHeight = 160 }
+            Content = bindingDetails
         };
         StackPanel completedStageDetails = new() { Spacing = 6 };
         ComboBox completedStageRuns = new() { Header = "Completed runs in this import session", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -476,6 +485,41 @@ internal static class HardwareSourceExportDialog
         Button saveStageReport = new() { Content = "Save original v2 result…", IsEnabled = false };
         Button saveCoreSchedule = new() { Content = "Save selected Schedule…", IsEnabled = false };
         CSharpHlsStageObservation? lastCoreStage = null;
+        const int bindingPageSize = 32;
+        int bindingOffset = 0;
+        previousBindings.Click += (_, _) => ShowBindingPage(bindingOffset - bindingPageSize);
+        nextBindings.Click += (_, _) => ShowBindingPage(bindingOffset + bindingPageSize);
+
+        void ShowBindingPage(int offset)
+        {
+            var schedule = lastCoreStage?.ScheduleEvidence;
+            var operations = lastCoreStage?.FixedBindings?.Operations;
+            int certificates = schedule?.Assignments.Count ?? 0;
+            int total = certificates + (operations?.Count ?? 0);
+            coreScheduleEvidence.Visibility = schedule is null && total == 0 ? Visibility.Collapsed : Visibility.Visible;
+            bindingOffset = offset < 0 || offset >= total ? 0 : offset;
+            int end = Math.Min(total, bindingOffset + bindingPageSize);
+            previousBindings.IsEnabled = bindingOffset > 0;
+            nextBindings.IsEnabled = end < total;
+            bindingPages.Visibility = total > bindingPageSize ? Visibility.Visible : Visibility.Collapsed;
+            var rows = new List<string>(bindingPageSize + 2);
+            if (schedule is not null) rows.Add("Problem SHA-256 " + schedule.ProblemSha256);
+            if (total > 0) rows.Add($"Rows {bindingOffset + 1}–{end} of {total} · {certificates} assignments · {total - certificates} physical bindings");
+            for (int index = bindingOffset; index < end; index++)
+            {
+                if (index < certificates)
+                {
+                    var assignment = schedule!.Assignments[index];
+                    rows.Add($"{assignment.OperationId} · cycle {assignment.StartCycle}" +
+                        (assignment.ResourceId is { } resource ? $" · {resource}[{assignment.ResourceInstance}]" : ""));
+                    continue;
+                }
+                var op = operations![index - certificates];
+                rows.Add($"{op.Id} · {op.LogicalValue} → {op.PhysicalNode} · {op.Resource}[{op.Instance}] · issue {op.Issue} · ready {op.Ready} · occupancy {op.Occupancy} · result latency {op.ResultLatency} · issue interval {op.IssueInterval}");
+            }
+            coreScheduleAssignments.Text = string.Join("\n", rows);
+            bindingScroll.ChangeView(null, 0, null, true);
+        }
         // Bounded dialog-local result history. These handles are observations, not
         // durable workspace entries or permission to reuse a result in another run.
         const int MaximumCompletedRuns = 4;
@@ -546,6 +590,7 @@ internal static class HardwareSourceExportDialog
                 : "Resume from saved Schedule or checkpoint";
             var resumeRoute = CSharpHlsProducerHost.ScalarResumeRoute;
             scalarResumeStatus.Text = $"HardwareBridge scalar resume · {resumeRoute.State}\n{resumeRoute.Reason}\n" +
+                $"Transition · {CSharpHlsProducerHost.TransitionStageStatus}\n" +
                 "Explicit checkpoint and Schedule resume are available for compatible inputs.";
             compareForwarding.IsEnabled = !busy && coreHlsProfileFilesPresent &&
                 resumeCoreStage.IsChecked != true && stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl;
@@ -797,12 +842,15 @@ internal static class HardwareSourceExportDialog
                     outputStages.Value is < 0 or > 16)
                     throw new InvalidDataException("Elastic requires RTL, 0–16 stages and no forwarding comparison. Only v2 creation accepts a scalar checkpoint.");
                 CSharpHlsStageCheckpoint? replay = null;
+                CSharpHlsStageCheckpoint? parent = null;
                 if (mode == 2)
                 {
                     if (lastCoreStage is not { Elastic.CheckpointSha256: { } pin, CheckpointBytes: { } saved } origin)
                         throw new InvalidDataException("Select a retained Elastic v2 run.");
                     selectOrigin(origin);
                     replay = new(pin, saved);
+                    parent = origin.Elastic.RtlParent ??
+                        throw new InvalidDataException("Elastic replay requires its retained RTL parent.");
                 }
                 if (mode == 3)
                 {
@@ -812,8 +860,15 @@ internal static class HardwareSourceExportDialog
                     if (file is null || Retired()) return null;
                     replay = new(Path.GetFileNameWithoutExtension(file).ToLowerInvariant(),
                         await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(file, 32 * 1024 * 1024, actionToken));
+                    string parentPin = await CSharpHlsProducerHost.ElasticParentAddressAsync(replay, actionToken);
+                    string parentFile = Path.Combine(Path.GetDirectoryName(file)!, parentPin + ".cw-stage");
+                    if (!File.Exists(parentFile))
+                        throw new InvalidDataException($"Blocked · missing RTL parent {parentPin}.cw-stage beside the Elastic checkpoint.");
+                    parent = new(parentPin, await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(
+                        parentFile, 32 * 1024 * 1024, actionToken));
                 }
-                scheduled = scheduled with { Elastic = new(wrapper.Text, (int)outputStages.Value, mode != 0, replay?.Sha256), ElasticReplay = replay };
+                scheduled = scheduled with { Elastic = new(wrapper.Text, (int)outputStages.Value, mode != 0, replay?.Sha256),
+                    ElasticReplay = replay, ElasticParent = parent };
                 if (resumeCoreStage.IsChecked != true) return scheduled;
             }
             else if (stage is not null && scalarV2.IsChecked == true)
@@ -955,7 +1010,7 @@ internal static class HardwareSourceExportDialog
             if (scheduled.CompareForwarding) summary += "\nCompare forwarding allocations";
             if (scheduled.Elastic is { } topology)
                 summary += $"\nProbe elastic-v{(topology.Persistent ? 2 : 1)} · GlobalStall · {topology.WrapperModule} · {topology.OutputStages} output stages · CandidateOnly. No fallback." +
-                    (topology.ReplaySha256 is { } address ? "\nReplay " + address : "");
+                    (topology.ReplaySha256 is { } address ? $"\nReplay {address}\nRTL parent {scheduled.ElasticParent?.Sha256}" : "");
             if (scheduled.ScalarV2) summary += "\nProbe scalar-stage-v2 · retain checkpoint · no fallback.";
             return summary;
         }
@@ -1002,9 +1057,7 @@ internal static class HardwareSourceExportDialog
             if (result.FixedBindings is { } bindings)
             {
                 details.Add($"Fixed bindings {bindings.Sha256} · {bindings.EnabledEdges} enabled edges · II {bindings.InitiationInterval} enabled edges · {bindings.Registers} forwarding registers · dedicated forwarding {bindings.DedicatedForwarding}");
-                foreach (var op in bindings.Operations.Take(128))
-                    details.Add($"{op.Id} · {op.LogicalValue} → {op.PhysicalNode} · {op.Resource}[{op.Instance}] · issue {op.Issue} · ready {op.Ready} · occupancy {op.Occupancy} · result latency {op.ResultLatency} · issue interval {op.IssueInterval}");
-                if (bindings.Operations.Count > 128) details.Add("Showing 128 operations. Save the original report for all bindings.");
+                details.Add($"{bindings.Operations.Count} physical bindings · see schedule assignments and physical bindings.");
             }
             if (result.HwirSha256 is { } hwir) details.Add("HWIR SHA-256 " + hwir);
             if (result.RtlSha256 is { } rtl) details.Add("RTL SHA-256 " + rtl);
@@ -1019,16 +1072,7 @@ internal static class HardwareSourceExportDialog
                 if (alternative.RtlSha256 is { } alternateRtl)
                     details.Add($"{alternateMode} RTL SHA-256 {alternateRtl}");
             }
-            coreScheduleEvidence.Visibility = result.ScheduleEvidence is null ? Visibility.Collapsed : Visibility.Visible;
-            coreScheduleAssignments.Text = "";
-            if (result.ScheduleEvidence is { } scheduleEvidence)
-            {
-                var assignments = scheduleEvidence.Assignments.Select(assignment =>
-                    $"{assignment.OperationId} · cycle {assignment.StartCycle}" +
-                    (assignment.ResourceId is { } resource ? $" · {resource}[{assignment.ResourceInstance}]" : ""));
-                coreScheduleAssignments.Text = "Problem SHA-256 " + scheduleEvidence.ProblemSha256 +
-                    "\n" + string.Join("\n", assignments);
-            }
+            ShowBindingPage(0);
             details.Add("Publication and verification · NotRun");
             if (result.Elastic is { } plan)
             {
@@ -1037,6 +1081,7 @@ internal static class HardwareSourceExportDialog
                 details.Add($"Elastic architecture {plan.ArchitectureSha256}\nHandshake {plan.HandshakeSha256}\nWrapper {plan.WrapperSha256}");
                 if (plan.CheckpointSha256 is not null) details.Add(plan.Replayed ? "Elastic v2 · replayed" : "Elastic v2 · retained");
                 foreach (string slot in plan.BufferSummary) details.Add(slot);
+                if (plan.RtlParent is { } parentEntry) details.Add($"RTL parent {parentEntry.Sha256} · included when saving Elastic checkpoint");
                 if (plan.WrapperRtl is not null) details.Add("Wrapper SystemVerilog · CandidateOnly\n" + plan.WrapperRtl);
                 if (plan.CoreRtl is not null) details.Add("Core SystemVerilog · CandidateOnly\n" + plan.CoreRtl);
             }
@@ -1062,6 +1107,7 @@ internal static class HardwareSourceExportDialog
                 var item = new ComboBoxItem { Content = $"{result.Stage} · {result.Invocation}", Tag = result };
                 completedStageRuns.Items.Insert(0, item);
                 long CheckpointBytes(CSharpHlsStageObservation observation) =>
+                    (observation.Elastic?.RtlParent?.Bytes.Length ?? 0) +
                     (observation.Elastic is { } plan ? plan.Handshake.Length + 2L * ((plan.CoreRtl?.Length ?? 0) + (plan.WrapperRtl?.Length ?? 0)) : 0) +
                     observation.ProducerReport.Length + (observation.CheckpointBytes?.LongLength ?? 0) + (observation.StoredSchedule?.Bytes.Length ?? 0) +
                     (ReferenceEquals(observation.CheckpointBytes, observation.MemoryBirCheckpointBytes)
@@ -1513,11 +1559,36 @@ internal static class HardwareSourceExportDialog
         resumeCoreStage.Unchecked += (_, _) => UpdateExportState();
         useSchedule.Checked += (_, _) => UpdateExportState();
         useSchedule.Unchecked += (_, _) => UpdateExportState();
-        async Task SaveCoreStageFileAsync(string name, ReadOnlyMemory<byte> bytes)
+        async Task SaveCoreStageFileAsync(string name, ReadOnlyMemory<byte> bytes, CSharpHlsStageCheckpoint? parent = null)
         {
             string? directory = await PickFolder();
             if (directory is null || Retired()) return;
             string path = Path.Combine(directory, name);
+            if (parent is not null)
+            {
+                var outer = new CSharpHlsStageCheckpoint(Path.GetFileNameWithoutExtension(name), bytes);
+                string pin = await CSharpHlsProducerHost.ElasticParentAddressAsync(outer, token);
+                if (pin != parent.Sha256) throw new InvalidDataException("Elastic RTL parent mismatch.");
+                string target = Path.Combine(directory, pin + ".cw-stage");
+                if (!File.Exists(target))
+                {
+                    if (await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(parent.Bytes.Span)), token) != pin)
+                        throw new InvalidDataException("The RTL parent differs from its address.");
+                    string temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                    try
+                    {
+                        await WriteReceiptAsync(temp, parent.Bytes, token);
+                        token.ThrowIfCancellationRequested();
+                        File.Move(temp, target);
+                    }
+                    finally { File.Delete(temp); }
+                }
+            }
+            using var tree = parent is null ? null : CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(directory);
+            using var heldParent = tree?.OpenRegularRead(parent!.Sha256 + ".cw-stage");
+            if (heldParent is not null && (heldParent.Length != parent!.Bytes.Length ||
+                Convert.ToHexStringLower(await SHA256.HashDataAsync(heldParent, token)) != parent.Sha256))
+                throw new InvalidDataException("The saved RTL parent differs from its address.");
             string pending = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
@@ -1534,7 +1605,7 @@ internal static class HardwareSourceExportDialog
         saveCoreCheckpoint.Click += (_, _) => _ = RunActionAsync(async () =>
         {
             if (lastCoreStage is { CheckpointBytes: { } bytes, CheckpointSha256: { } digest })
-                await SaveCoreStageFileAsync(digest + ".cw-stage", bytes);
+                await SaveCoreStageFileAsync(digest + ".cw-stage", bytes, lastCoreStage.Elastic?.RtlParent);
         });
         saveStageReport.Click += (_, _) => _ = RunActionAsync(async () =>
         {
