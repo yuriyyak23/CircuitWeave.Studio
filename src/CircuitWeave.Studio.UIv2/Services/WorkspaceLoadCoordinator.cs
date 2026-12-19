@@ -129,6 +129,9 @@ internal sealed class WorkspaceLoadCoordinator(
                 publication = Path.Combine(Path.GetDirectoryName(ramRecord)!, "publication", "studio.project.json");
             }
             string? expectedPin = request.ExpectedRamRecordSha256 ?? request.ExpectedRamVariant?.Design.RamRecordSha256;
+            if ((request.ExpectedRamVariant is not null || expectedPin is not null) &&
+                (expectedPin is not { Length: 64 } || !expectedPin.All(char.IsAsciiHexDigit)))
+                return WorkspaceLoadResult.Refused("The selected RAM variant has no valid record pin. Refresh the comparison.");
             if (pinnedReload && ramRecord is null)
             {
                 string? package = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(publication)));

@@ -9,7 +9,7 @@ namespace CircuitWeave.Studio.UIv2.Services;
 // Retain the verified pointer across dispatch and the synchronous state swap.
 internal sealed class PublicationCommitLease : IDisposable
 {
-    private readonly List<FileStream> _files = [];
+    private readonly List<IDisposable> _handles = [];
 
     public static Task<PublicationCommitLease> AcquireAsync(StudioWorkspaceSession session,
         bool preparedScalar, CancellationToken token) => Task.Run(async () =>
@@ -17,14 +17,16 @@ internal sealed class PublicationCommitLease : IDisposable
         var lease = new PublicationCommitLease();
         try
         {
-            using var tree = StudioSecureFileTree.Open(Path.GetDirectoryName(session.ProjectPath)!);
+            var tree = StudioSecureFileTree.Open(Path.GetDirectoryName(session.ProjectPath)!);
+            lease._handles.Add(tree);
             await PinAsync(tree, Path.GetFileName(session.ProjectPath), session.ProjectManifestSha256,
                 StudioJson.MaxProjectBytes, null).ConfigureAwait(false);
             if (session.DesignCatalog is { DefaultDesign: { } key } catalog &&
                 catalog.Find(key)?.RamRecordSha256 is { } recordSha)
             {
-                using var package = StudioSecureFileTree.Open(Path.GetDirectoryName(
+                var package = StudioSecureFileTree.Open(Path.GetDirectoryName(
                     Path.GetDirectoryName(session.ProjectPath)!)!);
+                lease._handles.Add(package);
                 await PinAsync(package, "variant.cw-ram", recordSha, 4 * 1024 * 1024, null)
                     .ConfigureAwait(false);
             }
@@ -47,7 +49,7 @@ internal sealed class PublicationCommitLease : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 var file = directory.OpenRegularRead(relativePath);
-                lease._files.Add(file);
+                lease._handles.Add(file);
                 if (expected is not { Length: 64 } || file.Length > maximum ||
                     (size.HasValue && file.Length != size.Value) ||
                     !Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false))
@@ -64,7 +66,7 @@ internal sealed class PublicationCommitLease : IDisposable
 
     public void Dispose()
     {
-        foreach (var file in _files) file.Dispose();
-        _files.Clear();
+        for (int i = _handles.Count - 1; i >= 0; i--) _handles[i].Dispose();
+        _handles.Clear();
     }
 }

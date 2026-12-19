@@ -209,6 +209,21 @@ internal sealed class StudioRoot : Component
                 ? discovery.Busy ? [] : discovery.Entries
                 : _openedRamVariants;
 
+        void ReportRamRevalidationFailure(SavedRamVariants.RevalidationFailure error, CancellationToken token)
+        {
+            if (token.IsCancellationRequested || !CanUseCurrentPublication()) return;
+            if (workspace?.DesignCatalog is { DefaultDesign: { } key } catalog &&
+                catalog.Find(key) is { } active && key == error.Design.Key &&
+                active.RamRecordSha256 == error.Design.RamRecordSha256 &&
+                _acceptedWorkspace.TryMarkStale(renderedWorkspace.Identity) is { } retained)
+            {
+                PublishAccepted(retained);
+                RetirePublicationContext(replaced: false);
+                setMessage(error.Message + " · last accepted RAM snapshot retained as stale. Reload to revalidate.");
+            }
+            else setMessage(error.Message + " · refresh the comparison.");
+        }
+
         async Task DiscoverRamVariantsAsync(bool chooseFolder)
         {
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
@@ -243,6 +258,8 @@ internal sealed class StudioRoot : Component
                 ArgumentException or NotSupportedException or InvalidOperationException or System.Security.SecurityException or
                 System.Runtime.InteropServices.COMException)
             {
+                if (error is SavedRamVariants.RevalidationFailure failure)
+                    ReportRamRevalidationFailure(failure, token);
                 status = "RAM variant discovery failed · " + error.Message;
                 if (!discoveryStarted && CanUseCurrentPublication())
                     setRamDiscovery((current, previous, status, false));
@@ -281,19 +298,7 @@ internal sealed class StudioRoot : Component
                     throw new InvalidDataException("Core host profiles are unavailable.");
                 var window = ReactorApp.PrimaryWindow?.NativeWindow ??
                     throw new InvalidOperationException("Studio window is unavailable.");
-                var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, variant.Design.RamRecordSha256);
-                if (!string.Equals(saved.Receipt.ManifestSha256, variant.Design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
-                    SavedRamVariants.RuntimeIdentity(saved.Receipt) != variant.Design.RamRuntimeIdentity ||
-                    saved.PhysicalPins != variant.Design.RamPhysicalPins ||
-                    saved.BridgePin?.LocatorSha256() != variant.Design.RamRetentionLocator?.LocatorSha256() ||
-                    saved.RootId != variant.Design.RootId || saved.Architecture.RamBirSha256 != variant.Design.RamArchitecture!.RamBirSha256 ||
-                    saved.Architecture.HwirSha256 != variant.Design.RamArchitecture.HwirSha256 ||
-                    saved.Architecture.ArchitectureCheckpointSha256 != variant.Design.RamArchitecture.ArchitectureCheckpointSha256 ||
-                    saved.Architecture.HwirCheckpointSha256 != variant.Design.RamArchitecture.HwirCheckpointSha256 ||
-                    saved.Architecture.RequestSha256 != variant.Design.RamArchitecture.RequestSha256 ||
-                    saved.Architecture.SnapshotSha256 != variant.Design.RamArchitecture.SnapshotSha256 ||
-                    !string.Equals(saved.BirCheckpointSha256, variant.Design.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The RAM variant changed. Refresh before resuming.");
+                var saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, variant.Design, token), token);
                 if (!CanUseCurrentPublication()) return;
                 var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
                 if (!CanUseCurrentPublication()) return;
@@ -425,6 +430,10 @@ internal sealed class StudioRoot : Component
             catch (CSharpHlsBackendException error)
             {
                 if (!token.IsCancellationRequested && CanUseCurrentPublication()) setMessage(error.Message);
+            }
+            catch (SavedRamVariants.RevalidationFailure error)
+            {
+                ReportRamRevalidationFailure(error, token);
             }
             catch (StudioRunPolicyRouteRefusedException error)
             {

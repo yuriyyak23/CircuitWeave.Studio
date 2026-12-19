@@ -14,6 +14,46 @@ internal static class SavedRamVariants
         string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
             receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
 
+    internal sealed class RevalidationFailure(StudioCompiledDesign design, Exception error)
+        : IOException("RAM package revalidation failed · " + error.Message, error)
+    {
+        internal StudioCompiledDesign Design { get; } = design;
+    }
+
+    internal static async Task<CSharpHlsSavedRamVariant> RevalidateAsync(string record,
+        StudioCompiledDesign design, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            if (design.RamRecordSha256 is not { Length: 64 } pin || !pin.All(char.IsAsciiHexDigit) ||
+                design.RamArchitecture is null || design.PhysicalVariant is null)
+                throw new InvalidDataException("The selected RAM design has no valid package identity.");
+            var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, pin).ConfigureAwait(false);
+            if (!string.Equals(saved.Receipt.ManifestSha256, design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
+                saved.PhysicalPins != design.RamPhysicalPins ||
+                saved.BridgePin?.LocatorSha256() != design.RamRetentionLocator?.LocatorSha256() ||
+                saved.RootId != design.RootId || saved.Architecture.RamBirSha256 != design.RamArchitecture.RamBirSha256 ||
+                saved.Architecture.HwirSha256 != design.RamArchitecture.HwirSha256 ||
+                saved.Architecture.ArchitectureCheckpointSha256 != design.RamArchitecture.ArchitectureCheckpointSha256 ||
+                saved.Architecture.HwirCheckpointSha256 != design.RamArchitecture.HwirCheckpointSha256 ||
+                saved.Architecture.RequestSha256 != design.RamArchitecture.RequestSha256 ||
+                saved.Architecture.SnapshotSha256 != design.RamArchitecture.SnapshotSha256 ||
+                !string.Equals(saved.BirCheckpointSha256, design.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The RAM variant changed. Refresh the comparison.");
+            token.ThrowIfCancellationRequested();
+            return saved;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or
+            UnauthorizedAccessException or ArgumentException or KeyNotFoundException or InvalidOperationException or
+            FormatException or OverflowException or NotSupportedException or System.Security.SecurityException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new RevalidationFailure(design, error);
+        }
+    }
+
     internal static async Task<StudioWorkspaceSession> BindAsync(StudioWorkspaceSession session,
         string ramRecord, CancellationToken token) =>
         await BindPinnedAsync(session, ramRecord, null, token).ConfigureAwait(false);
@@ -22,6 +62,11 @@ internal static class SavedRamVariants
         string ramRecord, string? expectedRecordSha256, CancellationToken token)
     {
         var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256).ConfigureAwait(false);
+        return Bind(session, ram);
+    }
+
+    private static StudioWorkspaceSession Bind(StudioWorkspaceSession session, CSharpHlsSavedRamVariant ram)
+    {
         var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
         var receipt = ram.Receipt;
         string runtimeIdentity = RuntimeIdentity(receipt);
@@ -38,21 +83,28 @@ internal static class SavedRamVariants
             return ([], "Open a saved RAM variant to compare against it.");
 
         string activePackage = Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)!)!;
-        var currentBound = await BindPinnedAsync(current,
-            Path.Combine(activePackage, "variant.cw-ram"), baseline.RamRecordSha256, token).ConfigureAwait(false);
-        if (currentBound.DesignCatalog?.Find(key) is not { } revalidated ||
-            baseline.RamPhysicalPins != revalidated.RamPhysicalPins ||
-            baseline.RamRetentionLocator?.LocatorSha256() != revalidated.RamRetentionLocator?.LocatorSha256() ||
-            baseline.PhysicalVariant is not { } active || revalidated.PhysicalVariant != active ||
-            !string.Equals(baseline.RamBirCheckpointSha256, revalidated.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The current RAM variant changed. Reload it before comparing.");
-
+        string activeRecord = Path.Combine(activePackage, "variant.cw-ram");
+        var saved = await RevalidateAsync(activeRecord, baseline, token).ConfigureAwait(false);
+        StudioCompiledDesign revalidated;
+        try
+        {
+            revalidated = Bind(current, saved).DesignCatalog?.Find(key) ??
+                throw new InvalidDataException("Missing RAM design after revalidation.");
+            if (revalidated.PhysicalVariant != baseline.PhysicalVariant)
+                throw new InvalidDataException("RAM physical identity changed.");
+        }
+        catch (InvalidDataException error)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new RevalidationFailure(baseline, error);
+        }
         directory = Path.GetFullPath(directory);
         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Choose a local RAM catalog folder without links.");
 
-        List<StudioSavedRamVariant> designs = [new(Path.Combine(activePackage, "variant.cw-ram"), revalidated)];
+        List<StudioSavedRamVariant> designs = [new(activeRecord, revalidated)];
         int checkedPackages = 0, refused = 0, inspected = 0;
+        Dictionary<BridgeRetentionStatus, int> bridgeRefusals = [];
         bool limited = false;
         Dictionary<string, int> incompatible = new(StringComparer.Ordinal);
         foreach (string package in Directory.EnumerateDirectories(directory))
@@ -92,6 +144,11 @@ internal static class SavedRamVariants
                     !designs.Any(item => item.Design.PhysicalVariant == physical))
                     designs.Add(new(record, found));
             }
+            catch (BridgeRetentionException error)
+            {
+                token.ThrowIfCancellationRequested();
+                bridgeRefusals[error.Status] = bridgeRefusals.GetValueOrDefault(error.Status) + 1;
+            }
             catch (Exception error) when (error is IOException or InvalidDataException or JsonException or
                 UnauthorizedAccessException or ArgumentException or KeyNotFoundException or InvalidOperationException or
                 FormatException or OverflowException or NotSupportedException or System.Security.SecurityException)
@@ -104,6 +161,8 @@ internal static class SavedRamVariants
         if (refused > 0) status += $" Unreadable or refused packages: {refused}.";
         foreach (var (reason, count) in incompatible)
             status += $" Excluded {count} ({reason}).";
+        foreach (var (reason, count) in bridgeRefusals)
+            status += $" HardwareBridge {reason} · {count} excluded.";
         token.ThrowIfCancellationRequested();
         if (limited) status += " Search limit reached.";
         return (designs.AsReadOnly(), status);
