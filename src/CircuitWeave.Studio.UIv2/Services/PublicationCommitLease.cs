@@ -53,12 +53,17 @@ internal sealed class PublicationCommitLease : IDisposable
             var tree = HoldDirectory(Path.GetDirectoryName(session.ProjectPath)!);
             lease._handles.Add(await StudioWorkspaceLoader.HoldManifestAsync(tree, session, token).ConfigureAwait(false));
             if (session.DesignCatalog is { DefaultDesign: { } key } catalog &&
-                catalog.Find(key)?.RamRecordSha256 is { } recordSha)
+                catalog.Find(key) is { RamRecordSha256: { } recordSha, RamArchitecture: { } ram } design)
             {
                 var package = HoldDirectory(Path.GetDirectoryName(
                     Path.GetDirectoryName(session.ProjectPath)!)!);
                 await PinAsync(package, "variant.cw-ram", recordSha, 4 * 1024 * 1024, null)
                     .ConfigureAwait(false);
+                await PinAsync(package, "request.json", ram.RequestSha256,
+                    ToolProviders.External.CSharpHlsProducerHost.MaximumRequestBytes, null).ConfigureAwait(false);
+                if (design.RankedReportSha256 is { } report)
+                    await PinAsync(package, "ranked-report.json", report, 8 * 1024 * 1024, null)
+                        .ConfigureAwait(false);
             }
             // The accepted session also exposes bindings, evidence and previews,
             // including publications without a selected C# root.

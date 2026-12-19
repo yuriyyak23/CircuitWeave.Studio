@@ -113,7 +113,9 @@ internal static class SavedRamVariants
         Dictionary<BridgeRetentionStatus, int> bridgeRefusals = [];
         bool limited = false;
         Dictionary<string, int> incompatible = new(StringComparer.Ordinal);
-        foreach (string package in Directory.EnumerateDirectories(directory))
+        // Bound enumeration itself as well as validated package count. A catalog
+        // with millions of unrelated children must not force a full scan.
+        foreach (string package in Directory.EnumerateFileSystemEntries(directory))
         {
             token.ThrowIfCancellationRequested();
             if (++inspected > MaximumDirectoryEntries || checkedPackages >= MaximumPackages)
@@ -123,7 +125,7 @@ internal static class SavedRamVariants
             }
             string name = Path.GetFileName(package);
             if (!name.StartsWith("ram-", StringComparison.OrdinalIgnoreCase) ||
-                name.Length != 68 || !name.Skip(4).All(Uri.IsHexDigit))
+                name.Length != 68 || !name.Skip(4).All(Uri.IsHexDigit) || !Directory.Exists(package))
                 continue;
             string manifest = Path.Combine(package, "publication", "studio.project.json");
             if (string.Equals(manifest, current.ProjectPath, StringComparison.OrdinalIgnoreCase)) continue;

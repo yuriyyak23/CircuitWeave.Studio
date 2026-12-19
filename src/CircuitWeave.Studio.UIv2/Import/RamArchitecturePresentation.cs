@@ -11,10 +11,15 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     int? Units, int? Muxes, int? Registers, string Manifest, StudioCSharpHlsTransactionCompletionV1? Completion,
     IReadOnlyList<StudioRamRegisterBank>? Banks, int? RegisteredUnits, int? SingleUseUnits)
 {
-    internal static string DescribeOperands(StudioRamSharedUnit unit, StudioRamUnitUse use) =>
-        unit is { Timing: not null, Uses.Count: 1 }
+    internal static string DescribeOperands(StudioRamSharedUnit unit, StudioRamUnitUse use)
+    {
+        string steering = unit is { Timing: not null, Uses.Count: 1 }
             ? "single registered use · direct operands"
             : $"mux {use.LeftMux ?? "fallback"} / {use.RightMux ?? "fallback"}";
+        return use.ReadyAfter is { } predecessor
+            ? $"{steering} · issue +{use.IssueOffset} enabled edges after registered reads · ready after {predecessor}"
+            : steering;
+    }
 
     internal static string DescribeWindow(StudioRamMultiCycleUnit unit, StudioRamMultiCycleUse use) =>
         unit.Timing.ResultLatency == 2

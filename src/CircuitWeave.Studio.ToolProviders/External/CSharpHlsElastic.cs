@@ -10,6 +10,7 @@ public sealed record ElasticObservation(string Module, int OutputStages, int Max
 {
     public string? CheckpointSha256 { get; init; }
     public bool Replayed { get; init; }
+    public IReadOnlyList<string> BufferSummary { get; internal init; } = Array.Empty<string>();
 }
 
 public static partial class CSharpHlsProducerHost
@@ -90,9 +91,7 @@ public static partial class CSharpHlsProducerHost
             (intent.ReplaySha256 is null || EqualDigest(Pin("checkpointSha256"), intent.ReplaySha256)));
         var graph = row.GetProperty("stages").GetProperty("keys");
         Require(graph.ValueKind == JsonValueKind.Array && graph.GetArrayLength() == 7);
-        using var parentGraph = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(
-            graph.EnumerateArray().Take(6).ToArray()));
-        var keys = ReadApprovedStageKeys(parentGraph.RootElement, CSharpHlsStopStage.Rtl, Pin("coreArchitectureId"));
+        var keys = ReadApprovedStageKeys(graph, CSharpHlsStopStage.Rtl, Pin("coreArchitectureId"), elastic: true);
         var last = graph[6];
         string checkpoint = Pin("checkpointSha256");
         Require(last.GetProperty("step").GetInt32() == 7 &&
@@ -125,9 +124,57 @@ public static partial class CSharpHlsProducerHost
             FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
             Elastic = new(intent.WrapperModule, stages, capacity, edges, plan.GetProperty("outputRegisterBits").GetInt64(),
                 Pin("architectureSha256"), Pin("wrapperSha256"), Pin("handshakeSha256"), null, null, handshake)
-                { CheckpointSha256 = checkpoint, Replayed = replayed }
+                { CheckpointSha256 = checkpoint, Replayed = replayed,
+                  BufferSummary = ReadBufferTopology(row.GetProperty("bufferTopology"), plan) }
         };
     }
+    // The result uses Web naming while the checkpoint embeds Core's PascalCase port DTOs.
+    // Compare the producer's connections with the handshake, without synthesizing a schedule.
+    private static IReadOnlyList<string> ReadBufferTopology(JsonElement topology, JsonElement plan)
+    {
+        static void Check(bool valid)
+        {
+            if (!valid) throw new InvalidDataException("Elastic buffer topology differs from the handshake.");
+        }
+        static string Signal(JsonElement slot, string name) =>
+            slot.GetProperty(name).GetString() is { Length: > 0 } signal && !string.IsNullOrWhiteSpace(signal)
+                ? signal : throw new InvalidDataException("Missing elastic signal.");
+        var ports = plan.GetProperty("ports").EnumerateArray()
+            .Where(p => p.GetProperty("Direction").GetInt32() == 1 &&
+                p.GetProperty("Name").GetString() is not ("in_ready" or "out_valid")).ToArray();
+        var summary = new List<string>();
+        var signals = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < topology.GetArrayLength(); i++)
+        {
+            var slot = topology[i];
+            string full = Signal(slot, "full"), ready = Signal(slot, "ready");
+            string valid = Signal(slot, "inputValid"), downstream = Signal(slot, "downstreamReady");
+            Check(slot.GetProperty("index").GetInt32() == i && signals.Add(full) && signals.Add(ready) &&
+                Signal(slot, "reset") == "\\" + plan.GetProperty("resetPort").GetString() + " " &&
+                Signal(slot, "clock") == Signal(topology[0], "clock") &&
+                (i == 0 || valid == Signal(topology[i - 1], "full")) &&
+                downstream == (i + 1 == topology.GetArrayLength() ? "out_ready" : Signal(topology[i + 1], "ready")));
+            var fields = slot.GetProperty("fields");
+            Check(ports.Length > 0 && fields.GetArrayLength() == ports.Length);
+            for (int j = 0; j < ports.Length; j++)
+            {
+                var field = fields[j];
+                var type = field.GetProperty("type");
+                var expected = ports[j].GetProperty("Type");
+                string port = Signal(field, "port");
+                string input = Signal(field, "input"), output = Signal(field, "output");
+                Check(ports[j].GetProperty("Name").ValueEquals(port) &&
+                    type.GetProperty("width").GetInt32() == expected.GetProperty("Width").GetInt32() &&
+                    type.GetProperty("signedness").GetInt32() == expected.GetProperty("Signedness").GetInt32() &&
+                    type.GetProperty("fourState").GetBoolean() == expected.GetProperty("FourState").GetBoolean() &&
+                    (i == 0 || input == Signal(topology[i - 1].GetProperty("fields")[j], "output")) &&
+                    (i + 1 < topology.GetArrayLength() || output == "\\" + port + " "));
+            }
+            summary.Add($"Buffer {i} · {ports.Length} fields · valid {valid} → {full} · ready {downstream} → {ready}");
+        }
+        return summary.AsReadOnly();
+    }
+
     private static CSharpHlsStageObservation ReadElastic(JsonElement row, ElasticIntent intent,
         CSharpHlsProducerRunPreview preview, string stdout, string nonce)
     {

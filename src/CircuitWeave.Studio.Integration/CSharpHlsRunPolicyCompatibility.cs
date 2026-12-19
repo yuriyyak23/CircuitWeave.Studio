@@ -257,7 +257,8 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             !string.Equals(request, expectedRequest, StringComparison.OrdinalIgnoreCase) ||
             !refusal.GetProperty("runId").ValueEquals("csharp-hls-produce-v1-" + request) ||
             !refusal.GetProperty("producerId").ValueEquals($"csharp-hls-produce-v1:{image.ToLowerInvariant()}:{source.ToLowerInvariant()}") ||
-            refusal.GetProperty("semanticProfile").GetString() is not { Length: > 0 and <= 128 })
+            refusal.GetProperty("semanticProfile").GetString() is not { Length: > 0 and <= 256 } profile ||
+            profile != profile.Trim())
             throw new InvalidDataException("Policy refusal differs from the producer or request.");
         var mode = refusal.GetProperty("requestedMode").GetString() switch
         {
@@ -288,6 +289,9 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
                 !row.GetProperty("outcome").ValueEquals(id == "request-sha256" ? "Passed" : "NotRun"))
                 throw new InvalidDataException("Unsupported policy check or evidence claim.");
         }
+        // v1/v2 carry only the digest. Reconstruct Core's canonical wire
+        // representation from validated fields, without evaluating policy.
+        RequireDecisionDigest(refusal, rows.Keys.Where(id => id != "request-sha256"), policy);
         if (!v2) return new(mode, reason, request, snapshot, null, null, null) { PolicySha256 = policy };
         string session = Digest(envelope, "sessionSha256"), pin = Digest(envelope, "attemptSha256");
         Guid attempt = envelope.GetProperty("attempt").GetGuid();
@@ -309,6 +313,28 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         if (Convert.ToHexStringLower(SHA256.HashData(canonical)) != pin)
             throw new InvalidDataException("Policy attempt digest mismatch.");
         return new(mode, reason, request, snapshot, attempt, session, pin) { PolicySha256 = policy };
+    }
+
+    private static void RequireDecisionDigest(JsonElement refusal, IEnumerable<string> required, string expected)
+    {
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "circuitweave.csharp-hls-policy-decision/v1",
+            mode = refusal.GetProperty("requestedMode").GetString(),
+            RunId = refusal.GetProperty("runId").GetString(),
+            SnapshotSha256 = refusal.GetProperty("snapshotSha256").GetString(),
+            ProducerId = refusal.GetProperty("producerId").GetString(),
+            SemanticProfile = refusal.GetProperty("semanticProfile").GetString(),
+            required = required.Order(StringComparer.Ordinal).ToArray(),
+            checks = refusal.GetProperty("checks").EnumerateArray().Select(row => new
+            {
+                Id = row.GetProperty("id").GetString(),
+                reason = row.GetProperty("reason").GetString(),
+                outcome = row.GetProperty("outcome").GetString()
+            }).OrderBy(row => row.Id, StringComparer.Ordinal).ToArray()
+        });
+        if (Convert.ToHexStringLower(SHA256.HashData(canonical)) != expected)
+            throw new InvalidDataException("Policy digest differs from the canonical Core decision.");
     }
 
     private static StudioPolicyRefusal ReadV3(JsonElement e, string expectedRequest, string image, string source)
@@ -445,6 +471,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         }
         if (!ids.SetEquals(required.Concat(["request-sha256", "typed-semantics", "process-isolation", "independent-provenance"])))
             throw new InvalidDataException("Unexpected policy refusal check inventory.");
+        RequireDecisionDigest(e, required, policy);
         var stages = e.GetProperty("stageResults");
         string[] stageIds = ["Semantic", "Bir", "Architecture", "Schedule", "Hwir", "Rtl"];
         if (stages.ValueKind != JsonValueKind.Array || stages.GetArrayLength() != stageIds.Length)

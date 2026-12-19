@@ -62,7 +62,7 @@ public static class StageAvailabilityProjector
         {
             bool Pinned(StudioArtifactInspection item)
             {
-                inventory ??= new(session);
+                inventory ??= EvidenceMatrixProjector.ForProjection(session);
                 return inventory.Unique(item.Artifact.Id) == item && inventory.IsManifestMember(item) &&
                     EvidenceMatrixProjector.IsPinned(item);
             }
@@ -91,7 +91,7 @@ public static class StageAvailabilityProjector
                     refusal = $"Selected root · RTL {root.RtlStatus} · {root.RtlCode} · {root.RtlMessage}";
                     return 0;
                 }
-                inventory ??= new(session);
+                inventory ??= EvidenceMatrixProjector.ForProjection(session);
                 if (inventory.Unique(id) is { Artifact.Kind: StudioArtifactKind.SystemVerilog } rtl &&
                     Pinned(rtl) && string.Equals(rtl.ActualSha256, root.RtlSha256, StringComparison.OrdinalIgnoreCase) &&
                     rtl.AbsolutePath == session.RtlArtifactPath) return 1;
@@ -100,8 +100,11 @@ public static class StageAvailabilityProjector
             }
             found = stage switch
             {
-                StageId.Sources => (session.SourceInventory is null ? 0 : 1) +
-                                   (session.CapturedSourceTexts?.Count ?? 0),
+                StageId.Sources when session.SourceInventory is not null &&
+                    Count(session, StudioArtifactKind.SourceInventory) == 1 =>
+                    1 + (Count(session, StudioArtifactKind.CapturedSources) == 1
+                        ? session.CapturedSourceTexts?.Count ?? 0 : 0),
+                StageId.Sources => 0,
                 StageId.Bindings => Count(session, StudioArtifactKind.HardwareBindings),
                 StageId.Optimization => Count(session, StudioArtifactKind.Mlir),
                 StageId.Rtl => SelectedRtl(),
@@ -109,7 +112,7 @@ public static class StageAvailabilityProjector
                     StudioArtifactKind.FstWaveform, StudioArtifactKind.RetireTrace),
                 StageId.Verification => session.Artifacts.Count(item =>
                     EvidenceMatrixProjector.IsVerificationReport(item.Artifact) &&
-                    EvidenceMatrixProjector.CanInspectReport(inventory ??= new(session), item, item.ActualSha256)),
+                    EvidenceMatrixProjector.CanInspectReport(inventory ??= EvidenceMatrixProjector.ForProjection(session), item, item.ActualSha256)),
                 _ => 0
             };
         }

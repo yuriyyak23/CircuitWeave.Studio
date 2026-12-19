@@ -97,6 +97,17 @@ public static class EvidenceMatrixProjector
         session.Artifacts.Count <= MaxInventoryItems &&
         (session.FormalRunCandidates?.Count ?? 0) <= MaxInventoryItems;
 
+    // Share only the projection index for an immutable admitted session.
+    // Reopen creates a new key. No artifact handles or authority are cached.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StudioWorkspaceSession, Inventory>
+        ProjectionIndexes = new();
+
+    internal static Inventory ForProjection(StudioWorkspaceSession session)
+    {
+        if (!WithinInventoryBudget(session)) throw new InvalidDataException("Projection inventory limit exceeded.");
+        return ProjectionIndexes.GetValue(session, static current => new Inventory(current));
+    }
+
     // Index ALL bounded identities before selecting the display prefix. A
     // duplicate beyond MaxRows must still invalidate the visible report.
     internal sealed class Inventory(StudioWorkspaceSession session)
@@ -208,7 +219,7 @@ public static class EvidenceMatrixProjector
                 0, true, session.Project.ProjectId, revision, stale)
                 { SessionPin = sessionPin, InventoryRefused = true };
 
-        var inventory = new Inventory(session);
+        var inventory = ForProjection(session);
         List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>(MaxRows);
         IReadOnlyList<StudioFormalRunCandidate> candidates = session.FormalRunCandidates ?? [];
         var rawGroups = session.Artifacts.Where(x => IsVerificationReport(x.Artifact))

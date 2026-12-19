@@ -93,6 +93,17 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
         }
         try { previous?.Cancel(); }
         catch (ObjectDisposedException) { /* already completed */ }
+        catch (AggregateException error)
+        {
+            // Callback failures cannot strand the replacement's linked source
+            // or prevent the latest generation from reaching a terminal state.
+            lock (_gate)
+            {
+                if (!_disposed && generation == _generation)
+                    _notifications.Enqueue(new(generation, StudioWorkspaceReloadPhase.WatcherFault, _current,
+                        $"Prior reload cancellation failed in {error.InnerExceptions.Count} callback(s)."));
+            }
+        }
         DrainNotifications();
         return ExecuteAsync(generation, next);
     }
@@ -101,6 +112,7 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
     {
         try
         {
+            source.Token.ThrowIfCancellationRequested();
             StudioLoadResult<StudioWorkspaceSession> result = await _load(_projectPath, source.Token).ConfigureAwait(false);
             source.Token.ThrowIfCancellationRequested();
             var candidate = result.Success ? result.Value : null;
@@ -234,8 +246,11 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
         }
         _watcher.ArtifactsChanged -= ManifestChanged;
         _watcher.Faulted -= WatcherFaulted;
-        _watcher.Dispose();
-        try { active?.Cancel(); }
-        catch (ObjectDisposedException) { }
+        try { _watcher.Dispose(); }
+        finally
+        {
+            try { active?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 }

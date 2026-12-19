@@ -1146,22 +1146,36 @@ internal sealed class StudioRoot : Component
             if (_suspendSelection || _gates.BeginAdmission() is not { } producerTicket) return;
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, producerTicket.Token);
             _hardwareImportLifetime = lifetime;
+            // Keep-snapshot mode can deliver several explicitly approved runs
+            // from one dialog. Advance only after this owner committed a run.
+            var dialogIdentity = _acceptedWorkspace.Identity;
+            async Task<bool> DeliverAsync(WorkspaceLoadRequest request, CancellationToken token,
+                Func<CancellationToken, Task>? retain = null)
+            {
+                if (_suspendSelection || lifetime.IsCancellationRequested ||
+                    !ReferenceEquals(_hardwareImportLifetime, lifetime)) return false;
+                bool accepted = await OpenAsync(request, token, producer: producerTicket,
+                    retain: retain, dialogOwner: dialogIdentity);
+                if (accepted && _gates.Load.IsCurrent(producerTicket))
+                    dialogIdentity = _acceptedWorkspace.Identity;
+                return accepted;
+            }
             try
             {
                 await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
                     () => _acceptedWorkspace.Identity.Session?.ProjectPath,
-                    (path, token) => OpenAsync(new(path, OpenSources: true), token, producer: producerTicket),
-                    (path, recordSha, token) => OpenAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token, producer: producerTicket),
-                    (scalar, openToken) => OpenAsync(new(scalar.Session.ProjectPath, OpenSources: true,
-                        PreparedScalar: scalar), openToken, producer: producerTicket),
+                    (path, token) => DeliverAsync(new(path, OpenSources: true), token),
+                    (path, recordSha, token) => DeliverAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token),
+                    (scalar, retain, token) => DeliverAsync(new(scalar.Session.ProjectPath, OpenSources: true,
+                        PreparedScalar: scalar), token, retain),
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
                     lifetime.Token, () =>
                     {
                         _rootOperations.ReportCleanupUnconfirmed();
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
                     }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
-                    (path, scheduled, openToken) => OpenAsync(new(path, OpenSources: true, Scheduled: scheduled), openToken, producer: producerTicket),
-                    (path, packed, openToken) => OpenAsync(new(path, OpenSources: true, Packed: packed), openToken, producer: producerTicket));
+                    (path, scheduled, retain, token) => DeliverAsync(new(path, OpenSources: true, Scheduled: scheduled), token, retain),
+                    (path, packed, retain, token) => DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain));
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -1424,12 +1438,17 @@ internal sealed class StudioRoot : Component
 
         async Task<bool> OpenAsync(WorkspaceLoadRequest request,
             CancellationToken externalCancellationToken = default,
-            IReadOnlyList<StudioSavedRamVariant>? retainedRamVariants = null, OperationTicket? producer = null)
+            IReadOnlyList<StudioSavedRamVariant>? retainedRamVariants = null, OperationTicket? producer = null,
+            Func<CancellationToken, Task>? retain = null,
+            AcceptedWorkspaceIdentity<StudioWorkspaceSession>? dialogOwner = null)
         {
             using var owned = _rootOperations.TryEnter("OpenAsync");
             if (owned is null) return false;
-            if (externalCancellationToken.IsCancellationRequested || !DocumentsCurrent()) return false;
+            if (_closing || externalCancellationToken.IsCancellationRequested) return false;
             var expectedIdentity = _acceptedWorkspace.Identity;
+            if (dialogOwner is { } owner
+                ? producer is null || !owner.Matches(expectedIdentity.Session, expectedIdentity.Revision)
+                : !DocumentsCurrent()) return false;
             if (_gates.BeginAdmission(producer) is not { } ticket) return false;
             using CancellationTokenSource loadCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, externalCancellationToken, owned.Token);
@@ -1494,7 +1513,7 @@ internal sealed class StudioRoot : Component
                         .AtDelivery(OwnsLoad(), loadToken));
                 }
                 using var heldPublication = commitLease;
-                heldPublication.Claim(loadToken);
+                // Keep cancellation cleanup armed through the last asynchronous handoff.
                 if (!OwnsLoad() || loadToken.IsCancellationRequested)
                     return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                 if ((request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null) &&
@@ -1519,6 +1538,18 @@ internal sealed class StudioRoot : Component
                         "Accepted workspace projection does not match the current operation.",
                         observedPublication: accepted).AtDelivery(OwnsLoad(), loadToken));
 
+                if (retain is not null)
+                {
+                    var beforeRetention = _acceptedWorkspace;
+                    await retain(loadToken);
+                    if (!OwnsLoad() || loadToken.IsCancellationRequested)
+                        return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
+                    if (!ReferenceEquals(beforeRetention, _acceptedWorkspace))
+                        return ReportUnprepared(WorkspaceLoadResult.Refused(
+                            "Workspace changed during retention. Review the current HB pin before reopening.",
+                            observedPublication: accepted));
+                }
+                heldPublication.Claim(loadToken);
                 // Commit before ancillary UI/preferences. A late cancellation or a
                 // failure in presentation must not discard the accepted publication.
                 committed = true;
@@ -1546,7 +1577,7 @@ internal sealed class StudioRoot : Component
                     setSourceEditor(nextEditor);
                     setPhysicalHint(null);
                     ClosePalette();
-                    setSelectedNode(null);
+                    setSelectedNode(prepared.SelectedNode);
                     setDefinitionTarget(null);
                     setSelectedSource(null);
                     setSelectedBinding(null);
@@ -2161,6 +2192,15 @@ internal sealed class StudioRoot : Component
                 Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
+        static bool MatchesWaveform(StudioWorkspaceSession session, string path, string digest)
+        {
+            var artifact = WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, session.Timeline);
+            return artifact is not null && Evidence.EvidenceMatrixProjector.IsPinned(artifact) &&
+                Evidence.EvidenceMatrixProjector.IsManifestMember(session, artifact) &&
+                string.Equals(path, artifact.AbsolutePath, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(digest, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase);
+        }
+
         async Task<ViewerOpenResult> PrepareGtkWaveAsync(StudioWorkspaceSession expectedWorkspace,
             long expectedRevision, string waveformPath, string expectedSha, CancellationToken userToken)
         {
@@ -2168,6 +2208,7 @@ internal sealed class StudioRoot : Component
             ToolProfileSnapshot expectedTools = tools;
             if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
                 docs.Revision != expectedRevision ||
+                !MatchesWaveform(expectedWorkspace, waveformPath, expectedSha) ||
                 !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false) ||
                 expectedTools.CurrentSettings?.Profile is not { } profile)
                 return Blocked("Blocked: current publication and inspected GTKWave pin are required.");
@@ -2191,15 +2232,11 @@ internal sealed class StudioRoot : Component
         {
             static ViewerOpenResult Blocked(string reason) => new(ViewerStatus.Blocked, reason);
             ToolProfileSnapshot expectedTools = tools;
-            StudioArtifactInspection? artifact = WaveformArtifactAssociation.FindUnique(
-                expectedWorkspace.Artifacts, expectedWorkspace.Signals, expectedWorkspace.Timeline);
             string? identity = GtkWaveActionPolicy.ProfileIdentity(expectedTools);
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
                 docs.Revision != expectedRevision || identity is null || profile is null ||
-                artifact is null || !string.Equals(preview.WaveformPath, artifact.AbsolutePath,
-                    StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(preview.WaveformSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                !MatchesWaveform(expectedWorkspace, preview.WaveformPath, preview.WaveformSha256) ||
                 !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false))
                 return Blocked("Blocked: the preview no longer matches the current publication and inspected GTKWave pin.");
             if (_viewerJobs.CleanupUnconfirmed || !CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWaveOpen))
@@ -2468,7 +2505,8 @@ internal sealed class StudioRoot : Component
             if (path is null || _suspendSelection || !DocumentsCurrent()) return;
             var catalog = _acceptedWorkspace.Session?.DesignCatalog;
             string? recordPin = catalog?.DefaultDesign is { } key ? catalog.Find(key)?.RamRecordSha256 : null;
-            _ = OpenAsync(new(path, WorkspaceOpenKind.Reload, ExpectedRamRecordSha256: recordPin));
+            _ = OpenAsync(new(path, WorkspaceOpenKind.Reload, ExpectedProjectId: workspace?.Project.ProjectId,
+                ExpectedRamRecordSha256: recordPin, ReloadFrom: workspace, ReloadNode: selectedNode));
         }
 
         void CloseActive()

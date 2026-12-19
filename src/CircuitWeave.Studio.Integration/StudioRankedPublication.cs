@@ -15,6 +15,7 @@ public sealed class StudioRankedPublication
     private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 32 };
     private readonly JsonElement envelope;
     private readonly JsonElement report;
+    private readonly string inventory;
     public byte[] Compilation { get; }
 
     public static void ValidateCapability(ReadOnlyMemory<byte> bytes)
@@ -60,7 +61,7 @@ public sealed class StudioRankedPublication
             report.GetProperty("targetMeasurements").ValueEquals("NotRun") &&
             report.GetProperty("policy").ValueEquals("NotEstablished"));
         Same(report, inner, "requestSha256", "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256");
-        StudioRankedRamReader.ValidatePublishedInventory(report);
+        inventory = StudioRankedRamReader.ValidatePublishedInventory(report);
         Same(report, inner.GetProperty("physical"), "birSha256", "birCheckpointSha256", "hwirSha256", "rtlSha256");
         Require(inner.GetProperty("physical").GetProperty("rtlSha256").GetString() is { Length: 64 } rtl &&
             rtl.All(char.IsAsciiHexDigitLower));
@@ -87,6 +88,9 @@ public sealed class StudioRankedPublication
             .AppendLine($"Priorities {List(report.GetProperty("priorities"))} · operator budget {operators}")
             .AppendLine($"Maximum enabled edges {Limit("maximumEnabledEdges")} · declared II ceiling (enabled edges) {Limit("maximumInitiationInterval")}")
             .AppendLine($"Pareto {List(report.GetProperty("pareto").GetProperty("selections"))}");
+        summary.AppendLine($"Search {envelope.GetProperty("searchInvocation")} · replay {envelope.GetProperty("replayInvocation")}")
+            .AppendLine($"Winner HWIR {report.GetProperty("hwirSha256")} · RTL {report.GetProperty("rtlSha256")}")
+            .Append(inventory);
         foreach (var group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
         {
             string reason = group.Key switch
@@ -96,9 +100,12 @@ public sealed class StudioRankedPublication
                 "declaredTimingExceeded" => "Timing refusal · declared bound exceeded",
                 _ => $"Refused · {group.Key}"
             };
-            summary.AppendLine($"{reason} ({group.Count()}) · " +
-                string.Join(", ", group.Take(6).Select(r => r.GetProperty("selection").GetString())) +
-                (group.Count() > 6 ? " …" : ""));
+            foreach (var row in group)
+            {
+                string detail = row.GetProperty("reason").GetString()!;
+                if (detail.Length > 512) detail = detail[..512] + "…";
+                summary.AppendLine($"{row.GetProperty("selection")} · {reason} · {detail.ReplaceLineEndings(" ")}");
+            }
         }
         return summary.Append("Structural candidates only · verification and target measurements NotRun").ToString();
     }

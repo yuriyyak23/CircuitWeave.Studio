@@ -101,7 +101,8 @@ internal static class RamCatalogPage
                 "Retention must be confirmed by HardwareBridge on resume.");
         if (design.RankedReportSha256 is { } report)
             lines = lines.Prepend($"Core structural ranking · report {report}\nRanking lineage {design.RankingLineageSha256} · policy NotEstablished");
-        if (stage == 4 && design.RankedSummary is { } summary) lines = lines.Prepend(summary);
+        if (stage == 4 && design.RankedSummary is { } summary)
+            lines = summary.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Concat(lines);
         lines = lines.Prepend($"Accepted manifest {design.Key.ManifestSha256} · request {ram.RequestSha256}");
         static bool NeedsAuthority(StudioCompiledDesign item) =>
             item.RamRetentionLocator is not null && CSharpHlsProducerHost.BridgeStatus != BridgeRetentionStatus.Ready;

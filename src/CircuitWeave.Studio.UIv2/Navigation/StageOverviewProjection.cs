@@ -40,7 +40,7 @@ public static class StageOverviewProjector
     public static IReadOnlyList<StageOverviewRow> Build(StudioWorkspaceSession? session, bool stale, long revision = 0)
     {
         var inventory = session is not null && EvidenceMatrixProjector.WithinInventoryBudget(session)
-            ? new EvidenceMatrixProjector.Inventory(session) : null;
+            ? EvidenceMatrixProjector.ForProjection(session) : null;
         return StageCatalog.All.Select(stage =>
         {
             StageAvailability available = StageAvailabilityProjector.For(stage.Id, session, stale, revision, inventory);

@@ -15,7 +15,8 @@ internal sealed record WorkspaceLoadRequest(
     CSharpHlsScheduledPublication? Scheduled = null, CSharpHlsPackedRunPins? Packed = null,
     StudioSavedScheduledVariant? ExpectedScheduledVariant = null,
     StudioSavedRamVariant? ExpectedRamVariant = null, string? ExpectedRamRecordSha256 = null,
-    PreparedScalarPublication? PreparedScalar = null);
+    PreparedScalarPublication? PreparedScalar = null, StudioWorkspaceSession? ReloadFrom = null,
+    string? ReloadNode = null);
 
 internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 
@@ -51,6 +52,28 @@ internal sealed record WorkspaceLoadResult
     internal static WorkspaceLoadResult Cancelled(StudioWorkspaceSession? observedPublication = null) =>
         new(WorkspaceLoadStatus.Cancelled, null, null, observedPublication: observedPublication);
 
+    internal static bool PublicationBytesDiffer(StudioWorkspaceSession accepted, StudioWorkspaceSession observed)
+    {
+        if (accepted.ProjectManifestSha256 is { Length: 64 } prior &&
+            observed.ProjectManifestSha256 is { Length: 64 } next &&
+            !string.Equals(prior, next, StringComparison.OrdinalIgnoreCase))
+            return true;
+        // An admitted unpinned legacy manifest may stay unchanged while an
+        // artifact changes. Compare observed actual identities, not filenames
+        // or UI labels alone. No claim is made for absent observations.
+        if (accepted.Artifacts.Count != observed.Artifacts.Count) return true;
+        var remaining = new Dictionary<string, StudioArtifactInspection>(accepted.Artifacts.Count, StringComparer.Ordinal);
+        foreach (var item in accepted.Artifacts)
+            if (!remaining.TryAdd(item.Artifact.Id, item)) return true;
+        foreach (var item in observed.Artifacts)
+            if (!remaining.Remove(item.Artifact.Id, out var original) ||
+                original.Artifact.Kind != item.Artifact.Kind || original.Artifact.RelativePath != item.Artifact.RelativePath ||
+                original.ActualSize != item.ActualSize ||
+                !string.Equals(original.ActualSha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return remaining.Count != 0;
+    }
+
     // Caller reads exact ticket/accepted identity on the owning UI thread.
     // Supersession wins over cancellation; obsolete completions cannot update UI.
     public WorkspaceLoadResult AtDelivery(bool ownsOperation, CancellationToken token) =>
@@ -60,7 +83,8 @@ internal sealed record WorkspaceLoadResult
 
 internal sealed record PreparedWorkspaceLoad(
     StudioWorkspaceSession Session, BindingMatrixSnapshot Bindings,
-    StudioSolutionFile? Solution, bool OpenSources, bool OpenHwir, bool OpenOptimization = false)
+    StudioSolutionFile? Solution, bool OpenSources, bool OpenHwir, bool OpenOptimization = false,
+    string? SelectedNode = null)
 {
     // Revision is chosen at commit from the latest accepted document model,
     // not from a render captured before asynchronous admission.
@@ -98,6 +122,10 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!Enum.IsDefined(request.Kind))
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
+            if (request.ReloadFrom is { } prior &&
+                (request.Kind != WorkspaceOpenKind.Reload || prior.ProjectPath != request.Candidate ||
+                 prior.Project.ProjectId != request.ExpectedProjectId))
+                return WorkspaceLoadResult.Refused("Reload requires the accepted project and publication path.");
             int publicationContexts = (request.PreparedScalar is null ? 0 : 1) + (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
                 (request.ProducerReceiptBytes is null ? 0 : 1) + (request.ExpectedScheduledVariant is null ? 0 : 1) +
                 (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1);
@@ -168,6 +196,19 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused("The loader returned a different publication path.", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
+            // A plain loader has no producer receipt. Keep the previously admitted
+            // one only when the newly inspected publication is byte-identical.
+            bool unchanged = request.ReloadFrom is { ProjectManifestSha256: { Length: 64 } priorPin } original &&
+                string.Equals(priorPin, session.ProjectManifestSha256, StringComparison.OrdinalIgnoreCase) &&
+                !WorkspaceLoadResult.PublicationBytesDiffer(original, session);
+            if (request.ReloadFrom is { CSharpHlsProducerReceipt: { } retained })
+            {
+                if (!unchanged || !string.Equals(retained.ManifestSha256, session.ProjectManifestSha256,
+                        StringComparison.OrdinalIgnoreCase))
+                    return WorkspaceLoadResult.Refused("Scalar publication changed. Open with a matching producer receipt.",
+                        publication, observed);
+                session = session with { CSharpHlsProducerReceipt = retained };
+            }
             if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or
                 "ram-architecture-lineage" or "ram-ranking-lineage"))
             {
@@ -242,12 +283,13 @@ internal sealed class WorkspaceLoadCoordinator(
                     observedPublication: observed);
             if (request.ExpectedProjectId is not null &&
                 !string.Equals(session.Project.ProjectId, request.ExpectedProjectId, StringComparison.Ordinal))
-                return WorkspaceLoadResult.Refused("Repository sample identity changed · accepted snapshot retained.",
+                return WorkspaceLoadResult.Refused("Project identity changed · accepted snapshot retained.",
                     observedPublication: observed);
 
             // Commit the physical identity and its verified graph/RTL as one snapshot.
             // A manifest default alone never selects a root.
-            string? selectedRoot = session.CSharpHlsProducerReceipt?.DefaultRootId;
+            string? selectedRoot = request.ReloadFrom?.SelectedCSharpHlsRootId ??
+                session.CSharpHlsProducerReceipt?.DefaultRootId;
             if (request.ExpectedScheduledVariant is { } savedSelection)
             {
                 if (savedSelection.Design.PhysicalVariant?.RootId is not { Length: > 0 } savedRoot ||
@@ -280,8 +322,21 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused("Binding projection belongs to a different project.",
                     observedPublication: observed);
 
+            string? node = null;
+            if (unchanged && request.ReloadNode is { } id &&
+                request.ReloadFrom?.SelectedCSharpHlsRootId == session.SelectedCSharpHlsRootId)
+            {
+                foreach (var candidate in session.Graph.Nodes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (candidate.Id != id) continue;
+                    if (node is not null) { node = null; break; }
+                    node = id;
+                }
+            }
             return WorkspaceLoadResult.Ready(new(session, bindings, solution, request.OpenSources, request.OpenHwir,
-                OpenOptimization: request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null));
+                OpenOptimization: request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null,
+                SelectedNode: node));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

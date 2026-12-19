@@ -8,12 +8,12 @@ namespace CircuitWeave.Studio.UIv2.Services;
 internal sealed class PreparedScalarPublication
 {
     private int _consumed;
-    private readonly byte[] _receipt;
+    private readonly ReadOnlyMemory<byte> _receipt;
     public StudioWorkspaceSession Session { get; }
     public int SourceCount { get; }
     public ReadOnlyMemory<byte> ReceiptBytes => _receipt.ToArray();
 
-    private PreparedScalarPublication(StudioWorkspaceSession session, byte[] receipt)
+    private PreparedScalarPublication(StudioWorkspaceSession session, ReadOnlyMemory<byte> receipt)
     {
         Session = session;
         SourceCount = session.CapturedSourceTexts?.Count ?? throw new InvalidDataException("Missing captured sources.");
@@ -23,14 +23,21 @@ internal sealed class PreparedScalarPublication
     public static async Task<PreparedScalarPublication> CaptureAsync(CSharpHlsProducerRun run, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (run.ProducerReceipt.Length is < 1 or > CSharpHlsProducerReceiptReader.MaximumBytes)
-            throw new InvalidDataException("Missing or oversized producer receipt.");
-        byte[] receipt = run.ProducerReceipt.ToArray();
+        var receipt = run.ProducerReceipt;
         var host = run.HostReceipt;
+        if (host.Schema != CSharpHlsProducerHost.HostReceiptSchema || host.ExitCode != 0 ||
+            receipt.Length is < 1 or > CSharpHlsProducerReceiptReader.MaximumBytes ||
+            run.AtomicReceiptSha256 is not { Length: 64 } ||
+            run.ProducerResponse.Length is < 1 or > CSharpHlsProducerHost.MaximumOutputBytesPerStream ||
+            !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(run.ProducerResponse.Span)),
+                host.StandardOutputSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Scalar Host receipt, outcome or response digest differs from the approved run.");
         var loaded = await new ReadOnlyProjectGateway().OpenAsync(run.PublicationPath, token).ConfigureAwait(false);
         if (!loaded.Success || loaded.Value is not { } session)
             throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
-        if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
+        token.ThrowIfCancellationRequested();
+        if (session.ArtifactSetCoherence != StudioArtifactSetCoherence.Pinned ||
+            session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
             !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
             !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
             throw new InvalidDataException("Core publication requires Sources, HWIR and RTL in one snapshot.");
@@ -41,6 +48,20 @@ internal sealed class PreparedScalarPublication
                 is not { Status: "CandidateHwirPublished", RtlStatus: "CandidateOnly", RtlArtifactId: not null })
             throw new InvalidDataException("The approved scalar root requires HWIR and candidate RTL in the host manifest.");
         token.ThrowIfCancellationRequested();
+        if (host.ProjectCaptureReceipt is { } capture)
+        {
+            string approvedCapture = host.GeneratorRouteReceipt?.AttachedCaptureSha256 ?? capture.CaptureSha256;
+            if (host.ProjectCaptureReceiptSha256 is not { Length: 64 } capturePin ||
+                capture.Configuration != parsed.Configuration || capture.TargetFramework != parsed.TargetFramework ||
+                !string.Equals(approvedCapture, parsed.CaptureSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Project capture, configuration or target differs from the scalar receipt.");
+            parsed = parsed with
+            {
+                CaptureProjectRelativePath = capture.ProjectRelativePath,
+                CaptureProjectTreeSha256 = capture.ProjectTreeSha256,
+                CaptureHostReceiptSha256 = capturePin
+            };
+        }
         return new(session with { CSharpHlsProducerReceipt = parsed }, receipt);
     }
 
@@ -61,13 +82,17 @@ internal sealed record ProducerPublicationLoad(
 /// <summary>Never parse/guess publications in UIv2; delegate to the existing admitted loader.</summary>
 internal sealed class ReadOnlyProjectGateway
 {
-    private readonly StudioWorkspaceLoader _loader = new();
-    private readonly Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>>? _openForTests;
+    private readonly Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>> _open;
 
-    internal ReadOnlyProjectGateway() { }
+    internal ReadOnlyProjectGateway()
+    {
+        var loader = new StudioWorkspaceLoader();
+        _open = (path, token) => Task.Run(() => loader.OpenAsync(path, token), token);
+    }
+
     internal ReadOnlyProjectGateway(
         Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>> openForTests) =>
-        _openForTests = openForTests;
+        _open = openForTests ?? throw new ArgumentNullException(nameof(openForTests));
 
     public Task<StudioLoadResult<StudioWorkspaceSession>> OpenAsync(
         string path, CancellationToken token)
@@ -76,7 +101,8 @@ internal sealed class ReadOnlyProjectGateway
             !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Choose an absolute studio.project.json", nameof(path));
         // Opening the no-follow Windows directory chain and manifest is synchronous.
-        return Task.Run(() => _loader.OpenAsync(path, token), token);
+        token.ThrowIfCancellationRequested();
+        return _open(path, token);
     }
 
     public async Task<ProducerPublicationLoad> OpenCSharpHlsAsync(
@@ -87,7 +113,7 @@ internal sealed class ReadOnlyProjectGateway
         byte[]? receipt = producerReceipt.Length is >= 1 and <= CSharpHlsProducerReceiptReader.MaximumBytes
             ? producerReceipt.ToArray() : null;
         StudioLoadResult<StudioWorkspaceSession> result = await
-            (_openForTests ?? OpenAsync)(path, token).ConfigureAwait(false);
+            OpenAsync(path, token).ConfigureAwait(false);
         if (!result.Success || result.Value is null) return new(result, null);
         StudioWorkspaceSession observed = result.Value;
         try

@@ -520,11 +520,13 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     private int _state;
     internal CSharpHlsProducerRun(string stageRoot, string publicationPath, byte[] producerReceipt,
         byte[] producerResponse, string? atomicReceiptSha256, CSharpHlsHostReceipt hostReceipt)
-    { StageRoot = stageRoot; PublicationPath = publicationPath; ProducerReceipt = producerReceipt;
+    { StageRoot = stageRoot; PublicationPath = publicationPath; _producerReceipt = producerReceipt;
         ProducerResponse = producerResponse; AtomicReceiptSha256 = atomicReceiptSha256; HostReceipt = hostReceipt; }
     private string StageRoot { get; }
     public string PublicationPath { get; }
-    public ReadOnlyMemory<byte> ProducerReceipt { get; }
+    private readonly byte[] _producerReceipt;
+    // Do not expose the Host's admitted receipt array through ReadOnlyMemory.
+    public ReadOnlyMemory<byte> ProducerReceipt => _producerReceipt.ToArray();
     /// <summary>Exact bounded stdout bytes from Core, including the response envelope and embedded receipt.</summary>
     public ReadOnlyMemory<byte> ProducerResponse { get; }
     public string? AtomicReceiptSha256 { get; }
@@ -564,7 +566,7 @@ public static partial class CSharpHlsProducerHost
     internal const string RuntimeLockSchemaV2 = "circuitweave.csharp-hls-runtime-lock/v2";
     internal const string RuntimeLockSchemaV3 = "circuitweave.csharp-hls-runtime-lock/v3";
     internal const string RuntimeLockSchemaV4 = "circuitweave.csharp-hls-runtime-lock/v4";
-    private const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
+    public const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
     private const string LoaderRelative = "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
     private const string LibraryRelative = "usr/lib/x86_64-linux-gnu";
     internal const string Entrypoint = "CircuitWeave.Cli";
@@ -2537,7 +2539,7 @@ public static partial class CSharpHlsProducerHost
     }
 
     internal static IReadOnlyList<CSharpHlsStageKey> ReadApprovedStageKeys(JsonElement rows,
-        CSharpHlsStopStage terminal, string? architectureId, bool stringSteps = false)
+        CSharpHlsStopStage terminal, string? architectureId, bool stringSteps = false, bool elastic = false)
     {
         string[] names = ["Semantic", "BIR", "Architecture", "Schedule", "HWIR", "RTL"];
         int[][] parents = [[], [0], [1], [1], [2, 3], [4]];
@@ -2550,7 +2552,8 @@ public static partial class CSharpHlsProducerHost
             CSharpHlsStopStage.Rtl => 6,
             _ => throw new InvalidDataException("Unknown terminal compiler stage.")
         };
-        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != count)
+        if (elastic && (terminal != CSharpHlsStopStage.Rtl || stringSteps) ||
+            rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != count + (elastic ? 1 : 0))
             throw new InvalidDataException("Compiler stage graph differs from the requested terminal stage.");
 
         var keys = new CSharpHlsStageKey[count];

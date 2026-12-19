@@ -116,12 +116,15 @@ internal static class CSharpHlsBuildCoordinator
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
-                if (retaining) throw new InvalidOperationException("HardwareBridge pin update in progress.");
+                if (retaining || pendingLease is not null) throw new InvalidOperationException("HardwareBridge pin update in progress.");
                 return ++generation;
             }
         }
         private volatile CSharpHlsProjectCaptureRun? frozen;
         private CSharpHlsProducerHost.ObservedLease? lease;
+        // A new draft must neither release the last confirmed lease nor replay
+        // it as if it belonged to the new capture. Keep at most one predecessor.
+        private CSharpHlsProducerHost.ObservedLease? predecessor, pendingLease;
         private CSharpHlsProducerHost.ObservedPin? previousPin;
         internal CSharpHlsProducerHost.ObservedPin? PreviousPin
         {
@@ -140,7 +143,7 @@ internal static class CSharpHlsBuildCoordinator
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
                 token.ThrowIfCancellationRequested();
-                if (lease is not null) throw new InvalidOperationException("The capture is already leased.");
+                if (lease is not null || pendingLease is not null) throw new InvalidOperationException("The capture is already leased.");
                 if (!ReferenceEquals(approvedPrevious, CSharpHlsProducerHost.LastConfirmedPin ?? previousPin))
                     throw new InvalidOperationException("Project pin changed after approval.");
                 capture = frozen ?? throw new InvalidOperationException("No captured project is available.");
@@ -160,7 +163,7 @@ internal static class CSharpHlsBuildCoordinator
                     token.ThrowIfCancellationRequested();
                     if (ticket != generation || !ReferenceEquals(frozen, capture) || disposed)
                         throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
-                    lease = acquired;
+                    pendingLease = acquired;
                     acquired = null;
                 }
             }
@@ -171,6 +174,25 @@ internal static class CSharpHlsBuildCoordinator
             }
         }
 
+        // HB owns the durable pin. Only a successful Studio handoff promotes
+        // its live lease for replay and retires the previous accepted lease.
+        internal Task FinishRetentionAsync(bool accepted)
+        {
+            CSharpHlsProducerHost.ObservedLease? release;
+            lock (gate)
+            {
+                if (pendingLease is null) return Task.CompletedTask;
+                release = accepted ? predecessor : pendingLease;
+                if (accepted)
+                {
+                    lease = pendingLease;
+                    predecessor = null;
+                }
+                pendingLease = null;
+            }
+            return release is null ? Task.CompletedTask : Task.Run(release.Dispose);
+        }
+
         internal enum ReplayRoute { FrozenCapture, ObservedLease, ChangedSemanticContext }
 
         internal ReplayRoute AssessReplay(ReadOnlySpan<byte> contextDigest)
@@ -179,7 +201,7 @@ internal static class CSharpHlsBuildCoordinator
             {
                 if (frozen is null || semanticPin is null)
                     throw new InvalidDataException("The selected capture was released.");
-                if (retaining || CSharpHlsProducerHost.RequiresProjectReopen)
+                if (retaining || pendingLease is not null || CSharpHlsProducerHost.RequiresProjectReopen)
                     throw new InvalidOperationException(retaining ? "HB project update in progress." :
                         "Unconfirmed HB update. Reopen using the authoritative project pins before replay.");
                 if (!contextDigest.SequenceEqual(semanticPin)) return ReplayRoute.ChangedSemanticContext;
@@ -203,21 +225,19 @@ internal static class CSharpHlsBuildCoordinator
         {
             var next = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
             var pin = System.Security.Cryptography.SHA256.HashData(context.Span);
-            CSharpHlsProducerHost.ObservedLease? released;
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
                 token.ThrowIfCancellationRequested();
-                if (ticket != generation || retaining)
+                if (ticket != generation || retaining || pendingLease is not null)
                     throw new InvalidOperationException("Capture superseded during preparation.");
-                released = lease;
+                predecessor ??= lease;
                 lease = null;
                 if (previousPin?.ProjectId != CSharpHlsProducerHost.ObservedProjectId)
                     previousPin = null;
                 semanticPin = pin;
                 frozen = next;
             }
-            released?.Dispose();
         }
 
         public void Dispose() => Clear(retire: true);
@@ -226,18 +246,20 @@ internal static class CSharpHlsBuildCoordinator
 
         private void Clear(bool retire)
         {
-            CSharpHlsProducerHost.ObservedLease? released;
+            CSharpHlsProducerHost.ObservedLease? released, pending;
             lock (gate)
             {
                 disposed |= retire;
                 ++generation;
-                released = lease;
-                lease = null;
+                released = lease ?? predecessor;
+                pending = pendingLease;
+                lease = predecessor = pendingLease = null;
                 semanticPin = null;
                 if (retire) previousPin = null;
                 frozen = null;
             }
-            released?.Dispose();
+            try { pending?.Dispose(); }
+            finally { released?.Dispose(); }
         }
 
         internal async Task<CSharpHlsProjectCaptureRun> ReopenAsync(CSharpHlsCaptureRuntimeProfile profile,
@@ -248,7 +270,7 @@ internal static class CSharpHlsBuildCoordinator
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
-                if (retaining || disposed || CSharpHlsProducerHost.RequiresProjectReopen)
+                if (retaining || pendingLease is not null || disposed || CSharpHlsProducerHost.RequiresProjectReopen)
                     throw new InvalidDataException("Project replay unavailable during retention, retirement or unresolved HB commit.");
                 ticket = generation;
                 capture = frozen ?? throw new InvalidDataException("No project snapshot is retained.");

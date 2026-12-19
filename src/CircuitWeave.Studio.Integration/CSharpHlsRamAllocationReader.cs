@@ -339,11 +339,15 @@ public static class CSharpHlsRamAllocationReader
             foreach (var window in windows.Values)
             {
                 var use = usesByResult[window.Result];
-                if (use.ReadyAfter is { } predecessor &&
-                    (!windows.TryGetValue(predecessor, out var producer) || producer.Commit != window.Commit ||
-                     producer.High + 1 != window.Low))
-                    throw new InvalidDataException("RAM issue differs from the producer readiness witness.");
-                foreach (string operand in new[] { use.Left, use.Right })
+                if (use.ReadyAfter is { } predecessor)
+                {
+                    if (!windows.TryGetValue(predecessor, out var producer) || producer.Commit != window.Commit ||
+                        producer.High + 1 != window.Low ||
+                        use.IssueOffset != window.Low - window.Launch - readCycles[window.Commit])
+                        throw new InvalidDataException("RAM issue differs from the producer readiness witness.");
+                }
+                else if (use.IssueOffset != 0)
+                    throw new InvalidDataException("RAM delayed issue has no producer readiness witness.");                foreach (string operand in new[] { use.Left, use.Right })
                     if (windows.TryGetValue(operand, out var input) && input.Commit == window.Commit && input.High >= window.Low)
                         throw new InvalidDataException("Registered RAM operand is unavailable at issue.");
             }

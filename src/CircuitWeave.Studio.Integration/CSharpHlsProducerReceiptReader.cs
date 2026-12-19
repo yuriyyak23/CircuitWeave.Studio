@@ -10,7 +10,16 @@ public sealed record StudioCSharpHlsProducerReceipt(string RequestSha256, string
     string? ProducerSourceSnapshotSha256, string DefaultRootId, bool RtlCandidatePublished,
     IReadOnlyList<string> RtlArtifactIds,
     StudioCSharpHlsPublicationEvidence? PublicationEvidence = null,
-    string? AtomicReceiptSha256 = null);
+    string? AtomicReceiptSha256 = null)
+{
+    // Local Host context only. Never serialize it as part of the Core receipt.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CaptureProjectRelativePath { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CaptureProjectTreeSha256 { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CaptureHostReceiptSha256 { get; init; }
+}
 
 /// <summary>Admits Core receipt v1 only when it binds to the exact already-loaded Studio snapshot.</summary>
 public static class CSharpHlsProducerReceiptReader

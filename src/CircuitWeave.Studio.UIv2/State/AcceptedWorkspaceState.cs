@@ -110,24 +110,8 @@ internal sealed class AcceptedWorkspaceState
         bool revalidationRefused = outcome.Status == WorkspaceLoadStatus.Refused &&
             Path is { } current && outcome.RevalidationPath is { } attempted && SamePath(current, attempted);
         bool observedChange = Session is { } accepted && outcome.ObservedPublication is { } observed &&
-            SamePath(accepted.ProjectPath, observed.ProjectPath) && PublicationBytesDiffer(accepted, observed);
+            SamePath(accepted.ProjectPath, observed.ProjectPath) && WorkspaceLoadResult.PublicationBytesDiffer(accepted, observed);
         return revalidationRefused || observedChange ? TryMarkStale(expected) : this;
-    }
-
-    private static bool PublicationBytesDiffer(StudioWorkspaceSession accepted, StudioWorkspaceSession observed)
-    {
-        if (accepted.ProjectManifestSha256 is { Length: 64 } prior &&
-            observed.ProjectManifestSha256 is { Length: 64 } next &&
-            !string.Equals(prior, next, StringComparison.OrdinalIgnoreCase))
-            return true;
-        // An admitted unpinned legacy manifest may stay unchanged while an
-        // artifact changes. Compare observed actual identities, not filenames
-        // or UI labels alone. No claim is made for absent observations.
-        if (accepted.Artifacts.Count != observed.Artifacts.Count) return true;
-        return !accepted.Artifacts.Select(a => (a.Artifact.Id, a.Artifact.Kind,
-                a.Artifact.RelativePath, Sha: a.ActualSha256.ToUpperInvariant(), a.ActualSize))
-            .ToHashSet().SetEquals(observed.Artifacts.Select(a => (a.Artifact.Id, a.Artifact.Kind,
-                a.Artifact.RelativePath, Sha: a.ActualSha256.ToUpperInvariant(), a.ActualSize)));
     }
 
     private static bool SamePath(string left, string right)

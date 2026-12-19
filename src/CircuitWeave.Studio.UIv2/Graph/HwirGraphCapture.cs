@@ -49,6 +49,8 @@ public sealed record HwirGraphCapture(
         StudioCSharpHlsRoot? selectedRoot = null;
         if (session.SelectedCSharpHlsRootId is not null)
         {
+            if (!CSharpHlsRootSelection.IsSelectedView(session))
+                return (null, "Blocked: selected root is not bound to the inspected graph and RTL view.");
             if (string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId))
                 return (null, "Blocked: selected root has no unique published HWIR identity.");
             var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>

@@ -14,7 +14,7 @@ public static class StudioRankedRamReader
 
     // Reopen has no live v3 baseline. Check the producer inventory and selected
     // checkpoint against the closed structural types without computing a rank.
-    internal static void ValidatePublishedInventory(JsonElement root)
+    internal static string ValidatePublishedInventory(JsonElement root)
     {
         static void Check([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool valid)
         {
@@ -52,6 +52,8 @@ public static class StudioRankedRamReader
             root.GetProperty("birSha256").GetString()!) && StudioRamStagedPolicy.Parse(selected.Selection) is not null);
         Check(rows.Length <= policies.Length && front.Selections.Length <= rows.Length &&
             selected.LogicalMaximumEnabledEdges == loop.MaximumEnabledEdges);
+        var inventory = new System.Text.StringBuilder();
+        var pareto = front.Selections.ToHashSet(StringComparer.Ordinal);
         foreach (var row in rows)
         {
             Check(row is { PhysicalOperators: { Add: >= 0, Mul: >= 0 }, Timing.MaximumEnabledEdges: > 0,
@@ -60,6 +62,11 @@ public static class StudioRankedRamReader
                 !(row.Timing.MaximumEnabledEdges > intent.MaximumEnabledEdges) &&
                 !(row.DeclaredInitiationIntervalCeilingEnabledEdges > intent.MaximumInitiationInterval));
             StudioRamStructuralReportV3.ValidateRow(row, loop, banks);
+            inventory.AppendLine($"{row.Selection} · {(pareto.Contains(row.Selection) ? "Pareto" : "feasible")} · " +
+                $"HWIR nodes {row.HwirNodes} · muxes {row.Muxes} · phases {row.PhysicalPhases} · " +
+                $"add {row.PhysicalOperators.Add} · mul {row.PhysicalOperators.Mul} · " +
+                $"{row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} enabled edges · " +
+                $"declared II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges} enabled edges");
             if (row.Selection == selected.Selection)
                 Check(row.Metrics == selected.Metrics && row.Timing.MaximumEnabledEdges == selected.PhysicalMaximumEnabledEdges);
         }
@@ -81,6 +88,7 @@ public static class StudioRankedRamReader
             });
         }
         Check(pending.Count == 0);
+        return inventory.ToString();
     }
 
     private static readonly string[] Objectives = ["hwirNodes", "operations", "registers", "muxes",

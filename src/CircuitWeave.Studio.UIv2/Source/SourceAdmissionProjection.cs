@@ -46,6 +46,9 @@ internal static class SourceAdmissionProjection
         }
 
         Add("Core receipt facts", "CandidateOnly · publication-bound, not fresh execution or qualification");
+        Add("Project (approved read root relative)", receipt.CaptureProjectRelativePath);
+        Add("Project tree SHA-256 (Host)", receipt.CaptureProjectTreeSha256);
+        Add("Capture Host receipt SHA-256", receipt.CaptureHostReceiptSha256);
         Add("Capture SHA-256 (receipt)", receipt.CaptureSha256);
         Add("Request SHA-256 (receipt)", receipt.RequestSha256);
         Add("Frozen snapshot SHA-256 (receipt)", receipt.SnapshotSha256);
