@@ -2270,11 +2270,32 @@ public sealed class StudioWorkspaceLoader
         StudioSecureFileTree tree, string path, byte[] first, CancellationToken token)
     {
         await using var pointer = tree.OpenRegularRead(Path.GetFileName(path));
-        if (pointer.Length != first.Length) throw new InvalidDataException("Manifest size changed during import.");
+        if (pointer.Length != first.Length) throw new InvalidDataException("Manifest changed during import (size mismatch). Retry stable publication.");
         byte[] current = new byte[first.Length];
         await pointer.ReadExactlyAsync(current, token).ConfigureAwait(false);
-        if (!first.AsSpan().SequenceEqual(current))
+        if (pointer.Length != first.Length || !first.AsSpan().SequenceEqual(current))
             throw new InvalidDataException("Manifest changed during import; retry stable publication.");
+    }
+
+    /// <summary>Recheck the original manifest pin at delivery. The caller owns
+    /// the returned handle through the synchronous commit and retains the tree.</summary>
+    public static async Task<FileStream> HoldManifestAsync(StudioSecureFileTree tree,
+        StudioWorkspaceSession session, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var pointer = tree.OpenRegularRead(Path.GetFileName(session.ProjectPath));
+        try
+        {
+            long length = pointer.Length;
+            if (session.ProjectManifestSha256 is not { Length: 64 } pin ||
+                length is <= 0 or > StudioJson.MaxProjectBytes ||
+                !Convert.ToHexString(await SHA256.HashDataAsync(pointer, token).ConfigureAwait(false))
+                    .Equals(pin, StringComparison.OrdinalIgnoreCase) || pointer.Length != length)
+                throw new InvalidDataException("Manifest changed during import; retry stable publication.");
+            token.ThrowIfCancellationRequested();
+            return pointer;
+        }
+        catch { pointer.Dispose(); throw; }
     }
 
     internal static async Task<byte[]> ReadBoundedAsync(

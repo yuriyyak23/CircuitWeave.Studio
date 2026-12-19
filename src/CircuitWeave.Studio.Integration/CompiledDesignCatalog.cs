@@ -38,6 +38,15 @@ public sealed record CSharpHlsVariantPin(string SourceProjectId, string VariantP
     public string LocatorSha256() => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
         System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(this)));
 
+    // Both locators have already been decoded and validated. Preserve exact
+    // ordered roots, including the distinction between absent and empty.
+    public static bool SameLocator(CSharpHlsVariantPin? left, CSharpHlsVariantPin? right) =>
+        left is null ? right is null : right is not null &&
+        left.SourceProjectId == right.SourceProjectId && left.VariantProjectId == right.VariantProjectId &&
+        left.RetentionId == right.RetentionId && left.CaptureSha256 == right.CaptureSha256 &&
+        left.SnapshotSha256 == right.SnapshotSha256 && left.CompilerGraphSha256 == right.CompilerGraphSha256 &&
+        !left.Roots.IsDefault && !right.Roots.IsDefault && left.Roots.SequenceEqual(right.Roots);
+
     public void Validate(string? capture, string? bir, StudioRamArchitecture architecture)
     {
         static bool Digest(string? pin) => pin is { Length: 64 } && pin.All(char.IsAsciiHexDigitLower);
@@ -174,7 +183,9 @@ public sealed record StudioCompiledDesign(
             if (Status != StudioCompiledDesignStatus.CandidateHwirPublished || RootId is null || ProfileId is null ||
                 Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } hwir })
                 return null;
-            if (RamArchitecture is { } ram && RamRuntimeIdentity is { } runtime)
+            if (RamArchitecture is { } ram && RamRuntimeIdentity is { } runtime &&
+                RamRecordSha256 is { Length: 64 } && RamAllocationSha256 is { Length: 64 } &&
+                RamLineageSha256 is { Length: 64 })
                 return new(RootId, ProfileId, ram.RamBirSha256.ToLowerInvariant(),
                     ram.ArchitectureCheckpointSha256?.ToLowerInvariant(), ScheduleSha256, hwir, Rtl?.RawSha256,
                     ram.RequestSha256, ram.SnapshotSha256, runtime, null, ram.SharedOpcode ?? "dedicated")
@@ -291,6 +302,38 @@ public sealed class CompiledDesignCatalog
             PublicationArtifacts);
     }
 
+    // Producer allocation and schedule projections only. Values are structural
+    // enabled-edge witnesses, never measured throughput or mapped area.
+    public static IEnumerable<string> DescribeRamPlan(StudioCompiledDesign design)
+    {
+        if (design.RamArchitecture is not { } ram || design.RamRecordSha256 is null)
+        {
+            yield return "Allocation plan · EvidenceUnavailable";
+            yield break;
+        }
+        foreach (var unit in ram.Allocation.Units)
+        {
+            yield return $"FU {unit.Id} · {unit.Opcode} · {unit.Width} bits · signed {unit.Signed}";
+            foreach (var use in unit.Uses)
+                yield return $"{use.OriginalNode} → {unit.Id} → {use.Result} · phase {use.Phase} · {use.Left}, {use.Right} · mux {use.LeftMux ?? "unspecified"}, {use.RightMux ?? "unspecified"}";
+        }
+        if (ram.Allocation.UnitReservations is not { } reservations)
+            yield return "FU reservations · EvidenceUnavailable";
+        else foreach (var row in reservations)
+            yield return $"{row.UnitId} · latency {row.Timing.ResultLatency} · occupancy {row.Timing.Occupancy} · II {row.Timing.IssueInterval} · capacity {row.Capacity} · issue gap {row.StructuralMinimumIntraTransactionIssueGapEnabledEdges?.ToString() ?? "Unknown"} enabled edges";
+        if (ram.MemorySchedule is not { } memory)
+            yield return "Memory schedule · EvidenceUnavailable";
+        else
+        {
+            yield return $"Memory · {memory.WritePorts} write ports";
+            foreach (var access in memory.Accesses)
+                yield return $"Bank {access.Bank} · {access.Region} · phase {access.Phase} · order {access.Order} · cycle {access.Cycle} · lane {access.Lane} · {access.Address} · {access.Data} · v{access.InputVersion} → {access.OutputVersion?.ToString() ?? "—"} · guard {access.Guard ?? "none"}";
+            foreach (var dependency in memory.Dependencies)
+                yield return $"Access {dependency.From} → {dependency.To} · hazard {dependency.Hazard} · across iteration {dependency.AcrossIteration}";
+        }
+        if (design.RamLoop is { } loop)
+            yield return $"Loop witness · maximum {loop.MaximumIterations} iterations · {loop.MaximumEnabledEdges} enabled edges · {loop.CompareNode} → {loop.IncrementNode}";
+    }
     public static bool CanCompareRam(StudioCompiledDesign left, StudioCompiledDesign right) =>
         RamComparisonBlocker(left, right) is null;
 

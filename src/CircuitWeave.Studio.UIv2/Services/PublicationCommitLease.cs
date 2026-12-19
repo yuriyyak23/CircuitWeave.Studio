@@ -51,8 +51,7 @@ internal sealed class PublicationCommitLease : IDisposable
                 return directories[path];
             }
             var tree = HoldDirectory(Path.GetDirectoryName(session.ProjectPath)!);
-            await PinAsync(tree, Path.GetFileName(session.ProjectPath), session.ProjectManifestSha256,
-                StudioJson.MaxProjectBytes, null).ConfigureAwait(false);
+            lease._handles.Add(await StudioWorkspaceLoader.HoldManifestAsync(tree, session, token).ConfigureAwait(false));
             if (session.DesignCatalog is { DefaultDesign: { } key } catalog &&
                 catalog.Find(key)?.RamRecordSha256 is { } recordSha)
             {

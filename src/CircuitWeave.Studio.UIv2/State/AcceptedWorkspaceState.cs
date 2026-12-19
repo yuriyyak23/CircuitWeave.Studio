@@ -36,6 +36,7 @@ internal sealed class AcceptedWorkspaceState
     {
         if (!Identity.Matches(expected.Session, expected.Revision) ||
             !gate.IsCurrent(ticket) || cancellation.IsCancellationRequested ||
+            (session.SelectedCSharpHlsRootId is not null && !CSharpHlsRootSelection.IsSelectedView(session)) ||
             !string.Equals(session.Project.ProjectId, bindings.ProjectId, StringComparison.Ordinal) ||
             !string.Equals(session.Project.ProjectId, documents.ProjectId, StringComparison.Ordinal))
             return null;
@@ -50,11 +51,11 @@ internal sealed class AcceptedWorkspaceState
                 !ReferenceEquals(Session.CSharpHlsProducerReceipt, session.CSharpHlsProducerReceipt) ||
                 !ReferenceEquals(Session.ScheduledCandidate, session.ScheduledCandidate) ||
                 Session.ProjectManifestSha256 != session.ProjectManifestSha256 ||
-                session.SelectedCSharpHlsRootId is not { } rootId ||
-                session.CSharpHlsDesignIndex?.Roots.Count(root => root.RootId == rootId &&
-                    root.Status == "CandidateHwirPublished") != 1 ||
+                session.SelectedCSharpHlsRootId is null ||
                 !string.Equals(Session.ProjectPath, session.ProjectPath, StringComparison.Ordinal) ||
                 documents.Revision != Documents.Revision ||
+                !ReferenceEquals(Session.SourceMap, session.SourceMap) ||
+                !ReferenceEquals(Session.SourceDependencies, session.SourceDependencies) ||
                 !ReferenceEquals(Session.SourceInventory, session.SourceInventory) ||
                 !ReferenceEquals(Session.CapturedSourceTexts, session.CapturedSourceTexts))
                 return null;

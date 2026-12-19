@@ -2649,7 +2649,8 @@ internal sealed class StudioRoot : Component
             () => { if (compareInventory is not null) setPreviewComparison(true); },
             CopyComparisonPreview);
 
-        async Task SelectCSharpHlsRootAsync(string rootId, string? mappedNodeId = null, StudioCSharpHlsRoot? rtlEndpoint = null)
+        async Task SelectCSharpHlsRootAsync(string rootId, string? scheduledNodeId = null,
+            StudioCSharpHlsRoot? hwirEndpoint = null, StudioCSharpHlsRoot? rtlEndpoint = null)
         {
             using var owned = _rootOperations.TryEnter("SelectCSharpHlsRootAsync");
             if (owned is null) return;
@@ -2662,30 +2663,12 @@ internal sealed class StudioRoot : Component
             bool committed = false;
             try
             {
-                StudioLoadResult<StudioWorkspaceSession> selected =
-                    await CSharpHlsRootSelection.SelectAsync(current, rootId, ticket.Token);
-                if (!_gates.Load.IsCurrent(ticket)) return;
-                if (!selected.Success || selected.Value is null)
-                {
-                    setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
-                    return;
-                }
-                if (selected.Value.SelectedCSharpHlsRootId != rootId)
-                {
-                    setMessage("REFUSED: root identity changed before selection. Previous snapshot retained.");
-                    return;
-                }
-                if (mappedNodeId is not null && selected.Value.Graph.Nodes.Count(node => node.Id == mappedNodeId) != 1)
-                {
-                    setMessage("REFUSED: exact HWIR node is missing or ambiguous in the selected root · previous snapshot retained.");
-                    return;
-                }
-                BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
-                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                // Hold the original publication through selection and delivery. A changed
+                // endpoint must mark last-good stale even if graph import would fail first.
                 PublicationCommitLease rootLease;
                 try
                 {
-                    rootLease = await PublicationCommitLease.AcquireAsync(selected.Value, ticket.Token);
+                    rootLease = await PublicationCommitLease.AcquireAsync(current, ticket.Token);
                 }
                 catch (Exception) when (!ticket.Token.IsCancellationRequested && _gates.Load.IsCurrent(ticket) && DocumentsCurrent())
                 {
@@ -2697,6 +2680,33 @@ internal sealed class StudioRoot : Component
                     throw;
                 }
                 using var heldRoot = rootLease;
+                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                // The lease above revalidated every byte. Navigating within
+                // this root can share its immutable graph and RTL projection.
+                StudioLoadResult<StudioWorkspaceSession> selected =
+                    current.SelectedCSharpHlsRootId == rootId && CSharpHlsRootSelection.IsSelectedView(current)
+                        ? new(current with { }, null)
+                        : await CSharpHlsRootSelection.SelectAsync(current, rootId, ticket.Token);
+                if (!_gates.Load.IsCurrent(ticket)) return;
+                if (!selected.Success || selected.Value is null)
+                {
+                    setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
+                    return;
+                }
+                if (selected.Value.SelectedCSharpHlsRootId != rootId)
+                {
+                    setMessage("REFUSED: root identity changed before selection. Previous snapshot retained.");
+                    return;
+                }
+                string? mappedNodeId = hwirEndpoint is null ? scheduledNodeId : selected.Value.SelectedHwirOutputNodeId;
+                if ((hwirEndpoint is not null && (mappedNodeId is null ||
+                    !ReferenceEquals(current.CSharpHlsDesignIndex.Roots.Single(r => r.RootId == rootId), hwirEndpoint))) ||
+                    (scheduledNodeId is not null && selected.Value.Graph.Nodes.Count(n => n.Id == scheduledNodeId) != 1))
+                {
+                    setMessage("REFUSED: exact HWIR node is missing or ambiguous in the selected root · previous snapshot retained.");
+                    return;
+                }
+                BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
                 heldRoot.Claim(ticket.Token);
                 if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
@@ -2870,8 +2880,8 @@ internal sealed class StudioRoot : Component
 
         void OpenCSharpHlsHwirEndpoint(StudioCSharpHlsRoot requestedRoot)
         {
-            if (requestedRoot.ExactRtlLocation is not { } location) return;
-            _ = SelectCSharpHlsRootAsync(requestedRoot.RootId, "hwir:" + location.HwirOutputNodeId);
+            if (requestedRoot.ExactRtlLocation is null) return;
+            _ = SelectCSharpHlsRootAsync(requestedRoot.RootId, hwirEndpoint: requestedRoot);
         }
 
         Element RenderStage(WorkbenchView view, bool isSelected) => WorkspaceRouter.Render(view, isSelected,

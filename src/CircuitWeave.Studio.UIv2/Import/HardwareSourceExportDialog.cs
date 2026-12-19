@@ -1482,7 +1482,7 @@ internal static class HardwareSourceExportDialog
                             if (saved.RecordSha256 is not { Length: 64 } approvedRecord)
                                 throw new InvalidDataException("Missing approved RAM record pin.");
                             var current = await CSharpHlsProducerHost.OpenRamVariantAsync(file.Path, token, approvedRecord);
-                            if (current.BridgePin?.LocatorSha256() != pin.LocatorSha256() ||
+                            if (!CSharpHlsVariantPin.SameLocator(current.BridgePin, pin) ||
                                 current.Receipt.ManifestSha256 != saved.Receipt.ManifestSha256)
                                 throw new InvalidDataException("RAM variant changed during release approval. Reopen the current package.");
                             token.ThrowIfCancellationRequested();
@@ -1698,9 +1698,16 @@ internal static class HardwareSourceExportDialog
                         capture = selectedInput!;
                         capturePin = await Task.Run(() => Convert.ToHexStringLower(SHA256.HashData(capture)), actionToken);
                     }
-                    if (!await ApproveRequestAsync(producer, capturePin, context, actionToken)) return;
-                    await using var derived = await Task.Run(() => CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host,
-                        capture, capturePin, context, actionToken, captureReceipt, requestedMode: requestedMode), actionToken);
+                    if (!await ApproveRequestAsync(producer, capturePin, context, actionToken, reuseProject)) return;
+                    await using var derived = await Task.Run(() =>
+                    {
+                        // Architecture choices stay outside the original request. A failed
+                        // renewal must never fall through to a newly prepared request.
+                        if (reuseProject && projectSnapshot.ForReplay(context, captureReceipt!) is { } live)
+                            return live.PrepareAsync(producer, host, captureReceipt!, null, actionToken, requestedMode);
+                        return CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host,
+                            capture, capturePin, context, actionToken, captureReceipt, requestedMode: requestedMode);
+                    }, actionToken);
                     if (Retired()) return;
                     request = await Task.Run(derived.CopyRequestBytes, actionToken);
                 }
@@ -2145,6 +2152,7 @@ internal static class HardwareSourceExportDialog
                         new TextBlock { Text = "Project: " + draft.ProjectPath, TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = "Approved read root: " + draft.ReadRoot, TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = "Configuration comes from semantic-context v1: " + draft.Configuration, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Project capture only. This host cannot override RID or Platform or evaluate solution mappings. Use an approved HB project reopen for an independently pinned selection.", TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = "Requested component · " + draft.Component, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
                         new TextBlock { Text = $"HardwareBridge retention · {CSharpHlsProducerHost.BridgeStatus} · Core resolves the component after capture.", TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = retained is null
@@ -2274,8 +2282,10 @@ internal static class HardwareSourceExportDialog
                         if (!replay && preview.GeneratorRouteReceipt is null &&
                             CSharpHlsProducerHost.ObservedProjectId is { } sourceId)
                         {
+                            retain.IsEnabled = !CSharpHlsProducerHost.RequiresProjectReopen;
                             retain.Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                                Text = (previousPin is null ? $"Pin project {sourceId} in HardwareBridge."
+                                Text = !retain.IsEnabled ? "HB commit unknown. Reopen with independently approved project pins before retention." :
+                                    (previousPin is null ? $"Pin project {sourceId} in HardwareBridge."
                                     : $"Replace the HardwareBridge pin for {sourceId} only if it still matches snapshot {previousPin.SnapshotSha256} and capture {previousPin.CaptureSha256}.") +
                                     "\nThe project pin persists. The live lease ends on release, replacement or dialog close. Each replay requires approval." };
                             approvalBody.Children.Add(retain);
@@ -2610,12 +2620,8 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(useSchedule);
         controls.Children.Add(resumeCoreStage);
         controls.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Text = (CSharpHlsProducerHost.ScalarResumeAdvertised switch
-            {
-                true => "Deployment reports scalar-resume-v1. The isolated Core run has no authorized HB workspace and stage store. ",
-                false => "The deployment's Core build reports scalar-resume-v1 unavailable. ",
-                null => "No scalar-resume-v1 capability from the deployment. "
-            }) + "Automatic resume disabled. Explicit checkpoint or Schedule only. " +
+            Text = CSharpHlsProducerHost.ScalarResumeRoute.Reason +
+                " Automatic resume disabled. Explicit checkpoint or Schedule only. " +
                 "Automatic reuse needs the original semantic and BIR stage keys and compatible fixed constraints. " +
                 "After changing inputs or constraints, start a fresh run or select a compatible checkpoint." });
         controls.Children.Add(compareForwarding);

@@ -176,7 +176,11 @@ public static class EvidenceMatrixProjector
         StudioArtifactInspection report, string digest)
     {
         if (!WithinInventoryBudget(session)) return false;
-        var inventory = new Inventory(session);
+        return CanInspectReport(new Inventory(session), report, digest);
+    }
+
+    internal static bool CanInspectReport(Inventory inventory, StudioArtifactInspection report, string digest)
+    {
         if (!ExactReport(inventory, report, digest)) return false;
         var associated = inventory.ByReport[report.Artifact.Id].Take(2).ToArray();
         // Opaque raw reports can be inspected without a claim. A declared but

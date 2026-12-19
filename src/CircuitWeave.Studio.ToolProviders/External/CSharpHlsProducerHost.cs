@@ -593,7 +593,7 @@ public static partial class CSharpHlsProducerHost
 
         cancellationToken.ThrowIfCancellationRequested();
         return await PrepareFrozenAsync(profile, systemProfile, requestBytes.ToArray(), cancellationToken,
-            projectCaptureReceipt, generatorRouteRun, scheduled, memoryBir, null).ConfigureAwait(false);
+            projectCaptureReceipt, generatorRouteRun, scheduled, memoryBir, null, requestedMode: requestedMode).ConfigureAwait(false);
     }
 
     // Only private arrays enter here. The factory has already read its output
@@ -602,8 +602,10 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile, byte[] frozenRequest,
         CancellationToken cancellationToken, CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt,
         CSharpHlsGeneratorRouteRun? generatorRouteRun, CSharpHlsScheduledInput? scheduled,
-        CSharpHlsMemoryBirInput? memoryBir, string? expectedCaptureSha256, string? expectedRequestSha256 = null)
+        CSharpHlsMemoryBirInput? memoryBir, string? expectedCaptureSha256, string? expectedRequestSha256 = null,
+        StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("The C# HLS producer requires the Windows x64 host.");
         cancellationToken.ThrowIfCancellationRequested();
@@ -1080,7 +1082,7 @@ public static partial class CSharpHlsProducerHost
                 !EqualDigest(firtoolRuntime.IdentitySha256, firtoolAfter.IdentitySha256))
                 throw new InvalidDataException("STALE: Core, host, or firtool runtime changed while creating the semantic request.");
             return await PrepareFrozenAsync(profile, systemProfile, requestBytes, cancellationToken,
-                projectCaptureReceipt, null, scheduled, null, expectedCaptureSha256).ConfigureAwait(false);
+                projectCaptureReceipt, null, scheduled, null, expectedCaptureSha256, requestedMode: requestedMode).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
@@ -2485,7 +2487,7 @@ public static partial class CSharpHlsProducerHost
                 }
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
                     $"CWHLS2010 · requested {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode} · " +
-                    $"attempt {refusal.Attempt?.ToString() ?? "unavailable"} · publication and verification NotRun")
+                    $"attempt {refusal.Attempt?.ToString() ?? "unavailable"} · sessionSha256 {refusal.SessionSha256 ?? "unavailable"} · publication and verification NotRun")
                     { PolicyRefusal = refusal };
             }
             if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("schema", out _) ||

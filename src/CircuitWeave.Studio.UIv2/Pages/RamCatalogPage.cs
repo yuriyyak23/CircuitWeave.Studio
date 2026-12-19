@@ -9,7 +9,7 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
-internal sealed record RamDetailsProps(IEnumerable<string> Rows);
+internal sealed record RamDetailsProps(IEnumerable<string> Rows, string? ComparisonLabel = null);
 
 internal sealed class RamDetails : Component<RamDetailsProps>
 {
@@ -17,8 +17,12 @@ internal sealed class RamDetails : Component<RamDetailsProps>
     {
         const int size = 64;
         (int offset, Action<int> move) = UseState(0);
+        (bool expanded, Action<bool> expand) = UseState(false);
+        if (Props.ComparisonLabel is { } label && !expanded)
+            return Button("Inspect allocation · " + label, () => expand(true));
         var rows = Props.Rows.Skip(offset).Take(size + 1).ToArray();
         return VStack(4,
+            Props.ComparisonLabel is null ? Empty() : Button("Hide allocation", () => expand(false)),
             offset > 0 || rows.Length > size ? HStack(6,
                 offset > 0 ? Button("Previous", () => move(offset - size)) : Empty(),
                 TextBlock($"{offset + 1}–{offset + Math.Min(size, rows.Length)}"),
@@ -35,7 +39,8 @@ internal static class RamCatalogPage
         Action<StudioSavedRamVariant>? resumeVariant = null)
     {
         if (session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
-            catalog.Find(key) is not { RamArchitecture: { } ram, RamLoop: { } loop, RamCompletion: { } timing } design)
+            catalog.Find(key) is not { RamArchitecture: { } ram, RamLoop: { } loop,
+                RamCompletion: { } timing, PhysicalVariant: not null } design)
             return page;
         if (stale || design.RootId != session.SelectedCSharpHlsRootId)
             return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
@@ -84,14 +89,11 @@ internal static class RamCatalogPage
                     $"Bounded completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal} · {timing.StallSemantics}" }
                 .Concat(ram.Allocation.ChannelCapacity is { } capacity
                     ? [$"Requested capacity · ADD {capacity.Add} · MUL {capacity.Mul}"] : System.Array.Empty<string>())
-                .Concat(ram.Allocation.UnitReservations?.Select(row =>
-                    $"{row.UnitId} · result latency {row.Timing.ResultLatency} · occupancy {row.Timing.Occupancy} · FU II {row.Timing.IssueInterval}" +
-                    (row.StructuralMinimumIntraTransactionIssueGapEnabledEdges is { } gap ? $" · structural issue gap {gap} enabled edges" : ""))
-                    ?? ["FU reservations · EvidenceUnavailable"])
                 .Concat(ram.MultiCycleUnits.SelectMany(unit => new[]
                     { $"{unit.Id} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval} · {unit.ResultRegister}" }
                     .Concat(unit.Uses.Select(use => $"{use.Result} · launch {use.Launch} · low {use.Low} · high {use.High} · commit {use.Commit}"))))
         };
+        if (stage == 4) lines = lines.Concat(CompiledDesignCatalog.DescribeRamPlan(design));
         if (stage == 4 && design.RamRetentionLocator is { } locator)
             lines = lines.Prepend($"HB locator · {locator.SourceProjectId} → {locator.VariantProjectId} · {locator.RetentionId}\n" +
                 $"Capture {locator.CaptureSha256} · HB snapshot {locator.SnapshotSha256} · graph {locator.CompilerGraphSha256}\n" +
@@ -151,6 +153,9 @@ internal static class RamCatalogPage
                                 : Empty(),
                             variant.ArchitectureCheckpointSha256 is { } architecture
                                 ? TextBlock($"Architecture checkpoint pin · {architecture}").TextWrapping(TextWrapping.Wrap) : Empty(),
+                            !current ? Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(
+                                new(CompiledDesignCatalog.DescribeRamPlan(entry.Design), selection))
+                                .WithKey($"compare-plan:{entry.Design.Key.ManifestSha256}:{entry.Design.RamRecordSha256}") : Empty(),
                             current ? TextBlock("Current variant") :
                                 entry.RecordPath is not null && openVariant is not null
                                     ? Button("Open variant", () => openVariant(entry))

@@ -13,7 +13,7 @@ public enum StudioRunPolicyStageOutcome { NotRun, Passed, Refused, Failed, Cance
 
 public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteStatus status,
     StudioCSharpHlsValidationMode? requested = null)
-    : InvalidOperationException($"CWHLS2010 · local preflight · requestedMode={requested} · effectiveMode=null · {status} · " + (requested switch
+    : InvalidOperationException($"CWHLS2010 · local preflight · requestedMode={requested} · effectiveMode=null · publication NotRun · verification NotRun · {status} · " + (requested switch
     {
         StudioCSharpHlsValidationMode.Prototype => "Core lacks the execution-bound isolation receipt required for policy publication.",
         StudioCSharpHlsValidationMode.Engineering => "Core has no Engineering session/result publication route.",
@@ -48,7 +48,7 @@ public sealed class StudioRunPolicyPair
     {
         Session = session;
         RequestedMode = requestedMode;
-        EffectiveMode = effectiveMode;
+        ReportedMode = effectiveMode;
         SessionBytesSha256 = sessionBytesSha256;
         ResultBytesSha256 = resultBytesSha256;
         Checks = checks;
@@ -57,7 +57,10 @@ public sealed class StudioRunPolicyPair
 
     public StudioCSharpHlsRunPolicySession Session { get; }
     public StudioCSharpHlsValidationMode RequestedMode { get; }
-    public StudioCSharpHlsValidationMode EffectiveMode { get; }
+    // v1 echoes a mode even without an invocation. Keep that echo available
+    // for consistency checks without treating it as an applied mode.
+    public StudioCSharpHlsValidationMode ReportedMode { get; }
+    public StudioCSharpHlsValidationMode? EffectiveMode => null;
     public string SessionBytesSha256 { get; }
     public string ResultBytesSha256 { get; }
     public IReadOnlyList<StudioRunPolicyCheck> Checks { get; }
@@ -71,6 +74,10 @@ public sealed class StudioRunPolicyPair
 /// Neither a valid fixture nor a local profile enables that route.</summary>
 public static class CSharpHlsRunPolicyCompatibility
 {
+    // Populate only when an explicit production publication route is connected.
+    public static IReadOnlyList<StudioCSharpHlsValidationMode> ConnectedExplicitModes { get; } =
+        Array.AsReadOnly(Array.Empty<StudioCSharpHlsValidationMode>());
+
     // Null means the existing strict command, not Qualification and not a
     // default Prototype. Explicit new-mode requests must never reach legacy.
     public static StudioRunPolicyRouteStatus AssessRoute(StudioCSharpHlsValidationMode? requestedMode) =>

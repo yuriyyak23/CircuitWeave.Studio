@@ -86,7 +86,7 @@ public static class StageOverviewProjector
                             ? "Inspect target, corner and report prerequisites inside Physical Design."
                             : stage.Id == StageId.Hwir && available.InspectionRefusal is { } refusal
                                 ? "HWIR unavailable: " + refusal
-                                : available.Detail + " " + MissingInput(stage.Id);
+                                : available.InspectionRefusal ?? available.Detail + " " + MissingInput(stage.Id);
 
             if (available.PhysicalReportCandidates > 0)
                 action = $"{available.PhysicalReportCandidates} pinned physical report candidates · inspect metadata in Physical Design. Target and signoff NotAssessed.";
@@ -112,6 +112,7 @@ public static class StageOverviewProjector
     {
         string? title = stage switch
         {
+            StageId.Bindings => "Inspect published bindings",
             StageId.Optimization => "Inspect allocation and schedule",
             StageId.Hwir => "Explore hardware structure",
             StageId.Sources => "Browse source inventory",
@@ -122,11 +123,13 @@ public static class StageOverviewProjector
             _ => null
         };
         if (title is null) return null;
-        if (session is null || artifact == OverviewArtifactState.Stale)
+        if (session is null || artifact == OverviewArtifactState.Stale ||
+            artifact == OverviewArtifactState.NotAssessed && stage != StageId.Physical)
             return new(title, nextAction, false);
 
         return stage switch
         {
+            StageId.Bindings => new(title, nextAction, artifact == OverviewArtifactState.Inspected),
             StageId.Hwir when artifact == OverviewArtifactState.Inspected =>
                 new(title, "Choose a node in the published structural graph.", true),
             StageId.Sources when session.SourceInventory?.Symbols.Count > 0 ||
@@ -134,14 +137,15 @@ public static class StageOverviewProjector
                 new(title, "Browse published symbols or captured source. Opening text requires an exact capture.", true),
             StageId.Optimization => new(title, nextAction, artifact == OverviewArtifactState.Inspected ||
                 hasPlan),
-            StageId.Simulation when session.Timeline?.Catalog.Signals.Count > 0 =>
+            StageId.Simulation when artifact == OverviewArtifactState.Inspected &&
+                session.Timeline?.Catalog.Signals.Count > 0 && HasExactArtifact(session, revision, StudioArtifactKind.VcdWaveform) =>
                 new(title, "Inspect captured VCD signals in the bounded timeline.", true),
             StageId.Simulation =>
                 new(title, "Requires a captured VCD timeline with signals. FST and retire traces cannot supply this preview.", false),
             StageId.Sources => new(title, MissingInput(stage), false),
-            StageId.Rtl => HasExactArtifact(session, revision, StudioArtifactKind.SystemVerilog)
+            StageId.Rtl => artifact == OverviewArtifactState.Inspected && HasExactArtifact(session, revision, StudioArtifactKind.SystemVerilog)
                 ? new(title, "Inspect the published artifact inventory and any captured SystemVerilog text.", true)
-                : new(title, "Requires an inspected SystemVerilog artifact with matching manifest SHA and size.", false),
+                : new(title, nextAction, false),
             StageId.Verification => artifact == OverviewArtifactState.Inspected && HasExactArtifact(session, revision, StudioArtifactKind.VerificationReport)
                 ? new(title, "Review report metadata and its independent evidence status.", true)
                 : new(title, "Requires an inspected verification report with matching manifest SHA and size.", false),
@@ -153,6 +157,8 @@ public static class StageOverviewProjector
     private static bool HasExactArtifact(StudioWorkspaceSession session, long revision,
         StudioArtifactKind kind) => session.Artifacts.Any(inspection =>
         inspection.Artifact.Kind == kind &&
+        (kind != StudioArtifactKind.SystemVerilog || session.CSharpHlsDesignIndex is null ||
+            inspection.AbsolutePath == session.RtlArtifactPath) &&
         (kind != StudioArtifactKind.VerificationReport || EvidenceMatrixProjector.IsVerificationReport(inspection.Artifact)) &&
         ArtifactDocumentIdentity.Capture(session, revision, inspection) is not null);
 

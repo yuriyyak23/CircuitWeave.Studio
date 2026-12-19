@@ -34,7 +34,7 @@ internal static class SavedRamVariants
                 RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
                 saved.PhysicalPins != design.RamPhysicalPins ||
                 saved.RankedReportSha256 != design.RankedReportSha256 ||
-                saved.BridgePin?.LocatorSha256() != design.RamRetentionLocator?.LocatorSha256() ||
+                !CSharpHlsVariantPin.SameLocator(saved.BridgePin, design.RamRetentionLocator) ||
                 saved.RootId != design.RootId || saved.Architecture.RamBirSha256 != design.RamArchitecture.RamBirSha256 ||
                 saved.Architecture.HwirSha256 != design.RamArchitecture.HwirSha256 ||
                 saved.Architecture.ArchitectureCheckpointSha256 != design.RamArchitecture.ArchitectureCheckpointSha256 ||

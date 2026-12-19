@@ -89,7 +89,13 @@ public sealed class StudioRankedPublication
             .AppendLine($"Pareto {List(report.GetProperty("pareto").GetProperty("selections"))}");
         foreach (var group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
         {
-            string reason = group.Key == "searchExhausted" ? "Search exhausted · feasibility unresolved" : $"Rejected · {group.Key}";
+            string reason = group.Key switch
+            {
+                "searchExhausted" => "SearchExhausted · feasibility unresolved",
+                "plannedMinimumExceeded" or "hwirBudgetExceeded" => $"Budget refusal · {group.Key}",
+                "declaredTimingExceeded" => "Timing refusal · declared bound exceeded",
+                _ => $"Refused · {group.Key}"
+            };
             summary.AppendLine($"{reason} ({group.Count()}) · " +
                 string.Join(", ", group.Take(6).Select(r => r.GetProperty("selection").GetString())) +
                 (group.Count() > 6 ? " …" : ""));

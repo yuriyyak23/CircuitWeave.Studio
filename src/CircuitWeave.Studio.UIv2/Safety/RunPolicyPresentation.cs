@@ -9,8 +9,9 @@ internal enum HlsExecutionModel { Combinational, CycleExact, FixedLatency, AutoS
 
 internal static class RunPolicyPresentation
 {
-    public static IReadOnlyList<StudioCSharpHlsValidationMode> Modes { get; } =
-        Array.AsReadOnly(Enum.GetValues<StudioCSharpHlsValidationMode>());
+    // Explicit modes are currently unavailable on the production route.
+    public static IReadOnlyList<StudioCSharpHlsValidationMode> Modes =>
+        CSharpHlsRunPolicyCompatibility.ConnectedExplicitModes;
     public static IReadOnlyList<HlsExecutionModel> ExecutionModels { get; } =
         Array.AsReadOnly(Enum.GetValues<HlsExecutionModel>());
 

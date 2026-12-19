@@ -76,17 +76,40 @@ public static class StageAvailabilityProjector
                     "Physical report admission is not connected in UIv2; no signoff can be inferred.")
                 { Freshness = freshness, PhysicalReportCandidates = candidates };
             }
+            int SelectedRtl()
+            {
+                if (session.CSharpHlsDesignIndex is null)
+                    return Count(session, StudioArtifactKind.SystemVerilog);
+                if (!CSharpHlsRootSelection.IsSelectedView(session))
+                {
+                    refusal = "Select a published hardware root to inspect SystemVerilog.";
+                    return 0;
+                }
+                var root = session.CSharpHlsDesignIndex.Roots.Single(r => r.RootId == session.SelectedCSharpHlsRootId);
+                if (root.RtlStatus != "CandidateOnly" || root.RtlArtifactId is not { } id)
+                {
+                    refusal = $"Selected root · RTL {root.RtlStatus} · {root.RtlCode} · {root.RtlMessage}";
+                    return 0;
+                }
+                inventory ??= new(session);
+                if (inventory.Unique(id) is { Artifact.Kind: StudioArtifactKind.SystemVerilog } rtl &&
+                    Pinned(rtl) && string.Equals(rtl.ActualSha256, root.RtlSha256, StringComparison.OrdinalIgnoreCase) &&
+                    rtl.AbsolutePath == session.RtlArtifactPath) return 1;
+                refusal = "Selected RTL endpoint is missing, ambiguous or mismatched.";
+                return 0;
+            }
             found = stage switch
             {
                 StageId.Sources => (session.SourceInventory is null ? 0 : 1) +
                                    (session.CapturedSourceTexts?.Count ?? 0),
                 StageId.Bindings => Count(session, StudioArtifactKind.HardwareBindings),
                 StageId.Optimization => Count(session, StudioArtifactKind.Mlir),
-                StageId.Rtl => Count(session, StudioArtifactKind.SystemVerilog),
+                StageId.Rtl => SelectedRtl(),
                 StageId.Simulation => Count(session, StudioArtifactKind.VcdWaveform,
                     StudioArtifactKind.FstWaveform, StudioArtifactKind.RetireTrace),
                 StageId.Verification => session.Artifacts.Count(item =>
-                    EvidenceMatrixProjector.IsVerificationReport(item.Artifact) && Pinned(item)),
+                    EvidenceMatrixProjector.IsVerificationReport(item.Artifact) &&
+                    EvidenceMatrixProjector.CanInspectReport(inventory ??= new(session), item, item.ActualSha256)),
                 _ => 0
             };
         }
@@ -110,7 +133,7 @@ public static class StageAvailabilityProjector
             ? "Retained snapshot is stale; revalidation is required."
             : found > 0
                 ? "Published data available · execution and independent evidence are not established."
-                : Missing(stage))
+                : refusal ?? plan ?? Missing(stage))
         { Freshness = freshness, InspectionRefusal = refusal, PlanSummary = plan };
     }
 

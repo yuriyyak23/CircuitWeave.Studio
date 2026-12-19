@@ -208,12 +208,26 @@ public static class CSharpHlsDesignIndexReader
         else if (maps.Length != 0 || !locationMapBytes.IsEmpty)
             throw new InvalidDataException("C# HLS design-index v2 cannot carry an RTL location map.");
 
+        // Scoped to one admitted inventory. Keep duplicate entries so an
+        // ambiguous source stays a refusal, even across many mapped roots.
+        var files = new Lazy<ILookup<string?, StudioCapturedSourceFile>>(() =>
+            (sourceInventory?.CapturedSourceFiles ?? []).ToLookup(file =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return file.RelativePath;
+            }, StringComparer.Ordinal));
+        var symbols = new Lazy<ILookup<(string, string), StudioSourceInventorySymbol>>(() =>
+            (sourceInventory?.Symbols ?? []).ToLookup(item =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return (item.Assembly, item.Symbol);
+            }));
         StudioCSharpHlsRoot[] roots = index.Roots.Select(root =>
         {
             string? hwirId = root.DesignArtifactId;
             if (isV3)
                 ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory,
-                    verifiedSession, pinnedFiles, cancellationToken);
+                    verifiedSession, pinnedFiles, files, symbols, cancellationToken);
 
             StudioCSharpHlsRtlLocation? exactLocation = null;
             if (!isV3)
@@ -233,7 +247,7 @@ public static class CSharpHlsDesignIndexReader
                         throw new InvalidDataException("Unmapped RTL row contains malformed or unexpected endpoints.");
                 }
                 else
-                    exactLocation = ValidateExactRow(root, row, artifacts, capturedSourceTexts, rtlPreviews, sourceInventory);
+                    exactLocation = ValidateExactRow(root, row, artifacts, capturedSourceTexts, rtlPreviews, files.Value);
             }
             return new StudioCSharpHlsRoot(root.RootId, root.Status, root.Code, Bound(root.Message), root.ModuleName,
                 hwirId, root.DesignArtifactSha256, root.CanonicalHwirSha256, root.RtlStatus, root.RtlMapping,
@@ -245,7 +259,9 @@ public static class CSharpHlsDesignIndexReader
     private static void ValidateSourceHwirMappings(RootDto root,
         IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
         StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession,
-        IReadOnlyDictionary<string, string>? pinnedFiles, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string>? pinnedFiles,
+        Lazy<ILookup<string?, StudioCapturedSourceFile>> files,
+        Lazy<ILookup<(string, string), StudioSourceInventorySymbol>> symbols, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<JsonElement> rows = root.SourceHwirMappings ?? [];
@@ -261,7 +277,7 @@ public static class CSharpHlsDesignIndexReader
             rows.Count == 0 || !Digest(root.CanonicalHwirSha256) ||
             !EqualDigest(root.CanonicalHwirSha256, root.DesignArtifactSha256))
             throw new InvalidDataException("Partial source-to-HWIR status requires a published, digest-bound HWIR and at least one row.");
-        if (sources is null || sourceInventory?.CapturedSourceFiles is not { } capturedFiles ||
+        if (sources is null || sourceInventory?.CapturedSourceFiles is null ||
             sourceInventory.Symbols is null)
             throw new InvalidDataException("Partial source-to-HWIR mappings require captured source bytes and inventory.");
 
@@ -327,6 +343,8 @@ public static class CSharpHlsDesignIndexReader
             }
         }
 
+        var filesByRelativePath = files.Value;
+        var symbolsByIdentity = symbols.Value;
         HashSet<(string Kind, string Id)> seenRows = [];
         foreach (JsonElement row in rows)
         {
@@ -352,16 +370,14 @@ public static class CSharpHlsDesignIndexReader
                 !endpoint.TryGetProperty("origin", out JsonElement origin) || origin.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Source-to-HWIR mapping row has an invalid or ambiguous HWIR endpoint.");
 
-            StudioCapturedSourceFile[] identities = capturedFiles.Where(file =>
-                string.Equals(file.RelativePath, path, StringComparison.Ordinal)).Take(2).ToArray();
+            StudioCapturedSourceFile[] identities = filesByRelativePath[path!].Take(2).ToArray();
             string originAssembly = Text(origin, "assembly")!;
             string originType = Text(origin, "type")!;
             string originMember = Text(origin, "member")!;
             string? sourceText = null;
             bool hasSourceText = identities.Length == 1 && sources.TryGetValue(identities[0].Path, out sourceText);
-            StudioSourceInventorySymbol[] sourceTypes = sourceInventory.Symbols.Where(item =>
-                item.Assembly == originAssembly &&
-                (item.Symbol == originType || item.Symbol == "global::" + originType)).Take(2).ToArray();
+            StudioSourceInventorySymbol[] sourceTypes = symbolsByIdentity[(originAssembly, originType)]
+                .Concat(symbolsByIdentity[(originAssembly, "global::" + originType)]).Take(2).ToArray();
             string originSymbol = originType + "." + originMember;
             StudioSourceInventoryMember[] sourceMembers = sourceTypes.Length == 1
                 ? (sourceTypes[0].Members ?? []).Where(member =>
@@ -847,7 +863,7 @@ public static class CSharpHlsDesignIndexReader
 
     private static StudioCSharpHlsRtlLocation ValidateExactRow(RootDto root, LocationMapRowDto row,
         IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
-        IReadOnlyList<StudioRtlPreview>? previews, StudioSourceInventory? sourceInventory)
+        IReadOnlyList<StudioRtlPreview>? previews, ILookup<string?, StudioCapturedSourceFile> files)
     {
         if (root.Status != "CandidateHwirPublished" || root.RtlStatus != "CandidateOnly" ||
             root.SymbolIdentitySha256 != row.SymbolIdentitySha256 || root.SourcePath != row.SourcePath ||
@@ -874,8 +890,7 @@ public static class CSharpHlsDesignIndexReader
         StudioArtifactInspection rtl = Unique(artifacts, row.RtlArtifactId!, StudioArtifactKind.SystemVerilog);
         if (!EqualDigest(rtl.ActualSha256, row.RtlArtifactSha256))
             throw new InvalidDataException("Exact RTL location artifact digest is not pinned.");
-        StudioCapturedSourceFile[] sourceIdentities = sourceInventory?.CapturedSourceFiles?
-            .Where(file => file.RelativePath == row.SourcePath).Take(2).ToArray() ?? [];
+        StudioCapturedSourceFile[] sourceIdentities = files[row.SourcePath!].Take(2).ToArray();
         StudioCapturedSourceFile? sourceIdentity = sourceIdentities.Length == 1 ? sourceIdentities[0] : null;
         string? sourceText = null;
         bool hasSourceText = sourceIdentity is not null && sources is not null &&

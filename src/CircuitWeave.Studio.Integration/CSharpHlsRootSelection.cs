@@ -7,6 +7,19 @@ namespace CircuitWeave.Studio.Integration;
 /// <summary>Creates a new accepted-session view for one indexed Core root without changing the original session.</summary>
 public static class CSharpHlsRootSelection
 {
+    // Only the selector binds a decoded graph and RTL preview to the inspected
+    // bytes. A record copy changing any endpoint must be admitted again.
+    internal sealed record View(StudioCSharpHlsRoot Root, StudioGraphSnapshot Graph,
+        IReadOnlyList<StudioRtlPreview> Previews, string? Text, string? Path, string? OutputNodeId);
+
+    public static bool IsSelectedView(StudioWorkspaceSession session) =>
+        session.SelectedView is { } view &&
+        session.SelectedCSharpHlsRootId == view.Root.RootId &&
+        session.CSharpHlsDesignIndex?.Roots.Where(r => r.RootId == view.Root.RootId)
+            .Take(2).ToArray() is [var root] && ReferenceEquals(root, view.Root) &&
+        ReferenceEquals(session.Graph, view.Graph) && ReferenceEquals(session.RtlPreviews, view.Previews) &&
+        ReferenceEquals(session.RtlText, view.Text) && session.RtlArtifactPath == view.Path;
+
     public static async Task<StudioLoadResult<StudioWorkspaceSession>> SelectAsync(
         StudioWorkspaceSession session, string rootId, CancellationToken token = default)
     {
@@ -27,17 +40,32 @@ public static class CSharpHlsRootSelection
         if (matches.Length != 1)
             return new(null, "The selected C# HLS root is absent or ambiguous in this accepted publication.");
         StudioCSharpHlsRoot root = matches[0];
-        if (root.Status != "CandidateHwirPublished" || root.HwirArtifactId is null || root.HwirSha256 is null)
+        if (string.IsNullOrWhiteSpace(rootId) || root.Status != "CandidateHwirPublished" ||
+            root.HwirArtifactId is null || root.HwirSha256 is null)
             return new(null, root.Message);
+        if (root.RtlStatus == "CandidateOnly" && (root.RtlArtifactId is null || root.RtlSha256 is null))
+            return new(null, "The selected root lacks its candidate RTL endpoint.");
         StudioArtifactInspection? hwir = Unique(session, root.HwirArtifactId, StudioArtifactKind.HardwareIr);
         if (hwir is null) return new(null, "The selected HWIR is not a unique manifest-admitted artifact.");
         StudioVerifiedArtifact bytes = await ReadPinnedAsync(session, hwir, root.HwirSha256, token)
             .ConfigureAwait(false);
         StudioLoadResult<StudioGraphSnapshot> graph = new HwirGraphImport().ReadVerifiedSnapshot(bytes, token);
         if (!graph.Success || graph.Value is null) return new(null, graph.Error ?? "Selected HWIR was rejected.");
-        if (root.ExactRtlLocation is { } exactLocation && graph.Value.Nodes.Count(node =>
-                node.Id == "hwir:" + exactLocation.HwirOutputNodeId) != 1)
-            return new(null, "The exact mapped HWIR output node is absent or ambiguous in the selected root artifact.");
+        var top = graph.Value.Nodes.Where(n => n.Id == graph.Value.TopModuleId).Take(2).ToArray();
+        if (top is not [{ Kind: StudioGraphNodeKind.Module }] || string.IsNullOrWhiteSpace(root.ModuleName) ||
+            top[0].DisplayName != root.ModuleName)
+            return new(null, "The selected root does not match the unique HWIR top module.");
+        string? outputNodeId = null;
+        if (root.ExactRtlLocation is { } exactLocation)
+        {
+            // Core reports the local driver ID. The graph importer scopes it
+            // to the module ID, which can differ from its display name.
+            string moduleId = top[0].Id["module:".Length..];
+            outputNodeId = HwirGraphImport.OperationId(moduleId, exactLocation.HwirOutputNodeId);
+            if (graph.Value.Nodes.Where(node => node.Id == outputNodeId).Take(2).ToArray()
+                is not [{ Kind: StudioGraphNodeKind.Operation }])
+                return new(null, "The exact mapped HWIR output node is absent or ambiguous in the selected root artifact.");
+        }
         StudioRtlPreview? rtlPreview = null;
         string? rtlText = null;
         string? rtlPath = null;
@@ -77,6 +105,7 @@ public static class CSharpHlsRootSelection
             RtlArtifactPath = rtlPath,
             RtlPreviews = previews,
             SelectedCSharpHlsRootId = root.RootId,
+            SelectedView = new(root, graph.Value, previews, rtlText, rtlPath, outputNodeId),
             Diagnostics = Array.AsReadOnly(session.Diagnostics.Where(line => !line.StartsWith("Selected Core C# HLS root ", StringComparison.Ordinal)).Append(
                 "Selected Core C# HLS root " + root.RootId + "; RTL mapping remains " + root.RtlMapping +
                 " and independent verification remains NotRun.").ToArray())

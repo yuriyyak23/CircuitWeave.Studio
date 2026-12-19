@@ -202,7 +202,7 @@ internal sealed class WorkspaceLoadCoordinator(
                  expectedDesign.RamPhysicalPins != reopened.RamPhysicalPins ||
                  expectedDesign.RankedReportSha256 != reopened.RankedReportSha256 ||
                  expectedDesign.RankingLineageSha256 != reopened.RankingLineageSha256 ||
-                 expectedDesign.RamRetentionLocator?.LocatorSha256() != reopened.RamRetentionLocator?.LocatorSha256() ||
+                 !CSharpHlsVariantPin.SameLocator(expectedDesign.RamRetentionLocator, reopened.RamRetentionLocator) ||
                  expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
                  !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,
                      StringComparison.OrdinalIgnoreCase)))

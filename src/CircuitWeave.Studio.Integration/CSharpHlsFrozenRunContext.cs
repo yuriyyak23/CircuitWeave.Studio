@@ -173,10 +173,55 @@ public sealed class StudioCSharpHlsFrozenRunContext
         // The pair reader already checks the exact session digest, mode and expected identity.
         if (!CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, result, RequestedMode,
                 RequestPins, out var pair, out _) || pair is null || pair.Session != ExpectedSession ||
-            pair.EffectiveMode != pins.AppliedMode || pair.ResultBytesSha256 != pins.ResultBytesSha256)
+            pair.ReportedMode != pins.AppliedMode || pair.ResultBytesSha256 != pins.ResultBytesSha256)
             throw new InvalidDataException("Policy sidecars differ from the pinned run or requested mode.");
         Selection.OperationToken.ThrowIfCancellationRequested();
         return pair;
+    }
+
+    /// <summary>Correlates a producer observation to independently supplied launch pins.
+    /// No current Core schema grants publication. A matching diagnostic stays blocked.</summary>
+    public StudioRunPolicyRouteStatus InspectAttempt(StudioPolicyAttemptIdentity expected,
+        StudioPolicyAttemptObservation observed, StudioRunSelectionIdentity current,
+        ReadOnlySpan<byte> resultBytes)
+    {
+        Selection.OperationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(observed);
+        static bool Sha(string? pin) => CSharpHlsRunPolicyCompatibility.IsLowerSha256(pin);
+        if (resultBytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes)
+            throw new InvalidDataException("Policy response exceeds the diagnostic reader bound.");
+        byte[] frozen = resultBytes.ToArray();
+        if (current != Selection || observed.Identity != expected || !MatchesBytes(frozen, expected.ResultSha256) ||
+            expected.RunId != ExpectedSession.RunId || expected.Attempt == Guid.Empty ||
+            string.IsNullOrWhiteSpace(expected.InvocationId) || expected.InvocationId.Length > 256 ||
+            expected.InvocationId.Any(char.IsControl) ||
+            expected.RequestedMode != RequestedMode || expected.Request != RequestPins ||
+            !Sha(expected.PolicySha256) || !Sha(expected.ResultSha256) ||
+            expected.ManifestSha256 is not null && !Sha(expected.ManifestSha256) ||
+            observed.ReportedEffectiveMode is { } reported && reported != RequestedMode ||
+            observed.IndependentReceiptPins.IsDefault || observed.IndependentReceiptPins.Length > 64 ||
+            observed.IndependentReceiptPins.Any(pin => !Sha(pin)) ||
+            observed.IndependentReceiptPins.Distinct(StringComparer.Ordinal).Count() != observed.IndependentReceiptPins.Length)
+            throw new InvalidDataException("Policy attempt, invocation or producer pins differ from the frozen request.");
+
+        // Only the existing diagnostic readers can construct a meaningful
+        // observation today. A new success schema requires a producer-owned reader.
+        using var document = System.Text.Json.JsonDocument.Parse(frozen,
+            new System.Text.Json.JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
+        var parsed = StudioPolicyRefusal.Read(document.RootElement, RequestPins.RequestSha256,
+            RequestPins.ProducerImageSha256, RequestPins.ProducerSourceSnapshotSha256);
+        if (observed is not { Decision: "Refused", ReportedEffectiveMode: null,
+                Identity.ManifestSha256: null, Refusal: { } refusal, Pair: null } ||
+            parsed != refusal || parsed.Attempt is null || !document.RootElement.GetProperty("refusal").GetProperty("semanticProfile")
+                .ValueEquals(RequestPins.SemanticProfile) ||
+            refusal.RequestedMode != RequestedMode || refusal.RequestSha256 != RequestPins.RequestSha256 ||
+            refusal.SnapshotSha256 != RequestPins.SnapshotSha256 || refusal.Attempt != expected.Attempt ||
+            refusal.SessionSha256 != RequestPins.SessionBytesSha256 || refusal.PolicySha256 != expected.PolicySha256 ||
+            !Sha(refusal.AttemptSha256))
+            throw new InvalidDataException("Unsupported or unbound run policy observation.");
+        Selection.OperationToken.ThrowIfCancellationRequested();
+        return StudioRunPolicyRouteStatus.PolicyPublicationUnavailable;
     }
 
     private static StudioFrozenRunRefusal? Validate(StudioCSharpHlsValidationMode? mode,
@@ -228,3 +273,13 @@ public sealed class StudioCSharpHlsFrozenRunContext
 public sealed record StudioRunPolicyPublicationPins(string RunId, StudioCSharpHlsValidationMode RequestedMode,
     StudioCSharpHlsValidationMode AppliedMode, string ManifestSha256, string SessionArtifactId,
     string ResultArtifactId, string ResultBytesSha256);
+
+// Local adapter input, never serialized as a replacement Core wire contract.
+public sealed record StudioPolicyAttemptIdentity(StudioRunPolicyRequestPins Request,
+    string InvocationId, string RunId, Guid Attempt, StudioCSharpHlsValidationMode RequestedMode,
+    string PolicySha256, string ResultSha256, string? ManifestSha256);
+
+public sealed record StudioPolicyAttemptObservation(StudioPolicyAttemptIdentity Identity,
+    string Decision, StudioCSharpHlsValidationMode? ReportedEffectiveMode,
+    StudioPolicyRefusal? Refusal, StudioRunPolicyPair? Pair,
+    System.Collections.Immutable.ImmutableArray<string> IndependentReceiptPins);

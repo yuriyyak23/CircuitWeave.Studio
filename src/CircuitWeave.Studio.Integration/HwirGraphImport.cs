@@ -11,6 +11,7 @@ namespace CircuitWeave.Studio.Integration;
 /// </summary>
 public sealed class HwirGraphImport : IStudioGraphReader
 {
+    internal static string OperationId(string moduleId, string localId) => $"hwir:{moduleId}:{localId}";
     public async Task<StudioLoadResult<StudioGraphSnapshot>> ReadAsync(
         string graphPath, CancellationToken cancellationToken = default)
     {
@@ -112,7 +113,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     cancellationToken.ThrowIfCancellationRequested();
                     string? id = Text(op, "id");
                     if (string.IsNullOrWhiteSpace(id)) continue;
-                    string nodeId = $"hwir:{moduleId}:{id}";
+                    string nodeId = OperationId(moduleId, id);
                     string? opcode = Text(op, "opcode");
                     string? outputPort = Text(op, "outputPort");
                     bool isWire = op.TryGetProperty("wireType", out JsonElement wireType) && wireType.ValueKind == JsonValueKind.Object;
@@ -154,7 +155,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     bool isPort = declaredPorts.ContainsKey(name);
                     // Repeated/ambiguous/absent references are not guessed.
                     if (isOp == isPort) return null;
-                    return isOp ? $"hwir:{moduleId}:{name}" : $"port:{moduleId}:{name}";
+                    return isOp ? OperationId(moduleId, name) : $"port:{moduleId}:{name}";
                 }
 
                 foreach (JsonElement op in wires.EnumerateArray())
@@ -162,7 +163,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     cancellationToken.ThrowIfCancellationRequested();
                     string? id = Text(op, "id");
                     if (string.IsNullOrWhiteSpace(id)) continue;
-                    string destination = $"hwir:{moduleId}:{id}";
+                    string destination = OperationId(moduleId, id);
                     if (op.TryGetProperty("operands", out JsonElement operands))
                     {
                         if (operands.ValueKind != JsonValueKind.Array ||

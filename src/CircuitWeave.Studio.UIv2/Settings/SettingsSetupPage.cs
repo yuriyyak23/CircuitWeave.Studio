@@ -56,9 +56,17 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
         DensityMetrics density = DensityMetrics.For(d.Density);
         int spacing = density.SettingsSpacing;
         UiUserPreferences defaultAppearance = SettingsWizardDraftPolicy.ResetAppearance(d);
-        Element Choice(string title, bool active, Action choose) =>
-            Button((active ? "● " : "○ ") + title, choose)
-                .IsEnabled(!saving).AutomationName(SettingsUiStrings.ChoiceAutomationName(title, active, d.Language));
+        Element Choice(string title, UiCSharpHlsModePreference preference)
+        {
+            bool active = d.CSharpHlsRequestedMode == preference;
+            var requested = RunPolicyPresentation.ToCoordinatorMode(preference);
+            bool connected = requested is null || RunPolicyPresentation.Modes.Contains(requested.Value);
+            return Button((active ? "● " : "○ ") + title, () =>
+                {
+                    if (connected) Change(d with { CSharpHlsRequestedMode = preference });
+                }).IsEnabled(!saving && connected)
+                .AutomationName(SettingsUiStrings.ChoiceAutomationName(title, active, d.Language));
+        }
         Element field(string title, string? path, string kind) =>
             VStack(4,
                 TextBlock(title).Bold(),
@@ -177,15 +185,10 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 TextBlock(T("A preference is not evidence or approval. P/E/Q remain blocked until a compatible Core/HardwareBridge route is published; no automatic fallback.",
                     "Настройка не является доказательством или разрешением. P/E/Q заблокированы до совместимого маршрута Core/HardwareBridge; автоматического перехода нет.")).FontSize(12).TextWrapping(TextWrapping.Wrap),
                 VStack(6,
-                    Choice(T("Legacy strict", "Старый строгий маршрут"),
-                        d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.LegacyStrict,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.LegacyStrict })),
-                    Choice("Prototype", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Prototype,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Prototype })),
-                    Choice("Engineering", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Engineering,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Engineering })),
-                    Choice("Qualification", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Qualification,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Qualification }))),
+                    Choice(T("Legacy strict", "Старый строгий маршрут"), UiCSharpHlsModePreference.LegacyStrict),
+                    Choice("Prototype", UiCSharpHlsModePreference.Prototype),
+                    Choice("Engineering", UiCSharpHlsModePreference.Engineering),
+                    Choice("Qualification", UiCSharpHlsModePreference.Qualification)),
                 TextBlock(T("Selected request: ", "Выбранный запрос: ") +
                     RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
                     " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)).TextWrapping(TextWrapping.Wrap),

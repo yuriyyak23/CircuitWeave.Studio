@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -101,7 +102,15 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
         try
         {
             StudioLoadResult<StudioWorkspaceSession> result = await _load(_projectPath, source.Token).ConfigureAwait(false);
+            source.Token.ThrowIfCancellationRequested();
+            var candidate = result.Success ? result.Value : null;
+            if (candidate is not null && !string.Equals(Path.GetFullPath(candidate.ProjectPath), _projectPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new InvalidDataException("Reload returned a different publication path.");
             StudioWorkspaceReloadEventArgs? report = null;
+            using (var tree = candidate is null ? null : StudioSecureFileTree.Open(Path.GetDirectoryName(_projectPath)!))
+            using (var pointer = candidate is null ? null :
+                await StudioWorkspaceLoader.HoldManifestAsync(tree!, candidate, source.Token).ConfigureAwait(false))
             lock (_gate)
             {
                 if (_disposed || source.IsCancellationRequested || generation != _generation)
@@ -119,6 +128,7 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
                 }
                 if (report is not null) _notifications.Enqueue(report);
             }
+            // Never keep a publisher locked while invoking arbitrary subscribers.
             if (report is not null) DrainNotifications();
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
