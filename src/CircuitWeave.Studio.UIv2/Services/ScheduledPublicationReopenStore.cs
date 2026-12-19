@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 using CircuitWeave.Studio.UIv2.Settings;
 
 namespace CircuitWeave.Studio.UIv2.Services;
@@ -20,8 +21,8 @@ internal static class ScheduledPublicationReopenStore
         try
         {
             RequireRegularLocation(path);
-            stream = new(path, FileMode.Open, FileAccess.Read,
-                FileShare.Read | FileShare.Delete, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var store = StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
+            stream = store.OpenRegularRead(Path.GetFileName(path));
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
@@ -49,6 +50,7 @@ internal static class ScheduledPublicationReopenStore
         RequireUnlinkedParents(directory);
         if (!Directory.Exists(directory)) return [];
 
+        using var store = StudioSecureFileTree.Open(directory);
         var paths = new List<string>();
         foreach (FileInfo locator in new DirectoryInfo(directory).EnumerateFiles("*.path")
             .Take(MaximumIndexedLocators).OrderByDescending(entry => entry.LastWriteTimeUtc))
@@ -56,9 +58,7 @@ internal static class ScheduledPublicationReopenStore
             token.ThrowIfCancellationRequested();
             try
             {
-                RequireRegularLocation(locator.FullName);
-                await using FileStream stream = new(locator.FullName, FileMode.Open, FileAccess.Read,
-                    FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await using FileStream stream = store.OpenRegularRead(locator.Name);
                 if (stream.Length is < 1 or > MaximumLocatorBytes) continue;
                 byte[] bytes = new byte[(int)stream.Length];
                 await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
@@ -88,6 +88,7 @@ internal static class ScheduledPublicationReopenStore
         RequireUnlinkedParents(directory);
         Directory.CreateDirectory(directory);
         RequireUnlinkedParents(directory);
+        using var store = StudioSecureFileTree.Open(directory);
         string pending = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
         bool created = false;
         try

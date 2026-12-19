@@ -295,7 +295,8 @@ public static partial class CSharpHlsProducerHost
                 receipt.ProducerIdentitySha256, receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256,
                 receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256,
                 receipt.ManifestSha256, lineage.ArchitectureManifest, lineage.HwirManifest)
-                { PublicationFormat = saved.PublicationFormat, Selection = saved.PhysicalPins?.Selection }
+                { PublicationFormat = saved.PublicationFormat, Selection = saved.PhysicalPins?.Selection,
+                    SavedRtlSha256 = design.RtlSha256 }
         };
     }
 

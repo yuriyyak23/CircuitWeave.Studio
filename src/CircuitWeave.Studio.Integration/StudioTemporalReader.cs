@@ -18,6 +18,9 @@ public static class StudioTemporalReader
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 32, AllowDuplicateProperties = false });
         var root = doc.RootElement;
+        StudioArchitectureCapabilities.Fields(root, "schema status requestSha256 snapshotSha256 producerImageSha256 " +
+            "producerSourceSnapshotSha256 scheduleSha256 semanticId birId choices reason maximumEnabledEdges timingUnit " +
+            "variants evidenceScope verification targetMeasurements publication policy");
         string? Field(string key) => root.GetProperty(key).GetString();
         bool Pin(string key, string expected) => string.Equals(Field(key), expected, StringComparison.OrdinalIgnoreCase);
         Require(Field("schema") == "circuitweave.temporal-structural/v1" &&
@@ -40,6 +43,7 @@ public static class StudioTemporalReader
         string previousOpcode = "";
         foreach (var choice in choices.EnumerateArray())
         {
+            StudioArchitectureCapabilities.Fields(choice, "opcode issues refusal");
             string opcode = choice.GetProperty("opcode").GetString() ?? "";
             int issues = choice.GetProperty("issues").GetInt32();
             string? refusal = choice.GetProperty("refusal").GetString();
@@ -61,6 +65,8 @@ public static class StudioTemporalReader
         bool feasible = false;
         foreach (var variant in variants.EnumerateArray())
         {
+            StudioArchitectureCapabilities.Fields(variant,
+                "opcode invocation status diagnostics hwirSha256 architecture slotReservation partialHwir");
             string opcode = variant.GetProperty("opcode").GetString() ?? "";
             Require(opcode == eligible[lines.Count] && seen.Add(opcode));
             var invocation = variant.GetProperty("invocation").GetGuid();
@@ -77,6 +83,9 @@ public static class StudioTemporalReader
                     variant.GetProperty("partialHwir").ValueKind == JsonValueKind.Null);
                 var architecture = variant.GetProperty("architecture");
                 var reservation = variant.GetProperty("slotReservation");
+                string? design = architecture.GetProperty("sourceDesignDigest").GetString();
+                Require(Digest(design) && reservation.GetProperty("feasible").GetBoolean() &&
+                    reservation.GetProperty("reservedCycles").GetInt32() == 1);
                 var bindings = architecture.GetProperty("bindings");
                 int count = issuesByOpcode[opcode];
                 int period = architecture.GetProperty("timing").GetProperty("latencyCycles").GetInt32();
@@ -98,11 +107,12 @@ public static class StudioTemporalReader
                         binding.GetProperty("physicalOperationId").GetString() == "cw_shared_fu" &&
                         binding.GetProperty("logicalOperationId").GetString() is { Length: > 0 } id && operations.Add(id));
                 }
-                timing = $" · {count} issues · latency and II {period} enabled edges";
+                timing = $" · {count} issues on cw_shared_fu · latency and II {period} enabled edges" +
+                    $"\nSource design {design}";
                 feasible = true;
             }
             string? partial = variant.GetProperty("partialHwir").GetString();
-            Require(partial is null || Digest(partial));
+            Require(partial is null || Digest(partial) && (hwir is null || partial == hwir));
             if (status != "CandidateOnly")
             {
                 Require(variant.GetProperty("architecture").ValueKind == JsonValueKind.Null &&
@@ -126,8 +136,9 @@ public static class StudioTemporalReader
         }
         Require(Field("status") == (feasible ? "CandidateOnly" : "Refused") && exitCode == (feasible ? 0 : 2) &&
             Field("reason") == (feasible ? null : eligible.Count > 0 ? "physicalLoweringRefused" : "noEligibleOpcode"));
-        return $"Temporal · {Field("status")} · ≤ {bound} enabled edges\n" +
-            $"Snapshot {snapshot}\nBIR {Field("birId")}\nSchedule {schedule}\n{Field("reason")}" +
+        return $"Temporal HWIR · {Field("status")} · ≤ {bound} enabled edges · single shared unit\n" +
+            $"Interface schedule only · no overlapping pipeline or measured timing established\n" +
+            $"Snapshot {snapshot}\nSemantic {Field("semanticId")}\nBIR {Field("birId")}\nSchedule {schedule}\n{Field("reason")}" +
             (feasible ? "" : "\n") +
             string.Join("\n", lines.Concat(reasons)) + "\nPublication, verification and target measurements · NotRun";
     }

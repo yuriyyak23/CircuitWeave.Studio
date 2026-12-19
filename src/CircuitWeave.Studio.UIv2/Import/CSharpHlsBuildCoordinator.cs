@@ -156,7 +156,9 @@ internal static class CSharpHlsBuildCoordinator
             }
         }
 
-        public void Dispose()
+        public void Dispose() => Clear();
+
+        internal void Clear()
         {
             lock (gate)
             {
@@ -184,7 +186,13 @@ internal static class CSharpHlsBuildCoordinator
                 !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(capture.CaptureBytes)),
                     receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained capture or SDK runtime identity changed.");
-            return capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+            lock (gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(frozen, capture))
+                    throw new InvalidDataException("The selected capture was released during replay.");
+                return capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+            }
         }
     }
 
@@ -335,11 +343,12 @@ internal static class CSharpHlsBuildCoordinator
         ReadOnlyMemory<byte> request, CSharpHlsMemoryBirInput intent,
         Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken token,
         StudioCSharpHlsValidationMode? requestedMode,
-        Func<CSharpHlsProducerHost.RamExplorationRun, Task<StudioRamStructuralReport.Variant?>>? choose = null)
+        Func<CSharpHlsProducerHost.RamExplorationRun, Task<StudioRamStructuralReport.Variant?>>? choose = null,
+        CSharpHlsProjectCaptureHostReceipt? captureReceipt = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
-            producerProfile, hostProfile, request, token, memoryBir: intent), token).ConfigureAwait(false);
+            producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent), token).ConfigureAwait(false);
         return await RunAfterApprovalAsync(preview, approve, token,
             (run, grant, ct) => CSharpHlsProducerHost.ExploreRamAsync(run, grant, cancellationToken: ct,
                 choose: choose))
@@ -350,12 +359,12 @@ internal static class CSharpHlsBuildCoordinator
         CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
         ReadOnlyMemory<byte> request, CSharpHlsMemoryBirInput intent,
         Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken token,
-        StudioCSharpHlsValidationMode? requestedMode)
+        StudioCSharpHlsValidationMode? requestedMode, CSharpHlsProjectCaptureHostReceipt? captureReceipt = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(intent);
         await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
-            producerProfile, hostProfile, request, token, memoryBir: intent), token).ConfigureAwait(false);
+            producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent), token).ConfigureAwait(false);
         if (intent.StopAfterBir)
             return (await RunAfterApprovalAsync(preview, approve, token, RunStageAsync), null);
         var candidate = await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync);
@@ -395,7 +404,9 @@ internal static class CSharpHlsBuildCoordinator
         where TResult : class
     {
         cancellationToken.ThrowIfCancellationRequested();
-        bool accepted = await approve(preview).WaitAsync(cancellationToken).ConfigureAwait(false);
+        // Production approvals dispatch with the operation token and hide on
+        // cancellation. Keep the preview alive until that callback has drained.
+        bool accepted = await approve(preview).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!accepted) return null;
         var result = await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);

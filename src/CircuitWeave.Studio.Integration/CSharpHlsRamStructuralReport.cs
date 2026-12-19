@@ -125,6 +125,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         StudioRamBudget PhysicalOperators, Bounds Timing, int DeclaredInitiationIntervalCeilingEnabledEdges,
         ImmutableArray<Pool> ChannelPools, ImmutableArray<StudioRamUnitReservation> UnitReservations)
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ImmutableArray<StudioRamMemoryReservation>? MemoryReservations { get; init; }
     }
     public sealed record Refusal(string Selection, string Reason, StudioRamBudget? Required,

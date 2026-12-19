@@ -4,7 +4,13 @@ namespace CircuitWeave.Studio.Integration;
 
 public static class StudioArchitectureCapabilities
 {
+    public sealed record Limits(int MaximumPublishedBankElements, int MaximumSearchSeconds,
+        int TemporalMinimumEnabledEdges, int TemporalMaximumEnabledEdges);
+
     public static void Validate(ReadOnlyMemory<byte> bytes)
+        => _ = ReadLimits(bytes);
+
+    public static Limits ReadLimits(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid architecture capabilities size.");
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
@@ -26,13 +32,13 @@ public static class StudioArchitectureCapabilities
         Match(ranked, "resume", "Bir");
         Match(ranked, "exactReplay", "Hwir");
         Match(ranked, "executionModel", "TransactionFsm");
-        Number(ranked, "maximumSearchSeconds", 300);
+        int seconds = Positive(ranked, "maximumSearchSeconds");
         Match(ranked, "priorities", "--ram-priorities");
         Match(ranked, "separator", ",");
         Match(ranked, "direction", "Minimize");
         Match(ranked, "selection", "boundedParetoLexicographic");
         Match(ranked, "searchContract", "circuitweave.ram-structural-capabilities/v3");
-        Number(ranked, "maximumBankElements", 16);
+        int bankElements = Positive(ranked, "maximumBankElements");
         var objectives = ranked.GetProperty("objectives");
         string[] names = ["hwirNodes", "operations", "registers", "muxes", "maximumEnabledEdges", "declaredInitiationIntervalCeilingEnabledEdges"];
         string[] units = ["nodes", "operations", "registers", "muxes", "enabledEdges", "enabledEdges"];
@@ -53,8 +59,9 @@ public static class StudioArchitectureCapabilities
         Match(temporal, "stopAfter", "hwir");
         Match(temporal, "schedule", "interfaceOnly");
         Match(temporal, "bound", "--temporal-max-edges");
-        Number(temporal, "minimum", 4);
-        Number(temporal, "maximum", 18);
+        int minimum = Positive(temporal, "minimum");
+        int maximum = Positive(temporal, "maximum");
+        if (minimum > maximum) throw new InvalidDataException("Invalid temporal capability range.");
         Number(temporal, "roots", 1);
         Match(temporal, "order", "enabledEdgesThenOpcode");
         Match(temporal, "checkpoint", "Unsupported");
@@ -63,14 +70,23 @@ public static class StudioArchitectureCapabilities
         if (opcodes.ValueKind != JsonValueKind.Array || opcodes.GetArrayLength() != expected.Length ||
             !opcodes.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null).SequenceEqual(expected))
             throw new InvalidDataException("Invalid temporal opcodes.");
+        return new(bankElements, seconds, minimum, maximum);
     }
 
-    private static void Fields(JsonElement element, string fields)
+    private static int Positive(JsonElement element, string name)
+    {
+        var value = element.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int actual) || actual <= 0)
+            throw new InvalidDataException("Invalid architecture capability: " + name);
+        return actual;
+    }
+
+    internal static void Fields(JsonElement element, string fields)
     {
         string[] expected = fields.Split(' ');
         if (element.ValueKind != JsonValueKind.Object || element.EnumerateObject().Count() != expected.Length ||
             expected.Any(name => !element.TryGetProperty(name, out _)))
-            throw new InvalidDataException("Invalid architecture capabilities fields.");
+            throw new InvalidDataException("Unexpected or missing architecture contract fields.");
     }
 
     private static void Match(JsonElement element, string name, string expected)

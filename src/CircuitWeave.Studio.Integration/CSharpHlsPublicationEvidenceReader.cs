@@ -152,7 +152,7 @@ public static class CSharpHlsPublicationEvidenceReader
         string? snapshotDirectory = SnapshotDirectory(evidenceArtifact.Artifact.RelativePath);
         CheckArtifact(session, sourceInventory, StudioArtifactKind.SourceInventory, ref snapshotDirectory);
         CheckArtifact(session, capturedSources, StudioArtifactKind.CapturedSources, ref snapshotDirectory);
-        ValidateSourceArtifactBindings(ReadArtifactBytes(session, sourceInventory, StudioArtifactKind.SourceInventory),
+        ValidateFrozenSourceArtifactBindings(ReadArtifactBytes(session, sourceInventory, StudioArtifactKind.SourceInventory),
             ReadArtifactBytes(session, capturedSources, StudioArtifactKind.CapturedSources),
             sourceInventory.Sha256, captureSha);
         CheckArtifact(session, sourceClassification, StudioArtifactKind.CandidateRunProvenance, ref snapshotDirectory);
@@ -890,6 +890,16 @@ public static class CSharpHlsPublicationEvidenceReader
     /// <summary>Verifies the manifest-pinned inventory/captured-bytes relationship before either artifact is used as producer evidence.</summary>
     public static void ValidateSourceArtifactBindings(ReadOnlyMemory<byte> inventoryBytes, ReadOnlyMemory<byte> capturedBytes,
         string inventorySha256, string? expectedCaptureSha256)
+    {
+        if (inventoryBytes.Length is < 1 or > MaximumSourceArtifactsBytes ||
+            capturedBytes.Length is < 1 or > MaximumSourceArtifactsBytes)
+            throw new InvalidDataException("C# HLS source artifacts exceed their byte bounds.");
+        ValidateFrozenSourceArtifactBindings(inventoryBytes.ToArray(), capturedBytes.ToArray(),
+            inventorySha256, expectedCaptureSha256);
+    }
+
+    private static void ValidateFrozenSourceArtifactBindings(ReadOnlyMemory<byte> inventoryBytes,
+        ReadOnlyMemory<byte> capturedBytes, string inventorySha256, string? expectedCaptureSha256)
     {
         if (expectedCaptureSha256 is not null && !Digest(expectedCaptureSha256))
             throw new InvalidDataException("C# HLS publication capture SHA-256 is invalid.");

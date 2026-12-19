@@ -6,6 +6,11 @@ namespace CircuitWeave.Studio.Integration;
 public enum StudioCompiledDesignCatalogKind { SourceOnly, ManifestDefault, CSharpHlsDesignIndex }
 public enum StudioCatalogArtifactPinStatus { Pinned, Unpinned, Unavailable }
 public enum StudioCompiledDesignStatus { StructuralPreview, CandidateHwirPublished, NeedsContract, Refused }
+public enum StudioVariantCompilationOutcome { StructuralPreview, HwirOnly, HwirAndRtlCandidate, NeedsContract, Refused }
+public sealed record StudioStructuralMetric(string Name, long Baseline, long Candidate)
+{
+    public long Delta => Candidate - Baseline;
+}
 
 // The manifest byte hash is the publication revision. A design ID is local to
 // this exact revision, not a path, root ordinal, execution selector or cache key
@@ -100,6 +105,52 @@ public sealed record StudioCompiledDesign(
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
+
+    // Publication status describes the producer's output. A refused or unrun
+    // RTL stage must remain visible even when the HWIR candidate is usable.
+    public StudioVariantCompilationOutcome CompilationOutcome => Status switch
+    {
+        StudioCompiledDesignStatus.StructuralPreview => StudioVariantCompilationOutcome.StructuralPreview,
+        StudioCompiledDesignStatus.NeedsContract => StudioVariantCompilationOutcome.NeedsContract,
+        StudioCompiledDesignStatus.Refused => StudioVariantCompilationOutcome.Refused,
+        StudioCompiledDesignStatus.CandidateHwirPublished when
+            RtlStatus == "CandidateOnly" && Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned }
+            => StudioVariantCompilationOutcome.HwirAndRtlCandidate,
+        StudioCompiledDesignStatus.CandidateHwirPublished => StudioVariantCompilationOutcome.HwirOnly,
+        _ => throw new InvalidDataException("Unknown compilation outcome.")
+    };
+
+    // Structural quantities are producer declarations. Missing quantities
+    // remain absent; no target measurements are derived from these values.
+    public static IReadOnlyList<StudioStructuralMetric> CompareStructural(
+        StudioCompiledDesign baseline, StudioCompiledDesign candidate)
+    {
+        List<StudioStructuralMetric> metrics = [];
+        if (baseline.PhysicalVariant is null || candidate.PhysicalVariant is null)
+            return metrics;
+        if (baseline.RamArchitecture is { } a && candidate.RamArchitecture is { } b)
+        {
+            if (CompiledDesignCatalog.RamComparisonBlocker(baseline, candidate) is not null)
+                return metrics;
+            metrics.Add(new("Operations", a.Metrics.Operations, b.Metrics.Operations));
+            metrics.Add(new("Shared units", a.Metrics.SharedUnits, b.Metrics.SharedUnits));
+            metrics.Add(new("Operand muxes", a.Metrics.OperandMuxes, b.Metrics.OperandMuxes));
+            metrics.Add(new("Registers", a.Metrics.Registers, b.Metrics.Registers));
+        }
+        else if (baseline.Lineage is not { } x || candidate.Lineage is not { } y ||
+            baseline.RootId != candidate.RootId || baseline.ProfileId != candidate.ProfileId ||
+            x.SemanticId != y.SemanticId || x.BirId != y.BirId ||
+            string.IsNullOrEmpty(baseline.ScheduledRequestSha256) ||
+            baseline.ScheduledRequestSha256 != candidate.ScheduledRequestSha256 ||
+            string.IsNullOrEmpty(baseline.ScheduledSnapshotSha256) ||
+            baseline.ScheduledSnapshotSha256 != candidate.ScheduledSnapshotSha256)
+            return metrics;
+        if (baseline.LatencyCycles is { } l && candidate.LatencyCycles is { } r)
+            metrics.Add(new("Declared latency cycles", l, r));
+        if (baseline.InitiationIntervalCycles is { } i && candidate.InitiationIntervalCycles is { } j)
+            metrics.Add(new("Declared initiation interval", i, j));
+        return metrics.AsReadOnly();
+    }
 
     public StudioPhysicalVariantIdentity? PhysicalVariant
     {

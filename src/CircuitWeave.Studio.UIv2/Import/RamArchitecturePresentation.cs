@@ -112,9 +112,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             if (data.Length is < 2 or > 4096 || !System.Numerics.BitOperations.IsPow2(data.Length) ||
                 image.GetProperty("initialBytesSha256").GetString() != sha)
                 throw new InvalidDataException("RAM image depth or SHA-256 differs from the declared input.");
-            if (cyclic && data.Length > 16)
-                throw new InvalidDataException($"RAM image depth {data.Length} exceeds the cyclic Studio limit of 16. Core SDK register banks support up to 32.");
-            return $"{data.Length} bytes · {sha}";
+            return $"{data.Length} bytes · {sha}" +
+                (cyclic ? " · cyclic bank depth subject to Core admission" : "");
         }
         bool multiple = row.TryGetProperty("additionalImages", out var extra) && extra.ValueKind != JsonValueKind.Null;
         var images = new StringBuilder(Image(row, structuralSearch || multiple));

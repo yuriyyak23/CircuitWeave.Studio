@@ -10,39 +10,68 @@ namespace CircuitWeave.Studio.UIv2.Services;
 internal sealed class PublicationCommitLease : IDisposable
 {
     private readonly List<IDisposable> _handles = [];
+    private CancellationTokenRegistration _pending;
+    private int _released;
+
+    // While delivery is queued the operation owns cleanup, including shutdown
+    // with an abandoned continuation. Once claimed, only the UI scope releases
+    // handles. Cancellation must never unlock a file during the state swap.
+    public void Claim(CancellationToken token)
+    {
+        _pending.Dispose();
+        token.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _released) != 0, this);
+    }
 
     public static Task<PublicationCommitLease> AcquireAsync(StudioWorkspaceSession session,
-        bool preparedScalar, CancellationToken token) => Task.Run(async () =>
+        CancellationToken token) => Task.Run(async () =>
     {
         var lease = new PublicationCommitLease();
         try
         {
-            var tree = StudioSecureFileTree.Open(Path.GetDirectoryName(session.ProjectPath)!);
-            lease._handles.Add(tree);
+            token.ThrowIfCancellationRequested();
+            var directories = new Dictionary<string, StudioSecureFileTree>(StringComparer.Ordinal);
+            StudioSecureFileTree HoldDirectory(string path)
+            {
+                if (directories.TryGetValue(path, out var existing)) return existing;
+                token.ThrowIfCancellationRequested();
+                // OpenRegularRead releases intermediate directory handles. Retain
+                // each ancestor first so a rename cannot redirect a descendant.
+                var missing = new Stack<string>();
+                for (string? current = path; current is not null && !Path.EndsInDirectorySeparator(current)
+                    && !directories.ContainsKey(current); current = Path.GetDirectoryName(current))
+                    missing.Push(current);
+                while (missing.TryPop(out string? component))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var opened = StudioSecureFileTree.Open(component);
+                    lease._handles.Add(opened);
+                    directories.Add(component, opened);
+                }
+                return directories[path];
+            }
+            var tree = HoldDirectory(Path.GetDirectoryName(session.ProjectPath)!);
             await PinAsync(tree, Path.GetFileName(session.ProjectPath), session.ProjectManifestSha256,
                 StudioJson.MaxProjectBytes, null).ConfigureAwait(false);
             if (session.DesignCatalog is { DefaultDesign: { } key } catalog &&
                 catalog.Find(key)?.RamRecordSha256 is { } recordSha)
             {
-                var package = StudioSecureFileTree.Open(Path.GetDirectoryName(
+                var package = HoldDirectory(Path.GetDirectoryName(
                     Path.GetDirectoryName(session.ProjectPath)!)!);
-                lease._handles.Add(package);
                 await PinAsync(package, "variant.cw-ram", recordSha, 4 * 1024 * 1024, null)
                     .ConfigureAwait(false);
             }
-            // Scalar admission may precede receipt persistence and approval. Check
-            // the original bytes without re-parsing the publication or its graph.
-            var selected = session.SelectedCSharpHlsRootId is { } id
-                ? session.CSharpHlsDesignIndex?.Roots.Single(root => root.RootId == id)
-                : null;
+            // The accepted session also exposes bindings, evidence and previews,
+            // including publications without a selected C# root.
             foreach (var item in session.Artifacts)
             {
-                if (!preparedScalar && item.Artifact.Id != selected?.HwirArtifactId &&
-                    item.Artifact.Id != selected?.RtlArtifactId) continue;
+                HoldDirectory(Path.GetDirectoryName(item.AbsolutePath)!);
                 await PinAsync(tree, item.Artifact.RelativePath, item.ActualSha256, item.ActualSize,
                     item.ActualSize).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
+            lease._pending = token.UnsafeRegister(static state =>
+                ((PublicationCommitLease)state!).Release(), lease);
             return lease;
 
             async Task PinAsync(StudioSecureFileTree directory, string relativePath, string? expected, long maximum, long? size)
@@ -66,6 +95,13 @@ internal sealed class PublicationCommitLease : IDisposable
 
     public void Dispose()
     {
+        _pending.Dispose();
+        Release();
+    }
+
+    private void Release()
+    {
+        if (Interlocked.Exchange(ref _released, 1) != 0) return;
         List<Exception>? failures = null;
         for (int i = _handles.Count - 1; i >= 0; i--)
         {

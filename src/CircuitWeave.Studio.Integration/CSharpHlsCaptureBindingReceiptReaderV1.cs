@@ -45,8 +45,7 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
-    // requestBytes must be the caller's frozen private bytes, not a path or a
-    // mutable buffer shared with an external producer. Optional absence is not success.
+    // Optional absence is not success.
     public static StudioCSharpHlsCaptureBindingReadResultV1 Read(
         ReadOnlySpan<byte> receiptBytes, string? expectedReceiptSha256,
         ReadOnlyMemory<byte> requestBytes, StudioCSharpHlsCaptureBindingExpectedV1 expected,
@@ -104,7 +103,10 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
 
     private static void VerifyRequest(ReadOnlyMemory<byte> bytes, StudioCSharpHlsCaptureBindingExpectedV1 expected)
     {
-        if (bytes.Length is < 1 or > StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes || Sha(bytes.Span) != expected.RequestSha256)
+        if (bytes.Length is < 1 or > StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes)
+            throw new InvalidDataException("Frozen request byte pin mismatch.");
+        bytes = bytes.ToArray();
+        if (Sha(bytes.Span) != expected.RequestSha256)
             throw new InvalidDataException("Frozen request byte pin mismatch.");
         if (!Enum.IsDefined(expected.RequestForm))
             throw new InvalidDataException("Unknown capture binding request form.");

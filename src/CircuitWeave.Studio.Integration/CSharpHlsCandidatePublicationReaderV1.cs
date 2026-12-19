@@ -74,6 +74,14 @@ public static class CSharpHlsCandidatePublicationReaderV1
         Bound(candidateHandoffBytes, 12 * 1024 * 1024, "candidate handoff");
         ValidateExpected(expected);
 
+        // ReadOnlyMemory may still be backed by caller-owned mutable storage.
+        // Hash and parse the same private bounded copies.
+        runManifestBytes = runManifestBytes.ToArray();
+        requestBytes = requestBytes.ToArray();
+        cscInputCaptureBytes = cscInputCaptureBytes.ToArray();
+        roslynResultBytes = roslynResultBytes.ToArray();
+        candidateHandoffBytes = candidateHandoffBytes.ToArray();
+
         string manifestSha = Sha256(runManifestBytes.Span);
         string requestSha = Sha256(requestBytes.Span);
         string cscInputsSha = Sha256(cscInputCaptureBytes.Span);

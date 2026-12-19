@@ -51,10 +51,11 @@ public static class CSharpHlsRequestEnvelopeReader
         ArgumentNullException.ThrowIfNull(expected);
         if (!Enum.IsDefined(expected.Form) || !Digest(expected.RequestSha256) || !Digest(expected.CompanionSha256) ||
             (expected.CoreSnapshotSha256 is not null && !Digest(expected.CoreSnapshotSha256)) ||
-            bytes.Length is < 1 or > StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes ||
-            Sha(bytes.Span) != expected.RequestSha256)
+            bytes.Length is < 1 or > StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes)
             throw new InvalidDataException("Request envelope byte identity is invalid.");
-        // Caller must supply a stable private buffer for the duration of this call.
+        bytes = bytes.ToArray();
+        if (Sha(bytes.Span) != expected.RequestSha256)
+            throw new InvalidDataException("Request envelope byte identity is invalid.");
         try
         {
             bool wrapped = expected.Form == StudioCSharpHlsCaptureRequestForm.ExplicitTransition;

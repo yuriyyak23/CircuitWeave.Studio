@@ -75,7 +75,8 @@ internal sealed class ReadOnlyProjectGateway
         if (!Path.IsPathFullyQualified(path) ||
             !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Choose an absolute studio.project.json", nameof(path));
-        return _loader.OpenAsync(path, token);
+        // Opening the no-follow Windows directory chain and manifest is synchronous.
+        return Task.Run(() => _loader.OpenAsync(path, token), token);
     }
 
     public async Task<ProducerPublicationLoad> OpenCSharpHlsAsync(

@@ -26,8 +26,7 @@ public static class CSharpHlsIncomingContextReaderV1
     public const string RequestSchema = "circuitweave.csharp-hls-request/v17";
     public const int MaximumBytes = StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes;
 
-    // Caller owns stable private buffers for this call. No retained byte arrays,
-    // paths opened or request rewrites. The existing legacy execution guards
+    // No paths opened or request rewrites. Existing legacy execution guards
     // intentionally still reject these versions.
     public static StudioCSharpHlsIncomingContextV1 Read(
         ReadOnlyMemory<byte> captureBytes, ReadOnlyMemory<byte> requestBytes,
@@ -40,6 +39,10 @@ public static class CSharpHlsIncomingContextReaderV1
             !Identity(expected.SdkVersion, 64) || !Identity(expected.GraphRoot, 4096) ||
             expected.ProfileId is not ("hwp-scalar-v1" or "hwp-packed-transition-v1"))
             throw new InvalidDataException("Invalid independently pinned incoming context.");
+        if (captureBytes.Length is < 1 or > MaximumBytes || requestBytes.Length is < 1 or > MaximumBytes)
+            throw new InvalidDataException("Incoming context exceeds its byte bound.");
+        captureBytes = captureBytes.ToArray();
+        requestBytes = requestBytes.ToArray();
         VerifyBytes(captureBytes, expected.CaptureBytesSha256);
         VerifyBytes(requestBytes, expected.RequestBytesSha256);
         try

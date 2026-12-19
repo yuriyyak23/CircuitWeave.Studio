@@ -35,12 +35,13 @@ internal sealed record OverviewProps(StudioWorkspaceSession? Session,
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
 {
-    private static string VariantCycles(int? cycles, int? current)
+    private static string ScheduleMetrics(StudioCompiledDesign design, StudioCompiledDesign? current)
     {
-        if (cycles is null) return "—";
-        if (current is null || current == cycles) return cycles.Value.ToString();
-        long delta = (long)cycles.Value - current.Value;
-        return $"{cycles} ({delta:+0;-0} Δ)";
+        var changes = current is null || current.Key == design.Key
+            ? [] : StudioCompiledDesign.CompareStructural(current, design);
+        string values = $"Latency {design.LatencyCycles?.ToString() ?? "—"} cycles · II {design.InitiationIntervalCycles?.ToString() ?? "—"}";
+        return changes.Count == 0 ? values : values + " · " +
+            string.Join(" · ", changes.Select(metric => $"{metric.Name} Δ {metric.Delta:+0;-0;0}"));
     }
 
     private string? _lastFocusedIdentity;
@@ -434,7 +435,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                         ? Border(VStack(5,
                             TextBlock(T("Scheduled architecture")).Bold(),
                             ForEach(catalog.Designs.Where(design => design.Lineage is not null), design => Border(VStack(4,
-                                TextBlock((design.RootId ?? design.Key.DesignId) + " · " + design.Status +
+                                TextBlock((design.RootId ?? design.Key.DesignId) + " · " + design.CompilationOutcome +
                                     (design.ProfileId is null ? "" : " · " + design.ProfileId)).Bold(),
                                 TextBlock(T("Architecture") + ": " + (design.Lineage?.ArchitectureId ?? "unavailable") +
                                     " · " + T("BIR") + ": " + (design.Lineage?.BirId ?? "unavailable")),
@@ -517,16 +518,13 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                 : ForEach(savedVariants, saved => Border(VStack(4,
                                     TextBlock((saved.Design.RootId ?? saved.Design.Key.DesignId) +
                                         (saved.IsCurrent ? " · " + T("current") : " · " + T("saved")) +
-                                        " · " + saved.Design.Status).Bold(),
+                                        " · " + saved.Design.CompilationOutcome).Bold(),
                                     TextBlock(T("Architecture") + ": " + (saved.Design.Lineage?.ArchitectureId ?? "—") +
                                         " · " + T("profile") + ": " + (saved.Design.ProfileId ?? "—")).FontSize(11),
                                     TextBlock(T("Schedule") + ": " + (saved.Design.ScheduleSha256 ?? "—") +
-                                        " · " + T("latency") + ": " + VariantCycles(saved.Design.LatencyCycles,
+                                        " · " + ScheduleMetrics(saved.Design,
                                             savedVariants.FirstOrDefault(item => item.IsCurrent && item.Design.RootId == saved.Design.RootId)
-                                                ?.Design.LatencyCycles) +
-                                        " · II: " + VariantCycles(saved.Design.InitiationIntervalCycles,
-                                            savedVariants.FirstOrDefault(item => item.IsCurrent && item.Design.RootId == saved.Design.RootId)
-                                                ?.Design.InitiationIntervalCycles))
+                                                ?.Design))
                                         .FontSize(11).TextWrapping(TextWrapping.Wrap),
                                     saved.Design.Lineage is { } variantLineage
                                         ? VStack(3, TextBlock(variantLineage.DedicatedForwarding

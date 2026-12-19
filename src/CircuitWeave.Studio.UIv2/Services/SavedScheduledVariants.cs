@@ -82,7 +82,9 @@ internal static class SavedScheduledVariants
         CompiledDesignCatalog? catalog = session.DesignCatalog ?? CompiledDesignCatalog.Project(session);
         return catalog?.Designs.Where(design => design.Status == StudioCompiledDesignStatus.CandidateHwirPublished &&
                 design.Lineage is not null && design.RootId is not null &&
-                design.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned })
+                design.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } &&
+                design.PhysicalVariant is not null &&
+                !string.IsNullOrEmpty(design.ScheduleSha256))
             .ToArray() ?? [];
     }
 
@@ -101,7 +103,9 @@ internal static class SavedScheduledVariants
             if (design.Status != StudioCompiledDesignStatus.CandidateHwirPublished ||
                 design.RootId is null || design.Lineage is null ||
                 design.Hwir is not { PinStatus: StudioCatalogArtifactPinStatus.Pinned } ||
-                design.ProfileId is null)
+                design.ProfileId is null || design.PhysicalVariant is null ||
+                string.IsNullOrEmpty(design.ScheduleSha256) ||
+                string.IsNullOrEmpty(design.ScheduledSnapshotSha256))
                 continue;
             StudioCompiledDesign[] matches = currentCatalog.Designs.Where(item =>
                 item.Status == StudioCompiledDesignStatus.CandidateHwirPublished &&
@@ -109,6 +113,7 @@ internal static class SavedScheduledVariants
                 item.ProfileId == design.ProfileId &&
                 !string.IsNullOrEmpty(item.ScheduledRequestSha256) &&
                 item.ScheduledRequestSha256 == design.ScheduledRequestSha256 &&
+                item.ScheduledSnapshotSha256 == design.ScheduledSnapshotSha256 &&
                 item.RootId == design.RootId && item.Lineage is not null &&
                 item.Lineage.SemanticId == design.Lineage.SemanticId &&
                 item.Lineage.BirId == design.Lineage.BirId &&

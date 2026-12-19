@@ -105,6 +105,10 @@ internal static class RamCatalogPage
                                 $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
                                 $"{variant.Metrics.SharedUnits} shared FU · {variant.Metrics.OperandMuxes} muxes · " +
                                 $"{variant.Metrics.Registers} registers").TextWrapping(TextWrapping.Wrap),
+                            !current && StudioCompiledDesign.CompareStructural(design, entry.Design) is { Count: > 0 } differences
+                                ? TextBlock("Structural change · " + string.Join(" · ", differences.Select(metric =>
+                                    $"{metric.Name} {metric.Delta:+0;-0;0}"))).TextWrapping(TextWrapping.Wrap)
+                                : Empty(),
                             variant.ArchitectureCheckpointSha256 is { } architecture
                                 ? TextBlock($"Architecture checkpoint pin · {architecture}").TextWrapping(TextWrapping.Wrap) : Empty(),
                             current ? TextBlock("Current variant") :

@@ -1289,6 +1289,11 @@ internal sealed class StudioRoot : Component
             setComparisonStatus("Primary pinned from the current admitted session. Choose a secondary publication.");
         }
 
+        WorkspaceLoadCoordinator CreateLoadCoordinator() => new(
+            _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
+            readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync,
+            bindSavedRam: SavedRamVariants.BindAsync, bindPinnedRam: SavedRamVariants.BindPinnedAsync);
+
         async Task OpenComparisonAsync(string candidate)
         {
             using var owned = _rootOperations.TryEnter("OpenComparisonAsync");
@@ -1301,21 +1306,25 @@ internal sealed class StudioRoot : Component
             setComparisonStatus("Independently validating secondary publication…");
             try
             {
-                StudioLoadResult<StudioWorkspaceSession> admitted =
-                    await _gateway.OpenAsync(candidate, ticket.Token);
-                if (!_comparisonGate.IsCurrent(ticket)) return;
-                if (!admitted.Success || admitted.Value is null)
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
+                var token = lifetime.Token;
+                var admitted = await CreateLoadCoordinator().PrepareAsync(new(candidate),
+                    _acceptedWorkspace.Documents, [], token);
+                if (!_comparisonGate.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
+                if (admitted.Prepared is not { Session: { } secondary })
                 {
                     setComparisonStatus("REFUSED secondary · previous admitted pair retained; freshness unknown. " +
                         (admitted.Error ?? "No accepted session."));
                     return;
                 }
                 long nextRevision = (pair.Secondary?.AcceptedRevision ?? 0) + 1;
-                ComparisonPair candidatePair = pair.AcceptSecondary(admitted.Value, nextRevision);
+                ComparisonPair candidatePair = pair.AcceptSecondary(secondary, nextRevision);
                 ComparisonInventory next = await Task.Run(() => ComparisonProjection.Build(
                     new ComparisonScope(candidatePair.Primary!, candidatePair.Secondary!),
-                    ticket.Token), ticket.Token);
-                if (!_comparisonGate.IsCurrent(ticket)) return;
+                    token), token);
+                using var heldSecondary = await PublicationCommitLease.AcquireAsync(secondary, token);
+                heldSecondary.Claim(token);
+                if (!_comparisonGate.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
                 setComparePair(candidatePair);
                 setCompareInventory(next);
                 setPreviewComparison(false);
@@ -1448,10 +1457,7 @@ internal sealed class StudioRoot : Component
                 setMessage("Inspecting publication and validating artifact bytes…");
                 // Retain A's watcher, tools, bindings, tabs and selections
                 // during preparation. Pending state blocks new incompatible launches.
-                var coordinator = new WorkspaceLoadCoordinator(
-                    _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
-                    readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync,
-                    bindSavedRam: SavedRamVariants.BindAsync, bindPinnedRam: SavedRamVariants.BindPinnedAsync);
+                var coordinator = CreateLoadCoordinator();
                 WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
                     _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
                 observedPublication = outcome.ObservedPublication;
@@ -1466,8 +1472,7 @@ internal sealed class StudioRoot : Component
                 PublicationCommitLease commitLease;
                 try
                 {
-                    commitLease = await PublicationCommitLease.AcquireAsync(accepted,
-                        request.PreparedScalar is not null, loadToken);
+                    commitLease = await PublicationCommitLease.AcquireAsync(accepted, loadToken);
                 }
                 catch (Exception ex) when (!loadToken.IsCancellationRequested)
                 {
@@ -1476,6 +1481,7 @@ internal sealed class StudioRoot : Component
                         .AtDelivery(OwnsLoad(), loadToken));
                 }
                 using var heldPublication = commitLease;
+                heldPublication.Claim(loadToken);
                 if (!OwnsLoad() || loadToken.IsCancellationRequested)
                     return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                 if ((request.ExpectedRamVariant is not null || request.ExpectedScheduledVariant is not null) &&
@@ -2674,9 +2680,9 @@ internal sealed class StudioRoot : Component
                 PublicationCommitLease rootLease;
                 try
                 {
-                    rootLease = await PublicationCommitLease.AcquireAsync(selected.Value, false, ticket.Token);
+                    rootLease = await PublicationCommitLease.AcquireAsync(selected.Value, ticket.Token);
                 }
-                catch (Exception) when (_loadGate.IsCurrent(ticket) && DocumentsCurrent())
+                catch (Exception) when (!ticket.Token.IsCancellationRequested && _loadGate.IsCurrent(ticket) && DocumentsCurrent())
                 {
                     if (_acceptedWorkspace.TryMarkStale(renderedWorkspace.Identity) is { } staleWorkspace)
                     {
@@ -2686,6 +2692,7 @@ internal sealed class StudioRoot : Component
                     throw;
                 }
                 using var heldRoot = rootLease;
+                heldRoot.Claim(ticket.Token);
                 if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 // Artifact tabs belong to the selected root's graph and RTL.

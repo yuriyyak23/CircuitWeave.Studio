@@ -82,7 +82,7 @@ public static partial class CSharpHlsProducerHost
             this.release = release;
         }
 
-        public Task<CSharpHlsProducerRunPreview> PrepareAsync(CSharpHlsProducerRuntimeProfile producer,
+        public async Task<CSharpHlsProducerRunPreview> PrepareAsync(CSharpHlsProducerRuntimeProfile producer,
             YosysWslRuntimeProfile system, CSharpHlsProjectCaptureHostReceipt receipt,
             CSharpHlsScheduledInput? scheduled, CancellationToken token)
         {
@@ -91,15 +91,20 @@ public static partial class CSharpHlsProducerHost
                 System.Runtime.InteropServices.Architecture.X64 || producer.Distribution != system.Distribution ||
                 receipt != approvedReceipt)
                 throw new InvalidDataException("Incompatible retained capture or host runtime.");
-            byte[] bytes;
-            lock (gate)
+            // HB revalidates the retained workspace and deployment synchronously.
+            // Keep that work off the dispatcher and serialize it against disposal.
+            byte[] bytes = await Task.Run(() =>
             {
-                ObjectDisposedException.ThrowIf(disposed, this);
-                bytes = reuse(token);
-            }
+                lock (gate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    return reuse(token);
+                }
+            }, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            return PrepareFrozenAsync(producer, system, bytes, token, receipt, null, scheduled, null,
-                receipt.CaptureSha256, requestPin);
+            return await PrepareFrozenAsync(producer, system, bytes, token, receipt, null, scheduled, null,
+                receipt.CaptureSha256, requestPin).ConfigureAwait(false);
         }
 
         public void Dispose()

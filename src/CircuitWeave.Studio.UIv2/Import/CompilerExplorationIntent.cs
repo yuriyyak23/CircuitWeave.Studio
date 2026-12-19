@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Safety;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
@@ -9,11 +10,27 @@ internal abstract record CompilerExplorationIntent
 {
     internal abstract string UnavailableReason { get; }
 
+    // Neither architecture-capabilities/v1 nor structural v3 accepts a general
+    // execution-model override. A specialized profile is never a substitute.
+    internal sealed record Execution(HlsExecutionModel Model) : CompilerExplorationIntent
+    {
+        internal override string UnavailableReason => $"{Model} override blocked · " + (Model switch
+        {
+            HlsExecutionModel.Combinational => "Core must admit a pure root and confirm combinational lowering.",
+            HlsExecutionModel.CycleExact => "A clocked request must bind sample, commit, reset and stall.",
+            HlsExecutionModel.FixedLatency => "Requires an applied latency and transfer contract.",
+            HlsExecutionModel.AutoScheduled => "Ranked RAM accepts TransactionFsm only. Use the RAM constraints without a model override.",
+            HlsExecutionModel.Pipelined => "An II bound does not establish pipeline overlap or hazard handling.",
+            HlsExecutionModel.Elastic => "No ready/valid publication capability is advertised.",
+            _ => "Unknown execution model."
+        });
+    }
+
     internal sealed record RankedRam(StudioRamIntent Constraints, ImmutableArray<string> Priorities)
         : CompilerExplorationIntent
     {
         internal override string UnavailableReason =>
-            "Core ranking NotRun · ram-ranked-v1 requires architecture-capabilities/v1 discovery and an approved ranked run. This view displays manually selected structural rows.";
+            "Structural rows · Core ranking requires capability discovery and separate approval. This selection resumes an exact structural HWIR.";
 
         internal static RankedRam ForReview(StudioRamStructuralReportV3 report, string first)
         {
@@ -22,6 +39,17 @@ internal abstract record CompilerExplorationIntent
                 throw new InvalidDataException("Priority is absent from the admitted Core objectives.");
             return new(new(report.RequestedSelections, report.Budget, report.MaximumEnabledEdges,
                 report.MaximumInitiationInterval), [first, .. objectives.Where(name => name != first)]);
+        }
+
+        internal static string ParsePriorities(string text)
+        {
+            string[] names = text.Split(',', StringSplitOptions.TrimEntries);
+            string[] supported = ["hwirNodes", "operations", "registers", "muxes",
+                "maximumEnabledEdges", "declaredInitiationIntervalCeilingEnabledEdges"];
+            if (names.Length > supported.Length || names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
+                names.Any(name => !supported.Contains(name, StringComparer.Ordinal)))
+                throw new InvalidDataException("Ranked priorities must be distinct Core objective names.");
+            return string.Join(",", names);
         }
 
         // Change column order only. Candidate order, Pareto membership and
@@ -47,6 +75,6 @@ internal abstract record CompilerExplorationIntent
     {
         internal override string UnavailableReason => MaximumEnabledEdges is < 4 or > 18
             ? "temporal-structural-v1 accepts 4–18 enabled edges for one scalar root."
-            : $"Temporal exploration ≤ {MaximumEnabledEdges} enabled edges · NotRun. The pinned runtime must advertise temporal-structural-v1 through architecture-capabilities/v1. An interface schedule and separate approval are required.";
+            : $"Temporal exploration ≤ {MaximumEnabledEdges} enabled edges · interface schedule required. Capability discovery and separate approval are required. Publication and target measurements remain unavailable.";
     }
 }

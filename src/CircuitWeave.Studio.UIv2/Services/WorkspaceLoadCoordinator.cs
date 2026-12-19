@@ -229,6 +229,14 @@ internal sealed class WorkspaceLoadCoordinator(
             // Commit the physical identity and its verified graph/RTL as one snapshot.
             // A manifest default alone never selects a root.
             string? selectedRoot = session.CSharpHlsProducerReceipt?.DefaultRootId;
+            if (request.ExpectedScheduledVariant is { } savedSelection)
+            {
+                if (savedSelection.Design.PhysicalVariant?.RootId is not { Length: > 0 } savedRoot ||
+                    savedRoot != savedSelection.Design.RootId || selectedRoot is not null && selectedRoot != savedRoot)
+                    return WorkspaceLoadResult.Refused("Saved schedule and publication select different roots.",
+                        observedPublication: observed);
+                selectedRoot = savedRoot;
+            }
             if (session.DesignCatalog?.Designs is [{ PhysicalVariant: { } physical }])
             {
                 if (selectedRoot is not null && selectedRoot != physical.RootId)

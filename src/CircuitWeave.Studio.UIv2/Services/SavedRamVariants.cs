@@ -40,6 +40,8 @@ internal static class SavedRamVariants
                 saved.Architecture.HwirCheckpointSha256 != design.RamArchitecture.HwirCheckpointSha256 ||
                 saved.Architecture.RequestSha256 != design.RamArchitecture.RequestSha256 ||
                 saved.Architecture.SnapshotSha256 != design.RamArchitecture.SnapshotSha256 ||
+                saved.Result.ScheduleSha256 != design.ScheduleSha256 ||
+                saved.Result.TransactionCompletion != design.RamCompletion ||
                 !string.Equals(saved.BirCheckpointSha256, design.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The RAM variant changed. Refresh the comparison.");
             token.ThrowIfCancellationRequested();
