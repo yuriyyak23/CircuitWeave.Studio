@@ -5,6 +5,13 @@ namespace CircuitWeave.Studio.Integration;
 /// <summary>Correlates Core's decision with an admitted structural report. Replay still requires checked stage bytes.</summary>
 public static class StudioRankedRamReader
 {
+    internal static void RequireFields(JsonElement root) =>
+        StudioArchitectureCapabilities.Fields(root, "schema status searchStatus reason requestSha256 snapshotSha256 " +
+            "producerImageSha256 producerSourceSnapshotSha256 birCheckpointSha256 priorities objectives maximumEnabledEdges " +
+            "maximumInitiationInterval operatorBudget executionModel timingUnit birSha256 banks loop requestedSelections " +
+            "structuralRows rejected pareto selected invocation diagnostics stages hwirSha256 rtlSha256 partialHwir " +
+            "evidenceScope verification targetMeasurements publication policy");
+
     public sealed record Result(string Summary, StudioRamStructuralReport.Variant? Candidate = null,
         string? RtlSha256 = null);
 
@@ -21,11 +28,7 @@ public static class StudioRankedRamReader
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 32, AllowDuplicateProperties = false });
         var root = doc.RootElement;
-        StudioArchitectureCapabilities.Fields(root, "schema status searchStatus reason requestSha256 snapshotSha256 " +
-            "producerImageSha256 producerSourceSnapshotSha256 birCheckpointSha256 priorities objectives maximumEnabledEdges " +
-            "maximumInitiationInterval operatorBudget executionModel timingUnit birSha256 banks loop requestedSelections " +
-            "structuralRows rejected pareto selected invocation diagnostics stages hwirSha256 rtlSha256 partialHwir " +
-            "evidenceScope verification targetMeasurements publication policy");
+        RequireFields(root);
         static string? Text(JsonElement e, string key) =>
             e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         static bool Digest(string? s) => s is { Length: 64 } && s.All(char.IsAsciiHexDigit);

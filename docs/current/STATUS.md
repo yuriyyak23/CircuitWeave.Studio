@@ -1,6 +1,6 @@
 # CircuitWeave Studio · текущее состояние
 
-Статическая сверка Studio `dee90ccb`, Core `aea65eaf` и HardwareBridge `0eb2dc2d`. Точка входа — UIv2.
+Статическая сверка рабочего дерева Studio поверх `3b088fd0`, Core `c3421fdc` и HardwareBridge `c838848d`. Точка входа — UIv2. [Изменения потребителя и условия подключения](UIV2_CONSUMER_20261219.md).
 
 | Область | Подключённый путь |
 |---|---|
@@ -11,8 +11,8 @@
 | Workspace | Пакет с BridgePin требует authoritative closure. Loader удерживает и проверяет manifest и артефакты до смены состояния. Отказ и отмена сохраняют последнюю принятую сессию. |
 | Policy | Explicit Prototype, Engineering и Qualification блокируются по ADR-0023. Принятый в Studio RTL-кандидат сохраняет статус CandidateOnly. |
 
-Core дополнительно предоставляет `ram-ranked-publication-v1` с привязкой к digest отчёта и `scalar-resume-v1` для builds с Capture Host. Актуальные условия подключения перечислены в [открытых границах](BLOCKERS.md).
+Studio запрашивает `ram-ranked-publication-v1` только по отдельному выбору для staged winner. При сохранении сохраняются исходный отчёт и внешний ответ. Повторное открытие проверяет их вместе с lineage. Для `scalar-resume-v1` ещё нет подключения к общему stage store через Capture Host. Актуальные условия перечислены в [открытых границах](BLOCKERS.md).
 
-Документированная локальная сборка UIv2 завершилась успешно без подключённой HB SDK. Live WSL, shared deployment, restart, сквозной запуск, equivalence и qualification имеют статус NotRun.
+Предыдущая успешная сборка UIv2 относится к прежнему срезу. На текущих исходниках выполнена компиляция Roslyn в памяти без опциональной HB SDK. MSBuild заблокирован при запуске dotnet.exe. Live WSL, shared deployment, restart, сквозной запуск, equivalence и qualification имеют статус NotRun.
 
 [Production-вызовы и свидетельства сборки](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/STUDIO_SEARCH_HANDOFF_20261219.md)

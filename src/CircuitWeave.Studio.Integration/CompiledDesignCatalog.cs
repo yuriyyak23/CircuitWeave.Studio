@@ -95,6 +95,8 @@ public sealed record StudioCompiledDesign(
     public StudioCSharpHlsTransactionCompletionV1? RamCompletion { get; internal init; }
     public string? RamRuntimeIdentity { get; internal init; }
     public string? RamRecordSha256 { get; internal init; }
+    public string? RankedReportSha256 { get; internal init; }
+    public string? RankingLineageSha256 { get; internal init; }
     public string? RamAllocationSha256 { get; internal init; }
     public string? RamLineageSha256 { get; internal init; }
     public string? ScheduledRequestSha256 { get; internal init; }
@@ -212,7 +214,7 @@ public sealed class CompiledDesignCatalog
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
         string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null,
-        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null)
+        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null, string? rankedReportSha256 = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
@@ -261,12 +263,17 @@ public sealed class CompiledDesignCatalog
                 { Kind: StudioArtifactKind.CandidateRunProvenance, PinStatus: StudioCatalogArtifactPinStatus.Pinned,
                     RawSha256: { } sha } ? sha : throw new InvalidDataException("Missing RAM publication pin for " + id);
         _ = PinnedProvenance("ram-loop-bound");
+        if (PublicationArtifacts.Any(a => a.ArtifactId == "ram-ranking-lineage") != (rankedReportSha256 is not null) ||
+            rankedReportSha256 is not null && (!staged || !Digest(rankedReportSha256) || recordSha256 is null))
+            throw new InvalidDataException("Ranking provenance requires the matching staged catalog record and report pin.");
         return new(ProjectId, ManifestSha256, ManifestSchema, Kind, PreviewGraphSnapshotId, PreviewGraphTopModuleId,
             DesignIndexSchema, CoreSnapshotSha256, CompanionSha256, DesignIndexArtifact, DefaultDesign,
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
                 RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256,
+                RankedReportSha256 = rankedReportSha256,
+                RankingLineageSha256 = rankedReportSha256 is null ? null : PinnedProvenance("ram-ranking-lineage"),
                 RamAllocationSha256 = PinnedProvenance("ram-allocation"), RamLineageSha256 = PinnedProvenance("ram-architecture-lineage") } }),
             PublicationArtifacts);
     }

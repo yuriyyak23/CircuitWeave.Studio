@@ -73,6 +73,9 @@ internal static class RamCatalogPage
             lines = lines.Prepend($"HB locator · {locator.SourceProjectId} → {locator.VariantProjectId} · {locator.RetentionId}\n" +
                 $"Capture {locator.CaptureSha256} · HB snapshot {locator.SnapshotSha256} · graph {locator.CompilerGraphSha256}\n" +
                 "Retention must be confirmed by HardwareBridge on resume.");
+        if (design.RankedReportSha256 is { } report)
+            lines = lines.Prepend($"Core structural ranking · report {report}\nRanking lineage {design.RankingLineageSha256} · policy NotEstablished");
+        lines = lines.Prepend($"Accepted manifest {design.Key.ManifestSha256} · request {ram.RequestSha256}");
         var compatible = stage == 4 && openedVariants is not null
             ? openedVariants.Where(item => CompiledDesignCatalog.CanCompareRam(design, item.Design)).ToArray()
             : Array.Empty<StudioSavedRamVariant>();

@@ -13,6 +13,7 @@ public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTran
     public CSharpHlsVariantPin? BridgePin { get; internal init; }
     public string PublicationFormat { get; internal init; } = "compilation-v1";
     public StudioRamPhysicalPins? PhysicalPins { get; internal init; }
+    public string? RankedReportSha256 { get; internal init; }
     internal byte[]? PublishedAllocation { get; init; }
 }
 
@@ -114,10 +115,13 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("RAM publication bytes changed during save.");
             }
             await WriteNewAsync(Path.Combine(staging, "request.json"), request, token).ConfigureAwait(false);
+            if (run.RankedReport is { } report)
+                await WriteNewAsync(Path.Combine(staging, "ranked-report.json"), report, token).ConfigureAwait(false);
             byte[] response = run.ProducerResponse.ToArray();
             using var responseDoc = JsonDocument.Parse(response, PartialStageJson);
             string publicationFormat = responseDoc.RootElement.GetProperty("schema").GetString() switch
             {
+                StudioRankedPublication.Schema => "ram-compilation-v2",
                 "circuitweave.ram-compilation-result/v2" => "ram-compilation-v2",
                 "circuitweave.csharp-hls-compilation-result/v1" => "compilation-v1",
                 _ => throw new InvalidDataException("Unsupported RAM publication result.")
@@ -245,9 +249,20 @@ public static partial class CSharpHlsProducerHost
         return await ReadRamResumeInputsAsync(recordPath, variant, path, token).ConfigureAwait(false);
     }
 
-    public static Task<CSharpHlsMemoryBirInput> ResumeSavedPhysicalAsync(string recordPath,
-        CSharpHlsSavedRamVariant saved, CSharpHlsStageCheckpoint bir, CancellationToken token) =>
-        ReadSavedPhysicalAsync(recordPath, saved, bir, token);
+    public static async Task<CSharpHlsMemoryBirInput> ResumeSavedPhysicalAsync(string recordPath,
+        CSharpHlsSavedRamVariant saved, CSharpHlsStageCheckpoint bir, CancellationToken token)
+    {
+        var input = await ReadSavedPhysicalAsync(recordPath, saved, bir, token).ConfigureAwait(false);
+        if (saved.RankedReportSha256 is not { } pin) return input;
+        var report = await ReadRankedReportAsync(Path.GetDirectoryName(recordPath)!, token).ConfigureAwait(false);
+        if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(report)), pin))
+            throw new InvalidDataException("Saved ranking changed before exact replay.");
+        return input with { PublishRanking = true, SavedPlan = input.SavedPlan! with
+            { RankedReport = report, RankedReportSha256 = pin } };
+    }
+
+    private static Task<byte[]> ReadRankedReportAsync(string directory, CancellationToken token) =>
+        ReadRamCatalogFileAsync(Path.Combine(directory, "ranked-report.json"), 8 * 1024 * 1024, token);
 
     private static async Task<CSharpHlsMemoryBirInput> ReadSavedPhysicalAsync(string recordPath,
         CSharpHlsSavedRamVariant saved, CSharpHlsStageCheckpoint? bir, CancellationToken token)
@@ -369,7 +384,14 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Saved physical plan pins are missing or unexpected.");
         byte[] companion = root.GetProperty("companion").GetProperty("base64").GetBytesFromBase64();
         using var descriptor = JsonDocument.Parse(companion, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
-        using var response = ReadManagedCompilationResultResponse(record.Response, root, companion, descriptor.RootElement, receipt.RequestSha256,
+        if (record.Response.Length is < 1 or > MaximumOutputBytesPerStream)
+            throw new InvalidDataException("RAM response exceeds the host bound.");
+        using var outer = JsonDocument.Parse(record.Response, PartialStageJson);
+        var ranking = outer.RootElement.GetProperty("schema").ValueEquals(StudioRankedPublication.Schema)
+            ? new StudioRankedPublication(outer.RootElement,
+                await ReadRankedReportAsync(directory, token).ConfigureAwait(false)) : null;
+        var compilation = ranking?.Compilation ?? record.Response;
+        using var response = ReadManagedCompilationResultResponse(compilation, root, companion, descriptor.RootElement, receipt.RequestSha256,
             receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256, null, ram, record.PhysicalPins);
         string publication = Path.Combine(directory, "publication");
         var inventory = await InspectPublicationAsync(publication, token).ConfigureAwait(false);
@@ -383,7 +405,7 @@ public static partial class CSharpHlsProducerHost
         using var publicationDocument = ParseInspectedManifest(inventory);
         var checkedEvidence = await ValidateManagedCompilationInventoryAsync(Path.Combine(publication, manifest.RelativePath),
             manifest, inventory, publicationDocument.RootElement, result, root, descriptor.RootElement, ram, token,
-            approvedOpcode: record.Opcode).ConfigureAwait(false);
+            approvedOpcode: record.Opcode, ranking: ranking).ConfigureAwait(false);
         if (record.PhysicalPins is { } physical &&
             (checkedEvidence.Architecture is not { } arch ||
              physical.Selection != (arch.SharedOpcode ?? "dedicated") ||
@@ -397,7 +419,7 @@ public static partial class CSharpHlsProducerHost
         string? checkpoint = evidence.RootElement.TryGetProperty("memoryBirCheckpointSha256", out var resumed) ? resumed.GetString() : null;
         if (!string.Equals(checkpoint, record.Checkpoint, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("RAM catalog checkpoint provenance differs.");
-        var observation = CSharpHlsTransitionResultReader.Read(0, record.Response, checkedEvidence.Provenance,
+        var observation = CSharpHlsTransitionResultReader.Read(0, compilation, checkedEvidence.Provenance,
             new(StudioCSharpHlsTransitionProfile.TransactionFsm, receipt.RequestSha256.ToLowerInvariant(),
                 result.GetProperty("snapshotSha256").GetString()!.ToLowerInvariant(),
                 root.GetProperty("companion").GetProperty("sha256").GetString()!.ToLowerInvariant(),
@@ -412,6 +434,7 @@ public static partial class CSharpHlsProducerHost
             checkedEvidence.Loop ?? throw new InvalidDataException("Missing RAM loop witness."), receipt)
             { RecordSha256 = recordSha, BirCheckpointSha256 = checkpoint, BridgePin = record.BridgePin,
                 PublicationFormat = record.PublicationFormat ?? "compilation-v1",
+                RankedReportSha256 = ranking is null ? null : outer.RootElement.GetProperty("reportSha256").GetString(),
                 PhysicalPins = record.PhysicalPins, PublishedAllocation = checkedEvidence.Allocation,
                 CaptureSha256 = root.GetProperty("captureSha256").GetString() };
     }

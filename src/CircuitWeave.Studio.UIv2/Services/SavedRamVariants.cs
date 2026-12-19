@@ -33,6 +33,7 @@ internal static class SavedRamVariants
             if (!string.Equals(saved.Receipt.ManifestSha256, design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                 RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
                 saved.PhysicalPins != design.RamPhysicalPins ||
+                saved.RankedReportSha256 != design.RankedReportSha256 ||
                 saved.BridgePin?.LocatorSha256() != design.RamRetentionLocator?.LocatorSha256() ||
                 saved.RootId != design.RootId || saved.Architecture.RamBirSha256 != design.RamArchitecture.RamBirSha256 ||
                 saved.Architecture.HwirSha256 != design.RamArchitecture.HwirSha256 ||
@@ -73,7 +74,8 @@ internal static class SavedRamVariants
         var receipt = ram.Receipt;
         string runtimeIdentity = RuntimeIdentity(receipt);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
-            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256, ram.BridgePin, ram.PhysicalPins, ram.RecordSha256) };
+            ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256,
+            ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(

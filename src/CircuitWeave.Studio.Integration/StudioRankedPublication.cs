@@ -1,0 +1,96 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.Integration;
+
+// Keep the outer stdout pinned by the host receipt. Only the nested result goes
+// through the existing RAM v2, transition and physical inventory readers.
+public sealed class StudioRankedPublication
+{
+    public const string Format = "ram-ranked-publication-v1";
+    public const string Schema = "circuitweave.ram-ranked-publication/v1";
+    private const string Lineage = "circuitweave.ram-ranking-lineage/v1";
+    private const int ReportLimit = 8 * 1024 * 1024;
+    private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 32 };
+    private readonly JsonElement envelope;
+    private readonly JsonElement report;
+    public byte[] Compilation { get; }
+
+    public static void ValidateCapability(ReadOnlyMemory<byte> bytes)
+    {
+        Require(bytes.Length is > 0 and <= 16384);
+        using var document = JsonDocument.Parse(bytes, Options);
+        var expected = new
+        {
+            schema = "circuitweave.ram-ranked-publication-capabilities/v1",
+            resultFormat = Format, resultSchema = Schema, inputSchema = "circuitweave.ram-ranked/v1",
+            report = "--ranked-report", reportPin = "--ranked-report-sha256", maximumBytes = ReportLimit,
+            scope = "StagedFsm", resume = "Hwir", clockedRtl = "CandidateOnly",
+            compilationSchema = CSharpHlsTransitionResultReader.RamCompilationSchemaV2,
+            lineage = Lineage, verification = "NotRun", policy = "NotEstablished"
+        };
+        Require(JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(expected)));
+    }
+
+    public StudioRankedPublication(JsonElement response, ReadOnlyMemory<byte> approvedReport)
+    {
+        StudioArchitectureCapabilities.Fields(response, "schema status reportSha256 searchInvocation replayInvocation rankingLineageSha256 manifestSha256 compilation");
+        Require(response.GetProperty("schema").ValueEquals(Schema) && response.GetProperty("status").ValueEquals("CandidateOnly"));
+        var search = response.GetProperty("searchInvocation").GetGuid();
+        var replay = response.GetProperty("replayInvocation").GetGuid();
+        Require(search != Guid.Empty && replay != Guid.Empty && search != replay);
+        foreach (var key in new[] { "reportSha256", "rankingLineageSha256", "manifestSha256" })
+            Require(response.GetProperty(key).GetString() is { Length: 64 } pin && pin.All(char.IsAsciiHexDigit));
+        var inner = response.GetProperty("compilation");
+        Require(inner.GetProperty("schema").ValueEquals(CSharpHlsTransitionResultReader.RamCompilationSchemaV2));
+        Same(response, inner, "manifestSha256");
+        Require(approvedReport.Length is > 0 and <= ReportLimit && response.GetProperty("reportSha256")
+            .ValueEquals(Convert.ToHexStringLower(SHA256.HashData(approvedReport.Span))));
+        report = JsonElement.Parse(approvedReport.Span, Options);
+        StudioRankedRamReader.RequireFields(report);
+        Require(report.GetProperty("schema").ValueEquals("circuitweave.ram-ranked/v1") &&
+            report.GetProperty("status").ValueEquals("CandidateOnly") && report.GetProperty("searchStatus").ValueEquals("Feasible") &&
+            report.GetProperty("invocation").GetGuid() == search && report.GetProperty("reason").ValueEquals("candidateFound") &&
+            report.GetProperty("executionModel").ValueEquals("TransactionFsm") && report.GetProperty("timingUnit").ValueEquals("enabledEdges") &&
+            report.GetProperty("evidenceScope").ValueEquals("EnumeratedStructuralCandidates") &&
+            report.GetProperty("publication").ValueEquals("NotRun") && report.GetProperty("partialHwir").ValueKind == JsonValueKind.Null &&
+            report.GetProperty("selected").GetProperty("rtlSha256").ValueKind == JsonValueKind.Null);
+        Same(report, inner.GetProperty("physical"), "birSha256", "birCheckpointSha256", "hwirSha256", "rtlSha256");
+        envelope = response.Clone();
+        Compilation = Encoding.UTF8.GetBytes(inner.GetRawText());
+    }
+
+    public void ValidateLineage(JsonElement lineage, string inspectedSha256)
+    {
+        StudioArchitectureCapabilities.Fields(lineage, "schema reportSha256 searchInvocation replayInvocation requestSha256 snapshotSha256 producerImageSha256 producerSourceSnapshotSha256 selected rtlSha256 priorities objectives constraints verification targetMeasurements policy");
+        Require(lineage.GetProperty("schema").ValueEquals(Lineage) &&
+            envelope.GetProperty("rankingLineageSha256").ValueEquals(inspectedSha256.ToLowerInvariant()) &&
+            lineage.GetProperty("verification").ValueEquals("NotRun") &&
+            lineage.GetProperty("targetMeasurements").ValueEquals("NotRun") &&
+            lineage.GetProperty("policy").ValueEquals("NotEstablished"));
+        Same(envelope, lineage, "reportSha256", "searchInvocation", "replayInvocation");
+        var result = envelope.GetProperty("compilation");
+        Same(result, lineage, "requestSha256", "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256");
+        var physical = result.GetProperty("physical");
+        Same(physical, lineage, "rtlSha256");
+        Same(physical, lineage.GetProperty("selected"), "selection", "birSha256", "birCheckpointSha256",
+            "architectureCheckpointSha256", "hwirCheckpointSha256", "hwirSha256");
+        Same(report, lineage, "selected", "rtlSha256", "priorities", "objectives", "requestSha256",
+            "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256",
+            "verification", "targetMeasurements", "policy");
+        var constraints = lineage.GetProperty("constraints");
+        StudioArchitectureCapabilities.Fields(constraints, "requestedSelections operatorBudget maximumEnabledEdges maximumInitiationInterval");
+        Same(report, constraints, "requestedSelections", "operatorBudget", "maximumEnabledEdges", "maximumInitiationInterval");
+    }
+
+    private static void Same(JsonElement a, JsonElement b, params string[] names)
+    {
+        foreach (string name in names) Require(JsonElement.DeepEquals(a.GetProperty(name), b.GetProperty(name)));
+    }
+
+    private static void Require(bool valid)
+    {
+        if (!valid) throw new InvalidDataException("Ranked publication capability, approval or lineage mismatch.");
+    }
+}

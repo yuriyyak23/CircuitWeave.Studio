@@ -45,13 +45,9 @@ internal sealed class StudioRoot : Component
 
     private static readonly string? RepositorySamplePath =
         RepositorySampleLocator.Find(AppContext.BaseDirectory);
+    private readonly WorkspaceOperationGates _gates = new();
     private readonly ReadOnlyProjectGateway _gateway = new();
     private readonly AcceptedBindingsReader _bindingReader = new();
-    private readonly ProjectLoadGate _loadGate = new();
-    private readonly ProjectLoadGate _bindingChoiceGate = new();
-    private readonly ProjectLoadGate _comparisonGate = new();
-    private readonly ProjectLoadGate _templateGate = new();
-    private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ToolOperationCoordinator _toolOperations = new();
     // Sole machine-local profile and batch presentation owner. Operation
     // admission, cancellation and drain still belong to _toolOperations.
@@ -67,8 +63,6 @@ internal sealed class StudioRoot : Component
     private readonly GtkWaveJobLifetime _viewerJobs = new();
     private readonly PhysicalOperationLane _physicalLane = new();
     private long _physicalContextEpoch;
-    private readonly ProjectLoadGate _setupInspectionGate = new();
-    private readonly ProjectLoadGate _setupPathGate = new();
     private StudioProjectWatcher? _manifestWatcher;
     private ManifestWatchIdentity? _manifestWatchIdentity;
     private long _manifestWatchGeneration;
@@ -569,11 +563,11 @@ internal sealed class StudioRoot : Component
                 ? "Monitoring is off until you enable it for an accepted publication."
                 : "Monitoring stopped; the accepted snapshot requires revalidation.");
             InvalidatePublicationToolState();
-            TransitionCleanup(_bindingChoiceGate.Cancel);
+            TransitionCleanup(_gates.BindingChoice.Cancel);
             setBindingChoiceBusy(false);
             if (replaced)
             {
-                TransitionCleanup(_templateGate.Cancel);
+                TransitionCleanup(_gates.Template.Cancel);
                 setImport(ImportTemplateUiState.Initial);
             }
         }
@@ -597,7 +591,7 @@ internal sealed class StudioRoot : Component
                 PublishAccepted(marked);
                 // Conservatively supersede pending admission: a solution may
                 // resolve to this same changed publication. No automatic reload.
-                TransitionCleanup(_loadGate.Cancel);
+                TransitionCleanup(_gates.Load.Cancel);
                 _suspendSelection = false;
                 setBusy(false);
                 RetirePublicationContext(replaced: false);
@@ -652,7 +646,7 @@ internal sealed class StudioRoot : Component
         void Open(WorkbenchView view)
         {
             if (!DocumentsCurrent()) return;
-            if (view != WorkbenchView.Settings) _setupPathGate.Cancel();
+            if (view != WorkbenchView.Settings) _gates.SetupPath.Cancel();
             CommitDocuments(docs.Open(view));
             ClosePalette();
         }
@@ -691,8 +685,8 @@ internal sealed class StudioRoot : Component
         {
             if (!DocumentsCurrent() || !ReferenceEquals(docs, _acceptedWorkspace.Documents) ||
                 _settings.IsWriting) return;
-            _setupPathGate.Cancel();
-            _setupInspectionGate.Cancel();
+            _gates.SetupPath.Cancel();
+            _gates.SetupInspection.Cancel();
             if (_settings.Begin(docs.Tabs.Contains(WorkbenchView.Settings)))
             {
                 setWizardDraft(_settings.Draft);
@@ -705,8 +699,8 @@ internal sealed class StudioRoot : Component
         void ChangeDraft(UiUserPreferences next)
         {
             if (!SettingsCurrent() || _settings.IsWriting) return;
-            _setupInspectionGate.Cancel();
-            _setupPathGate.Cancel();
+            _gates.SetupInspection.Cancel();
+            _gates.SetupPath.Cancel();
             setInspection(PassiveSetupInspection.NotRun);
             if (_settings.TryChange(wizardDraft!, next))
                 setWizardDraft(_settings.Draft);
@@ -714,8 +708,8 @@ internal sealed class StudioRoot : Component
         void ExitSettings(bool finish, bool closeAfterSave = true)
         {
             if (!SettingsCurrent() || _settings.IsWriting) return;
-            _setupInspectionGate.Cancel();
-            _setupPathGate.Cancel();
+            _gates.SetupInspection.Cancel();
+            _gates.SetupPath.Cancel();
             if (finish)
             {
                 UiUserPreferences current = _settings.Current;
@@ -744,10 +738,10 @@ internal sealed class StudioRoot : Component
             UiUserPreferences? expected = wizardDraft;
             if (expected is null || !DocumentsCurrent() || !_setupPathViewActive) return;
             OperationTicket ticket;
-            try { ticket = _setupPathGate.Begin(); }
+            try { ticket = _gates.SetupPath.Begin(); }
             catch (ObjectDisposedException) { return; }
 
-            bool OwnsSelection() => _setupPathGate.IsCurrent(ticket) &&
+            bool OwnsSelection() => _gates.SetupPath.IsCurrent(ticket) &&
                 DocumentsCurrent() && _setupPathViewActive;
             try
             {
@@ -776,13 +770,13 @@ internal sealed class StudioRoot : Component
             if (wizardDraft is not { } selected || !DocumentsCurrent() || !_setupPathViewActive)
                 return;
             OperationTicket ticket;
-            try { ticket = _setupInspectionGate.Begin(); }
+            try { ticket = _gates.SetupInspection.Begin(); }
             catch (ObjectDisposedException) { return; }
             setInspection(PassiveSetupInspection.NotRun with { Status = "Inspecting local profile · no launch…" });
             try
             {
                 PassiveSetupInspection result = await PassiveSetupInspector.InspectAsync(selected, ticket.Token);
-                if (_setupInspectionGate.IsCurrent(ticket) &&
+                if (_gates.SetupInspection.IsCurrent(ticket) &&
                     DocumentsCurrent() && _setupPathViewActive)
                     setInspection(result);
             }
@@ -821,7 +815,7 @@ internal sealed class StudioRoot : Component
         void ActivateDocument(WorkbenchView view)
         {
             if (!DocumentsCurrent()) return;
-            if (view != WorkbenchView.Settings) _setupPathGate.Cancel();
+            if (view != WorkbenchView.Settings) _gates.SetupPath.Cancel();
             CommitDocuments(docs.Activate(view));
         }
         void CloseDocument(WorkbenchView view)
@@ -831,13 +825,13 @@ internal sealed class StudioRoot : Component
             {
                 if (_settings.IsWriting || !ReferenceEquals(docs, _acceptedWorkspace.Documents) ||
                     !ReferenceEquals(wizardDraft, _settings.Draft)) return;
-                _setupInspectionGate.Cancel();
-                _setupPathGate.Cancel();
+                _gates.SetupInspection.Cancel();
+                _gates.SetupPath.Cancel();
                 DiscardSettingsDraft();
             }
             if (view == WorkbenchView.ImportTemplate)
             {
-                _templateGate.Cancel();
+                _gates.Template.Cancel();
                 setImport(ImportTemplateUiState.Initial);
             }
             CommitDocuments(docs.Close(view));
@@ -1027,7 +1021,7 @@ internal sealed class StudioRoot : Component
             // Picking a different accepted ID invalidates the previous pair and
             // its Inspector immediately, even before the explicit re-read starts.
             if (workspace is null || !CanUseCurrentPublication()) return;
-            _bindingChoiceGate.Cancel();
+            _gates.BindingChoice.Cancel();
             setBindingChoiceBusy(false);
             setSelectedBinding(null);
             SetBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
@@ -1039,7 +1033,7 @@ internal sealed class StudioRoot : Component
         void CancelBindingArtifacts()
         {
             if (!bindingChoiceBusy || workspace is null || !DocumentsCurrent()) return;
-            _bindingChoiceGate.Cancel();
+            _gates.BindingChoice.Cancel();
             setBindingChoiceBusy(false);
             setSelectedBinding(null);
             SetBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
@@ -1061,7 +1055,7 @@ internal sealed class StudioRoot : Component
                 _acceptedWorkspace.Identity.Revision != expectedRevision)
                 return;
             OperationTicket ticket;
-            try { ticket = _bindingChoiceGate.Begin(); }
+            try { ticket = _gates.BindingChoice.Begin(); }
             catch (ObjectDisposedException) { return; }
             setBindingChoiceBusy(true);
             setSelectedBinding(null);
@@ -1071,7 +1065,7 @@ internal sealed class StudioRoot : Component
             {
                 BindingMatrixSnapshot projection = await _bindingReader.ReadSelectedAsync(
                     expectedSession, manifestId, lockId, ticket.Token);
-                if (!_bindingChoiceGate.IsCurrent(ticket) ||
+                if (!_gates.BindingChoice.IsCurrent(ticket) ||
                     !ReferenceEquals(workspace, expectedSession) ||
                     !ReferenceEquals(_acceptedWorkspace.Identity.Session, expectedSession) ||
                     docs.Revision != expectedRevision ||
@@ -1084,7 +1078,7 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (_bindingChoiceGate.IsCurrent(ticket) &&
+                if (_gates.BindingChoice.IsCurrent(ticket) &&
                     _acceptedWorkspace.Identity.Matches(expectedSession, expectedRevision))
                 {
                     SetBindings(BindingMatrixSnapshot.Empty(expectedSession.Project.ProjectId,
@@ -1095,7 +1089,7 @@ internal sealed class StudioRoot : Component
             }
             finally
             {
-                if (_bindingChoiceGate.IsCurrent(ticket))
+                if (_gates.BindingChoice.IsCurrent(ticket))
                     setBindingChoiceBusy(false);
             }
         }
@@ -1106,14 +1100,14 @@ internal sealed class StudioRoot : Component
         void StartImportTemplate()
         {
             if (!DocumentsCurrent() || _rootOperations.IsActive("template") || _rootOperations.CleanupUnconfirmed) return;
-            _templateGate.Cancel();
+            _gates.Template.Cancel();
             setImport(ImportTemplateUiState.Initial);
             Open(WorkbenchView.ImportTemplate);
         }
 
         void CancelImportTemplate()
         {
-            _templateGate.Cancel();
+            _gates.Template.Cancel();
             setImport(ImportTemplateUiState.Initial);
             CloseDocument(WorkbenchView.ImportTemplate);
         }
@@ -1169,13 +1163,13 @@ internal sealed class StudioRoot : Component
             if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate || import.Busy) return;
             OperationTicket ticket;
-            try { ticket = _templateGate.Begin(); }
+            try { ticket = _gates.Template.Begin(); }
             catch (ObjectDisposedException) { return; }
             setImport(import with { Busy = true, Notice = "Choosing local C# source…" });
             try
             {
                 string? selected = await ImportTemplatePicker.PickSourceAsync(ImportOwner());
-                if (!_templateGate.IsCurrent(ticket)) return;
+                if (!_gates.Template.IsCurrent(ticket)) return;
                 if (selected is null)
                 {
                     setImport(ImportTemplateUiState.Initial with { Notice = "Source picker canceled; no writes." });
@@ -1183,14 +1177,14 @@ internal sealed class StudioRoot : Component
                 }
                 ImportTemplateScan scanned = await ImportTemplateWorkflow.AnalyzeAsync(
                     selected, ticket.Token);
-                if (!_templateGate.IsCurrent(ticket)) return;
+                if (!_gates.Template.IsCurrent(ticket)) return;
                 setImport(new ImportTemplateUiState(ImportTemplateStep.Types, Scan: scanned,
                     Notice: "Local syntax scan only; review all manual semantics."));
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (_templateGate.IsCurrent(ticket))
+                if (_gates.Template.IsCurrent(ticket))
                     setImport(ImportTemplateUiState.Initial with {
                         Notice = "Source scan Blocked: " + ex.GetType().Name + " · " + ex.Message });
             }
@@ -1206,13 +1200,13 @@ internal sealed class StudioRoot : Component
                 return;
             ImportTemplateScan scan = import.Scan;
             OperationTicket ticket;
-            try { ticket = _templateGate.Begin(); }
+            try { ticket = _gates.Template.Begin(); }
             catch (ObjectDisposedException) { return; }
             setImport(import with { Busy = true, Notice = "Choosing new-file-only folder…" });
             try
             {
                 string? directory = await ImportTemplatePicker.PickDestinationAsync(ImportOwner());
-                if (!_templateGate.IsCurrent(ticket)) return;
+                if (!_gates.Template.IsCurrent(ticket)) return;
                 if (directory is null)
                 {
                     setImport(import with { Busy = false, Notice = "Destination picker canceled; no writes." });
@@ -1220,14 +1214,14 @@ internal sealed class StudioRoot : Component
                 }
                 ImportTemplatePlan plan = ImportTemplateWorkflow.Plan(scan,
                     directory, workspace?.ProjectPath);
-                if (!_templateGate.IsCurrent(ticket)) return;
+                if (!_gates.Template.IsCurrent(ticket)) return;
                 setImport(import with { Busy = false, Step = ImportTemplateStep.Destination,
                     Plan = plan, Notice = "Output path reserved for preview ONLY; no file created." });
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (_templateGate.IsCurrent(ticket))
+                if (_gates.Template.IsCurrent(ticket))
                     setImport(import with { Busy = false, Plan = null, Step = ImportTemplateStep.Preview,
                         Notice = "Destination Blocked: " + ex.GetType().Name + " · " + ex.Message });
             }
@@ -1242,7 +1236,7 @@ internal sealed class StudioRoot : Component
                 !import.ManuallyReady || import.Scan is null || import.Plan is null)
                 return;
             OperationTicket ticket;
-            try { ticket = _templateGate.Begin(); }
+            try { ticket = _gates.Template.Begin(); }
             catch (ObjectDisposedException) { return; }
             var expectedSession = workspace;
             long expectedRevision = docs.Revision;
@@ -1253,7 +1247,7 @@ internal sealed class StudioRoot : Component
             {
                 ImportTemplateWriteResult result = await ImportTemplateWorkflow.CreateAsync(
                     scan, plan, expectedSession?.ProjectPath, ticket.Token);
-                if (!_templateGate.IsCurrent(ticket) ||
+                if (!_gates.Template.IsCurrent(ticket) ||
                     !ReferenceEquals(expectedSession, _acceptedWorkspace.Identity.Session) ||
                     docs.Revision != expectedRevision) return;
                 setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
@@ -1262,7 +1256,7 @@ internal sealed class StudioRoot : Component
             catch (ToolCleanupUnconfirmedException)
             {
                 _rootOperations.ReportCleanupUnconfirmed();
-                if (_templateGate.IsCurrent(ticket))
+                if (_gates.Template.IsCurrent(ticket))
                     setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
                         Result = new ImportTemplateWriteResult("Blocked", "Template cleanup unconfirmed; inspect output path.") });
                 if (!_closing) setMessage("Template cleanup unconfirmed · inspect explicit output path.");
@@ -1270,7 +1264,7 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (_templateGate.IsCurrent(ticket))
+                if (_gates.Template.IsCurrent(ticket))
                     setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
                         Result = new ImportTemplateWriteResult("Blocked",
                             ex.GetType().Name + ": " + ex.Message) });
@@ -1281,7 +1275,7 @@ internal sealed class StudioRoot : Component
         void PinComparisonPrimary()
         {
             if (workspace is null || !CanUseCurrentPublication()) return;
-            _comparisonGate.Cancel();
+            _gates.Comparison.Cancel();
             setComparisonBusy(false);
             setComparePair(pair.PinPrimary(workspace, docs.Revision));
             setCompareInventory(null);
@@ -1300,7 +1294,7 @@ internal sealed class StudioRoot : Component
             if (owned is null) return;
             if (pair.Primary is null || comparisonBusy || !DocumentsCurrent()) return;
             OperationTicket ticket;
-            try { ticket = _comparisonGate.Begin(); }
+            try { ticket = _gates.Comparison.Begin(); }
             catch (ObjectDisposedException) { return; }
             setComparisonBusy(true);
             setComparisonStatus("Independently validating secondary publication…");
@@ -1310,7 +1304,7 @@ internal sealed class StudioRoot : Component
                 var token = lifetime.Token;
                 var admitted = await CreateLoadCoordinator().PrepareAsync(new(candidate),
                     _acceptedWorkspace.Documents, [], token);
-                if (!_comparisonGate.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
+                if (!_gates.Comparison.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
                 if (admitted.Prepared is not { Session: { } secondary })
                 {
                     setComparisonStatus("REFUSED secondary · previous admitted pair retained; freshness unknown. " +
@@ -1324,7 +1318,7 @@ internal sealed class StudioRoot : Component
                     token), token);
                 using var heldSecondary = await PublicationCommitLease.AcquireAsync(secondary, token);
                 heldSecondary.Claim(token);
-                if (!_comparisonGate.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
+                if (!_gates.Comparison.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
                 setComparePair(candidatePair);
                 setCompareInventory(next);
                 setPreviewComparison(false);
@@ -1333,12 +1327,12 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (_comparisonGate.IsCurrent(ticket))
+                if (_gates.Comparison.IsCurrent(ticket))
                     setComparisonStatus("REFUSED secondary · previous pair retained · " + ex.GetType().Name);
             }
             finally
             {
-                if (_comparisonGate.IsCurrent(ticket))
+                if (_gates.Comparison.IsCurrent(ticket))
                     setComparisonBusy(false);
             }
         }
@@ -1363,7 +1357,7 @@ internal sealed class StudioRoot : Component
 
         void CancelComparison()
         {
-            _comparisonGate.Cancel();
+            _gates.Comparison.Cancel();
             setComparisonBusy(false);
             setComparisonStatus("Secondary load canceled · both previously admitted pins retained.");
         }
@@ -1372,7 +1366,7 @@ internal sealed class StudioRoot : Component
         {
             if (comparisonBusy || pair.Primary is null || pair.Secondary is null ||
                 compareInventory is null) return;
-            _comparisonGate.Cancel();
+            _gates.Comparison.Cancel();
             setComparePair(pair.Swap());
             setCompareInventory(compareInventory.Swap());
             setPreviewComparison(false);
@@ -1381,7 +1375,7 @@ internal sealed class StudioRoot : Component
 
         void ResetComparison()
         {
-            _comparisonGate.Cancel();
+            _gates.Comparison.Cancel();
             setComparisonBusy(false);
             setComparePair(pair.Reset());
             setCompareInventory(null);
@@ -1416,12 +1410,12 @@ internal sealed class StudioRoot : Component
             if (externalCancellationToken.IsCancellationRequested || !DocumentsCurrent()) return false;
             var expectedIdentity = _acceptedWorkspace.Identity;
             OperationTicket ticket;
-            try { ticket = _loadGate.Begin(); }
+            try { ticket = _gates.Load.Begin(); }
             catch (ObjectDisposedException) { return false; }
             using CancellationTokenSource loadCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, externalCancellationToken, owned.Token);
             CancellationToken loadToken = loadCancellation.Token;
-            bool OwnsLoad() => !_closing && _loadGate.Owns(ticket) &&
+            bool OwnsLoad() => !_closing && _gates.Load.Owns(ticket) &&
                 _acceptedWorkspace.Identity.Matches(expectedIdentity.Session, expectedIdentity.Revision);
 
             // Only the owning UI thread classifies delivery. The coordinator never
@@ -1431,7 +1425,7 @@ internal sealed class StudioRoot : Component
                 if (!OwnsLoad()) return false;
                 AcceptedWorkspaceState before = _acceptedWorkspace;
                 AcceptedWorkspaceState? retained = before.TryRetainAfterUnprepared(
-                    expectedIdentity, _loadGate, ticket, outcome);
+                    expectedIdentity, _gates.Load, ticket, outcome);
                 if (retained is null) return false;
                 if (!ReferenceEquals(before, retained))
                 {
@@ -1500,7 +1494,7 @@ internal sealed class StudioRoot : Component
                 SourceEditorUiState nextEditor = SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
                     with { LocalCSharpInputs = prepared.Solution?.CSharpInputs ?? [] };
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
-                    expectedIdentity, _loadGate, ticket, loadToken, accepted, projection, nextDocuments);
+                    expectedIdentity, _gates.Load, ticket, loadToken, accepted, projection, nextDocuments);
                 if (nextAccepted is null)
                     return ReportUnprepared(WorkspaceLoadResult.Refused(
                         "Accepted workspace projection does not match the current operation.",
@@ -1543,12 +1537,12 @@ internal sealed class StudioRoot : Component
                     // Retirement is required even if a presentation setter fails.
                     RetirePublicationContext(replaced: true);
                 }
-                if (_closing || !_loadGate.Owns(ticket)) return true;
+                if (_closing || !_gates.Load.Owns(ticket)) return true;
                 bool recentPersisted = _settings.RememberAccepted(accepted.ProjectPath,
-                    () => !_closing && _loadGate.Owns(ticket), out _);
+                    () => !_closing && _gates.Load.Owns(ticket), out _);
                 setPreferences(_settings.Current);
-                _setupInspectionGate.Cancel();
-                _setupPathGate.Cancel();
+                _gates.SetupInspection.Cancel();
+                _gates.SetupPath.Cancel();
                 if (!_acceptedWorkspace.Documents.Tabs.Contains(WorkbenchView.Settings))
                     DiscardSettingsDraft();
                 setMessage(accepted.SourceInventory?.IsLocalDraft == true
@@ -1568,7 +1562,7 @@ internal sealed class StudioRoot : Component
             {
                 if (committed)
                 {
-                    if (!_closing && _loadGate.Owns(ticket))
+                    if (!_closing && _gates.Load.Owns(ticket))
                     {
                         setMessage("Publication accepted · ancillary UI update failed: " + ex.GetType().Name);
                     }
@@ -1579,7 +1573,7 @@ internal sealed class StudioRoot : Component
             }
             finally
             {
-                if (!_closing && _loadGate.Owns(ticket))
+                if (!_closing && _gates.Load.Owns(ticket))
                 {
                     _suspendSelection = false;
                     setBusy(false);
@@ -1598,7 +1592,7 @@ internal sealed class StudioRoot : Component
             if (owned is null || _closing) return;
             InvalidatePublicationToolState();
             OperationTicket ticket;
-            try { ticket = _toolSettingsGate.Begin(); }
+            try { ticket = _gates.ToolSettings.Begin(); }
             catch (ObjectDisposedException) { return; }
             long epoch = _toolCenter.BeginRefresh(selectedProfile, ToolCenterVisible(_acceptedWorkspace.Documents));
             setBatchStatus(null);
@@ -1613,7 +1607,7 @@ internal sealed class StudioRoot : Component
                 ExternalToolStartupSettings settings =
                     await Task.Run(() => ExternalToolStartupSettingsLoader.LoadForToolCenterAsync(
                         AppContext.BaseDirectory, selectedProfile, ticket.Token), ticket.Token);
-                if (_closing || !_toolSettingsGate.IsCurrent(ticket)) return;
+                if (_closing || !_gates.ToolSettings.IsCurrent(ticket)) return;
                 // File.Exists conflates ACL/path failures with a missing file. An
                 // inaccessible or malformed profile must be Blocked, not NotFound.
                 bool existsOrRefused = true;
@@ -1630,7 +1624,7 @@ internal sealed class StudioRoot : Component
                 System.Security.SecurityException or ArgumentException or InvalidDataException or
                 NotSupportedException or System.Text.Json.JsonException)
             {
-                if (!_closing && _toolSettingsGate.IsCurrent(ticket) &&
+                if (!_closing && _gates.ToolSettings.IsCurrent(ticket) &&
                     _toolCenter.TryCompleteRefresh(epoch, new ToolProfileSnapshot(null, ToolReadiness.Blocked,
                         "TOOL_SETTINGS_REFUSED_" + ex.GetType().Name, [],
                         "Read-only local setup failed; no tool was launched.")))
@@ -1638,7 +1632,7 @@ internal sealed class StudioRoot : Component
             }
             finally
             {
-                if (!_closing && _toolSettingsGate.IsCurrent(ticket) && _toolCenter.TryEndRefresh(epoch))
+                if (!_closing && _gates.ToolSettings.IsCurrent(ticket) && _toolCenter.TryEndRefresh(epoch))
                     RenderToolCenter();
             }
         }
@@ -2368,8 +2362,8 @@ internal sealed class StudioRoot : Component
                 string saveReason = selection.Reason;
                 setPreferences(_settings.Current);
                 // Preserve independently edited draft; report same-field conflicts.
-                _setupInspectionGate.Cancel();
-                _setupPathGate.Cancel();
+                _gates.SetupInspection.Cancel();
+                _gates.SetupPath.Cancel();
                 setMessage(saved
                     ? "Tool profile path saved as a local hint · approval remains NotRun; no process started."
                     : "Tool profile selected for this session; path was not saved · " + saveReason);
@@ -2441,7 +2435,7 @@ internal sealed class StudioRoot : Component
             // Keep pending until preparation returns or is superseded.
             // Existing A actions retain their own independent ownership.
             setMessage("Load cancellation requested · waiting for preparation to return.");
-            TransitionCleanup(_loadGate.RequestCancellation);
+            TransitionCleanup(_gates.Load.RequestCancellation);
         }
 
         void Refresh()
@@ -2530,13 +2524,7 @@ internal sealed class StudioRoot : Component
                         ("close notice", ShutdownDrain.Synchronous(() => setMessage(
                             "Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker."))),
                         ("manifest watcher", ShutdownDrain.Synchronous(DisposeManifestWatcher)),
-                        ("load", ShutdownDrain.Synchronous(_loadGate.Cancel)),
-                        ("binding choice", ShutdownDrain.Synchronous(_bindingChoiceGate.Cancel)),
-                        ("comparison", ShutdownDrain.Synchronous(_comparisonGate.Cancel)),
-                        ("template", ShutdownDrain.Synchronous(_templateGate.Cancel)),
-                        ("tool settings", ShutdownDrain.Synchronous(_toolSettingsGate.Cancel)),
-                        ("setup inspection", ShutdownDrain.Synchronous(_setupInspectionGate.Cancel)),
-                        ("setup path", ShutdownDrain.Synchronous(_setupPathGate.Cancel)),
+                        .. _gates.ShutdownSteps(),
                         ("root operations", _rootOperations.StopAsync),
                         ("physical lane", _physicalLane.StopAsync),
                         ("tool lanes", _toolOperations.StopAsync),
@@ -2604,17 +2592,11 @@ internal sealed class StudioRoot : Component
                 // Retired effect: attempt every independent owner cleanup even
                 // if another throws; never publish from a retired callback.
                 TransitionCleanup(DisposeManifestWatcher);
-                TransitionCleanup(_bindingChoiceGate.Dispose);
-                TransitionCleanup(_comparisonGate.Dispose);
-                TransitionCleanup(_templateGate.Dispose);
+                _gates.Retire(TransitionCleanup);
                 TransitionCleanup(_rootOperations.RequestStop);
                 TransitionCleanup(_viewerJobs.RequestStop);
                 TransitionCleanup(_toolOperations.Dispose);
                 TransitionCleanup(_physicalLane.Dispose);
-                TransitionCleanup(_toolSettingsGate.Dispose);
-                TransitionCleanup(_setupInspectionGate.Dispose);
-                TransitionCleanup(_setupPathGate.Dispose);
-                TransitionCleanup(_loadGate.Dispose);
                 TransitionCleanup(_ramPublicationLifetime.Dispose);
             };
         }, "startup-only");
@@ -2654,7 +2636,7 @@ internal sealed class StudioRoot : Component
             StudioWorkspaceSession? current = workspace;
             if (current?.CSharpHlsDesignIndex is null || !CanUseCurrentPublication()) return;
             OperationTicket ticket;
-            try { ticket = _loadGate.Begin(); }
+            try { ticket = _gates.Load.Begin(); }
             catch (ObjectDisposedException) { return; }
             _suspendSelection = true;
             setBusy(true);
@@ -2664,7 +2646,7 @@ internal sealed class StudioRoot : Component
             {
                 StudioLoadResult<StudioWorkspaceSession> selected =
                     await CSharpHlsRootSelection.SelectAsync(current, rootId, ticket.Token);
-                if (!_loadGate.IsCurrent(ticket)) return;
+                if (!_gates.Load.IsCurrent(ticket)) return;
                 if (!selected.Success || selected.Value is null)
                 {
                     setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
@@ -2676,13 +2658,13 @@ internal sealed class StudioRoot : Component
                     return;
                 }
                 BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
-                if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 PublicationCommitLease rootLease;
                 try
                 {
                     rootLease = await PublicationCommitLease.AcquireAsync(selected.Value, ticket.Token);
                 }
-                catch (Exception) when (!ticket.Token.IsCancellationRequested && _loadGate.IsCurrent(ticket) && DocumentsCurrent())
+                catch (Exception) when (!ticket.Token.IsCancellationRequested && _gates.Load.IsCurrent(ticket) && DocumentsCurrent())
                 {
                     if (_acceptedWorkspace.TryMarkStale(renderedWorkspace.Identity) is { } staleWorkspace)
                     {
@@ -2693,7 +2675,7 @@ internal sealed class StudioRoot : Component
                 }
                 using var heldRoot = rootLease;
                 heldRoot.Claim(ticket.Token);
-                if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 // Artifact tabs belong to the selected root's graph and RTL.
                 // Retire their history before opening an endpoint in the new root.
@@ -2733,7 +2715,7 @@ internal sealed class StudioRoot : Component
                     }
                 }
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
-                    renderedWorkspace.Identity, _loadGate, ticket, ticket.Token,
+                    renderedWorkspace.Identity, _gates.Load, ticket, ticket.Token,
                     selected.Value, projection, rootDocuments, rootSelection: true);
                 if (nextAccepted is null) return;
                 // Same revision still changes accepted session identity. Commit
@@ -2749,7 +2731,7 @@ internal sealed class StudioRoot : Component
                     setPhysicalHint(null);
                 }
                 finally { RetirePublicationContext(replaced: true); }
-                if (_closing || !_loadGate.Owns(ticket)) return;
+                if (_closing || !_gates.Load.Owns(ticket)) return;
                 StudioCSharpHlsRoot? selectedRoot = selected.Value.CSharpHlsDesignIndex?.Roots
                     .SingleOrDefault(root => root.RootId == rootId);
                 setMessage("Core HLS root selected · " + rootId + " · " +
@@ -2760,14 +2742,14 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (!_closing && _loadGate.Owns(ticket) && (committed || !ticket.Token.IsCancellationRequested))
+                if (!_closing && _gates.Load.Owns(ticket) && (committed || !ticket.Token.IsCancellationRequested))
                     setMessage(committed
                         ? "Core HLS root accepted · ancillary UI update failed: " + ex.GetType().Name
                         : "REFUSED: " + ex.GetType().Name + " · " + ex.Message + " · previous snapshot retained.");
             }
             finally
             {
-                if (!_closing && _loadGate.Owns(ticket))
+                if (!_closing && _gates.Load.Owns(ticket))
                 {
                     _suspendSelection = false;
                     setBusy(false);

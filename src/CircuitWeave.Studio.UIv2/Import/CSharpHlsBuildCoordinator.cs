@@ -109,19 +109,24 @@ internal static class CSharpHlsBuildCoordinator
         private readonly object gate = new();
         private volatile CSharpHlsProjectCaptureRun? frozen;
         private CSharpHlsProducerHost.ObservedLease? lease;
+        private CSharpHlsProducerHost.ObservedPin? previousPin;
+        internal CSharpHlsProducerHost.ObservedPin? PreviousPin { get { lock (gate) return previousPin; } }
         private byte[]? semanticPin;
         public string? CaptureSha256 => frozen?.CaptureSha256;
         internal CSharpHlsProjectCaptureHostReceipt? Receipt => frozen?.HostReceipt;
 
-        internal async Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token)
+        internal async Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token,
+            CSharpHlsProducerHost.ObservedPin? approvedPrevious = null)
         {
             CSharpHlsProjectCaptureRun capture;
             lock (gate)
             {
                 if (lease is not null) throw new InvalidOperationException("The capture is already leased.");
+                if (!ReferenceEquals(approvedPrevious, previousPin))
+                    throw new InvalidOperationException("Project pin changed after approval.");
                 capture = frozen ?? throw new InvalidOperationException("No captured project is available.");
             }
-            var acquired = await CSharpHlsProducerHost.LeaseObservedProjectAsync(capture, approved, token)
+            var acquired = await CSharpHlsProducerHost.LeaseObservedProjectAsync(capture, approved, approvedPrevious, token)
                 .ConfigureAwait(false);
             try
             {
@@ -131,16 +136,30 @@ internal static class CSharpHlsBuildCoordinator
                     if (!ReferenceEquals(frozen, capture) || lease is not null)
                         throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
                     lease = acquired;
+                    previousPin = acquired.Pin;
                 }
             }
             catch { acquired.Dispose(); throw; }
         }
 
-        internal CSharpHlsProducerHost.ObservedLease? ForReplay(ReadOnlyMemory<byte> context)
+        internal enum ReplayRoute { FrozenCapture, ObservedLease, ChangedSemanticContext }
+
+        internal ReplayRoute AssessReplay(ReadOnlySpan<byte> contextDigest)
         {
             lock (gate)
-                return lease is not null && semanticPin is not null &&
-                    System.Security.Cryptography.SHA256.HashData(context.Span).AsSpan().SequenceEqual(semanticPin) ? lease : null;
+            {
+                if (frozen is null || semanticPin is null)
+                    throw new InvalidDataException("The selected capture was released.");
+                if (!contextDigest.SequenceEqual(semanticPin)) return ReplayRoute.ChangedSemanticContext;
+                return lease is null ? ReplayRoute.FrozenCapture : ReplayRoute.ObservedLease;
+            }
+        }
+
+        internal CSharpHlsProducerHost.ObservedLease? ForReplay(ReadOnlyMemory<byte> context)
+        {
+            var digest = System.Security.Cryptography.SHA256.HashData(context.Span);
+            lock (gate)
+                return AssessReplay(digest) == ReplayRoute.ObservedLease ? lease : null;
         }
 
         internal void Retain(CSharpHlsProjectCaptureRun capture, ReadOnlyMemory<byte> context)
@@ -151,6 +170,10 @@ internal static class CSharpHlsBuildCoordinator
             {
                 lease?.Dispose();
                 lease = null;
+                if (frozen?.HostReceipt is not { } prior ||
+                    !string.Equals(prior.ProjectSourceRoot, capture.HostReceipt.ProjectSourceRoot, StringComparison.OrdinalIgnoreCase) ||
+                    prior.ProjectRelativePath != capture.HostReceipt.ProjectRelativePath)
+                    previousPin = null;
                 semanticPin = pin;
                 frozen = next;
             }
@@ -165,6 +188,7 @@ internal static class CSharpHlsBuildCoordinator
                 lease?.Dispose();
                 lease = null;
                 semanticPin = null;
+                previousPin = null;
                 frozen = null;
             }
         }
@@ -382,6 +406,18 @@ internal static class CSharpHlsBuildCoordinator
             await candidate.DisposeAsync();
             throw;
         }
+    }
+
+    internal static async Task<CSharpHlsProducerRun?> RunReopenedAsync(
+        CSharpHlsProducerRuntimeProfile producer, YosysWslRuntimeProfile host,
+        Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken token,
+        StudioCSharpHlsValidationMode? requestedMode)
+    {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
+        await using var preview = await CSharpHlsProducerHost.PrepareReopenedAsync(producer, host, token).ConfigureAwait(false);
+        if (preview.ClockedProfile is not null || preview.IsDirectPacked)
+            throw new InvalidDataException("This HardwareBridge reopen command accepts scalar publications only.");
+        return await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync).ConfigureAwait(false);
     }
 
     public static async Task<CSharpHlsProducerRun?> RunApprovedAsync(

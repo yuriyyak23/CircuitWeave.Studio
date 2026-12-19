@@ -163,7 +163,8 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = request.Scheduled?.Bind(response.Value) ?? response.Value;
-            if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or "ram-architecture-lineage"))
+            if (ramRecord is not null || session.Artifacts.Any(a => a.Artifact.Id is "ram-allocation" or "ram-loop-bound" or
+                "ram-architecture-lineage" or "ram-ranking-lineage"))
             {
                 if (request.Scheduled is not null || request.Packed is not null || request.PreparedScalar is not null || request.ProducerReceiptBytes is not null)
                     return WorkspaceLoadResult.Refused("Conflicting RAM publication context.", observedPublication: observed);
@@ -188,6 +189,8 @@ internal sealed class WorkspaceLoadCoordinator(
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
                 (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||
                  expectedDesign.RamPhysicalPins != reopened.RamPhysicalPins ||
+                 expectedDesign.RankedReportSha256 != reopened.RankedReportSha256 ||
+                 expectedDesign.RankingLineageSha256 != reopened.RankingLineageSha256 ||
                  expectedDesign.RamRetentionLocator?.LocatorSha256() != reopened.RamRetentionLocator?.LocatorSha256() ||
                  expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
                  !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,

@@ -45,6 +45,9 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 /// <summary>RAM semantic BIR checkpoint control, independent of scalar schedule input.</summary>
 public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null)
 {
+    public bool PublishRanking { get; init; }
+    internal byte[]? RankedReport => SelectedPlan?.RankedReport ?? SavedPlan?.RankedReport;
+    internal string? RankedReportSha256 => SelectedPlan?.RankedReportSha256 ?? SavedPlan?.RankedReportSha256;
     public string? RankedPriorities { get; init; }
     public CSharpHlsProducerHost.RamExplorationRun? RankedBaseline { get; init; }
     public string? SharedOpcode { get; init; }
@@ -363,6 +366,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
         StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat);
     public string RamApprovalSummary => MemoryBir?.RankedPriorities is { } priorities
         ? $"ram-ranked-v1 · RTL CandidateOnly · priorities {priorities} · publication NotRun"
+        : MemoryBir is { PublishRanking: true, PhysicalPlan: { } ranked }
+        ? $"{StudioRankedPublication.Format} · CandidateOnly · report {MemoryBir.RankedReportSha256}\nArchitecture {ranked.ArchitectureCheckpointSha256}\nHWIR checkpoint {ranked.HwirCheckpointSha256}\nHWIR {ranked.HwirSha256}\nExpected RTL {MemoryBir.SelectedPlan?.RankedRtlSha256 ?? ranked.SavedRtlSha256}"
         : StructuralContract is { } contract
         ? $"{contract.ResultFormat} · {contract.ResultSchema} · contract SHA-256 {contract.ContractSha256()}"
         : MemoryBir?.SelectedPlan is { } plan
@@ -521,6 +526,7 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public StudioRamLoopWitness? RamLoop { get; internal init; }
     internal CSharpHlsStageCheckpoint? RetainedRamBir { get; init; }
     internal CSharpHlsProducerHost.PhysicalRamSelection? RetainedPhysicalPlan { get; init; }
+    internal byte[]? RankedReport { get; init; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
     public void KeepPublication()
@@ -635,6 +641,15 @@ public static partial class CSharpHlsProducerHost
         bool directPacked = clockedProfile == "hwp-packed-transition-v1";
         if (memoryBir is not null)
         {
+            if (memoryBir.SavedPlan?.RankedReportSha256 is not null && !memoryBir.PublishRanking ||
+                memoryBir.PublishRanking && (memoryBir is not
+                    { RankedReport.Length: > 0 and <= 8388608, RankedReportSha256.Length: 64,
+                      PhysicalPlan.PublicationFormat: "ram-compilation-v2" } ||
+                (memoryBir.SelectedPlan?.RankedRtlSha256 ?? memoryBir.SavedPlan?.SavedRtlSha256) is not { Length: 64 } ||
+                memoryBir.Intent is not null || memoryBir.Search is not null || memoryBir.StopAfterBir ||
+                memoryBir.RankedPriorities is not null))
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                    "Ranked publication requires a ranked StagedFsm winner and the approved report.");
             if (memoryBir.Intent is { } explicitIntent)
             {
                 explicitIntent.Validate();
@@ -820,6 +835,8 @@ public static partial class CSharpHlsProducerHost
                 string origin = memoryBir.SelectedPlan?.Contract.ContractSha256() ?? "saved-publication";
                 if (memoryBir.SelectedPlan is { RankedReportSha256: { } report, RankedRtlSha256: { } rtl })
                     previewDigest = HashText($"{previewDigest}\nram-ranked-v1\n{report}\n{rtl}");
+                if (memoryBir.PublishRanking)
+                    previewDigest = HashText($"{previewDigest}\n{StudioRankedPublication.Format}\n{memoryBir.RankedReportSha256}");
                 if (memoryBir.SavedPlan?.SavedRtlSha256 is { } savedRtl)
                     previewDigest = HashText($"{previewDigest}\nsaved-rtl\n{savedRtl}");
                 previewDigest = HashText($"{previewDigest}\n{plan.PublicationFormat}\n{plan.Selection}\n{origin}\n{plan.OriginSha256}\n{plan.SnapshotSha256}\n{plan.Metrics.BirSha256}\n{plan.ArchitectureCheckpointSha256}\n{plan.HwirCheckpointSha256}\n{plan.HwirSha256}");
@@ -1222,6 +1239,8 @@ public static partial class CSharpHlsProducerHost
     {
         internal string HwirSha256 => Metrics.HwirSha256;
         internal string? SavedRtlSha256 { get; init; }
+        internal byte[]? RankedReport { get; init; }
+        internal string? RankedReportSha256 { get; init; }
         internal string PublicationFormat { get; init; } = "compilation-v1";
         internal string? Selection { get; init; }
     }
@@ -1251,6 +1270,7 @@ public static partial class CSharpHlsProducerHost
         public StudioRamStructuralCapabilities Contract { get; }
         public string ResponseSha256 { get; }
         public string? RankedReportSha256 { get; internal init; }
+        internal byte[]? RankedReport { get; init; }
         public string? RankedRtlSha256 { get; internal init; }
     }
 
@@ -1461,6 +1481,15 @@ public static partial class CSharpHlsProducerHost
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot,
                 runtimePins, cancellationToken).ConfigureAwait(false));
             await using FileStream requestLease = OpenReadLease(requestPath);
+            var ranking = preview.MemoryBir is { PublishRanking: true } publicationIntent
+                ? publicationIntent : null;
+            string reportPath = Path.Combine(inputRoot, "ranked-report.json");
+            if (ranking is not null)
+                await File.WriteAllBytesAsync(reportPath, ranking.RankedReport!, cancellationToken).ConfigureAwait(false);
+            await using FileStream? reportLease = ranking is null ? null : OpenReadLease(reportPath);
+            if (reportLease is not null && !EqualDigest(Convert.ToHexString(
+                    await SHA256.HashDataAsync(reportLease, cancellationToken).ConfigureAwait(false)), ranking!.RankedReportSha256!))
+                throw new InvalidDataException("Staged ranked report differs from the approved digest.");
             string schedulePath = Path.Combine(inputRoot, "schedule.json");
             if (preview.Schedule is { } staged)
                 await File.WriteAllBytesAsync(schedulePath, staged.Bytes.ToArray(), cancellationToken).ConfigureAwait(false);
@@ -1530,6 +1559,9 @@ public static partial class CSharpHlsProducerHost
             else if (preview.Schedule?.TemporalEdges is { } bound)
                 guestArgs.AddRange(["--result-format", "temporal-structural-v1", "--stop-after", "hwir",
                     "--architecture", "temporal", "--temporal-max-edges", bound.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            else if (ranking is not null)
+                guestArgs.AddRange(["--result-format", StudioRankedPublication.Format, "--ranked-report",
+                    "/input/ranked-report.json", "--ranked-report-sha256", ranking.RankedReportSha256!.ToLowerInvariant()]);
             else if (preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2")
                 guestArgs.AddRange(["--result-format", "ram-compilation-v2"]);
             else if (preview.StopAfter is { } terminal) guestArgs.AddRange(["--stop-after", terminal.ToString().ToLowerInvariant()]);
@@ -1609,6 +1641,22 @@ public static partial class CSharpHlsProducerHost
 
             StudioRamStructuralCapabilities? negotiated = null;
             StudioArchitectureCapabilities.Limits? architectureLimits = null;
+            if (ranking is not null)
+            {
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", StudioRankedPublication.Format]);
+                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (response.ExitCode != 0 || response.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Pinned Core did not return ranked publication capabilities.");
+                try { StudioRankedPublication.ValidateCapability(response.StandardOutput); }
+                catch (Exception error) when (error is JsonException or InvalidDataException)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Incompatible ranked publication capability. No fallback was attempted.");
+                }
+            }
             if (preview.ArchitectureSearch)
             {
                 var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
@@ -1678,6 +1726,13 @@ public static partial class CSharpHlsProducerHost
             // Freeze the runner's response once before parsing and recording the same bytes.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
             string stdoutSha256 = process.CapturedStdoutSha256;
+            if (process.ExitCode == 2)
+            {
+                // Admission can fail before a search report exists. Schema-bearing
+                // partial reports continue through the corresponding strict reader.
+                ThrowIfCoreRefusal(process.StandardOutput, preview);
+                ThrowIfCoreRefusal(process.StandardError, preview);
+            }
             if (describe is not null)
             {
                 if (process.ExitCode is not (0 or 2) || process.StandardOutput.Length == 0 ||
@@ -1707,7 +1762,7 @@ public static partial class CSharpHlsProducerHost
                                     winner.Metrics.SharedOpcode, 64 * 1024 * 1024, cancellationToken,
                                     expectedBir: winner.BirSha256).ConfigureAwait(false);
                                 exact = new(origin, winner, lineage.ArchitectureManifest, lineage.HwirManifest)
-                                    { RankedReportSha256 = stdoutSha256, RankedRtlSha256 = rtl };
+                                    { RankedReportSha256 = stdoutSha256, RankedRtlSha256 = rtl, RankedReport = process.StandardOutput };
                             }
                             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
                             {
@@ -1726,13 +1781,6 @@ public static partial class CSharpHlsProducerHost
                     : preview.Schedule!.Sha256;
                 describe(new($"{report}\nRequest {requestSha}\nCheckpoint {checkpoint}\nProducer image {image}\nProducer source {source}\nReport {stdoutSha256}", exact));
                 return (null, null, null);
-            }
-            if (process.ExitCode == 2)
-            {
-                // Core writes admission failures to stdout and publication failures to stderr.
-                // A complete structural refusal is a report and continues through its strict reader.
-                ThrowIfCoreRefusal(process.StandardOutput, preview);
-                if (process.StandardOutput.Length == 0) ThrowIfCoreRefusal(process.StandardError, preview);
             }
             StudioCSharpHlsBackendFailure? backend = null;
             if (process.ExitCode == 2 && process.StandardOutput.Length is > 0 and <= CSharpHlsBackendFailureReader.MaximumBytes)
@@ -2013,6 +2061,13 @@ public static partial class CSharpHlsProducerHost
             byte[] companionBytes = approvedEnvelope is null ? [] : approved.GetProperty("companion").GetProperty("base64").GetBytesFromBase64();
             using var companionDocument = approvedEnvelope is null ? null :
                 JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            StudioRankedPublication? rankedResult = null;
+            if (ranking is not null)
+            {
+                using var outer = JsonDocument.Parse(process.StandardOutput, PartialStageJson);
+                rankedResult = new StudioRankedPublication(outer.RootElement, ranking.RankedReport!);
+            }
+            byte[] compilationBytes = rankedResult?.Compilation ?? process.StandardOutput;
             using var scalarResponse = approvedEnvelope is null ? ParseScalarCompilation(process.StandardOutput) : null;
             if (scalarResponse is not null)
             {
@@ -2025,7 +2080,7 @@ public static partial class CSharpHlsProducerHost
             }
             else
             {
-                managedCompilation = ReadManagedCompilationResultResponse(process.StandardOutput,
+                managedCompilation = ReadManagedCompilationResultResponse(compilationBytes,
                     approved, companionBytes, companionDocument!.RootElement, preview.RequestSha256, preview.ProducerImageSha256,
                     preview.ProducerSourceSnapshotSha256, preview.ResumeCheckpoint is null ? preview.ScheduleSha256 : null, preview.ClockedProfile,
                     preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } selectedPhysical
@@ -2066,7 +2121,7 @@ public static partial class CSharpHlsProducerHost
                     managedCompilation.RootElement, approvedEnvelope!.RootElement, companionDocument!.RootElement,
                     preview.ClockedProfile, cancellationToken,
                     preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
-                    preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode).ConfigureAwait(false);
+                    preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode, rankedResult).ConfigureAwait(false);
             if (preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } stagedPlan)
                 ValidateCheckpointAllocation(stagedPlan.ArchitectureManifest, validatedEvidence?.Allocation);
             if (preview.MemoryBir?.PhysicalPlan is { } approvedPlan &&
@@ -2126,7 +2181,7 @@ public static partial class CSharpHlsProducerHost
                             physicalPlan.BirCheckpointSha256, physicalPlan.ArchitectureCheckpointSha256,
                             physicalPlan.HwirCheckpointSha256, physicalPlan.HwirSha256) : null };
                 transitionResult = CSharpHlsTransitionResultReader.Read(process.ExitCode,
-                    process.StandardOutput, provenanceBytes, expectedTransition);
+                    compilationBytes, provenanceBytes, expectedTransition);
             }
             if (preview.MemoryBir?.PhysicalPlan is not null && transitionResult is not
                 { PublicationStatus: StudioCSharpHlsTransitionPublicationStatus.CandidateOnly,
@@ -2151,6 +2206,7 @@ public static partial class CSharpHlsProducerHost
                 preview.GeneratorRouteReceiptBytes?.ToArray());
 
             await requestLease.DisposeAsync().ConfigureAwait(false);
+            if (reportLease is not null) await reportLease.DisposeAsync().ConfigureAwait(false);
             if (scheduleLease is not null) await scheduleLease.DisposeAsync().ConfigureAwait(false);
             foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false);
             leases.Clear();
@@ -2160,7 +2216,8 @@ public static partial class CSharpHlsProducerHost
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
                     RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
-                    RetainedRamBir = retainedRamBir, RetainedPhysicalPlan = preview.MemoryBir?.PhysicalPlan };
+                    RetainedRamBir = retainedRamBir, RetainedPhysicalPlan = preview.MemoryBir?.PhysicalPlan,
+                    RankedReport = ranking?.RankedReport };
             success = true;
             return (run, null, null);
         }
@@ -2406,8 +2463,19 @@ public static partial class CSharpHlsProducerHost
                 root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.String &&
                 schema.GetString()!.StartsWith("circuitweave.csharp-hls-policy-refusal/", StringComparison.Ordinal))
             {
-                var refusal = StudioPolicyRefusal.Read(root, preview.RequestSha256,
-                    preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+                StudioPolicyRefusal refusal;
+                try
+                {
+                    refusal = StudioPolicyRefusal.Read(root, preview.RequestSha256,
+                        preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+                }
+                catch (Exception error) when (error is InvalidDataException or InvalidOperationException or
+                    FormatException or KeyNotFoundException or JsonException)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
+                        "CWHLS2010 · untrusted policy refusal · " + error.Message +
+                        " · effective mode and publication unconfirmed.", error);
+                }
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
                     $"CWHLS2010 · requested {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode} · " +
                     $"attempt {refusal.Attempt?.ToString() ?? "unavailable"} · publication and verification NotRun")
@@ -2616,7 +2684,8 @@ public static partial class CSharpHlsProducerHost
     private static async Task<ManagedEvidence> ValidateManagedCompilationInventoryAsync(string manifestPath, OutputFile manifest,
         IReadOnlyList<OutputFile> outputFiles, JsonElement publication, JsonElement result, JsonElement envelope, JsonElement companionRoot,
         string? clockedProfile, CancellationToken token, CSharpHlsScheduledInput? approvedResume = null,
-        CSharpHlsStageCheckpoint? approvedMemoryBirResume = null, string? approvedOpcode = null)
+        CSharpHlsStageCheckpoint? approvedMemoryBirResume = null, string? approvedOpcode = null,
+        StudioRankedPublication? ranking = null)
     {
         var artifactDigests = ValidateCompilationInventory(manifest, outputFiles, publication, result);
         var ids = artifactDigests.Keys;
@@ -2664,6 +2733,13 @@ public static partial class CSharpHlsProducerHost
             if (id == "transition-provenance") pinnedProvenanceBytes = content;
             if (id is "ram-loop-bound" or "ram-allocation" or "ram-architecture-lineage") ramBytes.Add(id, content);
             return JsonDocument.Parse(content,new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        }
+        if (artifactDigests.ContainsKey("ram-ranking-lineage") != (ranking is not null))
+            throw new InvalidDataException("Missing or unsolicited ranking lineage.");
+        if (ranking is not null)
+        {
+            using var rankingProof = await ReadPinnedAsync("ram-ranking-lineage").ConfigureAwait(false);
+            ranking.ValidateLineage(rankingProof.RootElement, artifactDigests["ram-ranking-lineage"]);
         }
         if (approvedResume is not null)
         {

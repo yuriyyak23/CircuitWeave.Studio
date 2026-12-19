@@ -183,6 +183,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
     string RequestSha256, string SnapshotSha256, Guid? Attempt, string? SessionSha256, string? AttemptSha256)
 {
     public StudioCSharpHlsValidationMode? EffectiveMode => null;
+    public string? PolicySha256 { get; private init; }
 
     // Core RefuseUnestablishedPolicyAsync. A preflight explanation alone is never a producer receipt.
     public static string PublicationBlocker(StudioCSharpHlsValidationMode mode) => mode switch
@@ -255,7 +256,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
                 !row.GetProperty("outcome").ValueEquals(id == "request-sha256" ? "Passed" : "NotRun"))
                 throw new InvalidDataException("Unsupported policy check or evidence claim.");
         }
-        if (!v2) return new(mode, reason, request, snapshot, null, null, null);
+        if (!v2) return new(mode, reason, request, snapshot, null, null, null) { PolicySha256 = policy };
         string session = Digest(envelope, "sessionSha256"), pin = Digest(envelope, "attemptSha256");
         Guid attempt = envelope.GetProperty("attempt").GetGuid();
         var selection = envelope.GetProperty("selection");
@@ -275,6 +276,6 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         });
         if (Convert.ToHexStringLower(SHA256.HashData(canonical)) != pin)
             throw new InvalidDataException("Policy attempt digest mismatch.");
-        return new(mode, reason, request, snapshot, attempt, session, pin);
+        return new(mode, reason, request, snapshot, attempt, session, pin) { PolicySha256 = policy };
     }
 }
