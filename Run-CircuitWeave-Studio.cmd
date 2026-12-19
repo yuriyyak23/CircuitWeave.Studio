@@ -11,7 +11,7 @@ if errorlevel 1 (
     popd
     exit /b 9009
 )
-"%CW_DOTNET%" run --project "src\CircuitWeave.Studio.UIv2\CircuitWeave.Studio.UIv2.csproj" --configuration Debug --runtime win-x64 -p:Platform=x64 -- %*
+"%CW_DOTNET%" run --no-restore --project "src\CircuitWeave.Studio.UIv2\CircuitWeave.Studio.UIv2.csproj" --configuration Debug --runtime win-x64 -p:Platform=x64 -- %*
 set "EXIT_CODE=%ERRORLEVEL%"
 popd
 exit /b %EXIT_CODE%

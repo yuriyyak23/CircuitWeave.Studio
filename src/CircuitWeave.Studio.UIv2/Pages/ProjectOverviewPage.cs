@@ -39,7 +39,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
     {
         var changes = current is null || current.Key == design.Key
             ? [] : StudioCompiledDesign.CompareStructural(current, design);
-        string values = $"Latency {design.LatencyCycles?.ToString() ?? "—"} cycles · II {design.InitiationIntervalCycles?.ToString() ?? "—"}";
+        string values = $"Structural · latency {design.LatencyCycles?.ToString() ?? "—"} cycles · II {design.InitiationIntervalCycles?.ToString() ?? "—"}";
         return changes.Count == 0 ? values : values + " · " +
             string.Join(" · ", changes.Select(metric => $"{metric.Name} Δ {metric.Delta:+0;-0;0}"));
     }
@@ -206,11 +206,32 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
         bool compact = double.IsFinite(viewportWidth) && viewportWidth < 760;
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
-        IReadOnlyList<StageOverviewRow> rows = StageOverviewProjector.Build(
-            session, Props.Stale, revision);
+        IReadOnlyList<StageOverviewRow> rows = UseMemo(() => StageOverviewProjector.Build(
+            session, Props.Stale, revision), new object[] { (object?)session ?? DBNull.Value, Props.Stale, revision });
         string T(string text) => OverviewUiStrings.Translate(text, Props.Language);
         string L(string en, string ru) => UiStrings.Label(en, ru, Props.Language);
         IReadOnlyList<string> recent = OverviewRecentHints.Project(Props.RecentPublications);
+        var (pages, setPages) = UseState((Revision: -1L, Offsets: new Dictionary<string, int>(StringComparer.Ordinal)));
+        Element Page<TItem>(string key, IReadOnlyList<TItem> items, Func<TItem, Element> render, int size = 24)
+        {
+            int offset = pages.Revision == revision ? pages.Offsets.GetValueOrDefault(key) : 0;
+            if (offset >= items.Count) offset = 0;
+            int end = Math.Min(items.Count, offset + size);
+            void Move(int next)
+            {
+                var offsets = pages.Revision == revision
+                    ? new Dictionary<string, int>(pages.Offsets, StringComparer.Ordinal)
+                    : new Dictionary<string, int>(StringComparer.Ordinal);
+                offsets[key] = next;
+                setPages((revision, offsets));
+            }
+            return VStack(3,
+                items.Count <= size ? Empty() : HStack(6,
+                    Button(L("Previous", "Назад"), () => Move(offset - size)).IsEnabled(offset > 0),
+                    TextBlock($"{offset + 1}–{end} / {items.Count}").FontSize(11),
+                    Button(L("Next", "Далее"), () => Move(end)).IsEnabled(end < items.Count)),
+                ForEach(items.Skip(offset).Take(size), render));
+        }
 
         Element RecentPublications() => VStack(4,
             TextBlock(UiStrings.Recent(Props.Language)).Bold(),
@@ -366,13 +387,23 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                         ? Border(VStack(3,
                             TextBlock(RunPolicyPresentation.AcceptedPolicy(Props.Language)).Bold(),
                             TextBlock(RunPolicyPresentation.AcceptedExecution(Props.Language)).FontSize(12),
+                            TextBlock($"Publication SHA-256 · {Props.Session.ProjectManifestSha256 ?? "EvidenceUnavailable"} · UI revision {revision}")
+                                .TextWrapping(TextWrapping.Wrap).FontSize(11),
+                            TextBlock("Policy run / session / independent policy receipts · EvidenceUnavailable")
+                                .TextWrapping(TextWrapping.Wrap).FontSize(11),
+                            Props.Session.ScheduledCandidate is { } scheduledResult
+                                ? TextBlock($"Scheduled output · {scheduledResult.PublicationStatus} · {scheduledResult.EvidenceStatus}\n" +
+                                    $"Request {scheduledResult.RequestSha256} · Core snapshot {scheduledResult.CoreSnapshotSha256}\n" +
+                                    $"HWIR {scheduledResult.HwirSha256} · RTL {scheduledResult.RtlSha256 ?? "EvidenceUnavailable"}")
+                                    .TextWrapping(TextWrapping.Wrap).FontSize(11)
+                                : Empty(),
                             TextBlock(RunPolicyPresentation.ReaderOnly(Props.Language)).FontSize(11)
                         ).Padding(9)).Background(Theme.CardBackground) : Empty(),
                     Props.Session.CSharpHlsDesignIndex is { } csharpIndex
                         ? Border(VStack(5,
                             TextBlock(T("Core C# HLS roots · StructuralOnly candidates")).Bold(),
                             TextBlock(T("Snapshot SHA-256") + ": " + csharpIndex.SnapshotSha256).FontSize(11),
-                            ForEach(csharpIndex.Roots, root => Border(VStack(3,
+                            Page("roots", csharpIndex.Roots, root => Border(VStack(3,
                                 TextBlock((root.ModuleName ?? root.RootId) + " · " + root.Status).Bold(),
                                 TextBlock(T("HWIR") + ": " + (root.HwirArtifactId ?? "not published") + " · " + (root.HwirSha256 ?? "—")),
                                 TextBlock(T("RTL") + ": " + root.RtlStatus + " · " + (root.RtlArtifactId ?? root.RtlMessage) + " · mapping " + root.RtlMapping),
@@ -434,7 +465,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                     Props.Session.DesignCatalog is { } catalog && catalog.Designs.Any(design => design.Lineage is not null)
                         ? Border(VStack(5,
                             TextBlock(T("Scheduled architecture")).Bold(),
-                            ForEach(catalog.Designs.Where(design => design.Lineage is not null), design => Border(VStack(4,
+                            Page("designs", catalog.Designs.Where(design => design.Lineage is not null).ToArray(), design => Border(VStack(4,
                                 TextBlock((design.RootId ?? design.Key.DesignId) + " · " + design.CompilationOutcome +
                                     (design.ProfileId is null ? "" : " · " + design.ProfileId)).Bold(),
                                 TextBlock(T("Architecture") + ": " + (design.Lineage?.ArchitectureId ?? "unavailable") +
@@ -457,8 +488,8 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                     ? VStack(3,
                                         lineage.ConditionalUnits is { Count: > 0 } units
                                             ? VStack(3,
-                                                TextBlock($"Conditional units · {units.Count} · first {Math.Min(64, units.Count)}").Bold().FontSize(12),
-                                                ForEach(units.Take(64), unit => VStack(2,
+                                                TextBlock($"Conditional units · {units.Count}").Bold().FontSize(12),
+                                                Page("units/" + design.Key.DesignId, units, unit => VStack(2,
                                                     TextBlock($"{unit.SelectorValue} ? {unit.TrueValue} : {unit.FalseValue} → {unit.Opcode} · {unit.ResourceId}[{unit.Instance}]")
                                                         .FontSize(11).TextWrapping(TextWrapping.Wrap),
                                                     TextBlock($"{unit.ResultValue} → {unit.Result.OperationId} · cycle {unit.Result.StartCycle} → HWIR {unit.Result.HwirNode}")
@@ -473,7 +504,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                         TextBlock(T("Resource assignments")).Bold().FontSize(12),
                                         lineage.ResourceAssignments.Count == 0
                                             ? TextBlock(T("No validated schedule assignments are available.")).FontSize(11)
-                                            : ForEach(lineage.ResourceAssignments, assignment => TextBlock(
+                                            : Page("assignments/" + design.Key.DesignId, lineage.ResourceAssignments, assignment => TextBlock(
                                                 assignment.OperationId + " · cycle " + assignment.StartCycle +
                                                 (assignment.ResourceId is { } resource
                                                     ? " · " + resource + "[" + assignment.InstanceId + "]"
@@ -484,7 +515,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                                 lineage.ResourceIssueIntervals.GetValueOrDefault(capacity.Key, 0))
                                                 .FontSize(11).WithKey(capacity.Key)),
                                         TextBlock(T("Scheduled values")).Bold().FontSize(12),
-                                        ForEach(lineage.Values, value => VStack(3,
+                                        Page("values/" + design.Key.DesignId, lineage.Values, value => VStack(3,
                                             TextBlock(value.OperationId + " · " + T("HWIR node") + " " + value.HwirNode +
                                                 " · cycle " + value.StartCycle).FontSize(11).TextWrapping(TextWrapping.Wrap),
                                             value.SourcePath is { } source
@@ -502,7 +533,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                                 : Empty()).WithKey(value.LogicalValueId))
                                     )
                                     : TextBlock(T("No retained schedule lineage is available.")).FontSize(11)
-                            ).Padding(8)).Background(Theme.CardBackground).WithKey(design.Key.DesignId))
+                            ).Padding(8)).Background(Theme.CardBackground).WithKey(design.Key.DesignId), 2)
                         ).Padding(9)).Background(Theme.CardBackground)
                         : Empty(),
                     Props.Session.DesignCatalog?.Designs.Any(design => design.Lineage is not null) == true
@@ -526,6 +557,11 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                             savedVariants.FirstOrDefault(item => item.IsCurrent && item.Design.RootId == saved.Design.RootId)
                                                 ?.Design))
                                         .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                                    !saved.IsCurrent && savedVariants.FirstOrDefault(item =>
+                                        item.IsCurrent && item.Design.RootId == saved.Design.RootId)?.Design is { } baseline
+                                        ? TextBlock(StudioCompiledDesign.CompareVariants(baseline, saved.Design).Reason)
+                                            .FontSize(11).TextWrapping(TextWrapping.Wrap)
+                                        : Empty(),
                                     saved.Design.Lineage is { } variantLineage
                                         ? VStack(3, TextBlock(variantLineage.DedicatedForwarding
                                                 ? T("Dedicated forwarding") : T("Streaming forwarding")).FontSize(11),

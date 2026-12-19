@@ -38,6 +38,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? query, Action<string>? setQuery) = UseState("");
         (string? sort, Action<string>? setSort) = UseState("Claim");
         (int page, Action<int>? setPage) = UseState(0);
+        (int obligationPage, Action<int>? setObligationPage) = UseState(0);
         (EvidenceInspectorSelection? selected, Action<EvidenceInspectorSelection?>? setSelected) =
             UseState<EvidenceInspectorSelection?>(null);
         (string? mode, Action<string>? setMode) = UseState(Props.DefinitionTarget is null ? "Matrix" : "Traceability");
@@ -403,6 +404,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             TextBlock("A changed digest is unmatched; same-named PASS claims are not equivalent.")
                 .FontSize(12).Opacity(0.7)).Padding(16);
 
+        int lastPage = Math.Max(0, (qualification.Obligations.Count - 1) / 20);
+        int currentPage = Math.Clamp(obligationPage, 0, lastPage);
         Element QualificationView()
             => ScrollView(VStack(8,
                 TextBlock("Qualification obligations · read-only").Bold().FontSize(16),
@@ -432,7 +435,11 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 Field("RTL artifact SHA", qualification.RtlDigest),
                 Field("Mapping", qualification.Mapping),
                 Field("Workspace target (scope unbound)", qualification.Target),
-                ForEach(qualification.Obligations, obligation => VStack(3,
+                lastPage == 0 ? Empty() : HStack(6,
+                    Button("◀", () => setObligationPage?.Invoke(currentPage - 1)).IsEnabled(currentPage > 0),
+                    TextBlock($"Obligations · {currentPage + 1} / {lastPage + 1}"),
+                    Button("▶", () => setObligationPage?.Invoke(currentPage + 1)).IsEnabled(currentPage < lastPage)),
+                ForEach(qualification.Obligations.Skip(currentPage * 20).Take(20), obligation => VStack(3,
                     TextBlock(obligation.Id + " · " + obligation.Subject).Bold().TextWrapping(TextWrapping.Wrap),
                     TextBlock("Applicability: " + obligation.Applicability + " · independent receipt: " + obligation.EvidenceState)
                         .TextWrapping(TextWrapping.Wrap),

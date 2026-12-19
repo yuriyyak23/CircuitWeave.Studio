@@ -290,7 +290,8 @@ public sealed class YosysWslStructuralRun
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
             ArgumentException or BadImageFormatException or NotSupportedException or InvalidOperationException or
             System.Security.SecurityException or CryptographicException or System.ComponentModel.Win32Exception)
-        { return new(ToolRunStatus.Blocked, "WSL Yosys run refused (" + ex.GetType().Name + ").",
+        { return new(ToolRunStatus.Blocked, "WSL Yosys run refused (" + ex.GetType().Name +
+            (ex is FileNotFoundException or DirectoryNotFoundException ? ": " + ex.Message[..Math.Min(ex.Message.Length, 512)] : "") + ").",
             AnalysisMode: analysisMode); }
         finally
         {

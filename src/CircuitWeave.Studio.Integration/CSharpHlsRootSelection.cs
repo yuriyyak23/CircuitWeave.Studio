@@ -49,7 +49,13 @@ public static class CSharpHlsRootSelection
         if (hwir is null) return new(null, "The selected HWIR is not a unique manifest-admitted artifact.");
         StudioVerifiedArtifact bytes = await ReadPinnedAsync(session, hwir, root.HwirSha256, token)
             .ConfigureAwait(false);
-        StudioLoadResult<StudioGraphSnapshot> graph = new HwirGraphImport().ReadVerifiedSnapshot(bytes, token);
+        // The secure read above still validates the current endpoint. Both
+        // importer paths use ReadDocument, so avoid decoding the same HWIR twice.
+        StudioLoadResult<StudioGraphSnapshot> graph =
+            session.LoadedPublication is { } admission && admission.GraphArtifactId == root.HwirArtifactId &&
+            StudioWorkspaceLoader.MatchesAdmission(session)
+                ? new(admission.Graph, null)
+                : new HwirGraphImport().ReadVerifiedSnapshot(bytes, token);
         if (!graph.Success || graph.Value is null) return new(null, graph.Error ?? "Selected HWIR was rejected.");
         var top = graph.Value.Nodes.Where(n => n.Id == graph.Value.TopModuleId).Take(2).ToArray();
         if (top is not [{ Kind: StudioGraphNodeKind.Module }] || string.IsNullOrWhiteSpace(root.ModuleName) ||

@@ -209,10 +209,17 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
     public string? ResultSha256 { get; private init; }
     public string? SemanticProfile { get; private init; }
     public IReadOnlyList<string> MissingAuthorities { get; private init; } = [];
+    public string RunId => "csharp-hls-produce-v1-" + RequestSha256;
+    public string? PublicationSha256 => null;
+    public IReadOnlyList<StudioRunPolicyCheck> Checks { get; private init; } = [];
+    public IReadOnlyList<StudioRunPolicyStage> Stages { get; private init; } = [];
+    public string PublicationOutcome => "NotRun";
+    public string VerificationOutcome => "NotRun";
 
     internal bool SameRefusal(StudioPolicyRefusal other) =>
         MissingAuthorities.SequenceEqual(other.MissingAuthorities, StringComparer.Ordinal) &&
-        this == (other with { MissingAuthorities = MissingAuthorities });
+        Checks.SequenceEqual(other.Checks) && Stages.SequenceEqual(other.Stages) &&
+        this == (other with { MissingAuthorities = MissingAuthorities, Checks = Checks, Stages = Stages });
 
     // Core RefuseUnestablishedPolicyAsync. A preflight explanation alone is never a producer receipt.
     public static string PublicationBlocker(StudioCSharpHlsValidationMode mode) => mode switch
@@ -292,7 +299,11 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         // v1/v2 carry only the digest. Reconstruct Core's canonical wire
         // representation from validated fields, without evaluating policy.
         RequireDecisionDigest(refusal, rows.Keys.Where(id => id != "request-sha256"), policy);
-        if (!v2) return new(mode, reason, request, snapshot, null, null, null) { PolicySha256 = policy };
+        var parsedChecks = Array.AsReadOnly(checks.EnumerateArray().Select(row => new StudioRunPolicyCheck(
+            row.GetProperty("id").GetString()!,
+            Enum.Parse<StudioRunPolicyReason>(row.GetProperty("reason").GetString()!),
+            Enum.Parse<StudioRunPolicyCheckOutcome>(row.GetProperty("outcome").GetString()!))).ToArray());
+        if (!v2) return new(mode, reason, request, snapshot, null, null, null) { PolicySha256 = policy, Checks = parsedChecks };
         string session = Digest(envelope, "sessionSha256"), pin = Digest(envelope, "attemptSha256");
         Guid attempt = envelope.GetProperty("attempt").GetGuid();
         var selection = envelope.GetProperty("selection");
@@ -312,7 +323,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         });
         if (Convert.ToHexStringLower(SHA256.HashData(canonical)) != pin)
             throw new InvalidDataException("Policy attempt digest mismatch.");
-        return new(mode, reason, request, snapshot, attempt, session, pin) { PolicySha256 = policy };
+        return new(mode, reason, request, snapshot, attempt, session, pin) { PolicySha256 = policy, Checks = parsedChecks };
     }
 
     private static void RequireDecisionDigest(JsonElement refusal, IEnumerable<string> required, string expected)
@@ -493,6 +504,11 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         if (!missing.SequenceEqual(expectedMissing)) throw new InvalidDataException("Unexpected missing authorities.");
         return new(mode, reason, request, snapshot, attempt, session, attemptPin)
         { PolicySha256 = policy, ResultSha256 = resultPin, SemanticProfile = profile,
-          MissingAuthorities = Array.AsReadOnly(missing) };
+          MissingAuthorities = Array.AsReadOnly(missing),
+          Checks = Array.AsReadOnly(checks.EnumerateArray().Select(row => new StudioRunPolicyCheck(
+              Text(row, "id"), Enum.Parse<StudioRunPolicyReason>(Text(row, "reason")),
+              Enum.Parse<StudioRunPolicyCheckOutcome>(Text(row, "outcome")))).ToArray()),
+          Stages = Array.AsReadOnly(stages.EnumerateArray().Select(row => new StudioRunPolicyStage(
+              Text(row, "id"), Enum.Parse<StudioRunPolicyStageOutcome>(Text(row, "outcome")))).ToArray()) };
     }
 }

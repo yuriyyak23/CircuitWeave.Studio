@@ -36,7 +36,7 @@ internal sealed class AcceptedWorkspaceState
     {
         if (!Identity.Matches(expected.Session, expected.Revision) ||
             !gate.IsCurrent(ticket) || cancellation.IsCancellationRequested ||
-            (session.SelectedCSharpHlsRootId is not null && !CSharpHlsRootSelection.IsSelectedView(session)) ||
+            !StudioWorkspaceLoader.MatchesAdmission(session) ||
             !string.Equals(session.Project.ProjectId, bindings.ProjectId, StringComparison.Ordinal) ||
             !string.Equals(session.Project.ProjectId, documents.ProjectId, StringComparison.Ordinal))
             return null;

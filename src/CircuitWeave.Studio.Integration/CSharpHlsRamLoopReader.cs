@@ -27,7 +27,10 @@ public sealed record StudioRamLoopWitness(
     public const string EvidenceBoundary = "Pinned Core diagnostic witness; independent loop, allocation, HWIR and RTL semantic verification has not been performed by Studio.";
     public StudioRamExecutionMap? ExecutionMap { get; init; }
     public int LogicalMaximumEnabledEdges { get; init; }
+    public StudioRamInductionRange? Induction { get; init; }
 }
+
+public sealed record StudioRamInductionRange(int Start, int Stride, int ExclusiveExtent, int LowerInclusive);
 
 public static class CSharpHlsRamLoopReader
 {
@@ -127,6 +130,22 @@ public static class CSharpHlsRamLoopReader
             1L + (witnessEdges - 1L) / phases * (phases + offsets.Sum()) != maximumEnabledEdges)
             throw new InvalidDataException("RAM loop bound differs from the pinned transaction timing limit.");
         int iterations = loop.GetProperty("maximumIterations").GetInt32();
+        StudioRamInductionRange? induction = null;
+        if (loop.TryGetProperty("induction", out var range) && range.ValueKind != JsonValueKind.Null)
+        {
+            int start = range.GetProperty("start").GetInt32();
+            int stride = range.GetProperty("stride").GetInt32();
+            int extent = range.GetProperty("exclusiveExtent").GetInt32();
+            int lower = range.GetProperty("lowerInclusive").GetInt32();
+            if (lower < 0 || start < lower || start >= extent || extent > 65534 ||
+                stride == 0 || Math.Abs((long)stride) > 65534 ||
+                (stride < 0 ? start != extent - 1 : lower != 0))
+                throw new InvalidDataException("Unsupported RAM induction range.");
+            int trips = 1 + (stride > 0 ? (extent - 1 - start) / stride : (start - lower) / -stride);
+            if (trips != iterations)
+                throw new InvalidDataException("RAM induction range differs from the certified iteration bound.");
+            induction = new(start, stride, extent, lower);
+        }
         if (iterations < 0 || phases is < 2 or > 32 ||
             1L + (iterations + 1L) * phases != witnessEdges)
             throw new InvalidDataException("RAM loop iteration bound is outside the enabled-edge bound.");
@@ -153,6 +172,7 @@ public static class CSharpHlsRamLoopReader
             clock, enable, Array.AsReadOnly(sharedUnits))
         {
             LogicalMaximumEnabledEdges = witnessEdges,
+            Induction = induction,
             ExecutionMap = allocationRoot.TryGetProperty("executionMap", out var map)
                 ? ReadExecutionMap(map, clock, enable, maximumEnabledEdges, loop.GetProperty("phases"), offsets, reads, events)
                 : null

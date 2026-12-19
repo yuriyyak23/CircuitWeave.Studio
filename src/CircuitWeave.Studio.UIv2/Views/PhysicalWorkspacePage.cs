@@ -182,13 +182,14 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Props.InspectNextpnrVersion is not null);
         PhysicalCandidatePage candidates = UseMemo(() => candidateInventory.Search(search, page),
             new object?[] { candidateInventory, search, page });
-        PhysicalObservationData allObserved = PhysicalObservationProjection.Build(
-            Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
-        PhysicalObservationData observed = allObserved with
+        PhysicalObservationData allObserved = UseMemo(() => PhysicalObservationProjection.Build(
+            Props.Session, Props.Revision, Props.Stale, Props.BoundReports),
+            new object[] { projectionKey, (object?)Props.BoundReports ?? DBNull.Value });
+        PhysicalObservationData observed = UseMemo(() => allObserved with
         {
             Reports = allObserved.Reports.Where(r => r.Pins.Implementation ==
                 (fpga ? PhysicalImplementationKind.Fpga : PhysicalImplementationKind.Asic)).ToArray()
-        };
+        }, new object[] { allObserved, fpga });
         PhysicalReportCandidate? selectedCandidate = candidates.Rows.FirstOrDefault(x =>
             selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale, x) == true);
         StudioPhysicalReportPreview? selectedCandidatePreview =
@@ -964,7 +965,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .WithKey(run.Key)),
                     comparisons.Any(item => item.Comparable)
                         ? VStack(5,
-                            TextBlock(L("Observed comparison · Unqualified")).Bold(),
+                            TextBlock(L("PairForReview · observed comparison · Unqualified")).Bold(),
                             ForEach(comparisons, item =>
                                 TextBlock(item.Comparable
                                     ? item.Metric + " · A " + item.Left!.Value.ToString("G17", CultureInfo.InvariantCulture) +

@@ -33,10 +33,9 @@ public sealed record EvidenceRowIdentity(
             !string.Equals(ProjectId, session.Project.ProjectId, StringComparison.Ordinal) ||
             ViewKind != "VerificationReport" ||
             !EvidenceMatrixProjector.WithinInventoryBudget(session)) return false;
-        StudioArtifactInspection[] matches = session.Artifacts.Where(a =>
-            string.Equals(a.Artifact.Id, ArtifactId, StringComparison.Ordinal)).Take(2).ToArray();
-        return matches.Length == 1 &&
-            EvidenceMatrixProjector.CanInspectReport(session, matches[0], Sha256);
+        var inventory = EvidenceMatrixProjector.ForProjection(session);
+        var match = inventory.Unique(ArtifactId);
+        return match is not null && EvidenceMatrixProjector.CanInspectReport(inventory, match, Sha256);
     }
 }
 
@@ -105,6 +104,9 @@ public static class EvidenceMatrixProjector
     internal static Inventory ForProjection(StudioWorkspaceSession session)
     {
         if (!WithinInventoryBudget(session)) throw new InvalidDataException("Projection inventory limit exceeded.");
+        // Ad-hoc sessions may expose mutable lists. Only loader-owned
+        // inventories are immutable for the lifetime of the projection.
+        if (!StudioWorkspaceLoader.MatchesAdmission(session)) return new Inventory(session);
         return ProjectionIndexes.GetValue(session, static current => new Inventory(current));
     }
 
@@ -187,7 +189,7 @@ public static class EvidenceMatrixProjector
         StudioArtifactInspection report, string digest)
     {
         if (!WithinInventoryBudget(session)) return false;
-        return CanInspectReport(new Inventory(session), report, digest);
+        return CanInspectReport(ForProjection(session), report, digest);
     }
 
     internal static bool CanInspectReport(Inventory inventory, StudioArtifactInspection report, string digest)

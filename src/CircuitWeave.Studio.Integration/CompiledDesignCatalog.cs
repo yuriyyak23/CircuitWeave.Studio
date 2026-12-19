@@ -12,6 +12,9 @@ public sealed record StudioStructuralMetric(string Name, long Baseline, long Can
     public long Delta => Candidate - Baseline;
 }
 
+public sealed record StudioVariantRelation(bool SameSemanticBasis, bool DistinctPhysicalVariant,
+    bool PairForReview, string Reason);
+
 // The manifest byte hash is the publication revision. A design ID is local to
 // this exact revision, not a path, root ordinal, execution selector or cache key
 // that may be reused across publications.
@@ -118,6 +121,30 @@ public sealed record StudioCompiledDesign(
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
 
+    // Publication identities locate each side. Compiler identities establish the
+    // semantic basis and distinguish implementations within that basis.
+    public static StudioVariantRelation CompareVariants(StudioCompiledDesign left, StudioCompiledDesign right)
+    {
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+        static bool Same(string? a, string? b) => Digest(a) && Digest(b) &&
+            string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        if (left.PhysicalVariant is not { } a || right.PhysicalVariant is not { } b)
+            return new(false, false, false, "Pinned implementation unavailable");
+        if (string.IsNullOrWhiteSpace(a.RootId) || a.RootId != left.RootId || b.RootId != right.RootId ||
+            a.RootId != b.RootId || !Same(a.SnapshotSha256, b.SnapshotSha256) ||
+            !Same(a.SemanticId, b.SemanticId) || !Same(a.BirId, b.BirId))
+            return new(false, false, false, "Different or unavailable semantic/BIR identity");
+        bool distinct = Digest(a.ArchitectureId) && Digest(b.ArchitectureId) &&
+            Digest(a.ScheduleId) && Digest(b.ScheduleId) && Digest(a.HwirSha256) && Digest(b.HwirSha256) &&
+            Digest(a.RtlSha256) && Digest(b.RtlSha256) &&
+            !Same(a.ArchitectureId, b.ArchitectureId) && !Same(a.ScheduleId, b.ScheduleId) &&
+            !Same(a.HwirSha256, b.HwirSha256) && !Same(a.RtlSha256, b.RtlSha256);
+        if (!distinct) return new(true, false, false, "Distinct complete implementation identities unavailable");
+        // The catalog currently carries no independently admitted target/tool/
+        // constraint comparison contract. Equal profile names cannot establish it.
+        return new(true, true, false, "PairForReview blocked · target/tool/constraints EvidenceUnavailable");
+    }
+
     // Publication status describes the producer's output. A refused or unrun
     // RTL stage must remain visible even when the HWIR candidate is usable.
     public StudioVariantCompilationOutcome CompilationOutcome => Status switch
@@ -167,8 +194,9 @@ public sealed record StudioCompiledDesign(
         else if (baseline.Lineage is not { } x || candidate.Lineage is not { } y ||
             baseline.RootId != candidate.RootId || baseline.ProfileId != candidate.ProfileId ||
             x.SemanticId != y.SemanticId || x.BirId != y.BirId ||
-            string.IsNullOrEmpty(baseline.ScheduledRequestSha256) ||
-            baseline.ScheduledRequestSha256 != candidate.ScheduledRequestSha256 ||
+            !CompareVariants(baseline, candidate).SameSemanticBasis ||
+            baseline.ScheduledRequestSha256 is not { Length: 64 } leftRequest || !leftRequest.All(char.IsAsciiHexDigit) ||
+            candidate.ScheduledRequestSha256 is not { Length: 64 } rightRequest || !rightRequest.All(char.IsAsciiHexDigit) ||
             string.IsNullOrEmpty(baseline.ScheduledSnapshotSha256) ||
             baseline.ScheduledSnapshotSha256 != candidate.ScheduledSnapshotSha256)
             return metrics;
@@ -342,6 +370,8 @@ public sealed class CompiledDesignCatalog
             foreach (var dependency in memory.Dependencies)
                 yield return $"Access {dependency.From} → {dependency.To} · hazard {dependency.Hazard} · across iteration {dependency.AcrossIteration}";
         }
+        if (design.RamLoop?.Induction is { } induction)
+            yield return $"Induction · start {induction.Start} · stride {induction.Stride} · range [{induction.LowerInclusive}, {induction.ExclusiveExtent})";
         if (design.RamLoop is { } loop)
             yield return $"Loop witness · maximum {loop.MaximumIterations} iterations · {loop.MaximumEnabledEdges} enabled edges · {loop.CompareNode} → {loop.IncrementNode}";
     }

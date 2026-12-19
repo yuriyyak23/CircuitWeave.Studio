@@ -459,7 +459,7 @@ internal sealed class StudioRoot : Component
             {
                 if (token.IsCancellationRequested || !CanUseCurrentPublication()) return;
                 string reason = error.PolicyRefusal is { } refusal
-                    ? $"CWHLS2010 · {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode}"
+                    ? RunPolicyPresentation.RefusalDetails(refusal)
                     : error.Message;
                 await ReportPartialAsync($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established",
                     error.RetainedStages);
@@ -1449,6 +1449,9 @@ internal sealed class StudioRoot : Component
             if (dialogOwner is { } owner
                 ? producer is null || !owner.Matches(expectedIdentity.Session, expectedIdentity.Revision)
                 : !DocumentsCurrent()) return false;
+            if (request.Kind == WorkspaceOpenKind.Reload &&
+                (request.ReloadFrom is null || !ReferenceEquals(request.ReloadFrom, expectedIdentity.Session)))
+                return false;
             if (_gates.BeginAdmission(producer) is not { } ticket) return false;
             using CancellationTokenSource loadCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, externalCancellationToken, owned.Token);
@@ -1549,6 +1552,8 @@ internal sealed class StudioRoot : Component
                             "Workspace changed during retention. Review the current HB pin before reopening.",
                             observedPublication: accepted));
                 }
+                if (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested)
+                    return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                 heldPublication.Claim(loadToken);
                 // Commit before ancillary UI/preferences. A late cancellation or a
                 // failure in presentation must not discard the accepted publication.
@@ -2700,6 +2705,8 @@ internal sealed class StudioRoot : Component
             StudioWorkspaceSession? current = workspace;
             if (current?.CSharpHlsDesignIndex is null || !CanUseCurrentPublication()) return;
             if (_gates.BeginAdmission() is not { } ticket) return;
+            using var selection = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
+            var selectionToken = selection.Token;
             _suspendSelection = true;
             setBusy(true);
             setMessage("Validating selected Core C# HLS root artifacts…");
@@ -2711,9 +2718,9 @@ internal sealed class StudioRoot : Component
                 PublicationCommitLease rootLease;
                 try
                 {
-                    rootLease = await PublicationCommitLease.AcquireAsync(current, ticket.Token);
+                    rootLease = await PublicationCommitLease.AcquireAsync(current, selectionToken);
                 }
-                catch (Exception) when (!ticket.Token.IsCancellationRequested && _gates.Load.IsCurrent(ticket) && DocumentsCurrent())
+                catch (Exception) when (!selectionToken.IsCancellationRequested && _gates.Load.IsCurrent(ticket) && DocumentsCurrent())
                 {
                     if (_acceptedWorkspace.TryMarkStale(renderedWorkspace.Identity) is { } staleWorkspace)
                     {
@@ -2723,14 +2730,14 @@ internal sealed class StudioRoot : Component
                     throw;
                 }
                 using var heldRoot = rootLease;
-                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                if (selectionToken.IsCancellationRequested || !_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 // The lease above revalidated every byte. Navigating within
                 // this root can share its immutable graph and RTL projection.
                 StudioLoadResult<StudioWorkspaceSession> selected =
                     current.SelectedCSharpHlsRootId == rootId && CSharpHlsRootSelection.IsSelectedView(current)
                         ? new(current with { }, null)
-                        : await CSharpHlsRootSelection.SelectAsync(current, rootId, ticket.Token);
-                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
+                        : await CSharpHlsRootSelection.SelectAsync(current, rootId, selectionToken);
+                if (selectionToken.IsCancellationRequested || !_gates.Load.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
                 if (!selected.Success || selected.Value is null)
                 {
                     setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
@@ -2749,8 +2756,8 @@ internal sealed class StudioRoot : Component
                     setMessage("REFUSED: exact HWIR node is missing or ambiguous in the selected root · previous snapshot retained.");
                     return;
                 }
-                BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
-                if (!_gates.Load.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
+                BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, selectionToken);
+                if (selectionToken.IsCancellationRequested || !_gates.Load.IsCurrent(ticket) || !DocumentsCurrent() || _acceptedWorkspace.IsStale) return;
                 DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
                 // Artifact tabs belong to the selected root's graph and RTL.
                 // Retire their history before opening an endpoint in the new root.
@@ -2769,7 +2776,7 @@ internal sealed class StudioRoot : Component
                 {
                     if (rtlEndpoint.ExactRtlLocation is not { } location ||
                         rtlEndpoint.RtlArtifactId is not { } rtlId ||
-                        current.CSharpHlsDesignIndex.Roots.SingleOrDefault(r => r.RootId == rootId) != rtlEndpoint)
+                        !ReferenceEquals(current.CSharpHlsDesignIndex.Roots.SingleOrDefault(r => r.RootId == rootId), rtlEndpoint))
                         return;
                     StudioWorkspaceSession candidate = selected.Value;
                     var artifact = candidate.Artifacts.SingleOrDefault(item =>
@@ -2794,10 +2801,10 @@ internal sealed class StudioRoot : Component
                     }
                 }
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
-                    renderedWorkspace.Identity, _gates.Load, ticket, ticket.Token,
+                    renderedWorkspace.Identity, _gates.Load, ticket, selectionToken,
                     selected.Value, projection, rootDocuments, rootSelection: true);
                 if (nextAccepted is null) return;
-                heldRoot.Claim(ticket.Token);
+                heldRoot.Claim(selectionToken);
                 // The new root and its document keys become visible together. Commit
                 // first, then retire only the replaced context.
                 committed = true;
@@ -2819,10 +2826,10 @@ internal sealed class StudioRoot : Component
                     (selectedRoot?.RtlStatus ?? "status unavailable") + " · mapping " +
                     (selectedRoot?.RtlMapping ?? "status unavailable"));
             }
-            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (selectionToken.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (!_closing && _gates.Load.Owns(ticket) && (committed || !ticket.Token.IsCancellationRequested))
+                if (!_closing && _gates.Load.Owns(ticket) && (committed || !selectionToken.IsCancellationRequested))
                     setMessage(committed
                         ? "Core HLS root accepted · ancillary UI update failed: " + ex.GetType().Name
                         : "REFUSED: " + ex.GetType().Name + " · " + ex.Message + " · previous snapshot retained.");
@@ -2833,7 +2840,7 @@ internal sealed class StudioRoot : Component
                 {
                     _suspendSelection = false;
                     setBusy(false);
-                    if (!committed && ticket.Token.IsCancellationRequested)
+                    if (!committed && selectionToken.IsCancellationRequested)
                         setMessage("Load cancelled · current accepted snapshot retained.");
                 }
             }

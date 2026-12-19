@@ -125,6 +125,9 @@ internal static class CSharpHlsBuildCoordinator
         // A new draft must neither release the last confirmed lease nor replay
         // it as if it belonged to the new capture. Keep at most one predecessor.
         private CSharpHlsProducerHost.ObservedLease? predecessor, pendingLease;
+        private CSharpHlsProjectCaptureRun? predecessorCapture;
+        private byte[]? predecessorSemanticPin;
+        private bool draftPending;
         private CSharpHlsProducerHost.ObservedPin? previousPin;
         internal CSharpHlsProducerHost.ObservedPin? PreviousPin
         {
@@ -181,16 +184,33 @@ internal static class CSharpHlsBuildCoordinator
             CSharpHlsProducerHost.ObservedLease? release;
             lock (gate)
             {
-                if (pendingLease is null) return Task.CompletedTask;
+                if (retaining) throw new InvalidOperationException("HardwareBridge retention is still running.");
                 release = accepted ? predecessor : pendingLease;
                 if (accepted)
                 {
-                    lease = pendingLease;
+                    if (pendingLease is not null) lease = pendingLease;
                     predecessor = null;
+                    predecessorCapture = null;
+                    predecessorSemanticPin = null;
+                    draftPending = false;
                 }
+                else RestorePredecessor();
                 pendingLease = null;
             }
             return release is null ? Task.CompletedTask : Task.Run(release.Dispose);
+        }
+
+        private void RestorePredecessor()
+        {
+            if (!draftPending) return;
+            frozen = predecessorCapture;
+            semanticPin = predecessorSemanticPin;
+            lease = predecessor;
+            predecessor = null;
+            predecessorCapture = null;
+            predecessorSemanticPin = null;
+            draftPending = false;
+            ++generation;
         }
 
         internal enum ReplayRoute { FrozenCapture, ObservedLease, ChangedSemanticContext }
@@ -204,6 +224,8 @@ internal static class CSharpHlsBuildCoordinator
                 if (retaining || pendingLease is not null || CSharpHlsProducerHost.RequiresProjectReopen)
                     throw new InvalidOperationException(retaining ? "HB project update in progress." :
                         "Unconfirmed HB update. Reopen using the authoritative project pins before replay.");
+                if (lease is not null && !ReferenceEquals(lease.Pin, CSharpHlsProducerHost.LastConfirmedPin))
+                    throw new InvalidOperationException("The last accepted capture no longer owns the durable HB pin. Reopen before replay.");
                 if (!contextDigest.SequenceEqual(semanticPin)) return ReplayRoute.ChangedSemanticContext;
                 return lease is null ? ReplayRoute.FrozenCapture : ReplayRoute.ObservedLease;
             }
@@ -231,12 +253,18 @@ internal static class CSharpHlsBuildCoordinator
                 token.ThrowIfCancellationRequested();
                 if (ticket != generation || retaining || pendingLease is not null)
                     throw new InvalidOperationException("Capture superseded during preparation.");
-                predecessor ??= lease;
+                if (!draftPending && frozen is not null)
+                {
+                    predecessorCapture = frozen;
+                    predecessorSemanticPin = semanticPin;
+                    predecessor = lease;
+                }
                 lease = null;
                 if (previousPin?.ProjectId != CSharpHlsProducerHost.ObservedProjectId)
                     previousPin = null;
                 semanticPin = pin;
                 frozen = next;
+                draftPending = true;
             }
         }
 
@@ -254,6 +282,9 @@ internal static class CSharpHlsBuildCoordinator
                 released = lease ?? predecessor;
                 pending = pendingLease;
                 lease = predecessor = pendingLease = null;
+                predecessorCapture = null;
+                predecessorSemanticPin = null;
+                draftPending = false;
                 semanticPin = null;
                 if (retire) previousPin = null;
                 frozen = null;

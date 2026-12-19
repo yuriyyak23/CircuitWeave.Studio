@@ -16,6 +16,27 @@ namespace CircuitWeave.Studio.Integration;
 /// </summary>
 public sealed class StudioWorkspaceLoader
 {
+    // A record copy may add verified lineage or a selected view, but may
+    // never replace the loader's inventory, design index or underlying graph.
+    internal sealed record Admission(string Path, string Manifest, StudioProjectManifest Project,
+        IReadOnlyList<StudioArtifactInspection> Artifacts, StudioCSharpHlsDesignIndex? Index,
+        string? GraphArtifactId, StudioGraphSnapshot Graph, IReadOnlyList<StudioRtlPreview>? Previews, string? Text, string? RtlPath);
+
+    public static bool MatchesAdmission(StudioWorkspaceSession session) =>
+        session.LoadedPublication is { } pin && pin.Path == session.ProjectPath &&
+        pin.Manifest == session.ProjectManifestSha256 && ReferenceEquals(pin.Project, session.Project) &&
+        (session.DesignCatalog is not { } catalog ||
+            catalog.ProjectId == pin.Project.ProjectId &&
+            string.Equals(catalog.ManifestSha256, pin.Manifest, StringComparison.OrdinalIgnoreCase)) &&
+        (session.CSharpHlsProducerReceipt is not { } receipt ||
+            string.Equals(receipt.ManifestSha256, pin.Manifest, StringComparison.OrdinalIgnoreCase)) &&
+        ReferenceEquals(pin.Artifacts, session.Artifacts) && ReferenceEquals(pin.Index, session.CSharpHlsDesignIndex) &&
+        (session.SelectedCSharpHlsRootId is null
+            ? session.SelectedView is null && ReferenceEquals(pin.Graph, session.Graph) &&
+              ReferenceEquals(pin.Previews, session.RtlPreviews) && ReferenceEquals(pin.Text, session.RtlText) &&
+              pin.RtlPath == session.RtlArtifactPath
+            : CSharpHlsRootSelection.IsSelectedView(session));
+
     private const string SyntheticAluExperimentMediaType = "application/vnd.circuitweave.synthetic-alu-experiment+json";
     private const long MaxArtifactBytes = 32L * 1024 * 1024;
     private const long MaxProjectBytes = 128L * 1024 * 1024;
@@ -1551,7 +1572,12 @@ public sealed class StudioWorkspaceLoader
                 manifestPin, SyntheticAluExperiment: syntheticAluExperiment);
             CompiledDesignCatalog? catalog = CompiledDesignCatalog.Project(session);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(session with { DesignCatalog = catalog }, null);
+            return new(session with
+            {
+                DesignCatalog = catalog,
+                LoadedPublication = new(fullPath, manifestPin, project, session.Artifacts, csharpHlsDesignIndex,
+                    hwirArtifact?.Artifact.Id, graph, session.RtlPreviews, session.RtlText, session.RtlArtifactPath)
+            }, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or

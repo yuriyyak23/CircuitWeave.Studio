@@ -8,6 +8,7 @@ public sealed record ElasticObservation(string Module, int OutputStages, int Max
     int UnstalledEdges, long? OutputRegisterBits, string ArchitectureSha256, string WrapperSha256,
     string HandshakeSha256, string? WrapperRtl, string? CoreRtl, ReadOnlyMemory<byte> Handshake)
 {
+    public string? CoreCheckpointSha256 { get; internal init; }
     public string? CheckpointSha256 { get; init; }
     public bool Replayed { get; init; }
     public CSharpHlsStageCheckpoint? RtlParent { get; internal init; }
@@ -103,7 +104,7 @@ public static partial class CSharpHlsProducerHost
             !keys.Any(k => EqualDigest(k.Sha256, digest)) &&
             last.GetProperty("dependencies").EnumerateArray().Select(x => x.GetString())
                 .SequenceEqual(new[] { keys[5].Sha256 }, StringComparer.OrdinalIgnoreCase));
-        _ = Pin("coreCheckpointSha256");
+        string parent = Pin("coreCheckpointSha256");
         byte[] handshake = row.GetProperty("handshakeBase64").GetBytesFromBase64();
         Require(EqualDigest(Convert.ToHexString(SHA256.HashData(handshake)), Pin("handshakeSha256")));
         using var doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
@@ -128,7 +129,7 @@ public static partial class CSharpHlsProducerHost
             FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
             Elastic = new(intent.WrapperModule, stages, capacity, edges, plan.GetProperty("outputRegisterBits").GetInt64(),
                 Pin("architectureSha256"), Pin("wrapperSha256"), Pin("handshakeSha256"), null, null, handshake)
-                { CheckpointSha256 = checkpoint, Replayed = replayed,
+                { CoreCheckpointSha256 = parent, CheckpointSha256 = checkpoint, Replayed = replayed,
                   BufferSummary = ReadBufferTopology(row.GetProperty("bufferTopology"), plan) }
         };
     }
@@ -143,9 +144,22 @@ public static partial class CSharpHlsProducerHost
         static string Signal(JsonElement slot, string name) =>
             slot.GetProperty(name).GetString() is { Length: > 0 } signal && !string.IsNullOrWhiteSpace(signal)
                 ? signal : throw new InvalidDataException("Missing elastic signal.");
-        var ports = plan.GetProperty("ports").EnumerateArray()
+        var allPorts = plan.GetProperty("ports").EnumerateArray().ToArray();
+        // HwPortDirection.Input = 0, HwSignalKind.Clock = 1 in the pinned sidecar.
+        var clocks = allPorts.Where(p => p.GetProperty("Direction").GetInt32() == 0 &&
+            p.GetProperty("Kind").GetInt32() == 1).ToArray();
+        Check(topology.GetArrayLength() == 0 || clocks.Length == 1 &&
+            clocks[0].GetProperty("Type").GetProperty("Width").GetInt32() == 1);
+        var ports = allPorts
             .Where(p => p.GetProperty("Direction").GetInt32() == 1 &&
                 p.GetProperty("Name").GetString() is not ("in_ready" or "out_valid")).ToArray();
+        int count = topology.GetArrayLength();
+        long bits = allPorts.Where(p => p.GetProperty("Direction").GetInt32() == 1 &&
+            !p.GetProperty("Name").ValueEquals("in_ready"))
+            .Sum(p => (long)p.GetProperty("Type").GetProperty("Width").GetInt32());
+        Check(count is >= 0 and <= 16 && plan.GetProperty("outputRegisterBits").GetInt64() == checked(count * bits) &&
+            plan.GetProperty("unstalledEdges").GetInt32() == plan.GetProperty("validStages").GetArrayLength() + count &&
+            plan.GetProperty("maximumInflight").GetInt32() == plan.GetProperty("unstalledEdges").GetInt32());
         var summary = new List<string>();
         var signals = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < topology.GetArrayLength(); i++)
@@ -155,7 +169,7 @@ public static partial class CSharpHlsProducerHost
             string valid = Signal(slot, "inputValid"), downstream = Signal(slot, "downstreamReady");
             Check(slot.GetProperty("index").GetInt32() == i && signals.Add(full) && signals.Add(ready) &&
                 Signal(slot, "reset") == "\\" + plan.GetProperty("resetPort").GetString() + " " &&
-                Signal(slot, "clock") == Signal(topology[0], "clock") &&
+                Signal(slot, "clock") == "\\" + Signal(clocks[0], "Name") + " " &&
                 (i == 0 || valid == Signal(topology[i - 1], "full")) &&
                 downstream == (i + 1 == topology.GetArrayLength() ? "out_ready" : Signal(topology[i + 1], "ready")));
             var fields = slot.GetProperty("fields");
@@ -232,6 +246,8 @@ public static partial class CSharpHlsProducerHost
             FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
             Elastic = new(intent.WrapperModule, stages, capacity, edges, bits, Pin("architectureSha256"),
                 Pin("wrapperSha256"), Pin("handshakeSha256"), utf8.GetString(Artifact("wrapper")), utf8.GetString(Artifact("coreRtl")), handshake)
+                { CoreCheckpointSha256 = Pin("coreCheckpointSha256"),
+                  BufferSummary = ReadBufferTopology(row.GetProperty("bufferTopology"), plan) }
         };
     }
 }

@@ -98,6 +98,9 @@ public sealed class YosysWslRuntimeSnapshot
         {
             cancellationToken.ThrowIfCancellationRequested();
             string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(path))
+                throw new FileNotFoundException("Pinned Yosys runtime file is missing: " + relative +
+                    ". Restore the exact files from the approved runtime bundle and retain the existing SHA-256 pins.", path);
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);

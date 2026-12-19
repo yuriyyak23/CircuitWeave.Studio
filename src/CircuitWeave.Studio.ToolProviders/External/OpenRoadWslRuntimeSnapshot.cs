@@ -124,8 +124,10 @@ public sealed class OpenRoadWslRuntimeSnapshot
         string[] hashes = [profile.LockFileSha256, profile.IdentitySha256, profile.LibertySha256,
             profile.TechnologyLefSha256, profile.CellLefSha256];
         if (profile.Distribution != "Ubuntu-24.04" || profile.ExpectedVersion != "26Q2-1164-g08f67ee5ec" ||
-            !string.Equals(profile.LockFileSha256, ExpectedLockSha256, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(profile.IdentitySha256, ExpectedRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
+            !((string.Equals(profile.LockFileSha256, ExpectedLockSha256, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(profile.IdentitySha256, ExpectedRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase)) ||
+              (string.Equals(profile.LockFileSha256, "FE1F321F1B93F922200968146C8725835BEBCEB0D1BBB7A6546E9873EB4EF78B", StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(profile.IdentitySha256, "DB3D3DC20FA3EDDD2C97A02102DA6BB2BA6906F01DFF658DB9732F76D8739AA4", StringComparison.OrdinalIgnoreCase))) ||
             !string.Equals(profile.LibertySha256, ExpectedLibertySha256, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(profile.TechnologyLefSha256, ExpectedTechnologyLefSha256, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(profile.CellLefSha256, ExpectedCellLefSha256, StringComparison.OrdinalIgnoreCase) ||

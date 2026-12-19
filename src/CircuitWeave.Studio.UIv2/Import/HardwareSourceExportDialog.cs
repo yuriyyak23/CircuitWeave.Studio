@@ -483,6 +483,7 @@ internal static class HardwareSourceExportDialog
         };
         Button saveCoreCheckpoint = new() { Content = "Save selected stage checkpoint…", IsEnabled = false };
         Button saveStageReport = new() { Content = "Save original v2 result…", IsEnabled = false };
+        Button saveResumeInput = new() { Content = "Export scalar resume selection for Host review…", IsEnabled = false };
         Button saveCoreSchedule = new() { Content = "Save selected Schedule…", IsEnabled = false };
         CSharpHlsStageObservation? lastCoreStage = null;
         const int bindingPageSize = 32;
@@ -603,6 +604,10 @@ internal static class HardwareSourceExportDialog
             wrapper.IsEnabled = outputStages.IsEnabled = elastic.IsEnabled;
             saveCoreCheckpoint.IsEnabled = !busy && lastCoreStage is { CheckpointBytes: not null, CheckpointSha256: not null };
             saveStageReport.IsEnabled = !busy && lastCoreStage is { ProducerReport.IsEmpty: false };
+            saveResumeInput.IsEnabled = !busy && requestedMode is null &&
+                stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl &&
+                lastCoreStage is { Elastic: null, MemoryBirCheckpointSha256: null, StageKeys.Count: >= 2,
+                    ScheduleInputSha256.Length: 64 };
             saveCoreSchedule.IsEnabled = !busy && lastCoreStage?.StoredSchedule is not null;
             useSchedule.IsEnabled = stage is null && resumeCoreStage.IsChecked != true &&
                 !busy && openScheduled is not null && coreHlsProfileFilesPresent;
@@ -731,6 +736,7 @@ internal static class HardwareSourceExportDialog
             {
                 if (hostError.PartialScalarHwir is { } partial)
                 {
+                    results.Items.Add(new TextBlock { Text = "BackendFailed · PartialHwir · publication and verification NotRun" });
                     var save = new Button { Content = $"Save partial HWIR checkpoint · {partial.Sha256}" };
                     save.Click += (_, _) => _ = RunActionAsync(() => SaveCoreStageFileAsync(partial.Sha256 + ".cw-stage", partial.Bytes));
                     results.Items.Add(save);
@@ -748,9 +754,9 @@ internal static class HardwareSourceExportDialog
                     CSharpHlsHostFailure.ProjectCaptureRefused => "CWHLS3001 · Project capture refused",
                     CSharpHlsHostFailure.GeneratorAdmissionRefused => "CWHLS1017 · Generator or trust evidence refused",
                     CSharpHlsHostFailure.PolicyRefused when hostError.PolicyRefusal is { } refusal =>
-                        $"CWHLS2010 · requested {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode}" +
-                        $"\nRequest {refusal.RequestSha256}\nSnapshot {refusal.SnapshotSha256}\nPolicy {refusal.PolicySha256}" +
-                        $"\nSession {refusal.SessionSha256 ?? "EvidenceUnavailable"}\nAttempt {refusal.Attempt?.ToString() ?? "EvidenceUnavailable"}" +
+                        RunPolicyPresentation.RefusalDetails(refusal) +
+                        $"\nRequest {refusal.RequestSha256}\nSnapshot {refusal.SnapshotSha256}" +
+                        $"\nAttempt {refusal.Attempt?.ToString() ?? "EvidenceUnavailable"}" +
                         $"\nAttempt digest {refusal.AttemptSha256 ?? "EvidenceUnavailable"} · diagnostic only",
                     CSharpHlsHostFailure.PolicyRefused => hostError.Message,
                     CSharpHlsHostFailure.SearchTimedOut => "Host search time budget exhausted",
@@ -758,8 +764,11 @@ internal static class HardwareSourceExportDialog
                     _ => null
                 };
                 if (label is not null)
+                {
+                    diagnosticLines.Add(label);
                     results.Items.Add(new TextBlock { Text = label + " · publication not established",
                         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                }
             }
             if (ex is CSharpHlsBackendException or CSharpHlsHostException { RetainedStages.Count: > 0 })
             {
@@ -1081,6 +1090,8 @@ internal static class HardwareSourceExportDialog
                 details.Add($"Elastic architecture {plan.ArchitectureSha256}\nHandshake {plan.HandshakeSha256}\nWrapper {plan.WrapperSha256}");
                 if (plan.CheckpointSha256 is not null) details.Add(plan.Replayed ? "Elastic v2 · replayed" : "Elastic v2 · retained");
                 foreach (string slot in plan.BufferSummary) details.Add(slot);
+                if (plan.CoreCheckpointSha256 is { } parentPin)
+                    details.Add($"Core RTL parent checkpoint {parentPin} · fixed pipeline only");
                 if (plan.RtlParent is { } parentEntry) details.Add($"RTL parent {parentEntry.Sha256} · included when saving Elastic checkpoint");
                 if (plan.WrapperRtl is not null) details.Add("Wrapper SystemVerilog · CandidateOnly\n" + plan.WrapperRtl);
                 if (plan.CoreRtl is not null) details.Add("Core SystemVerilog · CandidateOnly\n" + plan.CoreRtl);
@@ -1135,8 +1146,10 @@ internal static class HardwareSourceExportDialog
         }
 
         async Task<bool> OpenCandidateAsync(Func<CancellationToken, Task<bool>> open,
-            CancellationToken token, Action keep)
+            CancellationToken token, Action keep, bool projectDelivery = false)
         {
+            if (!projectDelivery)
+                return await CSharpHlsPublicationHandoff.OpenAndKeepAsync(open, token, keep);
             bool accepted = false;
             var prior = projectSnapshot.PreviousPin;
             try
@@ -1148,16 +1161,33 @@ internal static class HardwareSourceExportDialog
             {
                 try { await projectSnapshot.FinishRetentionAsync(accepted); }
                 catch (Exception failure) { ReportCleanup(failure); }
-                var current = projectSnapshot.PreviousPin;
-                if (!closed && (CSharpHlsProducerHost.RequiresProjectReopen ||
+                var current = CSharpHlsProducerHost.LastConfirmedPin ?? projectSnapshot.PreviousPin;
+                string? revisionFailure = null;
+                if (!accepted && current is not null && !ReferenceEquals(prior, current))
+                {
+                    // The action token can be cancelled after CAS. Read only, with
+                    // a separate deadline, after releasing the undelivered lease.
+                    using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    try
+                    {
+                        await CSharpHlsProducerHost.RefreshAfterRejectedDeliveryAsync(current, recovery.Token);
+                        current = CSharpHlsProducerHost.LastConfirmedPin ?? current;
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        revisionFailure = "HB revision read failed · " + ex.Message;
+                    }
+                }
+                if (!closed && (revisionFailure is not null || CSharpHlsProducerHost.RequiresProjectReopen ||
                     current is not null && !ReferenceEquals(prior, current)))
                 {
                     retentionNotice.Visibility = Visibility.Visible;
-                    retentionNotice.Text = CSharpHlsProducerHost.RequiresProjectReopen
+                    retentionNotice.Text = revisionFailure ?? (CSharpHlsProducerHost.RequiresProjectReopen
                         ? "HB revision unconfirmed. Reopen with independently approved project pins before replay."
                         : $"HB confirmed project {current!.ProjectId} · snapshot {current.SnapshotSha256} · capture {current.CaptureSha256}\n" +
+                          $"Ledger {current.LedgerSha256 ?? "EvidenceUnavailable"} · generation {current.Generation?.ToString() ?? "unavailable"}\n" +
                           (accepted ? "Studio accepted the publication." :
-                              "Studio kept the previous workspace. The durable HB pin changed independently.");
+                              "Studio kept the previous workspace. The durable HB pin changed independently."));
                     operationHistory.Add(retentionNotice.Text);
                 }
             }
@@ -1180,7 +1210,7 @@ internal static class HardwareSourceExportDialog
                 CaptureSha256 = capture,
             };
             bool accepted = await OpenCandidateAsync(
-                ct => openPacked(run.PublicationPath, pins, retain, ct), actionToken, run.KeepPublication);
+                ct => openPacked(run.PublicationPath, pins, retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
             if (accepted) resultPath = run.PublicationPath;
             status.Text = accepted ? "Packed RTL candidate opened." : "Packed publication was refused.";
         }
@@ -1204,16 +1234,17 @@ internal static class HardwareSourceExportDialog
                     producerResponse = run.ProducerResponse, qualification = "CandidateOnly"
                 }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), actionToken);
             bool accepted = await OpenCandidateAsync(
-                ct => openScheduled(run.PublicationPath, binding, retain, ct), actionToken, run.KeepPublication);
+                ct => openScheduled(run.PublicationPath, binding, retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
             if (!accepted)
             {
                 status.Text = "Scheduled publication was not accepted. The current workspace is unchanged.";
                 return;
             }
             resultPath = run.PublicationPath;
-            resultText.Text = scheduled.ResumeCheckpoint is null
-                ? "Scheduled HWIR and RTL candidate · " + scheduled.Sha256
-                : "Scheduled HWIR and RTL candidate · resumed checkpoint " + scheduled.ResumeCheckpoint.Sha256;
+            string candidateKind = scheduled.EmitRtl ? "Scheduled HWIR and RTL candidate" : "Scheduled HWIR candidate · RTL NotRun";
+            resultText.Text = candidateKind + (scheduled.ResumeCheckpoint is null
+                ? " · " + scheduled.Sha256
+                : " · resumed checkpoint " + scheduled.ResumeCheckpoint.Sha256);
             try
             {
                 await ScheduledPublicationReopenStore.SaveAsync(run.PublicationPath, (stream, token) =>
@@ -1611,6 +1642,28 @@ internal static class HardwareSourceExportDialog
         {
             if (lastCoreStage is { ProducerReport.IsEmpty: false } run)
                 await SaveCoreStageFileAsync(run.StdoutSha256.ToLowerInvariant() + ".json", run.ProducerReport);
+        });
+        saveResumeInput.Click += (_, _) => _ = RunActionAsync(async () =>
+        {
+            if (lastCoreStage is not { Elastic: null, MemoryBirCheckpointSha256: null, StageKeys.Count: >= 2,
+                    ScheduleInputSha256: { Length: 64 } digest } origin ||
+                origin.StageKeys[0].Stage != "Semantic" || origin.StageKeys[1].Stage != "BIR" ||
+                coreTarget.SelectedItem is not CSharpHlsStopStage stop) return;
+            FileOpenPicker picker = new(window.AppWindow.Id);
+            picker.FileTypeFilter.Add(".json");
+            string? path = (await picker.PickSingleFileAsync())?.Path;
+            if (path is null || Retired()) return;
+            var schedule = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(path,
+                StudioArchitectureCapabilities.MaximumResumeScheduleBytes, token);
+            var selection = new ScalarResumeRequest(origin.RequestSha256, origin.StageKeys[0].Sha256,
+                origin.StageKeys[1].Sha256, stop, new(schedule, digest, stop == CSharpHlsStopStage.Rtl), requestedMode);
+            var (bytes, pin) = await Task.Run(() =>
+            {
+                var encoded = ScalarResumeRoute.EncodeSelection(selection, token);
+                return (encoded, Convert.ToHexStringLower(SHA256.HashData(encoded)));
+            }, token);
+            if (Retired() || !ReferenceEquals(origin, lastCoreStage) || !Equals(coreTarget.SelectedItem, stop)) return;
+            await SaveCoreStageFileAsync(pin + ".scalar-resume.json", bytes);
         });
         saveCoreSchedule.Click += (_, _) => _ = RunActionAsync(async () =>
         {
@@ -2320,6 +2373,7 @@ internal static class HardwareSourceExportDialog
             if (sampleDirectory is null || !coreProjectCaptureAvailable) return;
             bool replay = reuseCapture.IsChecked == true;
             var previousReceipt = projectSnapshot.Receipt;
+            bool stageDelivered = false;
             var retained = replay ? previousReceipt : null;
             string? selectedProject;
             if (replay)
@@ -2609,7 +2663,11 @@ internal static class HardwareSourceExportDialog
                     if (!Retired())
                     {
                         if (observation is null) ReportCoreStage(requestedStage, "Cancelled before execution");
-                        else ShowCoreStage(observation);
+                        else
+                        {
+                            ShowCoreStage(observation);
+                            stageDelivered = true;
+                        }
                     }
                     return;
                 }
@@ -2666,7 +2724,7 @@ internal static class HardwareSourceExportDialog
                         captureReceiptEnvelope, actionToken);
                     bool opened = await OpenCandidateAsync(
                         openToken => openCSharpHls(preparedScalar, RetainAsync, openToken),
-                        actionToken, run.KeepPublication);
+                        actionToken, run.KeepPublication, projectDelivery: true);
                     if (!opened)
                     {
                         status.Text = actionToken.IsCancellationRequested
@@ -2702,6 +2760,13 @@ internal static class HardwareSourceExportDialog
             finally
             {
                 producerCancellation?.Dispose(); producerCancellation = null;
+                // Failures before OpenCandidateAsync also retire the rejected draft.
+                // A delivered stage can stay frozen for explicitly approved replay.
+                if (!replay && !stageDelivered && !ReferenceEquals(previousReceipt, projectSnapshot.Receipt))
+                {
+                    try { await projectSnapshot.FinishRetentionAsync(false); }
+                    catch (Exception failure) { ReportCleanup(failure); }
+                }
                 if (!Retired())
                 {
                     if (keepSnapshot.IsChecked == true && projectSnapshot.Receipt is { } currentReceipt &&
@@ -2882,6 +2947,7 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(coreStageActivity);
         controls.Children.Add(completedStage);
         controls.Children.Add(TwoButtons(saveCoreCheckpoint, saveCoreSchedule));
+        controls.Children.Add(saveResumeInput);
         controls.Children.Add(saveStageReport);
         controls.Children.Add(coreHlsAvailability);
         controls.Children.Add(runCoreProjectHls);

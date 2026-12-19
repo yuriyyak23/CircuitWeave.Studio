@@ -9,6 +9,20 @@ internal enum HlsExecutionModel { Combinational, CycleExact, FixedLatency, AutoS
 
 internal static class RunPolicyPresentation
 {
+    public static string RefusalDetails(StudioPolicyRefusal refusal)
+    {
+        string checks = refusal.Checks.Count == 0 ? "Unavailable" :
+            string.Join(", ", refusal.Checks.Select(check => $"{check.Id}={check.Outcome}"));
+        string stages = refusal.Stages.Count == 0 ? "Unavailable" :
+            string.Join(", ", refusal.Stages.Select(stage => $"{stage.Id}={stage.Outcome}"));
+        return $"CWHLS2010 · requested={refusal.RequestedMode} · effective=null · {refusal.ReasonCode}" +
+            $" · run={refusal.RunId} · session={refusal.SessionSha256 ?? "Unavailable"}" +
+            $" · result={refusal.ResultSha256 ?? "EvidenceUnavailable"} · policy={refusal.PolicySha256}" +
+            $" · publication={refusal.PublicationOutcome} · verification={refusal.VerificationOutcome}" +
+            $" · independent receipts=Unavailable · checks=[{checks}] · stages=[{stages}]" +
+            $" · missing authorities=[{string.Join(", ", refusal.MissingAuthorities)}]";
+    }
+
     // Explicit modes are currently unavailable on the production route.
     public static IReadOnlyList<StudioCSharpHlsValidationMode> Modes =>
         CSharpHlsRunPolicyCompatibility.ConnectedExplicitModes;

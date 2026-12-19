@@ -122,6 +122,8 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!Enum.IsDefined(request.Kind))
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
+            if (request.Kind == WorkspaceOpenKind.Reload && request.ReloadFrom is null)
+                return WorkspaceLoadResult.Refused("Reload requires the accepted publication.");
             if (request.ReloadFrom is { } prior &&
                 (request.Kind != WorkspaceOpenKind.Reload || prior.ProjectPath != request.Candidate ||
                  prior.Project.ProjectId != request.ExpectedProjectId))
@@ -201,6 +203,10 @@ internal sealed class WorkspaceLoadCoordinator(
             bool unchanged = request.ReloadFrom is { ProjectManifestSha256: { Length: 64 } priorPin } original &&
                 string.Equals(priorPin, session.ProjectManifestSha256, StringComparison.OrdinalIgnoreCase) &&
                 !WorkspaceLoadResult.PublicationBytesDiffer(original, session);
+            if (request.ReloadFrom is { SelectedCSharpHlsRootId: not null } previous &&
+                (!unchanged || !StudioWorkspaceLoader.MatchesAdmission(previous)))
+                return WorkspaceLoadResult.Refused(
+                    "Selected root publication changed. Open the new publication explicitly.", publication, observed);
             if (request.ReloadFrom is { CSharpHlsProducerReceipt: { } retained })
             {
                 if (!unchanged || !string.Equals(retained.ManifestSha256, session.ProjectManifestSha256,
@@ -316,6 +322,9 @@ internal sealed class WorkspaceLoadCoordinator(
                 session = selection.Value;
             }
 
+            if (session.SelectedCSharpHlsRootId != selectedRoot || !StudioWorkspaceLoader.MatchesAdmission(session))
+                return WorkspaceLoadResult.Refused("Prepared view differs from the admitted publication or requested root.",
+                    publication, observed);
             BindingMatrixSnapshot bindings = await readBindings(session, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!string.Equals(bindings.ProjectId, session.Project.ProjectId, StringComparison.Ordinal))

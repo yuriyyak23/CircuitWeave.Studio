@@ -1,5 +1,4 @@
 using CircuitWeave.Studio.Contracts;
-using CircuitWeave.Studio.Model.SecureArtifacts;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -120,15 +119,16 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidDataException("Reload returned a different publication path.");
             StudioWorkspaceReloadEventArgs? report = null;
-            using (var tree = candidate is null ? null : StudioSecureFileTree.Open(Path.GetDirectoryName(_projectPath)!))
-            using (var pointer = candidate is null ? null :
-                await StudioWorkspaceLoader.HoldManifestAsync(tree!, candidate, source.Token).ConfigureAwait(false))
+            using (var files = candidate is null ? null :
+                await StudioPublicationFiles.HoldAsync(candidate, source.Token).ConfigureAwait(false))
             lock (_gate)
             {
                 if (_disposed || source.IsCancellationRequested || generation != _generation)
                     return;
                 if (result.Success && result.Value is not null)
                 {
+                    if (_current is not null && _current.Project.ProjectId != result.Value.Project.ProjectId)
+                        throw new InvalidDataException("Reload changed the accepted project identity.");
                     _current = result.Value;
                     report = new(generation, StudioWorkspaceReloadPhase.Published, _current,
                         "Loaded immutable read-only snapshot; RTL verification NOT RUN.");

@@ -111,8 +111,9 @@ internal static class SavedScheduledVariants
                 item.Status == StudioCompiledDesignStatus.CandidateHwirPublished &&
                 item.Hwir is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } &&
                 item.ProfileId == design.ProfileId &&
-                !string.IsNullOrEmpty(item.ScheduledRequestSha256) &&
-                item.ScheduledRequestSha256 == design.ScheduledRequestSha256 &&
+                item.ScheduledRequestSha256 is { Length: 64 } request && request.All(char.IsAsciiHexDigit) &&
+                design.ScheduledRequestSha256 is { Length: 64 } candidate && candidate.All(char.IsAsciiHexDigit) &&
+                StudioCompiledDesign.CompareVariants(item, design).SameSemanticBasis &&
                 item.ScheduledSnapshotSha256 == design.ScheduledSnapshotSha256 &&
                 item.RootId == design.RootId && item.Lineage is not null &&
                 item.Lineage.SemanticId == design.Lineage.SemanticId &&

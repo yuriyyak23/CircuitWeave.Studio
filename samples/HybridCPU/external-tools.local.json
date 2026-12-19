@@ -470,7 +470,7 @@
   },
   "yosysWslRuntime": {
     "distribution": "Ubuntu",
-    "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime",
+    "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime-verified",
     "expectedVersionOutput": "Yosys 0.52 (git sha1 fee39a3284c90249e1d9684cf6944ffbbcbb8f90)",
     "identitySha256": "C9B48AB885076A41BE84405905244369E7114813E156F2BA61FCCCA299EAC834",
     "fileSha256": {
@@ -1219,7 +1219,7 @@
     "lockFileSha256": "7D2FACE7158F70C352D9C69B4828A072D806EDBA6AE92E6C0938809D794D938B",
     "identitySha256": "3E470FDFCEFD4A55C7CA7C03DC4461E53C927AD1D52CFBA0ED9035531D7DA4D3",
     "expectedVersion": "26Q2-1164-g08f67ee5ec",
-    "libertyPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime\\usr\\share\\yosys\\sky130_fd_sc_hd__tt_025C_1v80.lib",
+    "libertyPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime-verified\\usr\\share\\yosys\\sky130_fd_sc_hd__tt_025C_1v80.lib",
     "libertySha256": "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
     "technologyLefPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\sky130hd\\lef\\sky130_fd_sc_hd.tlef",
     "technologyLefSha256": "8E99B4E8B016DB0713029EBCAE6B2CC2AEDD9C2C49682E2F23521DD0B1A2085E",
@@ -1247,7 +1247,7 @@
     "sourceSha256": "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
     "netlistPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\results\\run-18\\scalar_addw_mapped.v",
     "netlistSha256": "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
-    "libertyPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime\\usr\\share\\yosys\\sky130_fd_sc_hd__tt_025C_1v80.lib",
+    "libertyPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime-verified\\usr\\share\\yosys\\sky130_fd_sc_hd__tt_025C_1v80.lib",
     "libertySha256": "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
     "sdcPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\experimental-virtual-clock.sdc",
     "sdcSha256": "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8"

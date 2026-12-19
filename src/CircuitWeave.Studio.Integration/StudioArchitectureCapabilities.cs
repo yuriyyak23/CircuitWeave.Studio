@@ -7,8 +7,71 @@ public static class StudioArchitectureCapabilities
     public sealed record Limits(int MaximumPublishedBankElements, int MaximumSearchSeconds,
         int TemporalMinimumEnabledEdges, int TemporalMaximumEnabledEdges);
 
+    public sealed record ReopenedStageCapabilities(bool ProjectSdk, bool TransitionSdk);
+
+    public static ReopenedStageCapabilities ReadReopenedStageV1(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid reopened stage capability size.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+            { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        Fields(root, "schema resultSchema maximumBytes projectPin scalar scalarInput maximumInputBytes scheduleMaximumBytes requiresSelectionPin requiresTransitionPin transition elastic composition maximumInlineCompositionBytes projectSdk transitionSdk requiresIsolatedHost requiresCurrentInputLease automaticRetry hasFreshCscEvidence statuses publication verification");
+        Match(root, "schema", "circuitweave.reopened-stage-capabilities/v1");
+        Match(root, "resultSchema", "circuitweave.reopened-stage/v1");
+        Match(root, "projectPin", "hardwarebridge/project-pin/v1");
+        Match(root, "scalar", "scalar-resume-v2");
+        Match(root, "scalarInput", "circuitweave.scalar-resume-input/v1");
+        Match(root, "transition", "transition-stage-v1");
+        Match(root, "elastic", "elastic-v2");
+        Match(root, "composition", "circuitweave.fixed-bindings/v2");
+        Number(root, "maximumBytes", 1024 * 1024);
+        Number(root, "maximumInputBytes", 2 * 1024 * 1024);
+        Number(root, "scheduleMaximumBytes", 1024 * 1024);
+        Number(root, "maximumInlineCompositionBytes", 96 * 1024);
+        Match(root, "publication", "NotRun");
+        Match(root, "verification", "NotRun");
+        foreach (var name in new[] { "requiresSelectionPin", "requiresTransitionPin", "requiresIsolatedHost", "requiresCurrentInputLease" })
+            if (root.GetProperty(name).ValueKind != JsonValueKind.True)
+                throw new InvalidDataException("Missing reopened stage requirement: " + name);
+        foreach (var name in new[] { "automaticRetry", "hasFreshCscEvidence" })
+            if (root.GetProperty(name).ValueKind != JsonValueKind.False)
+                throw new InvalidDataException("Unsupported reopened stage capability: " + name);
+        var statuses = root.GetProperty("statuses");
+        if (statuses.ValueKind != JsonValueKind.Array || statuses.GetArrayLength() != 2 ||
+            statuses[0].ValueKind != JsonValueKind.String || !statuses[0].ValueEquals("CandidateOnly") ||
+            statuses[1].ValueKind != JsonValueKind.String || !statuses[1].ValueEquals("BackendFailed"))
+            throw new InvalidDataException("Unsupported reopened stage statuses.");
+        static bool Available(JsonElement value) => value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidDataException("Invalid reopened stage SDK availability.")
+        };
+        bool project = Available(root.GetProperty("projectSdk"));
+        bool transition = Available(root.GetProperty("transitionSdk"));
+        if (transition && !project) throw new InvalidDataException("Transition requires project SDK.");
+        return new(project, transition);
+    }
+
     public static void Validate(ReadOnlyMemory<byte> bytes)
         => _ = ReadLimits(bytes);
+
+    public const int MaximumResumeScheduleBytes = 1024 * 1024;
+
+    // These describe a single deployed Core build. Availability is not an
+    // input lease, invocation transport, or permission to compile.
+    public sealed record ReopenCapabilities(bool AtomicReuse, bool ScalarResume, bool? TransitionStage);
+
+    public static ReopenCapabilities ReadReopenCapabilities(ReadOnlyMemory<byte> projectReuseV2,
+        ReadOnlyMemory<byte> scalarResumeV2, ReadOnlyMemory<byte>? transitionStageV1)
+    {
+        bool reuse = ReadProjectReuseV2(projectReuseV2);
+        bool scalar = ReadScalarResumeV2(scalarResumeV2);
+        bool? transition = transitionStageV1 is { } probe ? ReadTransitionStageV1(probe) : null;
+        if (!reuse && (scalar || transition == true))
+            throw new InvalidDataException("Inconsistent Core Host capabilities. Check the pinned deployment version.");
+        return new(reuse, scalar, transition);
+    }
 
     public static bool ReadScalarResumeV2(ReadOnlyMemory<byte> bytes) => ReadReopenHost(bytes, false);
     public static bool ReadTransitionStageV1(ReadOnlyMemory<byte> bytes) => ReadReopenHost(bytes, true);
@@ -45,7 +108,7 @@ public static class StudioArchitectureCapabilities
             Match(root, "refusalSchema", "circuitweave.project-reuse-refusal/v1");
             Match(root, "architecture", "fixed");
             var limit = root.GetProperty("scheduleMaximumBytes");
-            if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out int size) || size != 1024 * 1024 ||
+            if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out int size) || size != MaximumResumeScheduleBytes ||
                 root.GetProperty("automaticRetry").ValueKind != JsonValueKind.False ||
                 root.GetProperty("hasFreshCscEvidence").ValueKind != JsonValueKind.False)
                 throw new InvalidDataException("Unsupported scalar resume admission contract.");

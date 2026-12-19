@@ -74,6 +74,7 @@ public sealed record StudioWorkspaceSession(
 
     /// <summary>Root selected from the admitted Core design index; selection does not add target or physical constraints.</summary>
     public string? SelectedCSharpHlsRootId { get; init; }
+    internal StudioWorkspaceLoader.Admission? LoadedPublication { get; init; }
     internal CSharpHlsRootSelection.View? SelectedView { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? SelectedHwirOutputNodeId =>
