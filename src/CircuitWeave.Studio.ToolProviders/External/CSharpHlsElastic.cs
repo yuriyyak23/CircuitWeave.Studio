@@ -1,0 +1,186 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.ToolProviders.External;
+
+public sealed record ElasticObservation(string Module, int OutputStages, int MaximumInflight,
+    int UnstalledEdges, long? OutputRegisterBits, string ArchitectureSha256, string WrapperSha256,
+    string HandshakeSha256, string? WrapperRtl, string? CoreRtl, ReadOnlyMemory<byte> Handshake)
+{
+    public string? CheckpointSha256 { get; init; }
+    public bool Replayed { get; init; }
+}
+
+public static partial class CSharpHlsProducerHost
+{
+    private static bool SupportsElastic(byte[] bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) return false;
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        var r = doc.RootElement;
+        bool Match(string field, string expected) => r.TryGetProperty(field, out var item) &&
+            item.ValueKind == JsonValueKind.String && item.ValueEquals(expected);
+        bool Number(string field, int expected) => r.TryGetProperty(field, out var item) &&
+            item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out int value) && value == expected;
+        return r.ValueKind == JsonValueKind.Object && r.EnumerateObject().Count() == 15 &&
+            Match("schema", "circuitweave.elastic-capabilities/v1") &&
+            Match("resultSchema", "circuitweave.elastic-stage-result/v1") &&
+            Match("architecture", "fixed") && Match("schedule", "circuitweave.retained-schedule/v1") &&
+            Match("stopAfter", "rtl") && Match("clockedRtl", "CandidateOnly") && Match("flowControl", "GlobalStall") &&
+            Match("wrapperOption", "--elastic-module") && Match("outputStagesOption", "--elastic-stages") &&
+            Number("minimumOutputStages", 0) && Number("maximumOutputStages", 16) &&
+            Match("checkpointSchema", "circuitweave.fixed-pipeline-elastic/v1") &&
+            Number("maximumResponseBytes", MaximumOutputBytesPerStream - 2) &&
+            Match("publication", "NotRun") && Match("verification", "NotRun");
+    }
+
+
+    private static bool SupportsPersistentElastic(byte[] bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            var r = doc.RootElement;
+            bool Match(string field, string expected) => r.TryGetProperty(field, out var item) &&
+                item.ValueKind == JsonValueKind.String && item.ValueEquals(expected);
+            bool Number(string field, int expected) => r.TryGetProperty(field, out var item) &&
+                item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out int value) && value == expected;
+            return r.ValueKind == JsonValueKind.Object && r.EnumerateObject().Count() == 19 &&
+                Match("schema", "circuitweave.elastic-capabilities/v2") &&
+                Match("resultSchema", "circuitweave.elastic-stage-result/v2") &&
+                Match("architecture", "fixed") && Match("schedule", "circuitweave.retained-schedule/v1") &&
+                Match("stopAfter", "rtl") && Match("clockedRtl", "CandidateOnly") && Match("flowControl", "GlobalStall") &&
+                Match("wrapperOption", "--elastic-module") && Match("outputStagesOption", "--elastic-stages") &&
+                Number("minimumOutputStages", 0) && Number("maximumOutputStages", 16) &&
+                r.TryGetProperty("stageStoreRequired", out var store) && store.ValueKind == JsonValueKind.True &&
+                Match("replayOption", "--resume-elastic") && Match("checkpointSchema", "circuitweave.elastic-checkpoint/v1") &&
+                Match("sidecarSchema", "circuitweave.fixed-pipeline-elastic/v1") &&
+                Match("coreFailureSchema", "circuitweave.compiler-stage-result/v2") &&
+                r.TryGetProperty("coreFailureOutcomes", out var outcomes) && outcomes.ValueKind == JsonValueKind.Array &&
+                outcomes.EnumerateArray().Select(x => x.GetString()).SequenceEqual(new[] { "BackendFailed", "Refused" }) &&
+                Match("publication", "NotRun") && Match("verification", "NotRun");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
+    }
+
+    private static CSharpHlsStageObservation ReadPersistentElastic(JsonElement row, ElasticIntent intent,
+        CSharpHlsProducerRunPreview preview, string stdout, string nonce)
+    {
+        static void Require(bool ok)
+        {
+            if (!ok) throw new InvalidDataException("Persistent elastic result differs from the approved pipeline.");
+        }
+        string Pin(string name) => row.GetProperty(name).GetString() is { Length: 64 } pin &&
+            pin.All(char.IsAsciiHexDigitLower) ? pin : throw new InvalidDataException("Invalid elastic digest: " + name);
+        var invocation = row.GetProperty("invocation").GetGuid();
+        bool replayed = row.GetProperty("replayed").GetBoolean();
+        Require(row.GetProperty("schema").ValueEquals("circuitweave.elastic-stage-result/v2") &&
+            row.GetProperty("stage").ValueEquals("Elastic") && row.GetProperty("status").ValueEquals("CandidateOnly") &&
+            row.GetProperty("publication").ValueEquals("NotRun") && row.GetProperty("verification").ValueEquals("NotRun") &&
+            row.GetProperty("independentlyVerified").ValueKind == JsonValueKind.False &&
+            row.GetProperty("flowControl").ValueEquals("GlobalStall") && invocation != Guid.Empty &&
+            EqualDigest(Pin("requestSha256"), preview.RequestSha256) &&
+            EqualDigest(Pin("snapshotSha256"), ReadApprovedCompanionSnapshot(preview.RequestBytes)) &&
+            EqualDigest(Pin("scheduleInputSha256"), preview.ScheduleSha256!) &&
+            EqualDigest(Pin("producerImageSha256"), preview.ProducerImageSha256) &&
+            EqualDigest(Pin("producerSourceSnapshotSha256"), preview.ProducerSourceSnapshotSha256) &&
+            replayed == (intent.ReplaySha256 is not null) &&
+            (intent.ReplaySha256 is null || EqualDigest(Pin("checkpointSha256"), intent.ReplaySha256)));
+        var graph = row.GetProperty("stages").GetProperty("keys");
+        Require(graph.ValueKind == JsonValueKind.Array && graph.GetArrayLength() == 7);
+        using var parentGraph = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(
+            graph.EnumerateArray().Take(6).ToArray()));
+        var keys = ReadApprovedStageKeys(parentGraph.RootElement, CSharpHlsStopStage.Rtl, Pin("coreArchitectureId"));
+        var last = graph[6];
+        string checkpoint = Pin("checkpointSha256");
+        Require(last.GetProperty("step").GetInt32() == 7 &&
+            last.GetProperty("digest").GetString() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigitLower) &&
+            !keys.Any(k => EqualDigest(k.Sha256, digest)) &&
+            last.GetProperty("dependencies").EnumerateArray().Select(x => x.GetString())
+                .SequenceEqual(new[] { keys[5].Sha256 }, StringComparer.OrdinalIgnoreCase));
+        _ = Pin("coreCheckpointSha256");
+        byte[] handshake = row.GetProperty("handshakeBase64").GetBytesFromBase64();
+        Require(EqualDigest(Convert.ToHexString(SHA256.HashData(handshake)), Pin("handshakeSha256")));
+        using var doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var plan = doc.RootElement;
+        int stages = row.GetProperty("outputStages").GetInt32(), edges = row.GetProperty("unstalledEdges").GetInt32(),
+            capacity = row.GetProperty("maximumInflight").GetInt32();
+        Require(plan.GetProperty("schema").ValueEquals("circuitweave.fixed-pipeline-elastic/v1") &&
+            plan.GetProperty("invocation").GetGuid() == invocation && plan.GetProperty("wrapperModule").ValueEquals(intent.WrapperModule) &&
+            stages == intent.OutputStages && plan.GetProperty("outputStages").GetInt32() == stages &&
+            row.GetProperty("bufferTopology").GetArrayLength() == stages && capacity > 0 && edges > 0 &&
+            plan.GetProperty("maximumInflight").GetInt32() == capacity && plan.GetProperty("unstalledEdges").GetInt32() == edges);
+        foreach (var name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
+            Require(plan.GetProperty(name).ValueEquals(Pin(name)));
+        var extended = keys.Concat(new[] { new CSharpHlsStageKey("Elastic", last.GetProperty("digest").GetString()!,
+            Array.AsReadOnly(new[] { keys[5].Sha256 })) }).ToArray();
+        return new(CSharpHlsStopStage.Rtl, invocation, Pin("requestSha256"), Pin("snapshotSha256"),
+            Pin("semanticId"), Pin("birId"), Pin("coreArchitectureId"), Pin("coreHwirSha256"), Pin("coreRtlSha256"), stdout, nonce)
+        {
+            StageKeys = Array.AsReadOnly(extended), ScheduleInputSha256 = preview.ScheduleSha256,
+            ProducerImageSha256 = preview.ProducerImageSha256, ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
+            ProducerRuntimeIdentitySha256 = preview.ProducerIdentitySha256, SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
+            FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
+            Elastic = new(intent.WrapperModule, stages, capacity, edges, plan.GetProperty("outputRegisterBits").GetInt64(),
+                Pin("architectureSha256"), Pin("wrapperSha256"), Pin("handshakeSha256"), null, null, handshake)
+                { CheckpointSha256 = checkpoint, Replayed = replayed }
+        };
+    }
+    private static CSharpHlsStageObservation ReadElastic(JsonElement row, ElasticIntent intent,
+        CSharpHlsProducerRunPreview preview, string stdout, string nonce)
+    {
+        static void Require(bool ok)
+        {
+            if (!ok) throw new InvalidDataException("Elastic result differs from the approved fixed pipeline or its sidecar.");
+        }
+        string Pin(string name) => row.GetProperty(name).GetString() is { Length: 64 } pin && pin.All(char.IsAsciiHexDigit)
+            ? pin : throw new InvalidDataException("Invalid elastic digest: " + name);
+        byte[] Artifact(string role)
+        {
+            var bytes = row.GetProperty(role + "Base64").GetBytesFromBase64();
+            Require(bytes.Length > 0 && EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), Pin(role + "Sha256")));
+            return bytes;
+        }
+        var invocation = row.GetProperty("invocation").GetGuid();
+        Require(row.GetProperty("schema").ValueEquals("circuitweave.elastic-stage-result/v1") &&
+            row.GetProperty("stage").ValueEquals("Rtl") && row.GetProperty("status").ValueEquals("CandidateOnly") &&
+            row.GetProperty("publication").ValueEquals("NotRun") && row.GetProperty("verification").ValueEquals("NotRun") &&
+            row.GetProperty("independentlyVerified").ValueKind == JsonValueKind.False &&
+            row.GetProperty("flowControl").ValueEquals("GlobalStall") && invocation != Guid.Empty &&
+            EqualDigest(Pin("requestSha256"), preview.RequestSha256) &&
+            EqualDigest(Pin("snapshotSha256"), ReadApprovedCompanionSnapshot(preview.RequestBytes)) &&
+            EqualDigest(Pin("scheduleInputSha256"), preview.ScheduleSha256!) &&
+            EqualDigest(Pin("producerImageSha256"), preview.ProducerImageSha256) &&
+            EqualDigest(Pin("producerSourceSnapshotSha256"), preview.ProducerSourceSnapshotSha256));
+        var keys = ReadApprovedStageKeys(row.GetProperty("coreStages").GetProperty("keys"),
+            CSharpHlsStopStage.Rtl, Pin("coreArchitectureId"));
+        var handshake = Artifact("handshake");
+        using var doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var plan = doc.RootElement;
+        int stages = row.GetProperty("outputStages").GetInt32();
+        int edges = row.GetProperty("unstalledEdges").GetInt32();
+        int capacity = row.GetProperty("maximumInflight").GetInt32();
+        long bits = plan.GetProperty("outputRegisterBits").GetInt64();
+        Require(plan.GetProperty("schema").ValueEquals("circuitweave.fixed-pipeline-elastic/v1") &&
+            plan.GetProperty("invocation").GetGuid() == invocation && plan.GetProperty("wrapperModule").ValueEquals(intent.WrapperModule) &&
+            stages == intent.OutputStages && plan.GetProperty("outputStages").GetInt32() == stages &&
+            row.GetProperty("bufferTopology").GetArrayLength() == stages &&
+            bits >= 0 && capacity > 0 && edges > 0 && plan.GetProperty("maximumInflight").GetInt32() == capacity &&
+            plan.GetProperty("unstalledEdges").GetInt32() == edges);
+        foreach (var name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
+            Require(plan.GetProperty(name).ValueEquals(Pin(name)));
+        var utf8 = new UTF8Encoding(false, true);
+        return new(CSharpHlsStopStage.Rtl, invocation, Pin("requestSha256"), Pin("snapshotSha256"),
+            Pin("semanticId"), Pin("birId"), Pin("coreArchitectureId"), Pin("coreHwirSha256"), Pin("coreRtlSha256"), stdout, nonce)
+        {
+            StageKeys = keys, ScheduleInputSha256 = preview.ScheduleSha256,
+            ProducerImageSha256 = preview.ProducerImageSha256, ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
+            ProducerRuntimeIdentitySha256 = preview.ProducerIdentitySha256, SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
+            FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
+            Elastic = new(intent.WrapperModule, stages, capacity, edges, bits, Pin("architectureSha256"),
+                Pin("wrapperSha256"), Pin("handshakeSha256"), utf8.GetString(Artifact("wrapper")), utf8.GetString(Artifact("coreRtl")), handshake)
+        };
+    }
+}

@@ -15,6 +15,7 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
 {
     public CSharpHlsHostFailure Kind { get; } = kind;
     public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
+    public CSharpHlsStageCheckpoint? PartialScalarHwir { get; internal init; }
     public IReadOnlyList<CSharpHlsPartialRamStage> RetainedStages { get; internal init; } = [];
 }
 
@@ -32,8 +33,12 @@ public sealed class CSharpHlsBackendException(StudioCSharpHlsBackendFailure fail
     public StudioCSharpHlsBackendFailure Failure { get; } = failure;
     public IReadOnlyList<CSharpHlsPartialRamStage> RetainedStages { get; } = retainedStages ?? [];
 }
+public sealed record ElasticIntent(string WrapperModule, int OutputStages, bool Persistent = false, string? ReplaySha256 = null);
 public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string Sha256, bool EmitRtl)
 {
+    public ElasticIntent? Elastic { get; init; }
+    public CSharpHlsStageCheckpoint? ElasticReplay { get; init; }
+    public bool ScalarV2 { get; init; }
     public int? TemporalEdges { get; init; }
     public int? TemporalTimeoutSeconds { get; init; }
     public CSharpHlsStopStage? StopAfter { get; init; }
@@ -83,6 +88,9 @@ public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid In
     public string? FirtoolRuntimeIdentitySha256 { get; internal init; }
     public IReadOnlyList<CSharpHlsStageKey> StageKeys { get; internal init; } = [];
     public string? ScheduleInputSha256 { get; internal init; }
+    public ElasticObservation? Elastic { get; internal init; }
+    public FixedBindingObservation? FixedBindings { get; internal init; }
+    public ReadOnlyMemory<byte> ProducerReport { get; internal init; }
     public string? ResumedCheckpointSha256 { get; internal init; }
     public string? ResumedScheduleKey { get; internal init; }
     public CSharpHlsStoredSchedule? StoredSchedule { get; internal init; }
@@ -713,6 +721,32 @@ public static partial class CSharpHlsProducerHost
             if (!string.Equals(pin, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule differs from the selected input.");
             using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            if (scheduled.ScalarV2 && (scheduled.StopAfter is null || scheduled.Elastic is not null ||
+                scheduled.TemporalEdges is not null || scheduled.CompareForwarding || scheduled.RetainSchedule ||
+                scheduled.ResumeSchedule is not null || !profile.EnableStageCheckpoints))
+                throw new InvalidDataException("Scalar v2 requires one fixed checkpoint stop.");
+            if ((scheduled.Elastic?.ReplaySha256 is null) != (scheduled.ElasticReplay is null))
+                throw new InvalidDataException("Elastic replay requires both the approved address and entry.");
+            if (scheduled.ElasticReplay is { } replay)
+            {
+                if (scheduled.Elastic is not { Persistent: true } || scheduled.ResumeCheckpoint is not null ||
+                    replay.Bytes.Length is < 1 or > 32 * 1024 * 1024)
+                    throw new InvalidDataException("Choose exactly one bounded elastic replay entry.");
+                var entry = replay.Bytes.ToArray();
+                var address = Convert.ToHexStringLower(SHA256.HashData(entry));
+                if (address != scheduled.Elastic.ReplaySha256 || address != replay.Sha256)
+                    throw new InvalidDataException("Elastic checkpoint differs from its address.");
+                scheduled = scheduled with { ElasticReplay = new(address, entry) };
+            }
+            if (scheduled.Elastic is { } topology &&
+                (scheduled.StopAfter != CSharpHlsStopStage.Rtl || !scheduled.EmitRtl ||
+                 scheduled.CompareForwarding || scheduled.TemporalEdges is not null || scheduled.RetainSchedule ||
+                 scheduled.ResumeSchedule is not null || (!topology.Persistent && scheduled.ResumeCheckpoint is not null) ||
+                 topology.Persistent && !profile.EnableStageCheckpoints ||
+                 topology.OutputStages is < 0 or > 16 || topology.WrapperModule is not { Length: > 0 and <= 128 } ||
+                 !Regex.IsMatch(topology.WrapperModule, @"\A[A-Za-z_][A-Za-z0-9_]*\z") ||
+                 scheduled.ResumeCheckpoint is null && scheduleDocument.RootElement.GetProperty("schema").GetString() != "circuitweave.retained-schedule/v1"))
+                throw new InvalidDataException("Elastic requires fixed RTL, retained schedule or explicit v2 checkpoint, wrapper identifier and 0–16 output stages.");
             if (scheduled.TemporalTimeoutSeconds is int seconds &&
                 (scheduled.TemporalEdges is null || seconds is < 1 or > 120))
                 throw new InvalidDataException("A temporal host timeout must be between 1 and 120 seconds.");
@@ -756,10 +790,12 @@ public static partial class CSharpHlsProducerHost
             {
                 if (!profile.EnableStageCheckpoints ||
                     (scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
-                     scheduled.StopAfter is not null) ||
+                     scheduled.StopAfter is not null && !scheduled.ScalarV2) ||
                     scheduled.CompareForwarding || resume.Bytes.Length is < 1 or > 64 * 1024 * 1024)
                     throw new InvalidDataException("Checkpoint resume requires a bounded Schedule, HWIR, RTL or publication run without comparison.");
-                RequireScheduleConstraints(scheduleDocument.RootElement);
+                if (!(scheduled.ScalarV2 || scheduled.Elastic?.Persistent == true) ||
+                    !scheduleDocument.RootElement.GetProperty("schema").ValueEquals("circuitweave.retained-schedule/v1"))
+                    RequireScheduleConstraints(scheduleDocument.RootElement);
                 byte[] resumeBytes = resume.Bytes.ToArray();
                 string resumeSha = Convert.ToHexString(SHA256.HashData(resumeBytes));
                 if (!EqualDigest(resumeSha, resume.Sha256))
@@ -858,6 +894,9 @@ public static partial class CSharpHlsProducerHost
         if (clockedProfile is not null)
             previewDigest = HashText($"{previewDigest}\n{clockedProfile}\ncompilation-v1\nCandidateOnly");
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
+        if (scheduled?.Elastic is { } elastic)
+            previewDigest = HashText(FormattableString.Invariant($"{previewDigest}\nelastic-v{(elastic.Persistent ? 2 : 1)}\n{elastic.WrapperModule}\n{elastic.OutputStages}\n{elastic.ReplaySha256}"));
+        if (scheduled?.ScalarV2 == true) previewDigest = HashText($"{previewDigest}\nscalar-stage-v2");
         if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
         cancellationToken.ThrowIfCancellationRequested();
         if (scheduled?.TemporalEdges is { } edges)
@@ -1376,19 +1415,23 @@ public static partial class CSharpHlsProducerHost
             Directory.CreateDirectory(inputRoot);
             Directory.CreateDirectory(publicationRoot);
             Directory.CreateDirectory(Path.Combine(publicationRoot, "workspace"));
-            bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is not null &&
+            bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is { Elastic: null } &&
                 (preview.StopAfter is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl || preview.StopAfter is null && preview.ResumeCheckpoint is not null);
             bool exportMemoryBirCheckpoint = preview.MemoryBir is { StopAfterBir: true };
-            bool useStageStore = exportCheckpoint || exportMemoryBirCheckpoint ||
+            bool useStageStore = preview.Schedule is { ScalarV2: true } or { Elastic.Persistent: true } ||
+                exportCheckpoint || exportMemoryBirCheckpoint ||
                 preview.ResumeCheckpoint is not null || preview.MemoryBir?.RetainBir == true;
             string stageStoreRoot = Path.Combine(publicationRoot, "stages");
             if (useStageStore) Directory.CreateDirectory(stageStoreRoot);
+            if (preview.Schedule?.ElasticReplay is { } replayEntry)
+                await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, replayEntry.Sha256 + ".cw-stage"),
+                    replayEntry.Bytes, cancellationToken).ConfigureAwait(false);
             if (preview.ResumeCheckpoint is { } resumeCheckpoint)
             {
                 if (!preview.Profile.EnableStageCheckpoints ||
                     preview.MemoryBir is null &&
                     (preview.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
-                     preview.StopAfter is not null))
+                     preview.StopAfter is not null && preview.Schedule?.ScalarV2 != true))
                     throw new InvalidDataException("Checkpoint resume is not enabled for this profile and stage.");
                 await File.WriteAllBytesAsync(Path.Combine(stageStoreRoot, resumeCheckpoint.Sha256.ToLowerInvariant() + ".cw-stage"),
                     resumeCheckpoint.Bytes, cancellationToken).ConfigureAwait(false);
@@ -1563,6 +1606,14 @@ public static partial class CSharpHlsProducerHost
                 guestArgs.AddRange(["--resume-schedule", savedSchedule.StageKey]);
             if (preview.MemoryBir?.RankedPriorities is { } priorities)
                 guestArgs.AddRange(["--stop-after", "rtl", "--clocked-rtl", "CandidateOnly", "--ram-priorities", priorities]);
+            else if (preview.Schedule?.Elastic is { } elasticIntent)
+            {
+                guestArgs.AddRange(["--result-format", elasticIntent.Persistent ? "elastic-v2" : "elastic-v1", "--stop-after", "rtl", "--elastic-module",
+                    elasticIntent.WrapperModule, "--elastic-stages", elasticIntent.OutputStages.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                if (elasticIntent.ReplaySha256 is { } address) guestArgs.AddRange(["--resume-elastic", address]);
+            }
+            else if (preview.Schedule?.ScalarV2 == true)
+                guestArgs.AddRange(["--result-format", "scalar-stage-v2", "--stop-after", preview.StopAfter!.Value.ToString().ToLowerInvariant()]);
             else if (preview.Schedule?.TemporalEdges is { } bound)
                 guestArgs.AddRange(["--result-format", "temporal-structural-v1", "--stop-after", "hwir",
                     "--architecture", "temporal", "--temporal-max-edges", bound.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
@@ -1648,6 +1699,23 @@ public static partial class CSharpHlsProducerHost
 
             StudioRamStructuralCapabilities? negotiated = null;
             StudioArchitectureCapabilities.Limits? architectureLimits = null;
+            if (preview.Schedule is { Elastic: not null } or { ScalarV2: true })
+            {
+                string format = preview.Schedule.ScalarV2 ? "scalar-stage-v2" :
+                    preview.Schedule.Elastic!.Persistent ? "elastic-v2" : "elastic-v1";
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", format]);
+                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (response.ExitCode != 0 || response.OutputTruncated || !(format switch
+                    {
+                        "elastic-v1" => SupportsElastic(response.StandardOutput),
+                        "elastic-v2" => SupportsPersistentElastic(response.StandardOutput),
+                        _ => CSharpHlsScalarStage.Supports(response.StandardOutput)
+                    }))
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        $"Pinned Core did not confirm {format}. No compilation or fallback attempted.");
+            }
             if (ranking is not null)
             {
                 var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
@@ -1739,6 +1807,24 @@ public static partial class CSharpHlsProducerHost
                 // partial reports continue through the corresponding strict reader.
                 ThrowIfCoreRefusal(process.StandardOutput, preview);
                 ThrowIfCoreRefusal(process.StandardError, preview);
+                if (preview.Schedule is { ScalarV2: true } or { Elastic.Persistent: true } &&
+                    process.StandardOutput.Length > 0 && process.StandardOutput[0] == (byte)'{')
+                {
+                    if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
+                        throw new InvalidDataException("Failed stage run wrote a publication.");
+                    try
+                    {
+                        _ = CSharpHlsScalarStage.Observe(process.StandardOutput, preview, stdoutSha256, approval.Nonce);
+                    }
+                    catch (ScalarBackendFailure partial)
+                    {
+                        var bytes = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, partial.Address,
+                            partial.Keys, cancellationToken).ConfigureAwait(false);
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.ProcessFailed, partial.Message, partial)
+                            { PartialScalarHwir = new(partial.Address, bytes) };
+                    }
+                    throw new InvalidDataException("Core returned a success report with a failure exit code.");
+                }
             }
             if (describe is not null)
             {
@@ -1873,8 +1959,34 @@ public static partial class CSharpHlsProducerHost
             {
                 if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot,"workspace")).Any())
                     throw new InvalidDataException("Stage-only run wrote a publication.");
+                if (preview.Schedule is { ScalarV2: true } or { Elastic.Persistent: true })
+                {
+                    CSharpHlsStageObservation observed;
+                    if (preview.Schedule.ScalarV2)
+                        observed = CSharpHlsScalarStage.Observe(process.StandardOutput, preview, stdoutSha256, approval.Nonce);
+                    else
+                    {
+                        using var elasticDoc = JsonDocument.Parse(process.StandardOutput,
+                            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                        observed = ReadPersistentElastic(elasticDoc.RootElement, preview.Schedule.Elastic!, preview, stdoutSha256, approval.Nonce);
+                        _ = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot,
+                            elasticDoc.RootElement.GetProperty("coreCheckpointSha256").GetString()!,
+                            observed.StageKeys.Take(6).ToArray(), cancellationToken).ConfigureAwait(false);
+                    }
+                    var address = observed.Elastic?.CheckpointSha256 ?? observed.CheckpointSha256 ??
+                        throw new InvalidDataException("Missing retained stage address.");
+                    var entry = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, address, observed.StageKeys, cancellationToken).ConfigureAwait(false);
+                    return (null, observed with { CheckpointSha256 = address, CheckpointBytes = entry, ProducerReport = process.StandardOutput,
+                        ResumedCheckpointSha256 = preview.Schedule.Elastic?.ReplaySha256 ?? preview.ResumeCheckpointSha256 }, null);
+                }
                 using var report = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
                 var row = report.RootElement;
+                if (preview.Schedule?.Elastic is { } topology)
+                {
+                    var observation = ReadElastic(row, topology, preview, stdoutSha256, approval.Nonce);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return (null, observation, null);
+                }
                 if (preview.MemoryBir is { StopAfterBir: true })
                 {
                     if (requested != CSharpHlsStopStage.Bir || row.ValueKind != JsonValueKind.Object ||
@@ -2424,8 +2536,8 @@ public static partial class CSharpHlsProducerHost
         return new(problem, result.AsReadOnly());
     }
 
-    private static IReadOnlyList<CSharpHlsStageKey> ReadApprovedStageKeys(JsonElement rows,
-        CSharpHlsStopStage terminal, string? architectureId)
+    internal static IReadOnlyList<CSharpHlsStageKey> ReadApprovedStageKeys(JsonElement rows,
+        CSharpHlsStopStage terminal, string? architectureId, bool stringSteps = false)
     {
         string[] names = ["Semantic", "BIR", "Architecture", "Schedule", "HWIR", "RTL"];
         int[][] parents = [[], [0], [1], [1], [2, 3], [4]];
@@ -2446,7 +2558,8 @@ public static partial class CSharpHlsProducerHost
         for (int index = 0; index < count; index++)
         {
             JsonElement row = rows[index];
-            if (row.GetProperty("step").GetInt32() != index ||
+            var step = row.GetProperty("step");
+            if ((stringSteps ? !step.ValueEquals(index switch { 1 => "Bir", 4 => "Hwir", 5 => "Rtl", _ => names[index] }) : step.GetInt32() != index) ||
                 row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit) || !unique.Add(digest))
                 throw new InvalidDataException("Unexpected or duplicate compiler stage key.");
 
@@ -2468,6 +2581,14 @@ public static partial class CSharpHlsProducerHost
         {
             using var document = JsonDocument.Parse(bytes, PartialStageJson);
             var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out var reuseSchema) &&
+                reuseSchema.ValueKind == JsonValueKind.String && reuseSchema.ValueEquals("circuitweave.project-reuse-refusal/v1"))
+            {
+                var refusal = CSharpHlsProjectReuseRefusalReader.Read(bytes);
+                throw new CSharpHlsHostException(refusal.ReasonCode == "FreshRunRequired"
+                    ? CSharpHlsHostFailure.FreshRunRequired : CSharpHlsHostFailure.ProjectCaptureRefused,
+                    $"CWHLS3001 · {refusal.ReasonCode} · publication and verification NotRun. No fresh Csc evidence.");
+            }
             if (preview is not null && root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.String &&
                 schema.GetString()!.StartsWith("circuitweave.csharp-hls-policy-refusal/", StringComparison.Ordinal))
@@ -2487,7 +2608,8 @@ public static partial class CSharpHlsProducerHost
                 }
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
                     $"CWHLS2010 · requested {refusal.RequestedMode} · effectiveMode=null · {refusal.ReasonCode} · " +
-                    $"attempt {refusal.Attempt?.ToString() ?? "unavailable"} · sessionSha256 {refusal.SessionSha256 ?? "unavailable"} · publication and verification NotRun")
+                    $"attempt {refusal.Attempt?.ToString() ?? "unavailable"} · sessionSha256 {refusal.SessionSha256 ?? "unavailable"} · publication and verification NotRun" +
+                    (refusal.ResultSha256 is null ? "" : $" · result {refusal.ResultSha256} · missing {string.Join(", ", refusal.MissingAuthorities)}"))
                     { PolicyRefusal = refusal };
             }
             if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("schema", out _) ||
@@ -2558,7 +2680,7 @@ public static partial class CSharpHlsProducerHost
         catch (JsonException) { } // Non-JSON stderr or malformed stdout is handled by the caller.
     }
 
-    private static string ReadApprovedCompanionSnapshot(ReadOnlyMemory<byte> requestBytes)
+    internal static string ReadApprovedCompanionSnapshot(ReadOnlyMemory<byte> requestBytes)
     {
         using var request = JsonDocument.Parse(requestBytes, new JsonDocumentOptions
             { MaxDepth = 64, AllowDuplicateProperties = false });

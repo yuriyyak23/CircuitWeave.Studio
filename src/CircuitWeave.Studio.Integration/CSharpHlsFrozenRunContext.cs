@@ -211,10 +211,13 @@ public sealed class StudioCSharpHlsFrozenRunContext
             new System.Text.Json.JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
         var parsed = StudioPolicyRefusal.Read(document.RootElement, RequestPins.RequestSha256,
             RequestPins.ProducerImageSha256, RequestPins.ProducerSourceSnapshotSha256);
+        if (parsed.SemanticProfile is { } profile && profile != RequestPins.SemanticProfile)
+            throw new InvalidDataException("Policy refusal semantic profile differs from the frozen request.");
         if (observed is not { Decision: "Refused", ReportedEffectiveMode: null,
                 Identity.ManifestSha256: null, Refusal: { } refusal, Pair: null } ||
-            parsed != refusal || parsed.Attempt is null || !document.RootElement.GetProperty("refusal").GetProperty("semanticProfile")
-                .ValueEquals(RequestPins.SemanticProfile) ||
+            observed.IndependentReceiptPins.Length != 0 ||
+            !parsed.SameRefusal(refusal) || parsed.Attempt is null || parsed.SemanticProfile is null &&
+                !document.RootElement.GetProperty("refusal").GetProperty("semanticProfile").ValueEquals(RequestPins.SemanticProfile) ||
             refusal.RequestedMode != RequestedMode || refusal.RequestSha256 != RequestPins.RequestSha256 ||
             refusal.SnapshotSha256 != RequestPins.SnapshotSha256 || refusal.Attempt != expected.Attempt ||
             refusal.SessionSha256 != RequestPins.SessionBytesSha256 || refusal.PolicySha256 != expected.PolicySha256 ||

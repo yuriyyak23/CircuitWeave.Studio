@@ -33,7 +33,7 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
         if (schedule.Bytes.Length > 1024 * 1024 || !Digest(schedule.Sha256) ||
             schedule.ResumeCheckpoint is not null || schedule.ResumeSchedule is not null ||
             schedule.TemporalEdges is not null || schedule.TemporalTimeoutSeconds is not null ||
-            schedule.CompareForwarding || schedule.RetainSchedule ||
+            schedule.Elastic is not null || schedule.CompareForwarding || schedule.RetainSchedule ||
             schedule.StopAfter is { } stop && stop != request.Stop ||
             schedule.EmitRtl != (request.Stop == CSharpHlsStopStage.Rtl) ||
             Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(schedule.Bytes.Span)) != schedule.Sha256)
@@ -100,6 +100,13 @@ public static partial class CSharpHlsProducerHost
                 token.ThrowIfCancellationRequested();
                 return operation(session);
             }
+#if STUDIO_BRIDGE_CAPTURE
+            catch (CoreHlsPinConflictException conflict)
+            {
+                throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                    "HB project ledger changed. Reopen the authoritative pin and review the current publication. " + conflict.Current.LedgerSha256, conflict);
+            }
+#endif
             catch (Exception e) when (e is not (OperationCanceledException or BridgeRetentionException or OutOfMemoryException))
             {
                 throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
@@ -451,7 +458,18 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 if (!string.Equals(bound.RequestSha256, requestSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("HB binding differs from the approved Core request.");
                 CoreHlsProjectRetentionV1 project;
-                try { project = bound.RetainProject(sourceId, expected, token); }
+                // Binding acquires a lease and can advance the ledger itself.
+                // Compare the reviewed project identity after that acquisition.
+                var revision = workspace.bridge.ReadProjectPin(sourceId, token);
+                if (revision.Schema != CoreHlsCaptureEngineV1.ProjectPinSchema || revision.ProjectId != sourceId ||
+                    (expected is null ? revision.Retention is not null :
+                        revision.Retention is not { } prior || prior.ProjectId != sourceId ||
+                        prior.SnapshotSha256 != expected.Value.Snapshot || prior.CaptureSha256 != expected.Value.Capture ||
+                        prior.CompilerGraphSha256 != confirmed?.CompilerGraphSha256))
+                    throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                        "HB project changed before replacement. Reopen and review the current pin.");
+                try { project = bound.ReplaceProjectPin(revision, token); }
+                catch (CoreHlsPinConflictException) { throw; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or System.Net.Http.HttpRequestException)
                 {
                     requiresReopen = true;
@@ -691,6 +709,16 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             }
         }
 
+        internal CoreHlsProjectRetentionV1 ReplaceProjectPin(CoreHlsProjectPinV1 expected, CancellationToken token)
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(released, this);
+                token.ThrowIfCancellationRequested();
+                var committed = owner.ReplaceProjectPin(expected, request.Run, token);
+                return committed.Retention ?? throw new InvalidDataException("HB returned no committed project retention.");
+            }
+        }
         public CoreHlsProjectRetentionV1 RetainProject(string id, (string Snapshot, string Capture)? expected, CancellationToken token)
         {
             lock (gate)

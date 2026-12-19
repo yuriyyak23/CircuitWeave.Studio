@@ -1,0 +1,201 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.ToolProviders.External;
+
+internal sealed class ScalarBackendFailure(string message, string address, IReadOnlyList<CSharpHlsStageKey> keys)
+    : IOException(message)
+{
+    internal string Address { get; } = address;
+    internal IReadOnlyList<CSharpHlsStageKey> Keys { get; } = keys;
+}
+
+public sealed record FixedBindingObservation(string Sha256, int EnabledEdges, int InitiationInterval,
+    bool DedicatedForwarding, int Registers, IReadOnlyList<FixedOperationObservation> Operations);
+public sealed record FixedOperationObservation(string Id, string LogicalValue, string PhysicalNode,
+    string Resource, int Instance, int Issue, int Ready, int Occupancy, int ResultLatency, int IssueInterval);
+
+internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid Invocation,
+    string RequestSha256, string SnapshotSha256, string ResultSha256, JsonElement Result)
+{
+    internal const string Schema = "circuitweave.compiler-stage-result/v2";
+
+    internal static bool Supports(byte[] bytes)
+    {
+        if (bytes.Length is < 1 or > 1024 * 1024) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            var r = doc.RootElement;
+            return r.GetProperty("schema").ValueEquals("circuitweave.scalar-stage-capabilities/v2") &&
+                r.GetProperty("resultSchema").ValueEquals(Schema) && r.GetProperty("architecture").ValueEquals("fixed") &&
+                r.GetProperty("schedulePinRequired").ValueKind == JsonValueKind.True &&
+                r.GetProperty("stops").EnumerateArray().Select(e => e.GetString()).SequenceEqual(new[] { "bir", "architecture", "schedule", "hwir", "rtl" }) &&
+                r.GetProperty("outcomes").EnumerateArray().Select(e => e.GetString()).SequenceEqual(new[] { "CandidateOnly", "Refused", "BackendFailed" }) &&
+                r.GetProperty("publication").ValueEquals("NotRun") && r.GetProperty("verification").ValueEquals("NotRun") &&
+                r.GetProperty("rtl").ValueEquals("CandidateOnly");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { return false; }
+    }
+
+    internal static CSharpHlsStageObservation Observe(byte[] bytes, CSharpHlsProducerRunPreview preview,
+        string stdout, string nonce)
+    {
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+        static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidDataException(message);
+        }
+        Require(preview.StopAfter is not null, "Missing requested scalar stage.");
+        var stage = preview.StopAfter!.Value;
+        var parsed = Read(bytes, preview.RequestSha256.ToLowerInvariant(),
+            CSharpHlsProducerHost.ReadApprovedCompanionSnapshot(preview.RequestBytes).ToLowerInvariant(),
+            preview.ProducerImageSha256.ToLowerInvariant(), preview.ProducerSourceSnapshotSha256.ToLowerInvariant(),
+            preview.ScheduleSha256 ?? throw new InvalidDataException("Missing schedule input pin."), stage.ToString());
+        var row = parsed.Result;
+        string? Value(string name) => row.GetProperty(name).GetString();
+        var artifacts = row.GetProperty("artifacts");
+        int count = parsed.Status == "Refused" ? 0 : parsed.Status == "BackendFailed" ? 1 :
+            stage == CSharpHlsStopStage.Rtl ? 2 : stage == CSharpHlsStopStage.Hwir ? 1 : 0;
+        Require(artifacts.GetArrayLength() == count, "Unexpected scalar artifact inventory.");
+        for (int i = 0; i < count; i++)
+        {
+            var artifact = artifacts[i];
+            string? digest = Value(i == 0 ? "hwirSha256" : "rtlSha256");
+            Require(artifact.GetProperty("id").ValueEquals(i == 0 ? "transition-design" : "transition-rtl") &&
+                artifact.GetProperty("kind").ValueEquals(i == 0 ? "HardwareIr" : "SystemVerilog") &&
+                artifact.GetProperty("relativePath").ValueEquals(i == 0 ? "transition.hwir.json" : "transition.sv") &&
+                artifact.GetProperty("byteLength").GetInt64() > 0 && Digest(digest) &&
+                artifact.GetProperty("sha256").ValueEquals(digest), "Unbound scalar artifact.");
+        }
+        if (parsed.Status != "CandidateOnly")
+        {
+            string diagnostics = row.GetProperty("diagnostics").GetRawText();
+            if (parsed.Status == "BackendFailed")
+            {
+                Require(stage == CSharpHlsStopStage.Rtl && row.GetProperty("partialHwir").GetBoolean() &&
+                    Digest(Value("hwirSha256")) && Digest(Value("checkpointSha256")) && Value("rtlSha256") is null,
+                    "Inconsistent backend failure.");
+                var parents = CSharpHlsProducerHost.ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"),
+                    CSharpHlsStopStage.Hwir, null, stringSteps: true);
+                throw new ScalarBackendFailure($"BackendFailed · invocation {parsed.Invocation} · partial HWIR {Value("hwirSha256")} · publication and verification NotRun\n{diagnostics}",
+                    Value("checkpointSha256")!, parents);
+            }
+            Require(Value("hwirSha256") is null && Value("rtlSha256") is null && !row.GetProperty("partialHwir").GetBoolean(),
+                "Refusal contains unexpected output.");
+            throw new CSharpHlsHostException(CSharpHlsHostFailure.Refused,
+                $"Refused · invocation {parsed.Invocation} · publication and verification NotRun\n{diagnostics}");
+        }
+        string Pin(string name) => Value(name) is { } value && Digest(value)
+            ? value : throw new InvalidDataException("Invalid scalar stage pin: " + name);
+        string? Optional(string name, bool required)
+        {
+            if (required) return Pin(name);
+            Require(row.GetProperty(name).ValueKind == JsonValueKind.Null, "Unexpected scalar stage output.");
+            return null;
+        }
+        string? architecture = stage == CSharpHlsStopStage.Bir ? null :
+            row.GetProperty("stages").GetProperty("keys").GetArrayLength() >= 3
+                ? row.GetProperty("stages").GetProperty("keys")[2].GetProperty("digest").GetString()
+                : throw new InvalidDataException("Missing architecture stage.");
+        var keys = CSharpHlsProducerHost.ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"), stage, architecture, stringSteps: true);
+        string checkpoint = Pin("checkpointSha256");
+        Require(!row.GetProperty("partialHwir").GetBoolean(), "A partial stage cannot be a completed candidate.");
+        FixedBindingObservation? plan = null;
+        if (row.GetProperty("bindingsBase64").ValueKind == JsonValueKind.String)
+        {
+            using var doc = JsonDocument.Parse(row.GetProperty("bindingsBase64").GetBytesFromBase64(),
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            var bindings = doc.RootElement.GetProperty("bindings");
+            Require(keys.Count >= 4 && doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v1") &&
+                bindings.GetProperty("architectureStageSha256").ValueEquals(keys[2].Sha256) &&
+                bindings.GetProperty("scheduleStageSha256").ValueEquals(keys[3].Sha256) &&
+                Digest(bindings.GetProperty("problemDigest").GetString()), "Unbound fixed operation plan.");
+            var operations = bindings.GetProperty("operations").EnumerateArray().Select(op =>
+            {
+                var unit = op.GetProperty("unit");
+                string Text(JsonElement element, string name) => element.GetProperty(name).GetString() is { Length: > 0 } text
+                    ? text : throw new InvalidDataException("Missing fixed operation identity.");
+                return new FixedOperationObservation(Text(op, "operationId"), Text(op, "logicalValue"), Text(op, "physicalNode"),
+                    Text(unit, "resourceId"), unit.GetProperty("instance").GetInt32(),
+                    op.GetProperty("issue").GetProperty("startCycle").GetInt32(), op.GetProperty("readyCycle").GetInt32(),
+                    unit.GetProperty("occupancy").GetInt32(), unit.GetProperty("resultLatency").GetInt32(),
+                    unit.GetProperty("issueInterval").GetInt32());
+            }).ToArray();
+            plan = new(Pin("bindingsSha256"), bindings.GetProperty("latencyEnabledEdges").GetInt32(),
+                bindings.GetProperty("initiationIntervalEnabledEdges").GetInt32(), bindings.GetProperty("dedicatedForwarding").GetBoolean(),
+                bindings.GetProperty("forwarding").GetArrayLength(), Array.AsReadOnly(operations));
+        }
+        return new(stage, parsed.Invocation, parsed.RequestSha256, parsed.SnapshotSha256, Pin("semanticId"),
+            Pin("birId"), architecture, Optional("hwirSha256", stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
+            Optional("rtlSha256", stage == CSharpHlsStopStage.Rtl),
+            stdout, nonce)
+        {
+            CheckpointSha256 = checkpoint, StageKeys = keys, ScheduleInputSha256 = preview.ScheduleSha256,
+            FixedBindings = plan, ForwardingRegisters = plan?.Registers, DedicatedForwarding = plan?.DedicatedForwarding ?? false,
+            ProducerRuntimeIdentitySha256 = preview.ProducerIdentitySha256,
+            SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
+            FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
+            ProducerImageSha256 = preview.ProducerImageSha256,
+            ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256
+        };
+    }
+
+    // The caller must independently bind producer, snapshot and schedule pins.
+    // A stage result never constitutes a publication.
+    internal static CSharpHlsScalarStage Read(ReadOnlyMemory<byte> bytes, string requestSha256,
+        string snapshotSha256, string producerImageSha256, string producerSourceSnapshotSha256,
+        string scheduleInputSha256, string requestedStage)
+    {
+        static void Require(bool condition)
+        {
+            if (!condition) throw new InvalidDataException("Invalid scalar stage v2 result.");
+        }
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+        Require(bytes.Length is > 0 and <= 1024 * 1024);
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
+            { AllowDuplicateProperties = false, MaxDepth = 32 });
+        var root = doc.RootElement;
+        static void Fields(JsonElement item, params string[] names)
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal).SetEquals(names))
+                throw new InvalidDataException("Unexpected scalar stage fields.");
+        }
+        Fields(root, "schema", "resultSha256", "result");
+        Require(root.GetProperty("schema").ValueEquals(Schema));
+        var result = root.GetProperty("result");
+        Fields(result, "status", "stage", "invocation", "bindingsSha256", "bindingsBase64", "bindingsBytes",
+            "requestSha256", "snapshotSha256", "semanticId", "birId", "scheduleInputSha256",
+            "producerImageSha256", "producerSourceSnapshotSha256", "stages", "checkpointSha256",
+            "hwirSha256", "rtlSha256", "partialHwir", "artifacts", "stageResults", "diagnostics",
+            "omittedDiagnostics", "publication", "verification", "manifestSha256");
+        string? Value(string name) => result.GetProperty(name).GetString();
+        var digest = root.GetProperty("resultSha256").GetString();
+        Require(Digest(digest) && digest == Convert.ToHexStringLower(SHA256.HashData(
+            Encoding.UTF8.GetBytes(result.GetRawText()))));
+        Require(Digest(requestSha256) && Value("requestSha256") == requestSha256 &&
+            Digest(snapshotSha256) && Value("snapshotSha256") == snapshotSha256 &&
+            Digest(producerImageSha256) && Value("producerImageSha256") == producerImageSha256 &&
+            Digest(producerSourceSnapshotSha256) && Value("producerSourceSnapshotSha256") == producerSourceSnapshotSha256 &&
+            Digest(scheduleInputSha256) && Value("scheduleInputSha256") == scheduleInputSha256);
+        Require(requestedStage is "Bir" or "Architecture" or "Schedule" or "Hwir" or "Rtl" && Value("stage") == requestedStage &&
+            Value("status") is "CandidateOnly" or "BackendFailed" or "Refused" &&
+            Value("publication") == "NotRun" && Value("verification") == "NotRun" &&
+            result.GetProperty("manifestSha256").ValueKind == JsonValueKind.Null);
+        var invocation = result.GetProperty("invocation").GetGuid();
+        Require(invocation != Guid.Empty);
+        var bindings = result.GetProperty("bindingsBase64");
+        if (bindings.ValueKind != JsonValueKind.Null)
+        {
+            byte[] data = bindings.GetBytesFromBase64();
+            Require(data.Length <= 96 * 1024 && result.GetProperty("bindingsBytes").GetInt32() == data.Length &&
+                Value("bindingsSha256") == Convert.ToHexStringLower(SHA256.HashData(data)));
+        }
+        else Require(Value("bindingsSha256") is null
+            ? result.GetProperty("bindingsBytes").ValueKind == JsonValueKind.Null
+            : Digest(Value("bindingsSha256")) && result.GetProperty("bindingsBytes").GetInt32() > 96 * 1024);
+        return new(Value("status")!, requestedStage, invocation, requestSha256, snapshotSha256, digest!, result.Clone());
+    }
+}
