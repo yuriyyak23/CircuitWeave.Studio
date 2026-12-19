@@ -1,5 +1,7 @@
 # Studio → Core и HardwareBridge · Architecture 4.0 · 18 декабря 2026
 
+> Исторический срез 18.12.2026. Текущие условия интеграции ведутся в [STATUS](../../../../docs/current/STATUS.md) и [search handoff](STUDIO_SEARCH_HANDOFF_20261219.md).
+
 Исходная сверка Studio 41aa566, Core 5709a9f, HB 737dac9. При повторном чтении Studio aff0502, Core 10879d2 с локальными изменениями, HB 737dac9. Описаны рабочие файлы. Пути от корней соответствующих проектов, HB от компонента HardwareBridge.
 
 ## Контракт для Core

@@ -1,17 +1,18 @@
 # CircuitWeave Studio · текущее состояние
 
-Срез 18.12.2026. Studio `5adecaf` с локальной реализацией RAM v3/v2, Core `dfb6ea5`, HardwareBridge `d700cb3` с локальным изменением SDK closure.
+Статическая сверка Studio `dee90ccb`, Core `aea65eaf` и HardwareBridge `0eb2dc2d`. Точка входа — UIv2.
 
-| Область | Реализация |
+| Область | Подключённый путь |
 |---|---|
-| C# HLS | UIv2 передаёт закреплённый запрос через существующий Host. Scalar использует отдельную проверку receipt. Managed packed, RAM, explicit clocked и scheduled проверяют manifest, inventory и provenance. Для scheduled предусмотрено повторное открытие с retained schedule. |
-| RAM structural v3 | Явный выбор v3, capability probe на закреплённом образе, проверка отчёта и Pareto, структурные счётчики и bounds в enabled edges. Публикация и target measurements на этой стадии имеют статус NotRun. |
-| RAM staged publication | Выбранный HWIR checkpoint, отдельное согласие и `ram-compilation-v2`. Host сверяет request, snapshot, producer, BIR, Architecture/HWIR, RTL, allocation и lineage. Свежая аллокация требует явного выбора. |
-| Workspace | Существующий loader проверяет manifest и design index. Сохранённый RAM-вариант повторно открывается с теми же physical pins. При наличии BridgePin требуется доступ к authoritative closure. При ошибке или отмене сохраняется ранее принятый workspace. |
-| Политика и host | Явные Prototype, Engineering и Qualification заблокированы по ADR-0023. C# HLS staging поддерживает Windows x64 → WSL x64. Если остановка процесса не подтверждена, staging сохраняется. |
+| C# HLS | UIv2 передаёт закреплённый запрос через существующий Host. Scalar проверяет receipt. Managed packed, RAM, explicit clocked и scheduled сверяют manifest, inventory и provenance. |
+| Structural и ranked RAM | Studio согласует `ram-structural-v3` и `ram-ranked-v1` с закреплённым producer. Читает Pareto, решение Core и checkpoint pins, учитывает reservations и структурные bounds в enabled edges. |
+| Temporal | `temporal-structural-v1` работает с одним scalar root и interface schedule. Предел запроса 4–18 enabled edges. Выбранный вариант доступен для сравнения. Producer сообщает `Unsupported` для checkpoint replay. |
+| Staged publication | Явное согласие запускает exact HWIR replay через штатный `ram-compilation-v2`. Host сверяет request, snapshot, producer и lineage, включая RTL. `BackendFailed` и partial HWIR сохраняются как исход попытки. |
+| Workspace | Пакет с BridgePin требует authoritative closure. Loader удерживает и проверяет manifest и артефакты до смены состояния. Отказ и отмена сохраняют последнюю принятую сессию. |
+| Policy | Explicit Prototype, Engineering и Qualification блокируются по ADR-0023. Принятый в Studio RTL-кандидат сохраняет статус CandidateOnly. |
 
-## Verification
+Core дополнительно предоставляет `ram-ranked-publication-v1` с привязкой к digest отчёта и `scalar-resume-v1` для builds с Capture Host. Актуальные условия подключения перечислены в [открытых границах](BLOCKERS.md).
 
-Сборки Integration, ToolProviders и UIv2 x64 с `--no-restore` завершились с кодом 0. При перекомпиляции UIv2 было 135 предупреждений. Сквозной запуск, Linux smoke, сборка с закреплённой HB SDK, equivalence и target flow — NotRun для этого среза. Статус кандидата — CandidateOnly.
+Документированная локальная сборка UIv2 завершилась успешно без подключённой HB SDK. Live WSL, shared deployment, restart, сквозной запуск, equivalence и qualification имеют статус NotRun.
 
-[Обязательные поля и production-вызовы](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/STUDIO_CORE_HB_HANDOFF_20261218.md) · [Открытые границы](BLOCKERS.md)
+[Production-вызовы и свидетельства сборки](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/STUDIO_SEARCH_HANDOFF_20261219.md)
