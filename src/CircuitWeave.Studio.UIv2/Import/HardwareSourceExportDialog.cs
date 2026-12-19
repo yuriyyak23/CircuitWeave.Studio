@@ -1527,6 +1527,12 @@ internal static class HardwareSourceExportDialog
         void AddRamResult(RamArchitecturePresentation entry)
         {
             ramVariants.SelectedIndex = -1;
+            int prior = ramHistory.FindIndex(item => item.Manifest == entry.Manifest && item.Runtime == entry.Runtime);
+            if (prior >= 0)
+            {
+                ramHistory.RemoveAt(prior);
+                ramVariants.Items.RemoveAt(prior);
+            }
             ramHistory.Insert(0, entry);
             ramVariants.Items.Insert(0, entry.Label);
             if (ramHistory.Count > 8)
@@ -1540,16 +1546,31 @@ internal static class HardwareSourceExportDialog
             ramReport.IsExpanded = true;
         }
         var openRamVariant = new Button { Content = "Open saved RAM variant…" };
-        openRamVariant.Click += (_, _) => _ = RunActionAsync(async () =>
+        var inspectRamVariant = new Button { Content = "Inspect RAM package / manage HB retention…" };
+        openRamVariant.Click += (_, _) => _ = RunActionAsync(() => ReadPackageAsync(true));
+        inspectRamVariant.Click += (_, _) => _ = RunActionAsync(() => ReadPackageAsync(false));
+        async Task ReadPackageAsync(bool activate)
         {
             var picker = new FileOpenPicker(window.AppWindow.Id);
             picker.FileTypeFilter.Add(".cw-ram");
             var file = await picker.PickSingleFileAsync();
             if (file is null || Retired()) return;
-            var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(file.Path, token);
+            string path = file.Path;
+            var saved = await Task.Run(() => CSharpHlsProducerHost.OpenRamVariantAsync(path, token), token);
             if (!Retired())
             {
                 var entry = RamArchitecturePresentation.Capture(saved.Result, saved.Architecture, saved.Loop, saved.Receipt);
+                if (activate)
+                {
+                    if (saved.RecordSha256 is not { Length: 64 } recordPin)
+                        throw new InvalidDataException("Missing RAM package identity.");
+                    bool opened = await openCandidate(path, recordPin, token);
+                    if (Retired()) return;
+                    if (opened) AddRamResult(entry with { Details = $"Root {saved.RootId}\nPackage {recordPin}\n{entry.Details}" });
+                    status.Text = opened ? "Opened saved RAM candidate · verification NotRun" :
+                        "RAM package refused or superseded · previous workspace retained";
+                    return;
+                }
                 string retention = "Local catalog · cached checkpoints are not authoritative HB retention";
                 if (saved.BridgePin is { } pin)
                 {
@@ -1586,7 +1607,7 @@ internal static class HardwareSourceExportDialog
                 }
                 if (!Retired()) AddRamResult(entry with { Details = $"Root {saved.RootId}\n{retention}\n{entry.Details}" });
             }
-        });
+        }
         async Task<CSharpHlsProducerHost.ArchitectureSearchResult?> SearchAsync(CSharpHlsProducerRuntimeProfile producer, YosysWslRuntimeProfile host,
             byte[] request, CSharpHlsMemoryBirInput? memory, CSharpHlsScheduledInput? schedule,
             string scope, CancellationToken ct, CSharpHlsProjectCaptureHostReceipt? captureReceipt = null)
@@ -2744,6 +2765,7 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(reopenReason);
         controls.Children.Add(runRamRequest);
         controls.Children.Add(openRamVariant);
+        controls.Children.Add(inspectRamVariant);
         controls.Children.Add(ramReport);
         controls.Children.Add(structuralPanel);
         controls.Children.Add(coreStageActivity);

@@ -145,7 +145,10 @@ public sealed record StudioCompiledDesign(
             if (CompiledDesignCatalog.RamComparisonBlocker(baseline, candidate) is not null)
                 return metrics;
             metrics.Add(new("Operations", a.Metrics.Operations, b.Metrics.Operations));
-            metrics.Add(new("Shared units", a.Metrics.SharedUnits, b.Metrics.SharedUnits));
+            metrics.Add(new("Allocated FU", a.Metrics.SharedUnits, b.Metrics.SharedUnits));
+            metrics.Add(new("Registered FU", a.MultiCycleUnits.Count, b.MultiCycleUnits.Count));
+            metrics.Add(new("Single-use registered FU", a.MultiCycleUnits.Count(u => u.Uses.Count == 1),
+                b.MultiCycleUnits.Count(u => u.Uses.Count == 1)));
             metrics.Add(new("Operand muxes", a.Metrics.OperandMuxes, b.Metrics.OperandMuxes));
             metrics.Add(new("Registers", a.Metrics.Registers, b.Metrics.Registers));
             if (a.Allocation.ChannelCapacity is { } ac && b.Allocation.ChannelCapacity is { } bc)
@@ -315,8 +318,16 @@ public sealed class CompiledDesignCatalog
         {
             yield return $"FU {unit.Id} · {unit.Opcode} · {unit.Width} bits · signed {unit.Signed}";
             foreach (var use in unit.Uses)
-                yield return $"{use.OriginalNode} → {unit.Id} → {use.Result} · phase {use.Phase} · {use.Left}, {use.Right} · mux {use.LeftMux ?? "unspecified"}, {use.RightMux ?? "unspecified"}";
+                yield return $"{use.OriginalNode} → {unit.Id} → {use.Result} · phase {use.Phase} · {use.Left}, {use.Right} · " +
+                    (unit is { Timing: not null, Uses.Count: 1 } ? "single registered use · direct operands" :
+                        $"mux {use.LeftMux ?? "fallback"}, {use.RightMux ?? "fallback"}") +
+                    (use.ReadyAfter is { } predecessor ? $" · issue +{use.IssueOffset} after reads · ready after {predecessor}" : "");
         }
+        foreach (var lane in ram.MultiCycleUnits)
+            foreach (var window in lane.Uses)
+                yield return $"{window.Result} → {lane.ResultRegister} · launch {window.Launch} · " +
+                    (lane.Timing.ResultLatency == 2 ? $"issue {window.Low} · capture {window.High}" :
+                        $"low {window.Low} · high {window.High}") + $" · commit {window.Commit}";
         if (ram.Allocation.UnitReservations is not { } reservations)
             yield return "FU reservations · EvidenceUnavailable";
         else foreach (var row in reservations)
@@ -337,6 +348,13 @@ public sealed class CompiledDesignCatalog
     public static bool CanCompareRam(StudioCompiledDesign left, StudioCompiledDesign right) =>
         RamComparisonBlocker(left, right) is null;
 
+    public static bool SameTransactionInterface(StudioCSharpHlsTransactionCompletionV1? first,
+        StudioCSharpHlsTransactionCompletionV1? second) =>
+        first is not null && second is not null && first.Schema == second.Schema && first.Kind == second.Kind &&
+        first.ClockDomain == second.ClockDomain && first.StartPolicy == second.StartPolicy &&
+        first.CompletionSignal == second.CompletionSignal && first.EnableSignal == second.EnableSignal &&
+        first.StallSemantics == second.StallSemantics;
+
     // A shared BIR alone does not establish equal initial storage or an equivalent input contract.
     public static string? RamComparisonBlocker(StudioCompiledDesign left, StudioCompiledDesign right)
     {
@@ -350,10 +368,7 @@ public sealed class CompiledDesignCatalog
             return "different snapshot";
         if (!string.Equals(a.RequestSha256, b.RequestSha256, StringComparison.OrdinalIgnoreCase))
             return "same BIR, different request without input equivalence evidence";
-        if (left.RamCompletion is not { } first || right.RamCompletion is not { } second ||
-            first.Schema != second.Schema || first.Kind != second.Kind || first.ClockDomain != second.ClockDomain ||
-            first.StartPolicy != second.StartPolicy || first.CompletionSignal != second.CompletionSignal ||
-            first.EnableSignal != second.EnableSignal || first.StallSemantics != second.StallSemantics)
+        if (!SameTransactionInterface(left.RamCompletion, right.RamCompletion))
             return "different transaction interface or timing contract";
         // Physical edge bounds may differ for the same bounded-variable transaction.
         if (!left.RamArchitecture.Allocation.Banks.SequenceEqual(right.RamArchitecture.Allocation.Banks))

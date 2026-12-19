@@ -199,7 +199,14 @@ public static partial class CSharpHlsProducerHost
                 return recordSha;
             }
             token.ThrowIfCancellationRequested();
-            if (physical is not null) _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
+            // Revalidate the actual files after staging, including compilation-v1
+            // packages whose checkpoint addresses live in architecture lineage.
+            if (physical is not null || retainBir is not null && saved.Architecture.ArchitectureCheckpointSha256 is not null)
+                await ValidateRetainedPlanAsync(recordPath, saved, token).ConfigureAwait(false);
+            else if (retainBir is not null)
+                _ = await ReadMemoryBirCheckpointAsync(RetainedBirPath(recordPath, retainBir.Sha256),
+                    retainBir.Sha256, token, saved.Architecture.RamBirSha256).ConfigureAwait(false);
+            await CheckRamRecordAsync(recordPath, recordSha, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             Publish();
             return recordSha;
@@ -241,6 +248,7 @@ public static partial class CSharpHlsProducerHost
                 MaximumRequestBytes, token).ConfigureAwait(false);
             if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(request)), variant.Result.RequestSha256))
                 throw new InvalidDataException("Saved request changed during reacquisition.");
+            await CheckRamRecordAsync(recordPath, variant.RecordSha256, token).ConfigureAwait(false);
             return (request, authoritative);
         }
         if (variant.BirCheckpointSha256 is not { } digest) return null;
@@ -254,10 +262,15 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsSavedRamVariant saved, CSharpHlsStageCheckpoint bir, CancellationToken token)
     {
         var input = await ReadSavedPhysicalAsync(recordPath, saved, bir, token).ConfigureAwait(false);
-        if (saved.RankedReportSha256 is not { } pin) return input;
+        if (saved.RankedReportSha256 is not { } pin)
+        {
+            await CheckRamRecordAsync(recordPath, saved.RecordSha256, token).ConfigureAwait(false);
+            return input;
+        }
         var report = await ReadRankedReportAsync(Path.GetDirectoryName(recordPath)!, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(report)), pin))
             throw new InvalidDataException("Saved ranking changed before exact replay.");
+        await CheckRamRecordAsync(recordPath, saved.RecordSha256, token).ConfigureAwait(false);
         return input with { PublishRanking = true, SavedPlan = input.SavedPlan! with
             { RankedReport = report, RankedReportSha256 = pin } };
     }
@@ -283,14 +296,6 @@ public static partial class CSharpHlsProducerHost
             bir = group.Bir;
             retained = key => key == pin ? group.Bir.Bytes.ToArray() : key == arch ? group.Architecture : group.Hwir;
         }
-        else
-            bir ??= await ReadMemoryBirCheckpointAsync(RetainedBirPath(recordPath, pin), pin, token,
-                design.RamBirSha256).ConfigureAwait(false);
-        // A checkpoint object carries a claimed digest. Verify its bytes before
-        // returning it to the resume path, including caller supplied checkpoints.
-        if (bir is null || !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bir.Bytes.Span)), pin) ||
-            !EqualDigest(InspectRamBir(bir.Bytes)!.BoundarySha256, design.RamBirSha256))
-            throw new InvalidDataException("RAM BIR checkpoint bytes differ from the saved lineage.");
         RamLineage lineage;
         try
         {
@@ -302,8 +307,14 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Local cache lacks the exact physical checkpoints. Choose a fresh allocation or search explicitly.", ex);
         }
         token.ThrowIfCancellationRequested();
+        // Use the same digest-verified BIR bytes that established both graph
+        // prefixes. A supplied checkpoint must agree even if its label matches.
+        if (bir is not null && !bir.Bytes.Span.SequenceEqual(lineage.BirManifest) ||
+            !EqualDigest(InspectRamBir(lineage.BirManifest)!.BoundarySha256, design.RamBirSha256))
+            throw new InvalidDataException("RAM BIR checkpoint bytes differ from the saved lineage.");
+        token.ThrowIfCancellationRequested();
         var receipt = saved.Receipt;
-        return new(false, bir)
+        return new(false, new(pin, lineage.BirManifest))
         {
             SharedOpcode = design.SharedOpcode,
             SavedPlan = new(design.RequestSha256, design.SnapshotSha256, pin, arch, hwir,
@@ -329,6 +340,20 @@ public static partial class CSharpHlsProducerHost
         return bytes;
     }
 
+    private static async Task ValidateRetainedPlanAsync(string path, CSharpHlsSavedRamVariant saved, CancellationToken token)
+    {
+        var exact = await ReadSavedPhysicalAsync(path, saved, null, token).ConfigureAwait(false);
+        ValidateCheckpointAllocation(exact.PhysicalPlan!.ArchitectureManifest, saved.PublishedAllocation);
+    }
+
+    private static async Task CheckRamRecordAsync(string path, string? expected, CancellationToken token)
+    {
+        var bytes = await ReadRamCatalogFileAsync(path, 4 * 1024 * 1024, token).ConfigureAwait(false);
+        if (expected is null || !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected))
+            throw new InvalidDataException("RAM package was replaced during admission. Reopen it explicitly.");
+        token.ThrowIfCancellationRequested();
+    }
+
     public static Task<CSharpHlsSavedRamVariant> OpenRamVariantAsync(string path, CancellationToken token) =>
         OpenRamVariantAsync(path, token, null);
 
@@ -336,13 +361,24 @@ public static partial class CSharpHlsProducerHost
         string? expectedRecordSha256)
     {
         var saved = await ReadRamRecordAsync(path, token, expectedRecordSha256).ConfigureAwait(false);
-        if (saved.BridgePin is not null || saved.PhysicalPins is not null)
+        // Earlier packages may have an external BIR only. A present physical
+        // cache must be complete, and never substitutes for HB ownership.
+        bool LocalEntry(string? pin)
         {
-            var exact = await ReadSavedPhysicalAsync(path, saved, null, token).ConfigureAwait(false);
-            if (saved.PhysicalPins is not null)
-                ValidateCheckpointAllocation(exact.PhysicalPlan!.ArchitectureManifest, saved.PublishedAllocation);
+            if (pin is null) return false;
+            try { _ = File.GetAttributes(RetainedBirPath(path, pin)); return true; }
+            catch (FileNotFoundException) { return false; }
         }
-        token.ThrowIfCancellationRequested();
+        if (saved.BridgePin is not null || saved.PhysicalPins is not null ||
+            LocalEntry(saved.Architecture.ArchitectureCheckpointSha256) ||
+            LocalEntry(saved.Architecture.HwirCheckpointSha256))
+        {
+            await ValidateRetainedPlanAsync(path, saved, token).ConfigureAwait(false);
+        }
+        else if (saved.BirCheckpointSha256 is { } bir && LocalEntry(bir))
+            _ = await ReadMemoryBirCheckpointAsync(RetainedBirPath(path, bir), bir, token,
+                saved.Architecture.RamBirSha256).ConfigureAwait(false);
+        await CheckRamRecordAsync(path, saved.RecordSha256, token).ConfigureAwait(false);
         return saved with { PublishedAllocation = null };
     }
 
@@ -460,7 +496,7 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("The checkpoint differs from its filename or saved BIR provenance.");
         if (!EqualDigest(InspectRamBir(bytes)!.BoundarySha256, variant.Architecture.RamBirSha256))
             throw new InvalidDataException("Checkpoint belongs to a different RAM BIR.");
-        token.ThrowIfCancellationRequested();
+        await CheckRamRecordAsync(recordPath, variant.RecordSha256, token).ConfigureAwait(false);
         return (request, new(digest, bytes));
     }
 }

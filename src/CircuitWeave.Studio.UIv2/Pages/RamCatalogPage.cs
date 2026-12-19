@@ -144,14 +144,17 @@ internal static class RamCatalogPage
                             variant.MemorySchedule is { } schedule
                                 ? TextBlock($"Scheduled write ports · {schedule.WritePorts}") : Empty(),
                             variant.Allocation.UnitReservations is { Count: > 0 } reservations
-                                ? TextBlock("FU latency / II · enabled edges · " +
+                                ? TextBlock("FU latency / occupancy / II · enabled edges · " +
                                     string.Join(" · ", reservations.Take(6).Select(unit =>
-                                        $"{unit.UnitId} {unit.Timing.ResultLatency}/{unit.Timing.IssueInterval}")) +
+                                        $"{unit.UnitId} {unit.Timing.ResultLatency}/{unit.Timing.Occupancy}/{unit.Timing.IssueInterval}")) +
                                     (reservations.Count > 6 ? " …" : "")).TextWrapping(TextWrapping.Wrap) : Empty(),
                             !current && StudioCompiledDesign.CompareStructural(design, entry.Design) is { Count: > 0 } differences
-                                ? TextBlock("Structural change · " + string.Join(" · ", differences.Select(metric =>
-                                    $"{metric.Name} {metric.Delta:+0;-0;0}"))).TextWrapping(TextWrapping.Wrap)
+                                ? TextBlock("Current → candidate · " + string.Join(" · ", differences.Select(metric =>
+                                    $"{metric.Name} {metric.Baseline} → {metric.Candidate} ({metric.Delta:+0;-0;0})"))).TextWrapping(TextWrapping.Wrap)
                                 : Empty(),
+                            TextBlock($"Common BIR {variant.RamBirSha256}\nBIR checkpoint {entry.Design.RamBirCheckpointSha256 ?? "Unavailable"} · " +
+                                (entry.Design.RamRetentionLocator is null ? "Local package" : "HB locator · ownership checked on reopen"))
+                                .TextWrapping(TextWrapping.Wrap),
                             variant.ArchitectureCheckpointSha256 is { } architecture
                                 ? TextBlock($"Architecture checkpoint pin · {architecture}").TextWrapping(TextWrapping.Wrap) : Empty(),
                             !current ? Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(

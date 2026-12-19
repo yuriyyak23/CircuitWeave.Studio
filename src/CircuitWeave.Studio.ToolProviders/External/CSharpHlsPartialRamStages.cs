@@ -74,7 +74,7 @@ public static partial class CSharpHlsProducerHost
     }
 
     private sealed record RamLineage(byte[] BirPayload, byte[] ArchitecturePayload, byte[] Artifact,
-        byte[] ArchitectureManifest, byte[] HwirManifest);
+        byte[] ArchitectureManifest, byte[] HwirManifest, byte[] BirManifest);
 
     private static async Task<RamLineage> ReadRamLineageAsync(string root, string birPin, string architecturePin,
         string hwirPin, string artifactPin, string? policy, int limit, CancellationToken token,
@@ -118,7 +118,7 @@ public static partial class CSharpHlsProducerHost
         if (artifactDoc.RootElement.GetProperty("schemaVersion").GetString() != "hwir/v0.1")
             throw new InvalidDataException("RAM HWIR has an unsupported schema.");
         token.ThrowIfCancellationRequested();
-        return new(bir.Payload, architecture.Payload, artifact, architecture.Manifest, hwir.Manifest);
+        return new(bir.Payload, architecture.Payload, artifact, architecture.Manifest, hwir.Manifest, bir.Manifest);
 
         async Task<(string[] Keys, byte[] Payload, byte[] Manifest)> ReadAsync(string pin, int[] steps)
         {

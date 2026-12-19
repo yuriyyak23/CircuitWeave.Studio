@@ -8,7 +8,8 @@ namespace CircuitWeave.Studio.UIv2.Import;
 
 internal sealed record RamArchitecturePresentation(string Label, string Details, string Request,
     string Snapshot, string? Bir, string Producer, string Runtime, string? Policy, int? Edges,
-    int? Units, int? Muxes, int? Registers)
+    int? Units, int? Muxes, int? Registers, string Manifest, StudioCSharpHlsTransactionCompletionV1? Completion,
+    IReadOnlyList<StudioRamRegisterBank>? Banks, int? RegisteredUnits, int? SingleUseUnits)
 {
     internal static string DescribeOperands(StudioRamSharedUnit unit, StudioRamUnitUse use) =>
         unit is { Timing: not null, Uses.Count: 1 }
@@ -147,20 +148,23 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         string? policy = plan is null ? null : plan.SharedOpcode ?? "dedicated";
         return new($"{policy ?? "RAM"} · HWIR {result.HwirSha256[..12]} · {receipt.StandardOutputSha256[..10]}",
             Describe(result, plan, loop), result.RequestSha256, result.CoreSnapshotSha256, plan?.RamBirSha256,
-            receipt.ProducerImageSha256, receipt.ProducerIdentitySha256 + receipt.FirtoolRuntimeIdentitySha256 + receipt.SystemRuntimeIdentitySha256, policy,
+            receipt.ProducerImageSha256, Services.SavedRamVariants.RuntimeIdentity(receipt), policy,
             result.TransactionCompletion?.MaximumCompletionEnabledEdges, plan?.Metrics.SharedUnits,
-            plan?.Metrics.OperandMuxes, plan?.Metrics.Registers);
+            plan?.Metrics.OperandMuxes, plan?.Metrics.Registers, receipt.ManifestSha256, result.TransactionCompletion,
+            plan?.Allocation.Banks, plan?.MultiCycleUnits.Count, plan?.MultiCycleUnits.Count(unit => unit.Uses.Count == 1));
     }
 
     public string Compare(IEnumerable<RamArchitecturePresentation> history)
     {
         if (Bir is null) return "No cyclic RAM allocation evidence for comparison.";
         var rows = history.Where(x => x.Request == Request && x.Snapshot == Snapshot && x.Bir == Bir &&
-            x.Producer == Producer && x.Runtime == Runtime).ToArray();
+            x.Producer == Producer && x.Runtime == Runtime &&
+            CompiledDesignCatalog.SameTransactionInterface(Completion, x.Completion) &&
+            Banks is not null && x.Banks is not null && Banks.SequenceEqual(x.Banks)).ToArray();
         if (rows.Length < 2) return "Run another allocation on this RAM request to compare Core HWIR counts.";
         return "Same request and BIR · Structural HWIR comparison\n" +
             "Mapped PPA, Fmax, and throughput · EvidenceUnavailable\n" +
-            string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} allocated FU · {x.Muxes} mux · {x.Registers} registers"));
+            string.Join("\n", rows.Select(x => $"{x.Label} · ≤ {x.Edges} enabled edges · {x.Units} allocated FU · {x.RegisteredUnits} registered ({x.SingleUseUnits} single-use) · {x.Muxes} mux · {x.Registers} registers"));
     }
 
     private static string Describe(StudioCSharpHlsTransitionResultV1 result,

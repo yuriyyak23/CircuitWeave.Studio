@@ -2242,7 +2242,7 @@ public static partial class CSharpHlsProducerHost
                     preview.ClockedProfile, cancellationToken,
                     preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
                     preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode, rankedResult).ConfigureAwait(false);
-            if (preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } stagedPlan)
+            if (preview.MemoryBir?.PhysicalPlan is { } stagedPlan)
                 ValidateCheckpointAllocation(stagedPlan.ArchitectureManifest, validatedEvidence?.Allocation);
             if (preview.MemoryBir?.PhysicalPlan is { } approvedPlan &&
                 (validatedEvidence?.Architecture is not { } rebuilt || validatedEvidence.Loop is null ||

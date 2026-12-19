@@ -91,6 +91,7 @@ public static class CSharpHlsRamLoopReader
         int phases = allocation.GetProperty("phases").GetArrayLength();
         var offsets = new int[phases + 1];
         var reads = new int[phases + 1];
+        var events = new Dictionary<(int Phase, int Offset), string>();
         foreach (var unit in allocation.GetProperty("units").EnumerateArray())
         {
             int latency = unit.TryGetProperty("timing", out var timing) && timing.ValueKind == JsonValueKind.Object
@@ -100,7 +101,16 @@ public static class CSharpHlsRamLoopReader
             {
                 int phase = use.GetProperty("phase").GetInt32();
                 if (phase < 1 || phase > phases) throw new InvalidDataException("Invalid RAM unit phase.");
-                offsets[phase] = Math.Max(offsets[phase], latency);
+                int start = use.TryGetProperty("issueOffset", out var offset) ? offset.GetInt32() : 0;
+                if (start is < 0 or >= 128 || start != 0 && (!staged || latency != 2))
+                    throw new InvalidDataException("Unsupported RAM issue offset.");
+                offsets[phase] = Math.Max(offsets[phase], start + latency);
+                if (latency > 0)
+                {
+                    events[(phase, start)] = "CaptureOperands";
+                    events.TryAdd((phase, start + latency - 1), "CaptureResult");
+                    if (latency == 3) events.TryAdd((phase, start + 1), "CaptureLowProduct");
+                }
             }
         }
         if (allocation.TryGetProperty("memorySchedule", out var schedule) && schedule.ValueKind == JsonValueKind.Object)
@@ -113,7 +123,7 @@ public static class CSharpHlsRamLoopReader
                     reads[phase] = Math.Max(reads[phase], cycle + 1);
                 }
         for (int i = 1; i <= phases; i++) offsets[i] += reads[i];
-        if (phases < 1 || witnessEdges < 1 || (witnessEdges - 1) % phases != 0 ||
+        if (phases < 1 || phases + offsets.Sum() > 128 || witnessEdges < 1 || (witnessEdges - 1) % phases != 0 ||
             1L + (witnessEdges - 1L) / phases * (phases + offsets.Sum()) != maximumEnabledEdges)
             throw new InvalidDataException("RAM loop bound differs from the pinned transaction timing limit.");
         int iterations = loop.GetProperty("maximumIterations").GetInt32();
@@ -144,13 +154,14 @@ public static class CSharpHlsRamLoopReader
         {
             LogicalMaximumEnabledEdges = witnessEdges,
             ExecutionMap = allocationRoot.TryGetProperty("executionMap", out var map)
-                ? ReadExecutionMap(map, clock, enable, maximumEnabledEdges, loop.GetProperty("phases"), offsets, reads)
+                ? ReadExecutionMap(map, clock, enable, maximumEnabledEdges, loop.GetProperty("phases"), offsets, reads, events)
                 : null
         };
     }
 
     private static StudioRamExecutionMap ReadExecutionMap(JsonElement map, string clock, string enable,
-        int maximumEnabledEdges, JsonElement controlPhases, IReadOnlyList<int> offsets, IReadOnlyList<int> reads)
+        int maximumEnabledEdges, JsonElement controlPhases, IReadOnlyList<int> offsets, IReadOnlyList<int> reads,
+        IReadOnlyDictionary<(int Phase, int Offset), string> events)
     {
         RequireSchema(map, "schema", "circuitweave.ram-execution-map/v1");
         var phases = map.GetProperty("phases");
@@ -175,8 +186,9 @@ public static class CSharpHlsRamLoopReader
             RequirePhase(i, block, "CommitBlock", null);
             for (int j = 0; j < offsets[i]; j++)
             {
-                string action = j < reads[i] ? "CaptureMemoryRead" : j == reads[i] ? "CaptureOperands" :
-                    j + 1 == offsets[i] ? "CaptureResult" : "CaptureLowProduct";
+                string action = j < reads[i] ? "CaptureMemoryRead" :
+                    events.TryGetValue((i, j - reads[i]), out var issued) ? issued :
+                    throw new InvalidDataException("Unaccounted registered issue cycle.");
                 RequirePhase(launch + j, block, action, j + 1 == offsets[i] ? i : launch + j + 1);
             }
             launch += offsets[i];

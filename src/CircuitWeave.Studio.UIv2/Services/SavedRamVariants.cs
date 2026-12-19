@@ -8,6 +8,7 @@ namespace CircuitWeave.Studio.UIv2.Services;
 internal static class SavedRamVariants
 {
     private const int MaximumPackages = 24;
+    internal const int MaximumChoices = MaximumPackages + 1;
     private const int MaximumDirectoryEntries = 256;
 
     internal static string RuntimeIdentity(CSharpHlsHostReceipt receipt) =>
@@ -37,6 +38,7 @@ internal static class SavedRamVariants
                 !CSharpHlsVariantPin.SameLocator(saved.BridgePin, design.RamRetentionLocator) ||
                 saved.RootId != design.RootId || saved.Architecture.RamBirSha256 != design.RamArchitecture.RamBirSha256 ||
                 saved.Architecture.HwirSha256 != design.RamArchitecture.HwirSha256 ||
+                saved.Architecture.RtlSha256 != design.RamArchitecture.RtlSha256 ||
                 saved.Architecture.ArchitectureCheckpointSha256 != design.RamArchitecture.ArchitectureCheckpointSha256 ||
                 saved.Architecture.HwirCheckpointSha256 != design.RamArchitecture.HwirCheckpointSha256 ||
                 saved.Architecture.RequestSha256 != design.RamArchitecture.RequestSha256 ||
@@ -135,6 +137,8 @@ internal static class SavedRamVariants
                     throw new InvalidDataException("RAM publication could not be loaded.");
                 string record = Path.Combine(package, "variant.cw-ram");
                 var bound = await BindAsync(load.Value, record, token).ConfigureAwait(false);
+                if (!string.Equals(name[4..], bound.DesignCatalog?.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("RAM package directory differs from the publication identity.");
                 token.ThrowIfCancellationRequested();
                 if (bound.DesignCatalog is not { DefaultDesign: { } foundKey } loaded ||
                     loaded.Find(foundKey) is not { } found)

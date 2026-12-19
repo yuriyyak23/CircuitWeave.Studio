@@ -402,7 +402,11 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             var input = context(approved.Project.CaptureSha256, approved.RequestSha256);
             try
             {
-                var request = workspace.bridge.ReopenProjectRequest(approved, current.Selection, inputs, input,
+                var revision = workspace.bridge.ReadProjectPin(sourceId, token);
+                if (revision.ProjectId != sourceId || revision.Retention != approved.Project)
+                    throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                        "The retained project changed. Review the current HB project before reopening.");
+                var request = workspace.bridge.ReopenProjectRequest(revision, approved, current.Selection, inputs, input,
                     requireFreshCscEvidence: false, token: token);
                 using var bound = workspace.Admit(request, approved.Project.CaptureSha256, null, token);
                 if (bound.RequestSha256 != approved.RequestSha256 || bound.SnapshotSha256 != approved.Project.SnapshotSha256)

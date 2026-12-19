@@ -278,7 +278,10 @@ internal sealed class StudioRoot : Component
                 catalog.Find(key) is not { RamArchitecture: not null } current ||
                 !CompiledDesignCatalog.CanCompareRam(current, variant.Design)) return;
             string? record = variant.RecordPath;
-            if (record is null || variant.Design.Key != key && !CurrentRamChoices().Contains(variant)) return;
+            if (record is null || (variant.Design.Key != key || variant.Design.RamRecordSha256 != current.RamRecordSha256)
+                && !CurrentRamChoices().Contains(variant)) return;
+            var comparison = CurrentRamChoices().Where(entry =>
+                CompiledDesignCatalog.CanCompareRam(current, entry.Design)).ToArray();
             using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
             if (owned is null) return;
             if (_gates.BeginAdmission() is not { } producerTicket) return;
@@ -407,7 +410,8 @@ internal sealed class StudioRoot : Component
                     rebuilt.RequestSha256 != saved.Architecture.RequestSha256 ||
                     rebuilt.SnapshotSha256 != saved.Architecture.SnapshotSha256 ||
                     rebuilt.RamBirSha256 != saved.Architecture.RamBirSha256 ||
-                    (requested.Exact && (rebuilt.HwirSha256 != saved.Architecture.HwirSha256 ||
+                    (requested.Exact && (rebuilt.RtlSha256 != saved.Architecture.RtlSha256 ||
+                        rebuilt.HwirSha256 != saved.Architecture.HwirSha256 ||
                         rebuilt.ArchitectureCheckpointSha256 != saved.Architecture.ArchitectureCheckpointSha256 ||
                         rebuilt.HwirCheckpointSha256 != saved.Architecture.HwirCheckpointSha256)) ||
                     rebuilt.SharedOpcode != intent.SharedOpcode)
@@ -423,7 +427,8 @@ internal sealed class StudioRoot : Component
                     token, retainBir: inputs.Checkpoint, retainInBridge: saved.BridgePin is not null);
                 token.ThrowIfCancellationRequested();
                 if (CanUseCurrentPublication()) await OpenAsync(
-                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true, ExpectedRamRecordSha256: recordSha), token, producer: producerTicket);
+                    new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true, ExpectedRamRecordSha256: recordSha),
+                    token, retainedRamVariants: comparison, producer: producerTicket);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -1527,13 +1532,13 @@ internal sealed class StudioRoot : Component
                         _openedRamVariants.RemoveAll(item => item.Design.PhysicalVariant == ramDesign.PhysicalVariant);
                         _openedRamVariants.Insert(0, new(Path.Combine(package, "variant.cw-ram"), ramDesign));
                         if (_openedRamVariants.Count > 8) _openedRamVariants.RemoveAt(8);
-                    }
-                    if (retainedRamVariants is not null && request.ExpectedRamVariant is { } expectedRam &&
-                        accepted.DesignCatalog?.Find(expectedRam.Design.Key) is { } selectedRam)
-                    {
-                        var entries = retainedRamVariants.Select(entry => entry.Design.Key == selectedRam.Key
-                            ? entry with { Design = selectedRam } : entry).ToArray();
-                        setRamDiscovery((accepted, entries, $"{entries.Length} compatible RAM variants.", false));
+                        if (retainedRamVariants is not null)
+                        {
+                            var entries = _openedRamVariants.Take(1).Concat(retainedRamVariants)
+                                .Where(entry => CompiledDesignCatalog.CanCompareRam(ramDesign, entry.Design))
+                                .DistinctBy(entry => entry.Design.PhysicalVariant).Take(SavedRamVariants.MaximumChoices).ToArray();
+                            setRamDiscovery((accepted, entries, $"{entries.Length} compatible RAM variants.", false));
+                        }
                     }
                     if (pinnedSource is not null &&
                         pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)

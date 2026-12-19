@@ -35,7 +35,11 @@ public sealed record StudioRamStagedPolicy(int? WritePorts, StudioRamRegisteredO
 
 public sealed record StudioRamUnitTiming(int ResultLatency, int Occupancy, int IssueInterval);
 public sealed record StudioRamUnitUse(string Result, string OriginalNode, int Phase, string Left, string Right,
-    string? LeftMux, string? RightMux, IReadOnlyList<string> Consumers);
+    string? LeftMux, string? RightMux, IReadOnlyList<string> Consumers)
+{
+    public int IssueOffset { get; internal init; }
+    public string? ReadyAfter { get; internal init; }
+}
 public sealed record StudioRamSharedUnit(string Id, int Width, bool Signed, string? Opcode,
     StudioRamUnitTiming? Timing, IReadOnlyList<StudioRamUnitUse> Uses);
 public sealed record StudioRamRegisterBank(string Target, int Ordinal, int Elements);
@@ -205,7 +209,13 @@ public static class CSharpHlsRamAllocationReader
             var uses = new List<StudioRamUnitUse>();
             foreach (var use in Array(row, "uses", 4096))
             {
-                Fields(use, ["result", "originalNode", "phase", "left", "right", "leftMux", "rightMux", "consumers"]);
+                Fields(use, ["result", "originalNode", "phase", "left", "right", "leftMux", "rightMux", "consumers"],
+                    staged && bindHardware ? ["issueOffset", "readyAfter"] : null);
+                int issueOffset = use.TryGetProperty("issueOffset", out _) ? NonNegative(use, "issueOffset") : 0;
+                string? readyAfter = OptionalText(use, "readyAfter", 512);
+                if (issueOffset >= 128 || (issueOffset != 0) != (readyAfter is not null) ||
+                    issueOffset != 0 && timing is null)
+                    throw new InvalidDataException("Invalid registered RAM issue offset or missing readiness witness.");
                 string result = RequiredText(use, "result", 512);
                 int phase = PositiveOrZero(use, "phase");
                 string original = RequiredText(use, "originalNode", 512);
@@ -213,7 +223,8 @@ public static class CSharpHlsRamAllocationReader
                 var consumer = Array(use, "consumers", 4096).Select(x => BoundedString(x, 512)).ToArray();
                 // Launch windows are compiler serialized alongside each multi-cycle use.
                 uses.Add(new(result, original, phase, RequiredText(use, "left", 512), RequiredText(use, "right", 512),
-                    OptionalText(use, "leftMux", 512), OptionalText(use, "rightMux", 512), System.Array.AsReadOnly(consumer)));
+                    OptionalText(use, "leftMux", 512), OptionalText(use, "rightMux", 512), System.Array.AsReadOnly(consumer))
+                    { IssueOffset = issueOffset, ReadyAfter = readyAfter });
             }
             if (uses.Count == 1 && (!bindHardware || timing is not { ResultLatency: > 1 } ||
                 id != (units.Count == 0 ? "cw_ram_shared_fu" : $"cw_ram_shared_fu_{units.Count}") ||
@@ -261,13 +272,20 @@ public static class CSharpHlsRamAllocationReader
             throw new InvalidDataException("RAM memory policy differs from the approved selection.");
         var stageOffsets = new int[phases.Count + 1];
         var readCycles = new int[phases.Count + 1];
+        var usesByResult = new Dictionary<string, StudioRamUnitUse>(StringComparer.Ordinal);
         foreach (var unit in units)
             foreach (var use in unit.Uses)
-                stageOffsets[use.Phase] = Math.Max(stageOffsets[use.Phase], unit.Timing?.ResultLatency ?? 0);
+            {
+                if (!usesByResult.TryAdd(use.Result, use))
+                    throw new InvalidDataException("Duplicate RAM allocation result.");
+                stageOffsets[use.Phase] = Math.Max(stageOffsets[use.Phase], use.IssueOffset + (unit.Timing?.ResultLatency ?? 0));
+            }
         if (memorySchedule is not null)
             foreach (var access in memorySchedule.Accesses.Where(a => a.OutputVersion is null))
                 readCycles[access.Phase] = Math.Max(readCycles[access.Phase], access.Cycle + 1);
         for (int i = 1; i <= phases.Count; i++) stageOffsets[i] += readCycles[i];
+        if (phases.Count + stageOffsets.Sum() > 128)
+            throw new InvalidDataException("RAM execution exceeds the physical phase limit.");
         if (memorySchedule is not null)
         {
             if (memorySchedule.Accesses.Any(a => a.Bank >= banks.Count ||
@@ -294,9 +312,10 @@ public static class CSharpHlsRamAllocationReader
             var uses = Array(row, "uses", 4096).Select(use => { Fields(use, staged ? ["result", "launch", "issue", "capture", "commit"] : ["result", "launch", "low", "high", "commit"]); return new StudioRamMultiCycleUse(
                 RequiredText(use, "result", 512), PositiveOrZero(use, "launch"), PositiveOrZero(use, staged ? "issue" : "low"),
                 PositiveOrZero(use, staged ? "capture" : "high"), PositiveOrZero(use, "commit")); }).ToArray();
-            if (uses.Length == 0 || uses.Any(x => staged ? !phases.Contains(x.Commit) ||
+            if (uses.Length == 0 || uses.Any(x => staged ? !usesByResult.TryGetValue(x.Result, out var bound) ||
+                bound.Phase != x.Commit || !phases.Contains(x.Commit) ||
                 x.Launch != phases.Count + 1 + stageOffsets.Take(x.Commit).Sum() ||
-                x.Low != x.Launch + readCycles[x.Commit] || x.High != x.Low + unitTiming.ResultLatency - 1 :
+                x.Low != x.Launch + readCycles[x.Commit] + bound.IssueOffset || x.High != x.Low + unitTiming.ResultLatency - 1 :
                 x.Low != x.Launch + 1 || x.High != x.Launch + 2 ||
                 !launches.TryGetValue(x.Commit, out int launch) || x.Launch != launch))
                 throw new InvalidDataException("Invalid multi-cycle RAM use window.");
@@ -312,6 +331,23 @@ public static class CSharpHlsRamAllocationReader
         var timedUnits = units.Where(x => x.Timing is not null).Select(x => x.Id).Order(StringComparer.Ordinal);
         if (!timedUnits.SequenceEqual(multi.Select(x => x.Id).Order(StringComparer.Ordinal), StringComparer.Ordinal))
             throw new InvalidDataException("RAM multi-cycle records are incomplete.");
+        if (staged)
+        {
+            // Validate Core's issued windows. A witness may name an indirect
+            // dependency through memory, so it need not be a direct operand.
+            var windows = multi.SelectMany(unit => unit.Uses).ToDictionary(x => x.Result, StringComparer.Ordinal);
+            foreach (var window in windows.Values)
+            {
+                var use = usesByResult[window.Result];
+                if (use.ReadyAfter is { } predecessor &&
+                    (!windows.TryGetValue(predecessor, out var producer) || producer.Commit != window.Commit ||
+                     producer.High + 1 != window.Low))
+                    throw new InvalidDataException("RAM issue differs from the producer readiness witness.");
+                foreach (string operand in new[] { use.Left, use.Right })
+                    if (windows.TryGetValue(operand, out var input) && input.Commit == window.Commit && input.High >= window.Low)
+                        throw new InvalidDataException("Registered RAM operand is unavailable at issue.");
+            }
+        }
         string? architectureCheckpoint = OptionalDigest(l, "architectureCheckpointSha256");
         string? hwirCheckpoint = OptionalDigest(l, "hwirCheckpointSha256");
         if ((architectureCheckpoint is null) != (hwirCheckpoint is null) ||
