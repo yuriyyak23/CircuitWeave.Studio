@@ -66,7 +66,14 @@ internal sealed class PublicationCommitLease : IDisposable
 
     public void Dispose()
     {
-        for (int i = _handles.Count - 1; i >= 0; i--) _handles[i].Dispose();
+        List<Exception>? failures = null;
+        for (int i = _handles.Count - 1; i >= 0; i--)
+        {
+            try { _handles[i].Dispose(); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        }
         _handles.Clear();
+        if (failures is not null)
+            throw new AggregateException("Publication handle cleanup failed.", failures);
     }
 }

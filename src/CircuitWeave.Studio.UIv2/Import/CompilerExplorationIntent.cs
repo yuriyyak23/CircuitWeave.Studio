@@ -3,8 +3,8 @@ using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
-// Neither SDK operation has a versioned producer command. Structural v3
-// authorizes report inspection only. It cannot grant an automatic selection.
+// Structural v3 supplies the comparison rows. Architecture search uses
+// separate producer contracts and requires discovery on the pinned runtime.
 internal abstract record CompilerExplorationIntent
 {
     internal abstract string UnavailableReason { get; }
@@ -13,7 +13,7 @@ internal abstract record CompilerExplorationIntent
         : CompilerExplorationIntent
     {
         internal override string UnavailableReason =>
-            "Core ranking NotRun · the producer lacks a ranked result with ordered priorities and selected checkpoint pins.";
+            "Core ranking NotRun · ram-ranked-v1 requires architecture-capabilities/v1 discovery and an approved ranked run. This view displays manually selected structural rows.";
 
         internal static RankedRam ForReview(StudioRamStructuralReportV3 report, string first)
         {
@@ -45,8 +45,8 @@ internal abstract record CompilerExplorationIntent
 
     internal sealed record Temporal(int MaximumEnabledEdges) : CompilerExplorationIntent
     {
-        internal override string UnavailableReason => MaximumEnabledEdges < 4
-            ? "A scalar temporal search requires at least four enabled edges."
-            : $"Temporal exploration ≤ {MaximumEnabledEdges} enabled edges · NotRun. The producer lacks a single-root command and per-opcode results.";
+        internal override string UnavailableReason => MaximumEnabledEdges is < 4 or > 18
+            ? "temporal-structural-v1 accepts 4–18 enabled edges for one scalar root."
+            : $"Temporal exploration ≤ {MaximumEnabledEdges} enabled edges · NotRun. The pinned runtime must advertise temporal-structural-v1 through architecture-capabilities/v1. An interface schedule and separate approval are required.";
     }
 }
