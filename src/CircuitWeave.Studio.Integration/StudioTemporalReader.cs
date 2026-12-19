@@ -56,12 +56,15 @@ public static class StudioTemporalReader
         }
         Require(variants.GetArrayLength() == eligible.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var invocations = new HashSet<Guid>();
         var lines = new List<string>();
         bool feasible = false;
         foreach (var variant in variants.EnumerateArray())
         {
             string opcode = variant.GetProperty("opcode").GetString() ?? "";
             Require(opcode == eligible[lines.Count] && seen.Add(opcode));
+            var invocation = variant.GetProperty("invocation").GetGuid();
+            Require(invocation != Guid.Empty && invocations.Add(invocation));
             string status = variant.GetProperty("status").GetString() ?? "";
             Require(status is "CandidateOnly" or "Refused" or "BackendFailed" or "NeedsContract");
             string? hwir = variant.GetProperty("hwirSha256").GetString();
@@ -98,7 +101,28 @@ public static class StudioTemporalReader
                 timing = $" · {count} issues · latency and II {period} enabled edges";
                 feasible = true;
             }
-            lines.Add($"{opcode} · {status}{timing} · HWIR {hwir ?? "unavailable"}");
+            string? partial = variant.GetProperty("partialHwir").GetString();
+            Require(partial is null || Digest(partial));
+            if (status != "CandidateOnly")
+            {
+                Require(variant.GetProperty("architecture").ValueKind == JsonValueKind.Null &&
+                    variant.GetProperty("slotReservation").ValueKind == JsonValueKind.Null);
+                timing = $" · partial HWIR {partial ?? "unavailable"}";
+            }
+            var diagnostics = variant.GetProperty("diagnostics");
+            Require(diagnostics.ValueKind == JsonValueKind.Array && diagnostics.GetArrayLength() <= 256);
+            List<string> codes = [];
+            bool truncated = false;
+            foreach (var diagnostic in diagnostics.EnumerateArray())
+            {
+                var code = diagnostic.GetProperty("code").GetString();
+                Require(code is { Length: > 0 and <= 128 } && !code.Any(char.IsControl));
+                if (code == "CWHLS2018") truncated = true;
+                if (codes.Count < 6 && !codes.Contains(code!)) codes.Add(code!);
+            }
+            string detail = codes.Count == 0 ? "" : $" · {diagnostics.GetArrayLength()} diagnostics ({string.Join(", ", codes)})";
+            if (truncated) detail += " · additional diagnostics omitted by Core";
+            lines.Add($"{opcode} · {status}{timing} · HWIR {hwir ?? "unavailable"}{detail}\nInvocation {invocation:D}");
         }
         Require(Field("status") == (feasible ? "CandidateOnly" : "Refused") && exitCode == (feasible ? 0 : 2) &&
             Field("reason") == (feasible ? null : eligible.Count > 0 ? "physicalLoweringRefused" : "noEligibleOpcode"));

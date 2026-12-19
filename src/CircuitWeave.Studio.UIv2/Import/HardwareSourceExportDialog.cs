@@ -2035,7 +2035,8 @@ internal static class HardwareSourceExportDialog
                             {
                                 XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                                 Title = "Retain observed capture in HardwareBridge?",
-                                Content = $"Project {sourceId}\nCapture {projectSnapshot.CaptureSha256}\nRequest {preview.RequestSha256}",
+                                Content = $"Project {sourceId}\nCapture {projectSnapshot.CaptureSha256}\nRequest {preview.RequestSha256}" +
+                                    "\nKeep the capture lease for replay with the same semantic inputs until this dialog closes or a new capture replaces it. Each run requires approval.",
                                 CloseButtonText = "Run without retention", PrimaryButtonText = "Retain and run"
                             }, actionToken);
                             if (Retired() || actionToken.IsCancellationRequested) return false;
@@ -2445,6 +2446,8 @@ internal static class HardwareSourceExportDialog
             owner.Closed -= OnOwnerClosed;
             appWindow.Closing -= OnClosing;
             window.Closed -= OnClosed;
+            try { await Task.Run(projectSnapshot.Dispose); }
+            catch (Exception ex) { ReportCleanup(ex); }
         }
     }
 

@@ -21,7 +21,7 @@ internal interface IBridgeVariantSession
 {
     string? ObservedProjectId { get; }
     IDisposable? AcquireDeployment(CancellationToken token);
-    void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token);
+    CSharpHlsProducerHost.ObservedLease RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token);
     CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token);
     CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token);
     (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
@@ -65,14 +65,68 @@ public static partial class CSharpHlsProducerHost
 
     public static string? ObservedProjectId => Volatile.Read(ref bridgeSession)?.ObservedProjectId;
 
-    public static Task RetainObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
+    public sealed class ObservedLease : IDisposable
+    {
+        private readonly object gate = new();
+        private readonly Func<CancellationToken, byte[]> reuse;
+        private readonly Action release;
+        private readonly CSharpHlsProjectCaptureHostReceipt approvedReceipt;
+        private readonly string requestPin;
+        private bool disposed;
+
+        internal ObservedLease(CSharpHlsProjectCaptureHostReceipt receipt, string request, Func<CancellationToken, byte[]> reuse, Action release)
+        {
+            approvedReceipt = receipt;
+            requestPin = request;
+            this.reuse = reuse;
+            this.release = release;
+        }
+
+        public Task<CSharpHlsProducerRunPreview> PrepareAsync(CSharpHlsProducerRuntimeProfile producer,
+            YosysWslRuntimeProfile system, CSharpHlsProjectCaptureHostReceipt receipt,
+            CSharpHlsScheduledInput? scheduled, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture !=
+                System.Runtime.InteropServices.Architecture.X64 || producer.Distribution != system.Distribution ||
+                receipt != approvedReceipt)
+                throw new InvalidDataException("Incompatible retained capture or host runtime.");
+            byte[] bytes;
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                bytes = reuse(token);
+            }
+            token.ThrowIfCancellationRequested();
+            return PrepareFrozenAsync(producer, system, bytes, token, receipt, null, scheduled, null,
+                receipt.CaptureSha256, requestPin);
+        }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                release();
+                disposed = true;
+            }
+        }
+    }
+
+    public static async Task RetainObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
+        CSharpHlsProducerRunPreview approved, CancellationToken token)
+    {
+        using var lease = await LeaseObservedProjectAsync(capture, approved, token).ConfigureAwait(false);
+    }
+
+    public static Task<ObservedLease> LeaseObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
         CSharpHlsProducerRunPreview approved, CancellationToken token)
     {
         if (ObservedProjectId is null || approved.ProjectCaptureReceipt != capture.HostReceipt ||
             capture.CaptureSha256 != capture.HostReceipt.CaptureSha256)
             throw new BridgeRetentionException(BridgeStatus, "No approved graph observations for this capture.");
         var frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
-        return WithBridgeAsync(session => { session.RetainObserved(frozen, approved.RequestSha256, token); return true; }, token);
+        return WithBridgeAsync(session => session.RetainObserved(frozen, approved.RequestSha256.ToLowerInvariant(), token), token);
     }
 
     public static Task<CSharpHlsStageCheckpoint> ReacquireRamVariantAsync(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
@@ -168,16 +222,21 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 
         public string? ObservedProjectId => observations is null ? null : sourceId;
 
-        public void RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token)
+        public CSharpHlsProducerHost.ObservedLease RetainObserved(CSharpHlsProjectCaptureRun capture, string requestSha256, CancellationToken token)
         {
             var graph = observations?.Invoke(capture.CaptureSha256, token) ??
                 throw new InvalidDataException("Approved root and reference observations are unavailable.");
-            using var bound = workspace.BindObservedGraph(graph.Root, graph.References, capture.CaptureBytes,
-                capture.CaptureSha256, context(capture.CaptureSha256, requestSha256), token);
-            if (!string.Equals(bound.RequestSha256, requestSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("HB binding differs from the approved Core request.");
-            // A fresh binding may create or confirm this project. Never replace another revision implicitly.
-            _ = bound.RetainProject(sourceId, null, token);
+            var input = context(capture.CaptureSha256, requestSha256);
+            var bound = workspace.BindObservedGraph(graph.Root, graph.References, capture.CaptureBytes,
+                capture.CaptureSha256, input, token);
+            try
+            {
+                if (!string.Equals(bound.RequestSha256, requestSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("HB binding differs from the approved Core request.");
+                var project = bound.RetainProject(sourceId, null, token);
+                return bound.TransferLease(project, requestSha256, capture.HostReceipt, input, AcquireDeployment);
+            }
+            catch { bound.Dispose(); throw; }
         }
 
         private static string Project(CSharpHlsSavedRamVariant saved) =>
@@ -371,6 +430,33 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         public string CaptureSha256 => request.Run.CaptureSha256;
         public bool HasLaunchObservation => request.Run.FileObservation is not null;
         public int ReferencedObservationCount => request.Run.ReferencedNodeObservations.Count;
+
+        internal CSharpHlsProducerHost.ObservedLease TransferLease(CoreHlsProjectRetentionV1 project,
+            string pin, CSharpHlsProjectCaptureHostReceipt receipt, CoreHlsRequestInputV2 input,
+            Func<CancellationToken, IDisposable?> deployment)
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(released, this);
+                var engine = owner;
+                var run = request.Run;
+                var root = input.Root with { ParameterTypes = input.Root.ParameterTypes.ToImmutableArray() };
+                var intent = input.Intent;
+                var target = input.Target;
+                var companion = input.CanonicalCompanionJson.ToArray();
+                // Only the run changes owner. Do not retain the original serialized request or its artifact.
+                var lease = new CSharpHlsProducerHost.ObservedLease(receipt, pin, token =>
+                {
+                    using var protection = deployment(token);
+                    var result = engine.ReuseProjectRequest(project, run, pin, root, intent, target, companion, token);
+                    if (!ReferenceEquals(result.Run, run) || result.RequestSha256 != pin)
+                        throw new InvalidDataException("HB returned a different lease or scalar identity.");
+                    return result.RequestBytes;
+                }, () => engine.Release(run));
+                released = true;
+                return lease;
+            }
+        }
 
         public CoreHlsProjectRetentionV1 RetainProject(string id, (string Snapshot, string Capture)? expected, CancellationToken token)
         {

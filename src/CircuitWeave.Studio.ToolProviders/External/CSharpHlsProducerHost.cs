@@ -594,13 +594,26 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile, byte[] frozenRequest,
         CancellationToken cancellationToken, CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt,
         CSharpHlsGeneratorRouteRun? generatorRouteRun, CSharpHlsScheduledInput? scheduled,
-        CSharpHlsMemoryBirInput? memoryBir, string? expectedCaptureSha256)
+        CSharpHlsMemoryBirInput? memoryBir, string? expectedCaptureSha256, string? expectedRequestSha256 = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (frozenRequest.Length is < 1 or > MaximumRequestBytes)
             throw new InvalidDataException("Invalid Core request length.");
+        string requestSha;
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            const int chunk = 256 * 1024;
+            for (int offset = 0; offset < frozenRequest.Length; offset += chunk)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                hash.AppendData(frozenRequest, offset, Math.Min(chunk, frozenRequest.Length - offset));
+            }
+            requestSha = Convert.ToHexString(hash.GetHashAndReset());
+        }
+        if (expectedRequestSha256 is not null && !EqualDigest(requestSha, expectedRequestSha256))
+            throw new InvalidDataException("HardwareBridge returned a different scalar request.");
+        cancellationToken.ThrowIfCancellationRequested();
         var inspected = InspectRequest(frozenRequest, profile, expectedCaptureSha256);
-        string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
         if (memoryBir?.RankedPriorities is not null || memoryBir?.RankedBaseline is not null)
         {
             if (memoryBir is not { RankedBaseline.ReportV3: { } prior, RankedPriorities: { Length: > 0 and <= 512 } order,

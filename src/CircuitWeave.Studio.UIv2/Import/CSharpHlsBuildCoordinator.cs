@@ -104,18 +104,68 @@ internal static class CSharpHlsBuildCoordinator
 {
     // Owned by one import dialog. An explicit replay targets the frozen project,
     // even if the source tree has since changed. No execution grants are cached.
-    internal sealed class ProjectSnapshot
+    internal sealed class ProjectSnapshot : IDisposable
     {
-        private CSharpHlsProjectCaptureRun? frozen;
+        private readonly object gate = new();
+        private volatile CSharpHlsProjectCaptureRun? frozen;
+        private CSharpHlsProducerHost.ObservedLease? lease;
+        private byte[]? semanticPin;
         public string? CaptureSha256 => frozen?.CaptureSha256;
         internal CSharpHlsProjectCaptureHostReceipt? Receipt => frozen?.HostReceipt;
 
-        internal Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token) =>
-            CSharpHlsProducerHost.RetainObservedProjectAsync(
-                frozen ?? throw new InvalidOperationException("No captured project is available."), approved, token);
+        internal async Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token)
+        {
+            CSharpHlsProjectCaptureRun capture;
+            lock (gate)
+            {
+                if (lease is not null) throw new InvalidOperationException("The capture is already leased.");
+                capture = frozen ?? throw new InvalidOperationException("No captured project is available.");
+            }
+            var acquired = await CSharpHlsProducerHost.LeaseObservedProjectAsync(capture, approved, token)
+                .ConfigureAwait(false);
+            try
+            {
+                lock (gate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(frozen, capture) || lease is not null)
+                        throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
+                    lease = acquired;
+                }
+            }
+            catch { acquired.Dispose(); throw; }
+        }
 
-        internal void Retain(CSharpHlsProjectCaptureRun capture) =>
-            frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+        internal CSharpHlsProducerHost.ObservedLease? ForReplay(ReadOnlyMemory<byte> context)
+        {
+            lock (gate)
+                return lease is not null && semanticPin is not null &&
+                    System.Security.Cryptography.SHA256.HashData(context.Span).AsSpan().SequenceEqual(semanticPin) ? lease : null;
+        }
+
+        internal void Retain(CSharpHlsProjectCaptureRun capture, ReadOnlyMemory<byte> context)
+        {
+            var next = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+            var pin = System.Security.Cryptography.SHA256.HashData(context.Span);
+            lock (gate)
+            {
+                lease?.Dispose();
+                lease = null;
+                semanticPin = pin;
+                frozen = next;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                lease?.Dispose();
+                lease = null;
+                semanticPin = null;
+                frozen = null;
+            }
+        }
 
         internal async Task<CSharpHlsProjectCaptureRun> ReopenAsync(CSharpHlsCaptureRuntimeProfile profile,
             string root, string project, string framework, string configuration, CancellationToken token)
@@ -250,7 +300,7 @@ internal static class CSharpHlsBuildCoordinator
         cancellationToken.ThrowIfCancellationRequested();
         CSharpHlsProducerHost.ValidateCaptureSemanticContext(capture.CaptureBytes, semanticContext);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!reuseSnapshot) snapshot?.Retain(capture);
+        if (!reuseSnapshot) snapshot?.Retain(capture, semanticContext);
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         CSharpHlsGeneratorRouteNeed routeNeed = CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes);
         if (routeNeed is CSharpHlsGeneratorRouteNeed.RequiredForRoot or CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
@@ -267,6 +317,12 @@ internal static class CSharpHlsBuildCoordinator
             await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
                 producerProfile, hostProfile, route.FinalRequestBytes, cancellationToken,
                 capture.HostReceipt, route, scheduled).ConfigureAwait(false);
+            return await RunAfterApprovalAsync(preview, approveProducer, cancellationToken, run).ConfigureAwait(false);
+        }
+        if (reuseSnapshot && snapshot?.ForReplay(semanticContext) is { } retained)
+        {
+            await using var preview = await retained.PrepareAsync(producerProfile, hostProfile,
+                capture.HostReceipt, scheduled, cancellationToken).ConfigureAwait(false);
             return await RunAfterApprovalAsync(preview, approveProducer, cancellationToken, run).ConfigureAwait(false);
         }
         return await RunFromCaptureAsync(producerProfile, hostProfile,

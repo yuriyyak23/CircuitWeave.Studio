@@ -39,4 +39,14 @@
     <Error Condition="!$([System.String]::Copy('$(_StudioBridgeCaptureName)').StartsWith('HardwareBridge.CSharpCapture,'))"
            Text="Incompatible SDK. Expected HardwareBridge.CSharpCapture with graph observation and physical retention APIs." />
   </Target>
+  <!-- The SDK may be replaced after ResolveAssemblyReferences. Check the actual
+       private copy as well, including on an incremental build. -->
+  <Target Name="VerifyStudioBridgeCaptureOutput" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(BridgeCaptureAssembly)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <GetFileHash Files="$(TargetDir)HardwareBridge.CSharpCapture.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_StudioBridgeOutputDigest" />
+    </GetFileHash>
+    <Error Condition="'$(_StudioBridgeOutputDigest)' != '$(BridgeCaptureAssemblySha256)'"
+           Text="The copied HardwareBridge capture SDK differs from the approved build pin. Rebuild with the pinned SDK." />
+  </Target>
 </Project>
