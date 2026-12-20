@@ -7,6 +7,74 @@ public static class StudioArchitectureCapabilities
     public sealed record Limits(int MaximumPublishedBankElements, int MaximumSearchSeconds,
         int TemporalMinimumEnabledEdges, int TemporalMaximumEnabledEdges);
 
+    public sealed record ExecutionModel(string Model, string Scope, string TimingSource,
+        string Progress, int? FixedInitiationInterval, string? HardwareProfile);
+
+    // Probe data describes the SDK surface only. No UI execution grant is derived.
+    public static IReadOnlyList<ExecutionModel> ReadExecutionModels(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Execution model inventory exceeds its limit.");
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = doc.RootElement;
+        Fields(root, "schema models modulo targetMeasurements publication verification");
+        Match(root, "schema", "circuitweave.execution-models/v1");
+        Match(root, "modulo", "AnalyticalCertificatesOnly");
+        foreach (var key in new[] { "targetMeasurements", "publication", "verification" }) Match(root, key, "NotRun");
+        var models = root.GetProperty("models");
+        if (models.GetArrayLength() is < 1 or > 7) throw new InvalidDataException("Unsupported execution model inventory.");
+        var result = new List<ExecutionModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in models.EnumerateArray())
+        {
+            Fields(row, "model scope timingSource progress fixedInitiationInterval hardwareProfile");
+            var item = row.Deserialize<ExecutionModel>(JsonSerializerOptions.Web)!;
+            if (item.Model is not ("Combinational" or "CycleExact" or "FixedLatency" or "AutoScheduled" or
+                "Pipelined" or "Elastic" or "TransactionFsm") || !seen.Add(item.Model) ||
+                new[] { item.Scope, item.TimingSource, item.Progress, item.HardwareProfile ?? "absent" }
+                    .Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl)) ||
+                row.GetProperty("fixedInitiationInterval").ValueKind is not (JsonValueKind.Number or JsonValueKind.Null) ||
+                item.FixedInitiationInterval is <= 0 ||
+                item.Model == "Elastic" && (item.Scope != "FixedPipelineWrapperOnly" || item.Progress != "GlobalStall"))
+                throw new InvalidDataException("Invalid or incompatible execution model.");
+            result.Add(item);
+        }
+        return result.AsReadOnly();
+    }
+
+    public sealed record RamLoopLimits(int MaximumEnabledEdges, int MaximumPhysicalPhases,
+        int SdkMaximumBankElements, int PublishedMaximumBankElements, IReadOnlyList<string> Bounds);
+
+    public static RamLoopLimits ReadRamLoopV2(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid RAM loop inventory size.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+            { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        Fields(root, "schema nestedHeaders preheadersPerHeader multipleUnconditionalLatches combinedIterationBudget " +
+            "cyclicHelperContinuation conditionalLatchesWithForwardExit cyclicIdentityTailCall induction commonConstantStride " +
+            "inclusiveSupported bounds maximumEnabledEdges maximumPhysicalPhases sdkMaximumBankElements " +
+            "publishedMaximumBankElements multipleLatchWritebackOverlap timing independentVerification");
+        Match(root, "schema", "circuitweave.ram-loop-capabilities/v2");
+        Match(root, "combinedIterationBudget", "product(trips+1)-1");
+        Match(root, "cyclicHelperContinuation", "unchecked-int32-left-chain");
+        Match(root, "induction", "int32");
+        Match(root, "timing", "SingleFlight");
+        Match(root, "independentVerification", "NotRun");
+        Number(root, "preheadersPerHeader", 1);
+        Number(root, "maximumEnabledEdges", 65536);
+        Number(root, "maximumPhysicalPhases", 128);
+        Number(root, "sdkMaximumBankElements", 64);
+        Number(root, "publishedMaximumBankElements", 16);
+        string[] bounds = ["constant", "byte", "sbyte", "masked-int32", "masked-byte", "masked-sbyte"];
+        if (new[] { "nestedHeaders", "multipleUnconditionalLatches", "conditionalLatchesWithForwardExit",
+                "cyclicIdentityTailCall", "commonConstantStride", "inclusiveSupported" }
+                .Any(name => root.GetProperty(name).ValueKind != JsonValueKind.True) ||
+            root.GetProperty("multipleLatchWritebackOverlap").ValueKind != JsonValueKind.False ||
+            !root.GetProperty("bounds").EnumerateArray().Select(v => v.GetString()).SequenceEqual(bounds))
+            throw new InvalidDataException("Unsupported RAM loop capabilities.");
+        return new(65536, 128, 64, 16, Array.AsReadOnly(bounds));
+    }
+
     public sealed record ReopenedStageCapabilities(bool ProjectSdk, bool TransitionSdk);
 
     public static ReopenedStageCapabilities ReadReopenedStageV1(ReadOnlyMemory<byte> bytes)

@@ -171,7 +171,7 @@ public static class CSharpHlsRamAllocationReader
             strategy != (staged ? "StagedFsm" : opcode is null ? "DedicatedFsm" : "TemporalSharing"))
             throw new InvalidDataException("RAM allocation identity or strategy is inconsistent.");
 
-        var control = Array(allocation, "phases", 32).Select(p => { Fields(p, ["phase", "block", "trueTarget", "falseTarget"]); return new StudioRamControlPhase(
+        var control = Array(allocation, "phases", 64).Select(p => { Fields(p, ["phase", "block", "trueTarget", "falseTarget"]); return new StudioRamControlPhase(
             Positive(p, "phase"), RequiredText(p, "block", 512), OptionalText(p, "trueTarget", 512),
             OptionalText(p, "falseTarget", 512)); }).ToArray();
         var phases = System.Array.AsReadOnly(control.Select(p => p.Phase).ToArray());
@@ -513,17 +513,33 @@ public static class CSharpHlsRamAllocationReader
             .ToDictionary(n => RequiredText(n, "id", 1024), StringComparer.Ordinal);
         JsonElement Node(string id, string kind) => nodes.TryGetValue(id, out var node) && Text(node, "kind") == kind
             ? node : throw new InvalidDataException("RAM witness references a missing or incompatible " + kind + " node.");
+        // Core RamControlBinding returns the actual guard. Inclusive comparisons
+        // invert a reversed signed comparison, descending loops reverse it again.
+        var guard = Node(loop.CompareNode, "op");
+        bool inclusive = Text(guard, "opcode") == "not";
+        if (inclusive)
+        {
+            var operands = guard.GetProperty("operands");
+            if (operands.GetArrayLength() != 1) throw new InvalidDataException("Invalid RAM comparison inversion.");
+            guard = Node(BoundedString(operands[0], 1024), "op");
+        }
+        bool descending = loop.Induction is { Stride: < 0 };
+        var comparison = guard.GetProperty("operands");
+        var increment = Node(loop.IncrementNode, "op");
+        var counter = Node(loop.InductionRegister, "register").GetProperty("type");
         var metrics = architecture.Metrics;
         if (loop.Clock != Text(completion, "clockDomain") || loop.Enable != Text(completion, "enableSignal") ||
-            Text(Node(loop.CompareNode, "op"), "opcode") != "lt_signed" ||
-            Text(Node(loop.IncrementNode, "op"), "opcode") != "add" ||
+            Text(guard, "opcode") != "lt_signed" || comparison.GetArrayLength() != 2 ||
+            !comparison[inclusive ^ descending ? 1 : 0].ValueEquals(loop.InductionRegister) ||
+            Positive(counter, "width") != 32 || Text(counter, "signedness") != "Signed" ||
+            Text(increment, "opcode") != (descending ? "sub" : "add") ||
+            increment.GetProperty("operands").GetArrayLength() != 2 ||
             Text(Node("cw_done", "register"), "nextValue") != loop.CompletionEdge ||
             nodes.Values.Count(n => Text(n, "kind") == "op") != metrics.Operations ||
             nodes.Values.Count(n => Text(n, "kind") == "register") != metrics.Registers ||
             nodes.Keys.Count(id => id.StartsWith("cw_ram_shared_fu", StringComparison.Ordinal)) != metrics.SharedUnits ||
             nodes.Keys.Count(id => id.StartsWith("cw_ram_share_operand_", StringComparison.Ordinal)) != metrics.OperandMuxes)
             throw new InvalidDataException("RAM control or resource counts differ from pinned HWIR.");
-        _ = Node(loop.InductionRegister, "register");
         _ = Node(loop.CompletionEdge, "mux");
         if (architecture.Allocation.Banks.Sum(b => (long)b.Elements) !=
             nodes.Keys.Count(id => id.StartsWith("cw_mem_", StringComparison.Ordinal)))

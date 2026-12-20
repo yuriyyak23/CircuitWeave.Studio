@@ -1584,6 +1584,7 @@ public sealed class StudioWorkspaceLoader
             ArgumentException or JsonException or InvalidOperationException or
             System.Security.SecurityException or KeyNotFoundException or FormatException or OverflowException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new(null, ex.Message);
         }
         finally

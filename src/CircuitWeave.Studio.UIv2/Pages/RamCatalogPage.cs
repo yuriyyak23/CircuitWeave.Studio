@@ -70,7 +70,8 @@ internal static class RamCatalogPage
                 .Concat(ram.Allocation.ChannelPools?.Select(pool =>
                     $"{pool.Opcode} pool · {pool.Capacity} channels · {pool.PeakConcurrentIssues} peak concurrent issues") ?? []),
             3 => new[] { $"HWIR {ram.HwirSha256}",
-                    $"Loop · {loop.MaximumIterations} iterations · {loop.CompareNode} · {loop.InductionRegister} → {loop.IncrementNode} · {loop.CompletionEdge}" }
+                    $"Primary guard · {loop.CompareNode} · {loop.InductionRegister} → {loop.IncrementNode} · {loop.CompletionEdge}" }
+                .Concat(RamArchitecturePresentation.DescribeHeaders(loop.Headers))
                 .Concat(loop.ExecutionMap?.Phases.Select(phase => $"Phase {phase.Phase} · {phase.Action} · {phase.Block}") ?? [])
                 .Concat(ram.Allocation.Units.SelectMany(unit => unit.Uses.Select(use =>
                     $"{use.OriginalNode} → {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")} · phase {use.Phase} · {RamArchitecturePresentation.DescribeOperands(unit, use)}"))),

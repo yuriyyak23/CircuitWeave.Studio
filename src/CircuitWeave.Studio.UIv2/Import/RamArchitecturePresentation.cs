@@ -11,6 +11,26 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     int? Units, int? Muxes, int? Registers, string Manifest, StudioCSharpHlsTransactionCompletionV1? Completion,
     IReadOnlyList<StudioRamRegisterBank>? Banks, int? RegisteredUnits, int? SingleUseUnits)
 {
+    internal static IEnumerable<string> DescribeHeaders(IEnumerable<StudioRamStructuralReport.LoopWitness> headers)
+    {
+        foreach (var header in headers)
+        {
+            var range = header.Induction;
+            string domain = range is null ? "start 0 · stride 1" :
+                $"start {range.Start} · stride {range.Stride} · [{range.LowerInclusive}, {range.ExclusiveExtent})";
+            yield return $"Header {header.Header} · preheader {header.Preheader} · up to {header.MaximumIterations} iterations · {domain}";
+            if (header.LatchBindings.IsDefault)
+                yield return $"Latch {header.Latch} → {header.Header} · update {header.Increment}";
+            else
+                foreach (var edge in header.LatchBindings)
+                    yield return $"Latch {edge.Block} → {header.Header} · update {edge.Increment} · bank exit versions {string.Join(", ", edge.BankExitVersions)}";
+        }
+    }
+
+    private static string DescribeBounds(StudioRamStructuralReport.LoopWitness loop) =>
+        $"Combined logical ceiling {loop.MaximumEnabledEdges} enabled edges\n" +
+        string.Join("\n", DescribeHeaders(new[] { loop }.Concat(loop.NestedLoops.IsDefault ? [] : loop.NestedLoops)));
+
     internal static string DescribeOperands(StudioRamSharedUnit unit, StudioRamUnitUse use)
     {
         string steering = unit is { Timing: not null, Uses.Count: 1 }
@@ -46,7 +66,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
             .AppendLine($"Producer {run.ProducerImageSha256} · runtime {run.RuntimeIdentitySha256} · response {run.StdoutSha256}")
             .AppendLine($"{r.Search.Argument()} · all HWIR operator budget {r.Budget?.Argument() ?? "none"}")
-            .AppendLine($"{r.Banks.Length} banks · {r.Fields.Length} fields · loop bound {r.Loop.MaximumIterations} iterations")
+            .AppendLine($"{r.Banks.Length} banks · {r.Fields.Length} fields")
+            .AppendLine(DescribeBounds(r.Loop))
             .AppendLine($"Feasible {r.Variants.Length} · refused {r.Infeasible.Length} · Core structural Pareto {r.Pareto.Selections.Length}")
             .AppendLine("Declared bounds in enabled edges. Target timing, throughput and PPA unavailable.");
         var front = r.Pareto.Selections.ToHashSet(StringComparer.Ordinal);
@@ -72,6 +93,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"{r.Schema} · {r.Status} · {r.EvidenceScope}")
             .AppendLine($"Request {r.RequestSha256} · snapshot {r.SnapshotSha256}")
             .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
+            .AppendLine(DescribeBounds(r.Loop))
             .AppendLine($"Execution {r.ExecutionModel} · {r.TimingUnit} · max edges {r.MaximumEnabledEdges?.ToString() ?? "unbounded"} · max II {r.MaximumInitiationInterval?.ToString() ?? "unbounded"}")
             .AppendLine($"Budget {r.Budget?.Argument() ?? "none"} · {r.BudgetScope}")
             .AppendLine($"Requested policies ({r.RequestedSelections.Length}) · {string.Join("; ", r.RequestedSelections)}")
@@ -194,8 +216,9 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"{architecture.Strategy} · {architecture.SharedOpcode ?? "dedicated"}")
             .AppendLine($"Bounded completion · {timing.MinimumCompletionEnabledEdges}–{timing.MaximumCompletionEnabledEdges} enabled edges · {timing.CompletionSignal}")
             .AppendLine($"Start · {timing.StartPolicy} · {timing.EnableSignal} · {timing.StallSemantics}")
-            .AppendLine($"Loop bound · {loop.MaximumIterations} iterations · {loop.Clock} / {loop.Enable}")
-            .AppendLine($"Induction {loop.InductionRegister} · increment {loop.IncrementNode} · compare {loop.CompareNode} · completion {loop.CompletionEdge}")
+            .AppendLine($"Combined logical ceiling {loop.LogicalMaximumEnabledEdges} enabled edges · {loop.Clock} / {loop.Enable}")
+            .AppendLine(string.Join("\n", DescribeHeaders(loop.Headers)))
+            .AppendLine($"Primary induction {loop.InductionRegister} · increment {loop.IncrementNode} · compare {loop.CompareNode} · completion {loop.CompletionEdge}")
             .AppendLine($"Structural HWIR metrics · {metrics.Operations} operations · {metrics.SharedUnits} allocated FU · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers")
             .AppendLine("Mapped PPA, Fmax, and throughput · EvidenceUnavailable");
         foreach (var bank in architecture.Allocation.Banks)

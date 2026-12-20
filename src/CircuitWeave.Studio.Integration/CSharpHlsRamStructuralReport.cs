@@ -107,7 +107,20 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
 {
     public sealed record LoopWitness(string BirSha256, string Entry, string Header, string Latch, string Preheader,
         string InductionPhi, string InitialValue, string Increment, string Compare, int? BoundInput,
-        int MaximumIterations, int MaximumEnabledEdges, ImmutableArray<StudioRamControlPhase> Phases, ImmutableArray<LoopBank> Banks);
+        int MaximumIterations, int MaximumEnabledEdges, ImmutableArray<StudioRamControlPhase> Phases, ImmutableArray<LoopBank> Banks)
+    {
+        internal bool MatchesPhysicalTiming(int physicalPhases, int enabledEdges) =>
+            !Phases.IsDefaultOrEmpty && physicalPhases >= Phases.Length && physicalPhases <= 128 &&
+            MaximumEnabledEdges is >= 2 and <= 65536 && enabledEdges is >= 2 and <= 65536 &&
+            (MaximumEnabledEdges - 1) % Phases.Length == 0 &&
+            (MaximumEnabledEdges - 1) / Phases.Length >= 2 &&
+            enabledEdges == 1L + (MaximumEnabledEdges - 1L) / Phases.Length * physicalPhases;
+
+        public ImmutableArray<LoopLatchBinding> LatchBindings { get; init; }
+        public ImmutableArray<LoopWitness> NestedLoops { get; init; }
+        public StudioRamInductionRange? Induction { get; init; }
+    }
+    public sealed record LoopLatchBinding(string Block, string Increment, ImmutableArray<int> BankExitVersions);
     public sealed record LoopBank(string Target, int HeaderVersion, int PreheaderVersion, int LatchVersion, int ReadCount, int WriteCount);
     public sealed record Bank(string Target, string BackingRegion, int Ordinal, int Offset, int Elements,
         int InitialVersion, ImmutableArray<Access> Accesses);
@@ -147,6 +160,8 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
+
+    internal static LoopWitness ReadLoopWitness(JsonElement element) => element.Deserialize<LoopWitness>(Wire) ?? throw new InvalidDataException("Missing RAM loop witness.");
 
     // Only the rejection array changes its wire name. Keep constructor presence, duplicate
     // and unknown-member checks on the original bytes for both versions.
@@ -235,6 +250,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                 !string.IsNullOrWhiteSpace(row.Timing.CompletionPort) &&
                 row.Timing.MinimumEnabledEdges <= row.Timing.MaximumEnabledEdges &&
                 row.Timing.MaximumEnabledEdges == v.PhysicalMaximumEnabledEdges &&
+                r.Loop.MatchesPhysicalTiming(row.PhysicalPhases, v.PhysicalMaximumEnabledEdges) &&
                 row.DeclaredInitiationIntervalCeilingEnabledEdges == v.PhysicalMaximumEnabledEdges &&
                 row.ChannelPools.All(p => p is { Capacity: > 0, Width: > 0, PeakConcurrentIssues: > 0 } &&
                     p.PeakConcurrentIssues <= p.Capacity && p.ChannelIds.Length == p.Capacity &&
@@ -264,8 +280,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
             loop.Phases.All(p => p is not null) && loop.Banks.All(b => b is not null));
         var phases = loop.Phases;
         var blocks = phases.Select(p => p.Block).ToHashSet(StringComparer.Ordinal);
-        Require(phases.Length is >= 2 and <= 32 && loop.MaximumIterations <= 256 &&
-            loop.MaximumEnabledEdges == 1L + (loop.MaximumIterations + 1L) * phases.Length &&
+        Require(phases.Length is >= 2 and <= 64 &&
             blocks.Count == phases.Length && !blocks.Any(string.IsNullOrWhiteSpace) &&
             blocks.Contains(loop.Entry) && blocks.Contains(loop.Header) &&
             blocks.Contains(loop.Preheader) && blocks.Contains(loop.Latch) &&
@@ -288,8 +303,92 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                     a.OutputVersion is not < 0 && !string.IsNullOrWhiteSpace(a.IndexValue) && !string.IsNullOrWhiteSpace(a.DataValue)) &&
                 bank.Accesses.Select(a => (a.Phase, a.Order)).Distinct().Count() == bank.Accesses.Length);
         }
+        ValidateLoopTopology(loop);
     }
 
+    internal static void ValidateLoopTopology(LoopWitness loop)
+    {
+        var phases = loop.Phases;
+        Require(!phases.IsDefaultOrEmpty && phases.Length <= 64 && !loop.Banks.IsDefaultOrEmpty &&
+            loop.Banks.Length <= 4 && loop.Banks.All(b => b is not null) &&
+            phases.All(p => p is not null && !string.IsNullOrEmpty(p.Block)));
+        var ranks = phases.ToDictionary(p => p.Block, p => p.Phase, StringComparer.Ordinal);
+        Require(phases.Select(p => p.Phase).SequenceEqual(Enumerable.Range(1, phases.Length)) &&
+            (loop.NestedLoops.IsDefault || !loop.NestedLoops.IsEmpty && loop.NestedLoops.Length < phases.Length));
+        var all = new[] { loop }.Concat(loop.NestedLoops.IsDefault ? [] : loop.NestedLoops).ToArray();
+        var headers = new HashSet<string>(StringComparer.Ordinal);
+        long segments = 1;
+        int previous = 0;
+        int capacity = Math.Max(0, 65535 / phases.Length - 1);
+        foreach (var item in all)
+        {
+            Require(item is not null && ranks.TryGetValue(item.Header, out int head) && head > previous &&
+                item.Entry == loop.Entry && item.BirSha256 == loop.BirSha256 &&
+                !item.Phases.IsDefault && item.Phases.SequenceEqual(phases) &&
+                item.MaximumIterations >= 1 && item.MaximumIterations <= capacity &&
+                (item.Induction is not { Stride: < 0 } || item.BoundInput is null) &&
+                (previous == 0 || item.NestedLoops.IsDefault &&
+                 item.MaximumEnabledEdges == 1L + (item.MaximumIterations + 1L) * phases.Length) &&
+                !item.Banks.IsDefault && item.Banks.Length == loop.Banks.Length &&
+                item.Banks.Select((bank, i) => bank is not null && bank.Target == loop.Banks[i].Target &&
+                    bank.ReadCount == loop.Banks[i].ReadCount && bank.WriteCount == loop.Banks[i].WriteCount &&
+                    bank.HeaderVersion >= 0 && bank.PreheaderVersion >= 0 && bank.LatchVersion >= 0).All(ok => ok));
+            item.Induction?.Validate(item.MaximumIterations, phases.Length);
+            Require(ranks.TryGetValue(item.Header, out head) && ranks.TryGetValue(item.Preheader, out int pre) &&
+                pre < head && item.Entry == phases[0].Block);
+            bool entered = false;
+            string? first = null;
+            foreach (var phase in phases)
+            foreach (var next in new[] { phase.TrueTarget, phase.FalseTarget })
+            {
+                if (next is null) continue;
+                Require(ranks.TryGetValue(next, out int rank));
+                if (rank <= phase.Phase && rank == head)
+                {
+                    Require(rank != phase.Phase && phase.TrueTarget is not null && phase.TrueTarget != phase.FalseTarget);
+                    first ??= phase.Block;
+                }
+                else if (rank > phase.Phase && rank == head)
+                {
+                    Require(!entered && phase.Block == item.Preheader);
+                    entered = true;
+                }
+            }
+            Require(entered && first == item.Latch && phases[head - 1] is { TrueTarget: not null, FalseTarget: not null });
+            var latches = phases.Where(p => p.Block != item.Preheader &&
+                (p.TrueTarget == item.Header || p.FalseTarget == item.Header)).ToArray();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var pending = new Stack<string>();
+            pending.Push(item.Entry);
+            while (pending.TryPop(out var block))
+            {
+                if (!seen.Add(block)) continue;
+                var phase = phases[ranks[block] - 1];
+                if (block != item.Header && phase.TrueTarget is { } yes) pending.Push(yes);
+                if (phase.FalseTarget is { } no) pending.Push(no);
+            }
+            Require(seen.Contains(item.Header) && !latches.Any(p => seen.Contains(p.Block)));
+            if (latches.Length == 1) Require(item.LatchBindings.IsDefault);
+            else
+            {
+                Require(!item.LatchBindings.IsDefault && item.LatchBindings.Length == latches.Length);
+                for (int i = 0; i < latches.Length; i++)
+                    Require(item.LatchBindings[i] is { } binding && binding.Block == latches[i].Block &&
+                        !string.IsNullOrEmpty(binding.Increment) && !binding.BankExitVersions.IsDefault &&
+                        binding.BankExitVersions.Length == item.Banks.Length && binding.BankExitVersions.All(v => v >= 0));
+                Require(item.LatchBindings.Select(b => b.Increment).Distinct(StringComparer.Ordinal).Count() == latches.Length &&
+                    item.LatchBindings[0].Increment == item.Increment &&
+                    item.LatchBindings[0].BankExitVersions.SequenceEqual(item.Banks.Select(b => b.LatchVersion)));
+            }
+            previous = head;
+            headers.Add(item.Header);
+            segments *= item.MaximumIterations + 1L;
+            Require(segments <= capacity + 1L);
+        }
+        Require(loop.MaximumEnabledEdges == 1L + segments * phases.Length &&
+            phases.All(p => new[] { p.TrueTarget, p.FalseTarget }.All(next =>
+                next is null || ranks.TryGetValue(next, out int rank) && (rank > p.Phase || headers.Contains(next)))));
+    }
     internal static void ValidateReservations(Row row, StudioRamStagedPolicy? policy)
     {
         var lanes = row.ChannelPools.SelectMany(pool => pool.ChannelIds).ToArray();

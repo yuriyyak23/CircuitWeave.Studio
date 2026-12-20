@@ -47,13 +47,12 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
             row.Metrics.BirSha256 == loop.BirSha256 && row.Metrics.HwirSha256 is { Length: 64 } hwir &&
             hwir.All(char.IsAsciiHexDigitLower) &&
             row.Metrics.SharedOpcode == (row.Selection == "dedicated" ? null : row.Selection) &&
-            row.PhysicalPhases >= loop.Phases.Length && row.PhysicalPhases <= 128 &&
             row.HwirNodes > 0 && row.Muxes >= 0 &&
             row.Timing is { TimingKind: 0, LaunchPolicy: 0, CompletionProtocol: 0, StallPolicy: 0,
                 CompletionPort: "out_valid", MinimumEnabledEdges: > 0 } &&
             !string.IsNullOrWhiteSpace(row.Timing.ClockPort) && !string.IsNullOrWhiteSpace(row.Timing.EnablePort) &&
             row.Timing.MinimumEnabledEdges <= row.Timing.MaximumEnabledEdges &&
-            row.Timing.MaximumEnabledEdges == 1L + (loop.MaximumIterations + 1L) * row.PhysicalPhases &&
+            loop.MatchesPhysicalTiming(row.PhysicalPhases, row.Timing.MaximumEnabledEdges) &&
             row.DeclaredInitiationIntervalCeilingEnabledEdges == row.Timing.MaximumEnabledEdges &&
             !row.ChannelPools.IsDefault && !row.UnitReservations.IsDefault &&
             row.ChannelPools.All(p => p is { Width: > 0, Capacity: > 0, PeakConcurrentIssues: > 0 } &&

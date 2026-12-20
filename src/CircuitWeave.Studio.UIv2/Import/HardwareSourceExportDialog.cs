@@ -483,6 +483,9 @@ internal static class HardwareSourceExportDialog
         };
         Button saveCoreCheckpoint = new() { Content = "Save selected stage checkpoint…", IsEnabled = false };
         Button saveStageReport = new() { Content = "Save original v2 result…", IsEnabled = false };
+        Button inspectLoops = new() { Content = "Inspect pinned ram-loop-v2…" };
+        Button inspectModels = new() { Content = "Inspect pinned execution-models-v1…" };
+        Button inspectReopened = new() { Content = "Inspect pinned Core reopened-stage receipt…" };
         Button saveResumeInput = new() { Content = "Export scalar resume selection for Host review…", IsEnabled = false };
         Button saveCoreSchedule = new() { Content = "Save selected Schedule…", IsEnabled = false };
         CSharpHlsStageObservation? lastCoreStage = null;
@@ -604,6 +607,7 @@ internal static class HardwareSourceExportDialog
             wrapper.IsEnabled = outputStages.IsEnabled = elastic.IsEnabled;
             saveCoreCheckpoint.IsEnabled = !busy && lastCoreStage is { CheckpointBytes: not null, CheckpointSha256: not null };
             saveStageReport.IsEnabled = !busy && lastCoreStage is { ProducerReport.IsEmpty: false };
+            inspectLoops.IsEnabled = inspectModels.IsEnabled = inspectReopened.IsEnabled = !busy;
             saveResumeInput.IsEnabled = !busy && requestedMode is null &&
                 stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl &&
                 lastCoreStage is { Elastic: null, MemoryBirCheckpointSha256: null, StageKeys.Count: >= 2,
@@ -1643,6 +1647,89 @@ internal static class HardwareSourceExportDialog
             if (lastCoreStage is { ProducerReport.IsEmpty: false } run)
                 await SaveCoreStageFileAsync(run.StdoutSha256.ToLowerInvariant() + ".json", run.ProducerReport);
         });
+        inspectReopened.Click += (_, _) => _ = RunActionAsync(() => InspectCoreRecordAsync(false));
+        inspectModels.Click += (_, _) => _ = RunActionAsync(() => InspectCoreRecordAsync(true));
+        inspectLoops.Click += (_, _) => _ = RunActionAsync(() => InspectCoreRecordAsync(true, ramLoops: true));
+        async Task InspectCoreRecordAsync(bool models, bool ramLoops = false)
+        {
+            FileOpenPicker picker = new(window.AppWindow.Id);
+            picker.FileTypeFilter.Add(".json");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null || Retired()) return;
+            var digest = new TextBox { Header = "Independently supplied SHA-256", MaxLength = 64 };
+            if (!await ConfirmAsync(new ContentDialog
+            {
+                XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                Title = models ? "Inspect Core SDK capabilities" : "Inspect historical stage only", Content = digest,
+                PrimaryButtonText = "Check bytes", CloseButtonText = "Cancel"
+            }, token)) return;
+            string expected = digest.Text.Trim();
+            if (expected.Length != 64 || !expected.All(char.IsAsciiHexDigit))
+                throw new InvalidDataException("A separate SHA-256 pin is required.");
+            var bytes = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(file.Path,
+                models ? 16384 : CSharpHlsReopenedStage.MaximumBytes, token);
+            if (models)
+            {
+                if (!(await Task.Run(() => Convert.ToHexString(SHA256.HashData(bytes)), token)).Equals(expected, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Core capability digest mismatch.");
+                if (ramLoops)
+                {
+                    var limits = await Task.Run(() => StudioArchitectureCapabilities.ReadRamLoopV2(bytes), token);
+                    if (Retired() || token.IsCancellationRequested) return;
+                    results.Items.Clear();
+                    results.Items.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                        Text = $"RAM loop v2 · SingleFlight · {limits.MaximumEnabledEdges} logical enabled edges · {limits.MaximumPhysicalPhases} physical phases\n" +
+                            $"Bank elements · SDK {limits.SdkMaximumBankElements} · published {limits.PublishedMaximumBankElements}\n" +
+                            $"Int32 induction · common constant stride · inclusive comparisons · bounds {string.Join(", ", limits.Bounds)}\n" +
+                            "One preheader per header · nested budget product(trips + 1) − 1 · conditional latches with forward exit\n" +
+                            "Multiple latches exclude writeback overlap · cyclic helper continuation limited to unchecked Int32 left chains" });
+                    status.Text = "SDK inventory only · invocation unavailable from this receipt · independent verification NotRun";
+                    return;
+                }
+                var inventory = await Task.Run(() => StudioArchitectureCapabilities.ReadExecutionModels(bytes), token);
+                if (Retired() || token.IsCancellationRequested) return;
+                results.Items.Clear();
+                foreach (var model in inventory)
+                    results.Items.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                        Text = $"{model.Model} · {model.Scope} · {model.Progress}\nTiming source {model.TimingSource} · " +
+                            $"fixed II {model.FixedInitiationInterval?.ToString() ?? "unspecified"} · profile {model.HardwareProfile ?? "unspecified"}" });
+                status.Text = "SDK inventory only · modulo analytical certificates only · target measurements, publication and verification NotRun";
+                return;
+            }
+            var view = await Task.Run(() => CSharpHlsReopenedStage.Inspect(bytes, expected, token), token);
+            if (Retired() || token.IsCancellationRequested) return;
+            string report = $"Historical receipt · {view.Format} · {view.Stop} · {view.Status}\n" +
+                $"Run {view.Run} · invocation {view.Invocation}\nProject {view.Project} · ledger {view.Ledger} · generation {view.Generation?.ToString() ?? "absent"}\n" +
+                $"Request {view.Request}\nSnapshot {view.Snapshot}\n" +
+                $"{(view.PartialHwir ? "PartialHwir" : "HWIR")} {view.Hwir ?? "NotRun"} · RTL {view.Rtl ?? "Unavailable"}\n" +
+                $"Composition {view.Composition ?? "Unavailable"}\n" +
+                (view.Composition is not null && view.Roots.Count == 0 ? "Composition exceeds inline limit.\n" : "") +
+                string.Join("\n", view.Roots) +
+                "\nPublication and verification NotRun · no fresh Csc · authority not assessed";
+            results.Items.Clear();
+            results.Items.Add(new TextBlock { Text = report, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
+            if (view.Mapping.Count > 0)
+            {
+                var lines = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+                var previous = new Button { Content = "Previous bindings" };
+                var next = new Button { Content = "Next bindings" };
+                int offset = 0;
+                void ShowPage(int start)
+                {
+                    if (Retired() || start < 0 || start >= view.Mapping.Count) return;
+                    offset = start;
+                    previous.IsEnabled = offset > 0;
+                    next.IsEnabled = offset + 20 < view.Mapping.Count;
+                    lines.Text = string.Join("\n", view.Mapping.Skip(offset).Take(20));
+                }
+                previous.Click += (_, _) => ShowPage(offset - 20);
+                next.Click += (_, _) => ShowPage(offset + 20);
+                ShowPage(0);
+                if (view.Mapping.Count > 20) results.Items.Add(TwoButtons(previous, next));
+                results.Items.Add(lines);
+            }
+            status.Text = "Historical stage inspected. Workspace unchanged.";
+        }
         saveResumeInput.Click += (_, _) => _ = RunActionAsync(async () =>
         {
             if (lastCoreStage is not { Elastic: null, MemoryBirCheckpointSha256: null, StageKeys.Count: >= 2,
@@ -2948,6 +3035,9 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(completedStage);
         controls.Children.Add(TwoButtons(saveCoreCheckpoint, saveCoreSchedule));
         controls.Children.Add(saveResumeInput);
+        controls.Children.Add(inspectReopened);
+        controls.Children.Add(inspectModels);
+        controls.Children.Add(inspectLoops);
         controls.Children.Add(saveStageReport);
         controls.Children.Add(coreHlsAvailability);
         controls.Children.Add(runCoreProjectHls);

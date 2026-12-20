@@ -39,8 +39,13 @@ public static class CSharpHlsBackendFailureReader
 
     public static StudioCSharpHlsBackendFailure? TryRead(int exitCode, ReadOnlyMemory<byte> stdout,
         string requestSha256, string? snapshotSha256)
+        => exitCode == 2 ? ReadFailurePayload(stdout, requestSha256, snapshotSha256) : null;
+
+    // A Core SDK receipt carries an outcome and payload, without a CLI exit code.
+    public static StudioCSharpHlsBackendFailure? ReadFailurePayload(ReadOnlyMemory<byte> stdout,
+        string requestSha256, string? snapshotSha256)
     {
-        if (exitCode != 2 || stdout.Length is < 1 or > MaximumBytes || !Digest(requestSha256) ||
+        if (stdout.Length is < 1 or > MaximumBytes || !Digest(requestSha256) ||
             snapshotSha256 is not null && !Digest(snapshotSha256)) return null;
         try
         {

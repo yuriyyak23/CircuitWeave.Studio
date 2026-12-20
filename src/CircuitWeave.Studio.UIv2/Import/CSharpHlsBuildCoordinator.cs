@@ -197,6 +197,7 @@ internal static class CSharpHlsBuildCoordinator
                 else RestorePredecessor();
                 pendingLease = null;
             }
+            // Disposal is deliberately independent of the cancelled operation.
             return release is null ? Task.CompletedTask : Task.Run(release.Dispose);
         }
 

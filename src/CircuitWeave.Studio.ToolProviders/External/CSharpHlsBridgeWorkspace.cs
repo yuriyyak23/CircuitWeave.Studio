@@ -682,7 +682,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     requiresReopen = true;
                     throw;
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+                catch (CoreHlsAdvanceUncertainException ex)
                 {
                     requiresReopen = true;
                     // Never repeat a write after losing its acknowledgement. Only
@@ -690,8 +690,14 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     try
                     {
                         using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                        committed = bound.ReconcileProjectPin(revision, input, recovery.Token);
+                        committed = bound.ReconcileProjectPin(revision, ex, input, recovery.Token);
                         requiresReopen = false;
+                    }
+                    catch (CoreHlsPinConflictException conflict)
+                    {
+                        throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                            "HB ledger differs from the proposed advance. Review the current revision.",
+                            new AggregateException(ex, conflict));
                     }
                     catch (Exception recoveryError) when (recoveryError is not OutOfMemoryException)
                     {
@@ -699,6 +705,14 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                             "HB project update was not confirmed. Reopen using independently approved project pins.",
                             new AggregateException(ex, recoveryError));
                     }
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    // Without HB's proposed ledger there is no safe read-back
+                    // that could distinguish this write from another writer.
+                    requiresReopen = true;
+                    throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                        "HB update has no authenticated acknowledgement. Reopen before replay.", error);
                 }
                 // Durable CAS has returned. Delivery cancellation, lease transfer
                 // or dialog disposal cannot roll back the authority's decision.
@@ -961,12 +975,12 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         }
 
         internal CoreHlsProjectPinV1 ReconcileProjectPin(CoreHlsProjectPinV1 before,
-            CoreHlsRequestInputV2 input, CancellationToken token)
+            CoreHlsAdvanceUncertainException pending, CoreHlsRequestInputV2 input, CancellationToken token)
         {
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(released, this);
-                var current = owner.ReadProjectPin(before.ProjectId, token);
+                var current = owner.ReconcileProjectPin(before.ProjectId, pending, token);
                 var pin = ValidateCommit(before, current);
                 var verified = owner.ReuseProjectRequest(pin, request.Run, RequestSha256,
                     input.Root, input.Intent, input.Target, input.CanonicalCompanionJson, token);

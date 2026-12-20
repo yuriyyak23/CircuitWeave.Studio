@@ -1,0 +1,239 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using CircuitWeave.Studio.Integration;
+
+namespace CircuitWeave.Studio.ToolProviders.External;
+
+/// <summary>Historical receipt inspection. No input lease, file locator or replay grant.</summary>
+public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string Project, string Ledger,
+    long? Generation, string Request, string Snapshot, string Format, string Stop, string Status,
+    string? Hwir, string? Rtl, bool PartialHwir, string? Composition, IReadOnlyList<string> Roots)
+{
+    public IReadOnlyList<string> Mapping { get; private init; } = [];
+    public const int MaximumBytes = 1024 * 1024;
+    private static void Require(bool ok)
+    {
+        if (!ok) throw new InvalidDataException("Reopened stage identity or outcome mismatch.");
+    }
+
+    private static string Text(JsonElement row, string key)
+    {
+        var value = row.GetProperty(key).GetString();
+        return value is { Length: > 0 and <= 256 } && !value.Any(char.IsControl) && value.Trim() == value
+            ? value : throw new InvalidDataException("Invalid receipt field " + key);
+    }
+
+    private static string Pin(JsonElement row, string key)
+    {
+        var value = Text(row, key);
+        Require(value.Length == 64 && value.All(char.IsAsciiHexDigitLower));
+        return value;
+    }
+
+    private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    public static CSharpHlsReopenedStage Inspect(ReadOnlyMemory<byte> input, string expectedDigest, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Require(input.Length is > 0 and <= MaximumBytes && expectedDigest is { Length: 64 });
+        var owned = input.ToArray();
+        Require(Hash(owned).Equals(expectedDigest, StringComparison.OrdinalIgnoreCase));
+        var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
+        using var doc = JsonDocument.Parse(owned, options);
+        var r = doc.RootElement;
+        Require(r.EnumerateObject().Count() == 22 && Text(r, "schema") == "circuitweave.reopened-stage/v1" &&
+            !r.GetProperty("hasFreshCscEvidence").GetBoolean() && Text(r, "publication") == "NotRun" &&
+            Text(r, "verification") == "NotRun");
+        var revision = r.GetProperty("approvedRevision");
+        var inputs = r.GetProperty("inputs");
+        var project = inputs.GetProperty("project");
+        string id = Text(project, "projectId");
+        Require(Text(revision, "schema") == "hardwarebridge/project-pin/v1" &&
+            Text(revision, "projectId") == id && JsonElement.DeepEquals(project, revision.GetProperty("retention")));
+        foreach (var key in new[] { "captureSha256", "snapshotSha256", "compilerGraphSha256" }) Pin(project, key);
+        foreach (var key in new[] { "manifestSha256", "selectionSha256", "environmentSha256" }) Pin(inputs, key);
+        Text(inputs, "targetFramework");
+        Text(inputs, "configuration");
+        Require(revision.EnumerateObject().Count() == 5 && project.EnumerateObject().Count() == 4 &&
+            inputs.EnumerateObject().Count() == 8);
+        if (inputs.GetProperty("runtimeIdentifier").ValueKind != JsonValueKind.Null) Text(inputs, "runtimeIdentifier");
+        long? generation = revision.GetProperty("generation").ValueKind == JsonValueKind.Null ? null :
+            revision.GetProperty("generation").GetInt64();
+        Require(generation is null or > 0);
+        string format = Text(r, "format"), stop = Text(r, "stop"), status = Text(r, "status");
+        bool transition = format == "transition-stage-v1", failed = status == "BackendFailed";
+        string request = Pin(r, "requestSha256"), snapshot = Pin(r, "snapshotSha256"), scalar = Pin(inputs, "requestSha256");
+        Guid invocation = r.GetProperty("invocation").GetGuid();
+        Require(invocation != Guid.Empty && status is "CandidateOnly" or "BackendFailed" &&
+            r.GetProperty("partialHwir").GetBoolean() == failed && (!failed || stop == "rtl") &&
+            (format switch
+            {
+                "scalar-stage-v2" => stop is "bir" or "architecture" or "schedule" or "hwir" or "rtl",
+                "elastic-v2" => stop == "rtl",
+                "transition-stage-v1" => stop is "hwir" or "rtl",
+                _ => false
+            }) && (transition ? Pin(r, "transitionSha256") == request && scalar != request :
+                r.GetProperty("transitionSha256").ValueKind == JsonValueKind.Null && request == scalar));
+        string? hwir = r.GetProperty("hwirSha256").GetString(), rtl = r.GetProperty("rtlSha256").GetString();
+        Require((stop is "hwir" or "rtl") == (hwir is not null) && (stop == "rtl" && !failed) == (rtl is not null));
+        if (hwir is not null) Pin(r, "hwirSha256");
+        if (rtl is not null) Pin(r, "rtlSha256");
+        byte[] bytes = r.GetProperty("payloadBase64").GetBytesFromBase64();
+        Require(bytes.Length is > 0 and <= CSharpHlsProducerReceiptReader.MaximumBytes && Hash(bytes) == Pin(r, "payloadSha256"));
+        token.ThrowIfCancellationRequested();
+        using var payload = JsonDocument.Parse(bytes, options);
+        var row = payload.RootElement;
+        bool elastic = format == "elastic-v2" && !failed;
+        bool scalarPayload = !transition && !elastic;
+        FixedBindingObservation? physical = null;
+        if (scalarPayload)
+        {
+            var result = row.GetProperty("result");
+            var parsed = CSharpHlsScalarStage.Read(bytes, request, snapshot, Pin(result, "producerImageSha256"),
+                Pin(result, "producerSourceSnapshotSha256"), Pin(result, "scheduleInputSha256"),
+                char.ToUpperInvariant(stop[0]) + stop[1..]);
+            row = parsed.Result;
+            Require(row.GetProperty("partialHwir").GetBoolean() == failed);
+            Pin(row, "checkpointSha256");
+            var terminal = failed ? CSharpHlsStopStage.Hwir : Enum.Parse<CSharpHlsStopStage>(stop, true);
+            var stageKeys = CSharpHlsProducerHost.ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"),
+                terminal, null, stringSteps: true);
+            physical = parsed.ReadBindings(stageKeys);
+        }
+        else if (transition && !failed)
+            Require(Text(row, "schema") == "circuitweave.transition-stage-result/v1" &&
+                Pin(row, "scalarRequestSha256") == scalar && Text(row, "stage").ToLowerInvariant() == stop);
+        else if (transition)
+            Require(CSharpHlsBackendFailureReader.ReadFailurePayload(bytes, request, snapshot) is { PartialStages: null });
+        else if (elastic)
+        {
+            Require(Text(row, "schema") == "circuitweave.elastic-stage-result/v2" && Text(row, "stage") == "Elastic" &&
+                Text(row, "flowControl") == "GlobalStall" && !row.GetProperty("independentlyVerified").GetBoolean() &&
+                Hash(row.GetProperty("handshakeBase64").GetBytesFromBase64()) == Pin(row, "handshakeSha256"));
+            using var sidecar = JsonDocument.Parse(row.GetProperty("handshakeBase64").GetBytesFromBase64(), options);
+            var plan = sidecar.RootElement;
+            Require(Text(plan, "schema") == "circuitweave.fixed-pipeline-elastic/v1" &&
+                plan.GetProperty("invocation").GetGuid() == invocation &&
+                plan.GetProperty("outputStages").GetInt32() == row.GetProperty("bufferTopology").GetArrayLength());
+            foreach (var key in new[] { "requestSha256", "snapshotSha256", "coreHwirSha256", "coreRtlSha256", "wrapperSha256", "architectureSha256" })
+                Require(Pin(plan, key) == Pin(row, key));
+            Pin(row, "coreCheckpointSha256");
+            Pin(row, "checkpointSha256");
+            CSharpHlsProducerHost.ReadElasticKeys(row, Pin(row, "coreArchitectureId"));
+            CSharpHlsProducerHost.ReadBufferTopology(row.GetProperty("bufferTopology"), plan);
+        }
+        Require(Text(row, "status") == status && row.GetProperty("invocation").GetGuid() == invocation &&
+            Pin(row, "requestSha256") == request && Pin(row, transition && failed ? "snapshotDigest" : "snapshotSha256") == snapshot &&
+            Text(row, "publication") == "NotRun" && Text(row, "verification") == "NotRun" &&
+            row.GetProperty(elastic ? "coreHwirSha256" : "hwirSha256").GetString() == hwir &&
+            (transition && failed ? !row.TryGetProperty("rtlSha256", out var unexpected) || unexpected.ValueKind == JsonValueKind.Null :
+                row.GetProperty(elastic ? "coreRtlSha256" : "rtlSha256").GetString() == rtl));
+
+        var roots = new List<string>();
+        var mapping = new List<string>();
+        string? composition = r.GetProperty("compositionSha256").GetString();
+        var inline = r.GetProperty("compositionBase64");
+        if (physical is not null)
+        {
+            mapping.Add($"Fixed pipeline · latency {physical.EnabledEdges} enabled edges · II {physical.InitiationInterval} · {physical.Registers} forwarding registers · structural only");
+            foreach (var op in physical.Operations)
+            {
+                token.ThrowIfCancellationRequested();
+                mapping.Add($"{op.Id} · {op.LogicalValue} → {op.PhysicalNode} · {op.Resource}[{op.Instance}] · issue {op.Issue} · ready {op.Ready} · occupancy {op.Occupancy} · unit II {op.IssueInterval}");
+            }
+        }
+        if (composition is null)
+            Require(inline.ValueKind == JsonValueKind.Null && r.GetProperty("compositionBytes").ValueKind == JsonValueKind.Null &&
+                (!scalarPayload || row.GetProperty("bindingsSha256").ValueKind == JsonValueKind.Null));
+        else
+        {
+            Pin(r, "compositionSha256");
+            int size = r.GetProperty("compositionBytes").GetInt32();
+            Require(scalarPayload && size > 0 && (size > 96 * 1024) == (inline.ValueKind == JsonValueKind.Null));
+            string bindingsPin = Pin(row, "bindingsSha256");
+            if (size <= 96 * 1024)
+            {
+                var data = inline.GetBytesFromBase64();
+                Require(data.Length == size && Hash(data) == composition);
+                using var compositionDoc = JsonDocument.Parse(data, options);
+                var c = compositionDoc.RootElement;
+                Require(Text(c, "schema") == "circuitweave.fixed-bindings/v2" &&
+                    c.GetProperty("roots").GetArrayLength() is >= 1 and <= 16);
+                var bindings = c.GetProperty("bindings");
+                var original = JsonSerializer.SerializeToUtf8Bytes(new { schema = "circuitweave.fixed-bindings/v1", bindings });
+                Require(physical?.Sha256 == bindingsPin && Hash(original) == bindingsPin);
+                var keys = row.GetProperty("stages").GetProperty("keys");
+                Require(keys.GetArrayLength() >= 4 &&
+                    Pin(keys[2], "digest") == Pin(bindings, "architectureStageSha256") &&
+                    Pin(keys[3], "digest") == Pin(bindings, "scheduleStageSha256"));
+                var operations = bindings.GetProperty("operations").EnumerateArray()
+                    .ToDictionary(item => Text(item, "operationId"), StringComparer.Ordinal);
+                var outputs = bindings.GetProperty("outputValues");
+                Require(outputs.GetArrayLength() == c.GetProperty("roots").GetArrayLength());
+                int latency = bindings.GetProperty("latencyEnabledEdges").GetInt32();
+                int interval = bindings.GetProperty("initiationIntervalEnabledEdges").GetInt32();
+                Require(latency >= 0 && interval == 1);
+
+                var arms = new Dictionary<string, (string Selector, bool Side, string Result)>(StringComparer.Ordinal);
+                foreach (var unit in c.GetProperty("conditionalUnits").EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    string selector = Text(unit, "selectorValue"), result = Text(unit, "resultValue");
+                    Require(arms.TryAdd(Text(unit, "trueValue"), (selector, true, result)) &&
+                        arms.TryAdd(Text(unit, "falseValue"), (selector, false, result)));
+                    foreach (var operand in unit.GetProperty("operands").EnumerateArray())
+                        mapping.Add($"{Text(unit, "resourceId")} · {Text(operand, "inputMux")} ← {selector} ? " +
+                            $"{Text(operand, "trueInput")} : {Text(operand, "falseInput")} · result {result}");
+                }
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var root in c.GetProperty("roots").EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    var name = Text(root.GetProperty("interface"), "rootId");
+                    string outputPort = Text(root.GetProperty("interface").GetProperty("output"), "name");
+                    Pin(root, "behavioralDigest");
+                    Require(seen.Add(name) && outputs[roots.Count].ValueEquals(Text(root, "outputSignal")));
+                    var ports = root.GetProperty("interface").GetProperty("inputs");
+                    foreach (var argument in root.GetProperty("arguments").EnumerateArray())
+                    {
+                        int ordinal = argument.GetProperty("ordinal").GetInt32();
+                        Require(ordinal >= 0 && ordinal < ports.GetArrayLength() &&
+                            Text(ports[ordinal], "name") == Text(argument, "inputPort"));
+                        mapping.Add($"{name} · {Text(argument, "valueId")} → {Text(argument, "inputPort")}");
+                    }
+                    string scope = outputs.GetArrayLength() == 1 ? "" : FormattableString.Invariant($"res{roots.Count}_");
+                    var sources = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var op in root.GetProperty("operations").EnumerateArray())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string scheduled = Text(op, "scheduledOperationId");
+                        var bound = operations[scheduled];
+                        var issue = bound.GetProperty("issue");
+                        int start = issue.GetProperty("startCycle").GetInt32(), ready = bound.GetProperty("readyCycle").GetInt32();
+                        Require(Text(bound, "physicalNode") == Text(op, "physicalNode") &&
+                            Text(issue, "operationId") == scheduled && start >= 0 && ready >= start);
+                        var side = op.GetProperty("selectedWhen");
+                        string steering = op.GetProperty("selector").ValueKind == JsonValueKind.Null
+                            ? "" : $" · {Text(op, "selector")}={side.GetBoolean()}";
+                        string source = scope + Text(op, "sourceValueId");
+                        Require(sources.Add(source));
+                        if (arms.Remove(source, out var arm))
+                            Require(steering.Length > 0 && Text(op, "selector") == arm.Selector &&
+                                side.GetBoolean() == arm.Side && Text(bound, "logicalValue") == arm.Result);
+                        else
+                            Require(steering.Length == 0 && side.ValueKind == JsonValueKind.Null &&
+                                Text(bound, "logicalValue") == source);
+                        mapping.Add($"{name} · {Text(op, "sourceOperationId")} / {Text(op, "sourceValueId")} → {scheduled} → " +
+                            $"{Text(bound, "physicalNode")} · issue {start} · ready {ready}{steering}");
+                    }
+                    roots.Add($"{name} · {root.GetProperty("arguments").GetArrayLength()} arguments · " +
+                        $"{root.GetProperty("operations").GetArrayLength()} operations · {Text(root, "returnValueId")} → {Text(root, "outputSignal")} → {Text(root, "outputDriver")} → {outputPort}");
+                }
+                Require(arms.Count == 0);
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        return new(Text(r, "runId"), invocation, id, Pin(revision, "ledgerSha256"), generation, request,
+            snapshot, format, stop, status, hwir, rtl, failed, composition, roots.AsReadOnly()) { Mapping = mapping.AsReadOnly() };
+    }
+}

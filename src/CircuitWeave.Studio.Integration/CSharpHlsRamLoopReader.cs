@@ -28,9 +28,23 @@ public sealed record StudioRamLoopWitness(
     public StudioRamExecutionMap? ExecutionMap { get; init; }
     public int LogicalMaximumEnabledEdges { get; init; }
     public StudioRamInductionRange? Induction { get; init; }
+    public IReadOnlyList<StudioRamStructuralReport.LoopWitness> Headers { get; init; } = [];
 }
 
-public sealed record StudioRamInductionRange(int Start, int Stride, int ExclusiveExtent, int LowerInclusive);
+public sealed record StudioRamInductionRange(int Start, int Stride, int ExclusiveExtent, int LowerInclusive)
+{
+    internal void Validate(int iterations, int phases)
+    {
+        var (start, stride, extent, lower) = this;
+        if (lower < 0 || start < lower || start >= extent || extent > 65534 ||
+            stride == 0 || Math.Abs((long)stride) > 65534 ||
+            (stride < 0 ? start != extent - 1 : lower != 0))
+            throw new InvalidDataException("Unsupported RAM induction range.");
+        int trips = 1 + (stride > 0 ? (extent - 1 - start) / stride : (start - lower) / -stride);
+        if (trips != iterations || phases <= 0 || 1L + (trips + 1L) * phases > 65536)
+            throw new InvalidDataException("RAM induction range differs from the certified iteration bound.");
+    }
+}
 
 public static class CSharpHlsRamLoopReader
 {
@@ -59,6 +73,10 @@ public static class CSharpHlsRamLoopReader
         RequireSchema(lineage, "schema", staged ? "circuitweave.ram-architecture-lineage/v2" : LineageSchema);
 
         JsonElement loop = certificate.GetProperty("loop");
+        var typedLoop = StudioRamStructuralReport.ReadLoopWitness(loop);
+        StudioRamStructuralReport.ValidateLoopTopology(typedLoop);
+        var headers = new[] { typedLoop }.Concat(typedLoop.NestedLoops.IsDefault
+            ? [] : typedLoop.NestedLoops).ToArray();
         JsonElement architecture = certificate.GetProperty("architecture");
         string bir = Pin(loop, "birSha256");
         string request = Pin(certificate, "requestSha256");
@@ -126,29 +144,9 @@ public static class CSharpHlsRamLoopReader
                     reads[phase] = Math.Max(reads[phase], cycle + 1);
                 }
         for (int i = 1; i <= phases; i++) offsets[i] += reads[i];
-        if (phases < 1 || phases + offsets.Sum() > 128 || witnessEdges < 1 || (witnessEdges - 1) % phases != 0 ||
-            1L + (witnessEdges - 1L) / phases * (phases + offsets.Sum()) != maximumEnabledEdges)
+        if (!typedLoop.MatchesPhysicalTiming(phases + offsets.Sum(), maximumEnabledEdges))
             throw new InvalidDataException("RAM loop bound differs from the pinned transaction timing limit.");
-        int iterations = loop.GetProperty("maximumIterations").GetInt32();
-        StudioRamInductionRange? induction = null;
-        if (loop.TryGetProperty("induction", out var range) && range.ValueKind != JsonValueKind.Null)
-        {
-            int start = range.GetProperty("start").GetInt32();
-            int stride = range.GetProperty("stride").GetInt32();
-            int extent = range.GetProperty("exclusiveExtent").GetInt32();
-            int lower = range.GetProperty("lowerInclusive").GetInt32();
-            if (lower < 0 || start < lower || start >= extent || extent > 65534 ||
-                stride == 0 || Math.Abs((long)stride) > 65534 ||
-                (stride < 0 ? start != extent - 1 : lower != 0))
-                throw new InvalidDataException("Unsupported RAM induction range.");
-            int trips = 1 + (stride > 0 ? (extent - 1 - start) / stride : (start - lower) / -stride);
-            if (trips != iterations)
-                throw new InvalidDataException("RAM induction range differs from the certified iteration bound.");
-            induction = new(start, stride, extent, lower);
-        }
-        if (iterations < 0 || phases is < 2 or > 32 ||
-            1L + (iterations + 1L) * phases != witnessEdges)
-            throw new InvalidDataException("RAM loop iteration bound is outside the enabled-edge bound.");
+        int iterations = typedLoop.MaximumIterations;
         var blocks = loop.GetProperty("phases").EnumerateArray().Select(p => Text(p, "block")).ToHashSet(StringComparer.Ordinal);
         if (blocks.Count != phases || new[] { "entry", "header", "preheader", "latch" }.Any(key => !blocks.Contains(Text(loop, key))) ||
             !loop.GetProperty("banks").EnumerateArray().Select(b => Text(b, "target")).SequenceEqual(
@@ -172,7 +170,8 @@ public static class CSharpHlsRamLoopReader
             clock, enable, Array.AsReadOnly(sharedUnits))
         {
             LogicalMaximumEnabledEdges = witnessEdges,
-            Induction = induction,
+            Induction = typedLoop.Induction,
+            Headers = Array.AsReadOnly(headers),
             ExecutionMap = allocationRoot.TryGetProperty("executionMap", out var map)
                 ? ReadExecutionMap(map, clock, enable, maximumEnabledEdges, loop.GetProperty("phases"), offsets, reads, events)
                 : null

@@ -94,16 +94,8 @@ public static partial class CSharpHlsProducerHost
             EqualDigest(Pin("producerSourceSnapshotSha256"), preview.ProducerSourceSnapshotSha256) &&
             replayed == (intent.ReplaySha256 is not null) &&
             (intent.ReplaySha256 is null || EqualDigest(Pin("checkpointSha256"), intent.ReplaySha256)));
-        var graph = row.GetProperty("stages").GetProperty("keys");
-        Require(graph.ValueKind == JsonValueKind.Array && graph.GetArrayLength() == 7);
-        var keys = ReadApprovedStageKeys(graph, CSharpHlsStopStage.Rtl, Pin("coreArchitectureId"), elastic: true);
-        var last = graph[6];
+        var keys = ReadElasticKeys(row, Pin("coreArchitectureId"));
         string checkpoint = Pin("checkpointSha256");
-        Require(last.GetProperty("step").GetInt32() == 7 &&
-            last.GetProperty("digest").GetString() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigitLower) &&
-            !keys.Any(k => EqualDigest(k.Sha256, digest)) &&
-            last.GetProperty("dependencies").EnumerateArray().Select(x => x.GetString())
-                .SequenceEqual(new[] { keys[5].Sha256 }, StringComparer.OrdinalIgnoreCase));
         string parent = Pin("coreCheckpointSha256");
         byte[] handshake = row.GetProperty("handshakeBase64").GetBytesFromBase64();
         Require(EqualDigest(Convert.ToHexString(SHA256.HashData(handshake)), Pin("handshakeSha256")));
@@ -118,12 +110,10 @@ public static partial class CSharpHlsProducerHost
             plan.GetProperty("maximumInflight").GetInt32() == capacity && plan.GetProperty("unstalledEdges").GetInt32() == edges);
         foreach (var name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
             Require(plan.GetProperty(name).ValueEquals(Pin(name)));
-        var extended = keys.Concat(new[] { new CSharpHlsStageKey("Elastic", last.GetProperty("digest").GetString()!,
-            Array.AsReadOnly(new[] { keys[5].Sha256 })) }).ToArray();
         return new(CSharpHlsStopStage.Rtl, invocation, Pin("requestSha256"), Pin("snapshotSha256"),
             Pin("semanticId"), Pin("birId"), Pin("coreArchitectureId"), Pin("coreHwirSha256"), Pin("coreRtlSha256"), stdout, nonce)
         {
-            StageKeys = Array.AsReadOnly(extended), ScheduleInputSha256 = preview.ScheduleSha256,
+            StageKeys = keys, ScheduleInputSha256 = preview.ScheduleSha256,
             ProducerImageSha256 = preview.ProducerImageSha256, ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
             ProducerRuntimeIdentitySha256 = preview.ProducerIdentitySha256, SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
             FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
@@ -133,9 +123,28 @@ public static partial class CSharpHlsProducerHost
                   BufferSummary = ReadBufferTopology(row.GetProperty("bufferTopology"), plan) }
         };
     }
+    internal static IReadOnlyList<CSharpHlsStageKey> ReadElasticKeys(JsonElement row, string architecture)
+    {
+        static void Require(bool valid)
+        {
+            if (!valid) throw new InvalidDataException("Elastic stage lacks its exact RTL parent.");
+        }
+        var graph = row.GetProperty("stages").GetProperty("keys");
+        Require(graph.ValueKind == JsonValueKind.Array && graph.GetArrayLength() == 7);
+        var keys = ReadApprovedStageKeys(graph, CSharpHlsStopStage.Rtl, architecture, elastic: true);
+        var last = graph[6];
+        Require(last.GetProperty("step").GetInt32() == 7 &&
+            last.GetProperty("digest").GetString() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigitLower) &&
+            !keys.Any(k => EqualDigest(k.Sha256, digest)) &&
+            last.GetProperty("dependencies").EnumerateArray().Select(x => x.GetString())
+                .SequenceEqual(new[] { keys[5].Sha256 }, StringComparer.OrdinalIgnoreCase));
+        return Array.AsReadOnly(keys.Append(new CSharpHlsStageKey("Elastic", last.GetProperty("digest").GetString()!,
+            Array.AsReadOnly(new[] { keys[5].Sha256 }))).ToArray());
+    }
+
     // The result uses Web naming while the checkpoint embeds Core's PascalCase port DTOs.
     // Compare the producer's connections with the handshake, without synthesizing a schedule.
-    private static IReadOnlyList<string> ReadBufferTopology(JsonElement topology, JsonElement plan)
+    internal static IReadOnlyList<string> ReadBufferTopology(JsonElement topology, JsonElement plan)
     {
         static void Check(bool valid)
         {

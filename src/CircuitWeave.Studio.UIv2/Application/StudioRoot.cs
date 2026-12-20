@@ -800,7 +800,7 @@ internal sealed class StudioRoot : Component
                     DocumentsCurrent() && _setupPathViewActive)
                     setInspection(result);
             }
-            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested || owned.Token.IsCancellationRequested) { }
         }
         async Task OpenSetupInstructionsAsync()
         {
