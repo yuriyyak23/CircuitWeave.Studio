@@ -290,7 +290,7 @@ internal static class HardwareSourceExportDialog
             priority.SelectedIndex = 0;
         }
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3, run.VerifiedComparison, run.ComparisonIncompleteReason) : RamArchitecturePresentation.DescribeSearch(run) };
+            Text = RamArchitecturePresentation.DescribeExploration(run) };
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -349,6 +349,8 @@ internal static class HardwareSourceExportDialog
                 review += RamArchitecturePresentation.DescribePortLineage(mapping);
             if (run.VerifiedStructuralIdentities.SingleOrDefault(row => row.Selection == selection) is { } identity)
                 review += $"Memory port schedule {identity.ScheduleSha256 ?? "NotRun"} · RTL {identity.RtlSha256 ?? "NotRun"}\n";
+            if (run.FoldedSearch?.Alternatives.SingleOrDefault(row => row.Selection == selection) is { } folded)
+                review += RamArchitecturePresentation.DescribeFoldedAlternative(folded) + "\n";
             details.Text = $"Selected {selection} · exact HWIR {rows[choices.SelectedIndex].HwirSha256}\n" + review + comparison +
                 $"Completion {metrics.Timing.MinimumEnabledEdges}–{metrics.Timing.MaximumEnabledEdges} enabled edges · II ceiling {metrics.DeclaredInitiationIntervalCeilingEnabledEdges}\n" +
                 report;
@@ -398,9 +400,42 @@ internal static class HardwareSourceExportDialog
         return (search, budget);
     }
 
+    internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop)> SelectFoldedReplayAsync(
+        Window window, StudioRamFoldedAlternativeV1 alternative, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var routes = new RadioButtons { Header = "Selected RAM implementation" };
+        routes.Items.Add("Resume the original HWIR for publication review");
+        routes.Items.Add("Replay folded HWIR candidate");
+        routes.Items.Add("Replay folded RTL candidate");
+        routes.SelectedIndex = 0;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+            Title = "Choose exact RAM replay",
+            Content = new StackPanel { Spacing = 8, Children = { routes, new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                Text = RamArchitecturePresentation.DescribeFoldedAlternative(alternative) +
+                    "\nFolded replay requires a separate execution approval. Publication NotRun."
+            } } },
+            PrimaryButtonText = "Review selected route", CloseButtonText = "Cancel"
+        };
+        using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
+            return (false, null);
+        return (true, routes.SelectedIndex switch
+        {
+            1 => CSharpHlsStopStage.Hwir,
+            2 => CSharpHlsStopStage.Rtl,
+            _ => null
+        });
+    }
+
     internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop, string? Certificate, string? Hwir, string? Format, string? Mapping)> SelectSavedWritebackAsync(
         Window window, bool dedicated, bool sharedHeaderFusion, string? previousCertificate, string? previousHwir, string? previousRtl,
-        string? previousFormat, CancellationToken token, string? previousMappingSha256 = null)
+        string? previousFormat, CancellationToken token, string? previousMappingSha256 = null,
+        StudioRamFoldedAlternativeV1? reportedFolded = null)
     {
         token.ThrowIfCancellationRequested();
         var routes = new RadioButtons { Header = dedicated ? "Saved dedicated RAM" : "Saved shared RAM" };
@@ -462,6 +497,19 @@ internal static class HardwareSourceExportDialog
             Visibility = previousCertificate is null ? Visibility.Collapsed : Visibility.Visible,
             Text = $"Previous {previousFormat} certificate {previousCertificate}\nHWIR {previousHwir}\nMapping {previousMappingSha256 ?? "Unavailable"}\nRTL {previousRtl ?? "NotRun"}"
         };
+        string foldedFormat = dedicated ? "ram-writeback-v7" : "ram-writeback-v9";
+        var useReported = new Button
+        {
+            Content = "Use retained folded search pins for replay",
+            Visibility = reportedFolded is null ? Visibility.Collapsed : Visibility.Visible,
+            IsEnabled = false
+        };
+        var reportedPins = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+            Visibility = reportedFolded is null ? Visibility.Collapsed : Visibility.Visible,
+            Text = reportedFolded is null ? "" : RamArchitecturePresentation.DescribeFoldedAlternative(reportedFolded)
+        };
         var validation = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var dialog = new ContentDialog
         {
@@ -469,7 +517,7 @@ internal static class HardwareSourceExportDialog
             Title = "Choose saved RAM route",
             Content = new ScrollViewer
             {
-                Content = new StackPanel { Spacing = 8, Children = { routes, reuse, pins, certificate, hwir, mapping, validation } }
+                Content = new StackPanel { Spacing = 8, Children = { routes, reuse, pins, reportedPins, useReported, certificate, hwir, mapping, validation } }
             },
             PrimaryButtonText = "Continue",
             CloseButtonText = "Cancel"
@@ -488,6 +536,7 @@ internal static class HardwareSourceExportDialog
         {
             string? format = SelectedFormat();
             bool mappedRoute = format is "ram-writeback-v7" or "ram-writeback-v9";
+            useReported.IsEnabled = reportedFolded is { Disposition: "CandidateOnly" } && format == foldedFormat;
             reuse.IsEnabled = format is not null && format == previousFormat && previousCertificate is not null &&
                 (!mappedRoute || Digest(previousMappingSha256 ?? ""));
             if (!reuse.IsEnabled) reuse.IsChecked = false;
@@ -522,6 +571,15 @@ internal static class HardwareSourceExportDialog
         certificate.TextChanged += (_, _) => Validate();
         hwir.TextChanged += (_, _) => Validate();
         mapping.TextChanged += (_, _) => Validate();
+        useReported.Click += (_, _) =>
+        {
+            if (reportedFolded is not { Disposition: "CandidateOnly" } || SelectedFormat() != foldedFormat) return;
+            reuse.IsChecked = false;
+            certificate.Text = reportedFolded.CertificateSha256 ?? "";
+            hwir.Text = reportedFolded.LoweredHwirSha256 ?? "";
+            mapping.Text = reportedFolded.MappingSha256 ?? "";
+            Validate();
+        };
         Validate();
         using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
@@ -884,6 +942,8 @@ internal static class HardwareSourceExportDialog
         Button releaseCapture = new() { Content = "Release frozen project and live lease", IsEnabled = false };
         CheckBox keepSnapshot = new() { Content = "Keep import open to compile another root" };
         Button cancelCoreHls = new Button { Content = "Cancel Core run", IsEnabled = false };
+        Button stopRamSearch = new Button { Content = "Stop RAM search and show progress", IsEnabled = false };
+        CancellationTokenSource? ramSearchStop = null;
         TextBlock coreHlsAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
         TextBlock coreProjectCaptureAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
         bool coreProjectCaptureAvailable = false;
@@ -2434,7 +2494,8 @@ internal static class HardwareSourceExportDialog
                 var host = external.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 var producer = local.ToRuntimeProfile() with { EnableStageCheckpoints = batch || bir || retainBir || checkpoint is not null,
                     RamStructuralFormat = batch && useV3.IsChecked == true &&
-                        local.RamStructuralFormat is not (StudioRamPortLineage.Format or StudioRamStructuralV5.Format)
+                        local.RamStructuralFormat is not (StudioRamPortLineage.Format or StudioRamStructuralV5.Format or
+                            StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2)
                         ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat };
                 if (host.Distribution != producer.Distribution) throw new InvalidDataException("Core and sandbox distributions differ.");
                 CSharpHlsProjectCaptureHostReceipt? captureReceipt = null;
@@ -2526,21 +2587,55 @@ internal static class HardwareSourceExportDialog
                         checkpoint = new(digest, bytes);
                         intent = intent with { ResumeCheckpoint = checkpoint };
                     }
-                    var run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve,
-                        actionToken, requestedMode, report => DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, actionToken, async () =>
+                    var searchStop = new CancellationTokenSource();
+                    bool cooperative = producer.RamStructuralFormat == StudioRamFoldedSearchV1.FormatV2;
+                    if (cooperative) ramSearchStop = searchStop;
+                    CSharpHlsProducerHost.RamExplorationRun? run;
+                    bool stopRequested;
+                    try
+                    {
+                        run = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(producer, host, request, intent, Approve,
+                            actionToken, requestedMode, report => DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, actionToken, async () =>
+                            {
+                                if (ReferenceEquals(ramSearchStop, searchStop))
+                                {
+                                    ramSearchStop = null;
+                                    stopRamSearch.IsEnabled = false;
+                                }
+                                if (origin is not null && !string.Equals(origin.SnapshotSha256, report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
+                                    throw new InvalidDataException("Structural search differs from the BIR semantic snapshot.");
+                                return Retired() || searchStop.IsCancellationRequested || report.Variants.IsEmpty || ranking is not null
+                                    ? null : await SelectStructuralVariantAsync(window, report, actionToken);
+                            }), captureReceipt, cooperative ? searchStop.Token : default, cooperative ? () =>
+                            {
+                                dispatcher.TryEnqueue(() =>
+                                {
+                                    if (Retired() || actionToken.IsCancellationRequested || !ReferenceEquals(ramSearchStop, searchStop) || searchStop.IsCancellationRequested) return;
+                                    stopRamSearch.IsEnabled = true;
+                                    coreStageActivity.Text = "Folded RAM · Search running · Stop returns completed progress";
+                                });
+                            } : null);
+                    }
+                    finally
+                    {
+                        if (ReferenceEquals(ramSearchStop, searchStop))
                         {
-                            if (origin is not null && !string.Equals(origin.SnapshotSha256, report.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
-                                throw new InvalidDataException("Structural search differs from the BIR semantic snapshot.");
-                            return Retired() || report.Variants.IsEmpty || ranking is not null
-                                ? null : await SelectStructuralVariantAsync(window, report, actionToken);
-                        }), captureReceipt);
+                            ramSearchStop = null;
+                            stopRamSearch.IsEnabled = false;
+                        }
+                        stopRequested = searchStop.IsCancellationRequested;
+                        searchStop.Dispose();
+                    }
                     actionToken.ThrowIfCancellationRequested();
                     if (Retired()) return;
                     if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
-                    structuralText.Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3, run.VerifiedComparison, run.ComparisonIncompleteReason) : RamArchitecturePresentation.DescribeSearch(run);
+                    structuralText.Text = RamArchitecturePresentation.DescribeExploration(run);
                     structuralPanel.Visibility = Visibility.Visible;
                     structuralPanel.IsExpanded = true;
-                    coreStageActivity.Text = $"RAM · {run.SearchStatus} · HWIR search · Publication NotRun";
+                    coreStageActivity.Text = run.FoldedSearch is { IsPartial: true } partial
+                        ? $"Folded RAM · {partial.Status} · {partial.CompletedCount}/{partial.TotalCount} alternatives · Publication NotRun"
+                        : $"RAM · {run.SearchStatus} · HWIR search · Publication NotRun";
+                    if (run.FoldedSearch?.IsPartial == true || stopRequested) return;
                     if (ranking is not null && run.ReportV3 is { } prior && !prior.Variants.IsEmpty)
                     {
                         var ranked = await SearchAsync(producer, host, request,
@@ -2562,6 +2657,34 @@ internal static class HardwareSourceExportDialog
                     {
                         if (run.SelectedPlan is not { } selectedPlan) return;
                         var selected = selectedPlan.Row;
+                        if (run.CanResumeFolded && run.FoldedSearch?.Alternatives.Single(row => row.Selection == selected.Selection) is { } folded)
+                        {
+                            var replay = await SelectFoldedReplayAsync(window, folded, actionToken);
+                            if (!replay.Accepted || Retired() || actionToken.IsCancellationRequested) return;
+                            if (replay.Stop is { } stop)
+                            {
+                                var foldedIntent = run.ResumeFolded(checkpoint!, stop);
+                                allocation = RamArchitecturePresentation.DescribeFoldedAlternative(folded) +
+                                    $"\nExact {stop} stage · parent checkpoint {folded.ParentHwirCheckpointSha256} · Publication NotRun";
+                                var replayResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request,
+                                    foldedIntent, Approve, actionToken, requestedMode, captureReceipt);
+                                await using var unexpectedPublication = replayResult.Run;
+                                if (Retired() || actionToken.IsCancellationRequested) return;
+                                if (unexpectedPublication is not null)
+                                    throw new InvalidDataException("Folded replay returned a publication.");
+                                if (replayResult.Stage is not { } stage)
+                                {
+                                    coreStageActivity.Text = "Folded RAM replay cancelled before execution";
+                                    return;
+                                }
+                                if (stage.RamWriteback is not { } observed ||
+                                    observed.CertificateSha256 != folded.CertificateSha256 ||
+                                    observed.HwirSha256 != folded.LoweredHwirSha256 || observed.MemoryMappingSha256 != folded.MappingSha256)
+                                    throw new InvalidDataException("Folded replay differs from the retained search pins.");
+                                ShowCoreStage(stage);
+                                return;
+                            }
+                        }
                         intent = run.Resume(checkpoint!);
                         allocation = $"{selected.Selection} · exact selected HWIR · separate RTL publication approval\nArchitecture {selected.ArchitectureCheckpointSha256}\nHWIR checkpoint {selected.HwirCheckpointSha256}\nHWIR {selected.HwirSha256}";
                         if (selectedPlan.PinnedComparison is { } comparison)
@@ -3279,6 +3402,14 @@ internal static class HardwareSourceExportDialog
             }
         });
         cancelCoreHls.Click += (_, _) => RequestActionCancel(producerCancellation);
+        stopRamSearch.Click += (_, _) =>
+        {
+            if (Retired() || ramSearchStop is not { IsCancellationRequested: false } stop) return;
+            stopRamSearch.IsEnabled = false;
+            coreStageActivity.Text = "Folded RAM · Stop requested · Waiting for completed progress";
+            try { stop.Cancel(); }
+            catch (AggregateException ex) { ReportCleanup(ex); }
+        };
         export.Click += (_, _) => _ = RunActionAsync(() => ExportAsync(false));
         exportAndRun.Click += (_, _) => _ = RunProducerActionAsync(() => ExportAsync(true), core: false);
         cancelBridge.Click += (_, _) => RequestActionCancel(bridgeCancellation);
@@ -3439,6 +3570,7 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(wrapper);
         controls.Children.Add(outputStages);
         controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
+        controls.Children.Add(stopRamSearch);
         controls.Children.Add(reopenProject);
         if (CSharpHlsProducerHost.ReopenDescription is null)
             controls.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,

@@ -122,6 +122,7 @@ public sealed record StudioCompiledDesign(
     public ImmutableArray<string> RamValidatedLocalCheckpointSha256s { get; internal init; } = [];
     public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
     public StudioRamPhysicalPins? RamPhysicalPins { get; internal init; }
+    public string? RamFoldedParentReportSha256 { get; internal init; }
     public StudioRamPortMapping? PortMapping { get; internal init; }
     public string? PortScheduleSha256 { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
@@ -298,7 +299,8 @@ public sealed class CompiledDesignCatalog
         string runtimeIdentity, string? birCheckpointSha256, CSharpHlsVariantPin? retentionLocator,
         StudioRamPhysicalPins? physicalPins, string? recordSha256, string? rankedReportSha256, string? rankedSummary,
         StudioRamVariantComparisonV1? pinnedComparison, string? approvedRetainedConstraintsSha256,
-        StudioRamPortMapping? portMapping, string? portScheduleSha256, ImmutableArray<string> validatedLocalCheckpointSha256s)
+        StudioRamPortMapping? portMapping, string? portScheduleSha256, ImmutableArray<string> validatedLocalCheckpointSha256s,
+        string? foldedParentReportSha256 = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         if (validatedLocalCheckpointSha256s.IsDefault || validatedLocalCheckpointSha256s.Length is not (0 or 1 or 3) ||
@@ -317,7 +319,17 @@ public sealed class CompiledDesignCatalog
              portMapping?.ScheduleSha256 is { } mapped && mapped != portScheduleSha256))
             throw new InvalidDataException("RAM port schedule differs from the pinned candidate.");
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
-        if (result.Physical != physicalPins || staged != (physicalPins is not null) || staged &&
+        if (foldedParentReportSha256 is not null)
+        {
+            if (!Digest(foldedParentReportSha256) || !foldedParentReportSha256.All(char.IsAsciiHexDigitLower) ||
+                staged || result.Physical is not null || physicalPins is null || !Digest(recordSha256) ||
+                architecture.AllocationSchema != "circuitweave.ram-allocation/v1" ||
+                architecture.LineageSchema != "circuitweave.ram-architecture-lineage/v1" ||
+                architecture.MemorySchedule is not null || rankedReportSha256 is not null || portMapping is not null ||
+                portScheduleSha256 is not null || retentionLocator is null && validatedLocalCheckpointSha256s.Length != 3)
+                throw new InvalidDataException("A folded parent requires verified v1 publication lineage, report and checkpoint closure.");
+        }
+        else if (result.Physical != physicalPins || staged != (physicalPins is not null) || staged &&
             (architecture.AllocationSchema != "circuitweave.ram-allocation/v2" ||
              architecture.LineageSchema != "circuitweave.ram-architecture-lineage/v2"))
             throw new InvalidDataException("The staged catalog entry requires its exact v2 allocation and lineage.");
@@ -395,6 +407,7 @@ public sealed class CompiledDesignCatalog
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
                 RamValidatedLocalCheckpointSha256s = validatedLocalCheckpointSha256s,
                 RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256,
+                RamFoldedParentReportSha256 = foldedParentReportSha256,
                 PortMapping = portMapping,
                 PortScheduleSha256 = portScheduleSha256 ?? portMapping?.ScheduleSha256,
                 RankedReportSha256 = rankedReportSha256, RankedSummary = rankedSummary,

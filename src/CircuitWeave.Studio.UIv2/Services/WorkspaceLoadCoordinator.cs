@@ -258,6 +258,7 @@ internal sealed class WorkspaceLoadCoordinator(
             if (request.ExpectedRamVariant is { Design: var expectedDesign } &&
                 (session.DesignCatalog?.Find(expectedDesign.Key) is not { } reopened ||
                  expectedDesign.RamPhysicalPins != reopened.RamPhysicalPins ||
+                 expectedDesign.RamFoldedParentReportSha256 != reopened.RamFoldedParentReportSha256 ||
                  expectedDesign.RankedReportSha256 != reopened.RankedReportSha256 ||
                  expectedDesign.RankingLineageSha256 != reopened.RankingLineageSha256 ||
                  expectedDesign.PinnedRamComparison?.Rows[0].ConstraintsSha256 != reopened.PinnedRamComparison?.Rows[0].ConstraintsSha256 ||

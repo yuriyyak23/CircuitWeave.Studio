@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Text;
+using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -122,6 +124,19 @@ public static class StudioRamVariantComparisonReaderV1
                     ?? throw new InvalidDataException("Selected RAM port mapping is absent.");
                 structuralIdentity = identityReport.Rows.SingleOrDefault(row => row.Selection == physical.Selection)
                     ?? throw new InvalidDataException("Selected RAM structural identity is absent.");
+                break;
+            }
+            case StudioRamFoldedSearchV1.Format:
+            case StudioRamFoldedSearchV1.FormatV2:
+            {
+                var folded = StudioRamFoldedSearchV1.Read(bytes, request, snapshot,
+                    physical.BirCheckpointSha256, approvedIntent, 0, format == StudioRamFoldedSearchV1.FormatV2);
+                if (folded.IsPartial) throw new InvalidDataException("A partial folded search cannot identify a retained selection.");
+                report = folded.Baseline.Lineage.Report;
+                structuralIdentity = folded.Baseline.Rows.SingleOrDefault(row => row.Selection == physical.Selection)
+                    ?? throw new InvalidDataException("Selected RAM structural identity is absent.");
+                portMapping = folded.Baseline.Lineage.Mappings.SingleOrDefault(mapping => mapping.SelectionId == physical.Selection)
+                    ?? throw new InvalidDataException("Selected RAM port mapping is absent.");
                 break;
             }
             default:

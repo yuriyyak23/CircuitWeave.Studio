@@ -17,6 +17,7 @@ public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTran
     public string PublicationFormat { get; internal init; } = "compilation-v1";
     public StudioRamPhysicalPins? PhysicalPins { get; internal init; }
     public string? RankedReportSha256 { get; internal init; }
+    public string? FoldedParentReportSha256 { get; internal init; }
     public string? RankedSummary { get; internal init; }
     public StudioRamVariantComparisonV1? PinnedComparison { get; internal init; }
     public StudioRamCandidateReviewPin? CandidateReviewPin { get; internal init; }
@@ -31,10 +32,54 @@ public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTran
 
 public static partial class CSharpHlsProducerHost
 {
+    private static CSharpHlsRamWritebackInput PrepareFoldedWriteback(RamLineage lineage,
+        StudioRamStructuralReport.LoopWitness loop, StudioRamStructuralReport.Variant parent,
+        StudioRamFoldedAlternativeV1 alternative, string reportSha256, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (alternative.Disposition != "CandidateOnly" || alternative.CertificateSha256 is null ||
+            alternative.LoweredHwirSha256 is null || alternative.MappingSha256 is null ||
+            alternative.ParentArchitectureCheckpointSha256 != parent.ArchitectureCheckpointSha256 ||
+            alternative.ParentHwirCheckpointSha256 != parent.HwirCheckpointSha256 || alternative.ParentHwirSha256 != parent.HwirSha256)
+            throw new InvalidDataException("Folded candidate differs from the verified parent.");
+        using var architecture = JsonDocument.Parse(lineage.ArchitecturePayload, PartialStageJson);
+        var a = architecture.RootElement.GetProperty("Allocation");
+        var banks = JsonSerializer.Deserialize<StudioRamRegisterBank[]>(a.GetProperty("Banks").GetRawText())
+            ?? throw new InvalidDataException("Missing folded RAM banks.");
+        var units = JsonSerializer.Deserialize<StudioRamSharedUnit[]>(a.GetProperty("Units").GetRawText())
+            ?? throw new InvalidDataException("Missing folded RAM units.");
+        var phases = JsonSerializer.Deserialize<StudioRamControlPhase[]>(a.GetProperty("Phases").GetRawText())
+            ?? throw new InvalidDataException("Missing folded RAM phases.");
+        string? opcode = a.GetProperty("Opcode").GetString();
+        string bir = a.GetProperty("BirSha256").GetString() ?? throw new InvalidDataException("Missing folded RAM BIR.");
+        if (bir != parent.BirSha256 || (opcode ?? "dedicated") != parent.Selection || units.Any(unit => unit.Timing is not null))
+            throw new InvalidDataException("Folded allocation differs from the selected parent.");
+        var allocation = new StudioRamAllocation(bir, opcode, phases.Select(phase => phase.Phase).ToArray(), banks, units)
+            { ControlPhases = phases };
+        int header = loop.Phases.Single(phase => phase.Block == loop.Header).Phase;
+        int latch = loop.Phases.Single(phase => phase.Block == loop.Latch).Phase;
+        var images = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        var registers = ReadSharedWritebackRegisters(lineage.Artifact, allocation, header, latch, token, images);
+        return new(CSharpHlsStopStage.Hwir, alternative.CertificateSha256, true)
+        {
+            FoldedReportSha256 = reportSha256,
+            SharedAllocation = opcode is null ? null : allocation,
+            DedicatedAllocation = opcode is null ? allocation : null,
+            ParentLatchImages = images.ToImmutable(), ParentHwir = lineage.Artifact,
+            HwirSha256 = alternative.LoweredHwirSha256, ApprovedMemoryMappingSha256 = alternative.MappingSha256,
+            SharedPhases = (header, latch), SharedRegisters = registers,
+            SharedBankImages = ReadSharedWritebackBankImages(lineage.BirPayload, allocation, token),
+            FullBirSchedule = true, BirOperations = ReadFullBirOperations(lineage.BirPayload, allocation, header, latch, token),
+            HeaderFusionTransfers = ReadHeaderFusionTransfers(lineage.BirPayload, allocation, header, latch, token),
+            MemoryMappingAccesses = ReadWritebackMappingAccesses(lineage.BirPayload, allocation, token)
+        };
+    }
+
     private const string RamCatalogSchema = "circuitweave.studio.ram-catalog/v1";
     private const string RamCatalogSchemaV2 = "circuitweave.studio.ram-catalog/v2";
     private const string RamCatalogSchemaV3 = "circuitweave.studio.ram-catalog/v3";
     private const string RamCatalogSchemaV4 = "circuitweave.studio.ram-catalog/v4";
+    private const string RamCatalogSchemaV5 = "circuitweave.studio.ram-catalog/v5";
     private const string StructuralReportFile = "structural-report.json";
     private const int MaximumStructuralReportBytes = 8 * 1024 * 1024;
     private sealed record RamCatalogRecord(string Schema, CSharpHlsHostReceipt Receipt,
@@ -72,6 +117,23 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
         retainBir ??= run.RetainedRamBir;
         checkpoint ??= retainBir?.Sha256;
+        bool foldedCatalog = run.RetainedComparison?.Report?.Format is (StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2) &&
+            run.RetainedPhysicalPlan?.PublicationFormat == "compilation-v1";
+        if (foldedCatalog && (retainBir is null || run.RetainedPhysicalPlan is null ||
+            run.RankedReport is not null || run.RetainedPortMapping is not null))
+            throw new InvalidDataException("Folded catalogs require local retained BIR and an exclusive unranked physical parent.");
+        if (foldedCatalog && run.RetainedPhysicalPlan is { } foldedParent &&
+            run.RetainedComparison is { Report: { } foldedReport } foldedComparison)
+        {
+            if (Convert.ToHexStringLower(SHA256.HashData(foldedComparison.ReportBytes.Span)) != foldedReport.Sha256 ||
+                foldedParent.Selection is null || run.CandidateReviewPin is not null)
+                throw new InvalidDataException("Folded catalog requires an exact unranked parent and report.");
+            var folded = StudioRamFoldedSearchV1.Read(foldedComparison.ReportBytes, run.HostReceipt.RequestSha256.ToLowerInvariant(),
+                architecture.SnapshotSha256.ToLowerInvariant(), foldedParent.BirCheckpointSha256, foldedReport.Intent, 0,
+                v2: foldedReport.Format == StudioRamFoldedSearchV1.FormatV2);
+            if (folded.IsPartial || folded.Alternatives.SingleOrDefault(row => row.Selection == foldedParent.Selection)?.Disposition != "CandidateOnly")
+                throw new InvalidDataException("The selected parent has no folded candidate to retain.");
+        }
         destination = SafeToolPaths.RequireCanonicalAbsolute(destination);
         string parent = Path.GetDirectoryName(destination) ?? throw new InvalidDataException("Choose a catalog directory.");
         PrivateWindowsToolStage.VerifyCatalogDirectory(parent);
@@ -151,15 +213,17 @@ public static partial class CSharpHlsProducerHost
             };
             if (run.RetainedPhysicalPlan is { } selectedPlan && selectedPlan.PublicationFormat != publicationFormat)
                 throw new InvalidDataException("Publication differs from the selected physical plan format.");
-            StudioRamPhysicalPins? physical = publicationFormat == "ram-compilation-v2" &&
+            if (foldedCatalog && publicationFormat != "compilation-v1")
+                throw new InvalidDataException("Folded catalogs require a compilation-v1 parent.");
+            StudioRamPhysicalPins? physical = (publicationFormat == "ram-compilation-v2" || foldedCatalog) &&
                 run.RetainedPhysicalPlan is { Selection: { } selection } plan
                 ? new(selection, plan.Metrics.BirSha256.ToLowerInvariant(), plan.BirCheckpointSha256.ToLowerInvariant(),
                     plan.ArchitectureCheckpointSha256.ToLowerInvariant(), plan.HwirCheckpointSha256.ToLowerInvariant(),
                     plan.Metrics.HwirSha256.ToLowerInvariant()) : null;
-            if (publicationFormat == "ram-compilation-v2" && physical is null)
+            if ((publicationFormat == "ram-compilation-v2" || foldedCatalog) && physical is null)
                 throw new InvalidDataException("Staged publication requires the selected physical plan.");
             var retainedComparison = run.RetainedComparison;
-            if (retainedComparison is { } comparison)
+            if (retainedComparison is { } comparison && !foldedCatalog)
             {
                 if (physical is null || run.RankedReport is not null ||
                     run.TransitionResult is not { RtlSha256: { } emittedRtl } observation)
@@ -196,7 +260,7 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Retained RAM structural report exceeds the byte limit.");
                 await WriteNewAsync(Path.Combine(staging, StructuralReportFile), reportBytes, token).ConfigureAwait(false);
             }
-            var record = new RamCatalogRecord(structuralReport is not null ? RamCatalogSchemaV4 :
+            var record = new RamCatalogRecord(foldedCatalog ? RamCatalogSchemaV5 : structuralReport is not null ? RamCatalogSchemaV4 :
                 portMapping is not null ? RamCatalogSchemaV3 :
                 retainedComparison is null ? RamCatalogSchema : RamCatalogSchemaV2,
                 run.HostReceipt, architecture.SharedOpcode, checkpoint, response)
@@ -381,6 +445,52 @@ public static partial class CSharpHlsProducerHost
         var loop = saved.Loop.Headers[0];
         int header = loop.Phases.Single(phase => phase.Block == loop.Header).Phase;
         return saved.Architecture.Allocation.Units.All(unit => unit.Uses.All(use => use.Phase != header));
+    }
+
+    /// <summary>Read the selected folded candidate from the retained, digest-bound report.</summary>
+    public static StudioRamFoldedAlternativeV1? TryReadSavedFoldedAlternative(CSharpHlsSavedRamVariant saved)
+    {
+        if (saved.FoldedParentReportSha256 is not { } reportPin || saved.RetainedComparison is null) return null;
+        if (saved.RecordSha256 is null || saved.PhysicalPins is not { } pins ||
+            saved.RetainedComparison is not { Report: { Format: StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2 } report } retained ||
+            report.Sha256 != reportPin ||
+            Convert.ToHexStringLower(SHA256.HashData(retained.ReportBytes.Span)) != reportPin ||
+            saved.PublicationFormat != "compilation-v1" || saved.CandidateReviewPin is not null ||
+            saved.PortMapping is not null || saved.BridgePin is null &&
+                (!saved.ValidatedLocalCheckpointSha256s.Contains(pins.BirCheckpointSha256) ||
+                 !saved.ValidatedLocalCheckpointSha256s.Contains(pins.ArchitectureCheckpointSha256) ||
+                 !saved.ValidatedLocalCheckpointSha256s.Contains(pins.HwirCheckpointSha256)))
+            throw new InvalidDataException("Folded replay requires the exact retained parent report and physical checkpoints.");
+        var architecture = saved.Architecture;
+        var folded = StudioRamFoldedSearchV1.Read(retained.ReportBytes, saved.Receipt.RequestSha256.ToLowerInvariant(),
+            architecture.SnapshotSha256.ToLowerInvariant(), pins.BirCheckpointSha256, report.Intent, 0,
+            v2: report.Format == StudioRamFoldedSearchV1.FormatV2);
+        if (folded.IsPartial) throw new InvalidDataException("An interrupted folded search cannot authorize saved replay.");
+        var parent = folded.Baseline.Lineage.Report.Variants.SingleOrDefault(row => row.Selection == pins.Selection)
+            ?? throw new InvalidDataException("The selected folded parent is absent.");
+        if (parent.BirSha256 != pins.BirSha256 || parent.BirCheckpointSha256 != pins.BirCheckpointSha256 ||
+            parent.ArchitectureCheckpointSha256 != pins.ArchitectureCheckpointSha256 ||
+            parent.HwirCheckpointSha256 != pins.HwirCheckpointSha256 || parent.HwirSha256 != pins.HwirSha256)
+            throw new InvalidDataException("Folded replay differs from the saved physical parent.");
+        var alternative = folded.Alternatives.Single(row => row.Selection == pins.Selection);
+        return alternative.Disposition == "CandidateOnly" ? alternative : null;
+    }
+
+    public static async Task<CSharpHlsMemoryBirInput> ResumeSavedFoldedAlternativeAsync(string recordPath,
+        CSharpHlsSavedRamVariant saved, CSharpHlsStopStage stop, CancellationToken token)
+    {
+        if (stop is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) || saved.RecordSha256 is null)
+            throw new InvalidDataException("Folded replay requires a pinned record and HWIR or RTL stop.");
+        var current = await OpenRamVariantAsync(recordPath, token, saved.RecordSha256).ConfigureAwait(false);
+        var alternative = TryReadSavedFoldedAlternative(current)
+            ?? throw new InvalidDataException("The saved parent has no admitted folded candidate.");
+        var input = await ResumeAllocationWritebackCoreAsync(recordPath, current, stop, alternative.CertificateSha256,
+            token, alternative.LoweredHwirSha256, fullBir: true,
+            dedicated: current.Architecture.SharedOpcode is null, headerFusion: true, memoryMapping: true,
+            approvedMemoryMappingSha256: alternative.MappingSha256,
+            sharedFusion: current.Architecture.SharedOpcode is not null).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return input with { Writeback = input.Writeback! with { FoldedReportSha256 = current.FoldedParentReportSha256 } };
     }
 
     private static bool HasSavedRegisterBankWritebackLoop(CSharpHlsSavedRamVariant saved) =>
@@ -740,18 +850,18 @@ public static partial class CSharpHlsProducerHost
         {
             if (record.Schema == RamCatalogSchema && catalogDocument.RootElement.TryGetProperty("NonRankedComparisonV1", out _))
                 throw new InvalidDataException("Legacy RAM catalog contains a new comparison field.");
-            if (record.Schema is not (RamCatalogSchemaV3 or RamCatalogSchemaV4) &&
+            if (record.Schema is not (RamCatalogSchemaV3 or RamCatalogSchemaV4 or RamCatalogSchemaV5) &&
                 catalogDocument.RootElement.TryGetProperty("PortMappingV1", out _))
                 throw new InvalidDataException("Legacy RAM catalog contains a port mapping field.");
-            if (record.Schema != RamCatalogSchemaV4 && catalogDocument.RootElement.TryGetProperty("StructuralReportV1", out _))
+            if (record.Schema is not (RamCatalogSchemaV4 or RamCatalogSchemaV5) && catalogDocument.RootElement.TryGetProperty("StructuralReportV1", out _))
                 throw new InvalidDataException("Legacy RAM catalog contains a structural report field.");
         }
         var receipt = record.Receipt;
-        if (record.Schema is not (RamCatalogSchema or RamCatalogSchemaV2 or RamCatalogSchemaV3 or RamCatalogSchemaV4) ||
+        if (record.Schema is not (RamCatalogSchema or RamCatalogSchemaV2 or RamCatalogSchemaV3 or RamCatalogSchemaV4 or RamCatalogSchemaV5) ||
             record.Schema == RamCatalogSchemaV2 && record.NonRankedComparisonV1 is null ||
             record.Schema == RamCatalogSchema && record.NonRankedComparisonV1 is not null ||
             record.Schema == RamCatalogSchemaV3 && record.PortMappingV1 is null ||
-            (record.Schema == RamCatalogSchemaV4) != (record.StructuralReportV1 is not null) ||
+            (record.Schema is RamCatalogSchemaV4 or RamCatalogSchemaV5) != (record.StructuralReportV1 is not null) ||
             record.StructuralReportV1 is not null && record.NonRankedComparisonV1 is null ||
             receipt.Schema != HostReceiptSchema || receipt.ExitCode != 0 ||
             receipt.OutputFiles.Count is < 2 or > MaximumOutputFiles || receipt.OutputFiles.Any(file => file is null) ||
@@ -774,7 +884,13 @@ public static partial class CSharpHlsProducerHost
         // The managed reader checks the exact schema against the physical pins below.
         if (record.PublicationFormat is not (null or "compilation-v1" or "ram-compilation-v2"))
             throw new InvalidDataException("Unsupported saved RAM publication format.");
-        if ((record.PublicationFormat == "ram-compilation-v2") != (record.PhysicalPins is not null))
+        bool foldedCatalog = record.Schema == RamCatalogSchemaV5;
+        if (foldedCatalog && (record.PublicationFormat != "compilation-v1" || record.PhysicalPins is null ||
+            record.NonRankedComparisonV1 is null || record.PortMappingV1 is not null ||
+            record.StructuralReportV1?.Format is not (StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2)) ||
+            !foldedCatalog && (record.PublicationFormat == "ram-compilation-v2") != (record.PhysicalPins is not null) ||
+            !foldedCatalog && record.StructuralReportV1?.Format is (StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2) &&
+                record.Schema != RamCatalogSchemaV4)
             throw new InvalidDataException("Saved physical plan pins are missing or unexpected.");
         if (record.PortMappingV1 is { } storedMapping &&
             (record.PhysicalPins is null || record.PublicationFormat != "ram-compilation-v2" ||
@@ -796,11 +912,11 @@ public static partial class CSharpHlsProducerHost
         var ranking = rankedBytes is not null
             ? new StudioRankedPublication(outer.RootElement, rankedBytes) : null;
         if ((record.NonRankedComparisonV1 is not null || record.PortMappingV1 is not null) &&
-            (ranking is not null || record.PublicationFormat != "ram-compilation-v2" || record.PhysicalPins is null))
+            (ranking is not null || !foldedCatalog && record.PublicationFormat != "ram-compilation-v2" || record.PhysicalPins is null))
             throw new InvalidDataException("Non-ranked comparison conflicts with the saved publication.");
         var compilation = ranking?.Compilation ?? record.Response;
         using var response = ReadManagedCompilationResultResponse(compilation, root, companion, descriptor.RootElement, receipt.RequestSha256,
-            receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256, null, ram, record.PhysicalPins);
+            receipt.ProducerImageSha256, receipt.ProducerSourceSnapshotSha256, null, ram, foldedCatalog ? null : record.PhysicalPins);
         string publication = Path.Combine(directory, "publication");
         var inventory = await InspectPublicationAsync(publication, token).ConfigureAwait(false);
         if (!inventory.Select(f => new CSharpHlsHostOutputFile(f.RelativePath, f.Bytes, f.Sha256))
@@ -811,7 +927,19 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("RAM catalog manifest pin differs.");
         var result = response.RootElement;
         using var publicationDocument = ParseInspectedManifest(inventory);
-        var checkedEvidence = await ValidateManagedCompilationInventoryAsync(Path.Combine(publication, manifest.RelativePath),
+        string manifestPath = Path.Combine(publication, manifest.RelativePath);
+        bool hasStructuralGraph = publicationDocument.RootElement.GetProperty("artifacts").EnumerateArray().Any(artifact =>
+            artifact.GetProperty("id").ValueEquals(StudioStructuralGraphCapability.ArtifactId) ||
+            artifact.GetProperty("kind").ValueEquals("structuralGraph") ||
+            artifact.TryGetProperty("mediaType", out var media) && media.ValueEquals(StudioStructuralGraphCapability.MediaType));
+        if (hasStructuralGraph)
+        {
+            if (ranking is not null || !result.GetProperty("profileId").ValueEquals("hwp-clocked-transaction-fsm-v1"))
+                throw new InvalidDataException("RAM hierarchy requires an unranked transaction publication.");
+            await ValidateStructuralGraphModeAsync(manifestPath, inventory, publicationDocument.RootElement,
+                StudioStructuralGraphCapability.GraphSchemaV2, false, true, token).ConfigureAwait(false);
+        }
+        var checkedEvidence = await ValidateManagedCompilationInventoryAsync(manifestPath,
             manifest, inventory, publicationDocument.RootElement, result, root, descriptor.RootElement, ram, token,
             approvedOpcode: record.Opcode, ranking: ranking, requireCandidateReviewPin: null).ConfigureAwait(false);
         if (record.PhysicalPins is { } physical &&
@@ -838,7 +966,7 @@ public static partial class CSharpHlsProducerHost
                 receipt.ProducerImageSha256.ToLowerInvariant(), receipt.ProducerSourceSnapshotSha256.ToLowerInvariant(),
                 root.GetProperty("captureSha256").GetString()?.ToLowerInvariant(),
                 null, null, true)
-            { MemoryBirCheckpointSha256 = checkpoint?.ToLowerInvariant(), Physical = record.PhysicalPins });
+            { MemoryBirCheckpointSha256 = checkpoint?.ToLowerInvariant(), Physical = foldedCatalog ? null : record.PhysicalPins });
         record.BridgePin?.Validate(root.GetProperty("captureSha256").GetString(), checkpoint,
             checkedEvidence.Architecture ?? throw new InvalidDataException("Missing RAM allocation."));
         StudioRamVariantComparisonV1? comparison = ranking is null ? null : ranking.ProjectPinnedSelection(
@@ -873,6 +1001,17 @@ public static partial class CSharpHlsProducerHost
                 var projected = StudioRamVariantComparisonReaderV1.ReprojectPinnedSelection(reportBytes, sourceReport.Format,
                     sourceReport.Intent, pins, receipt.RequestSha256.ToLowerInvariant(), architecture.SnapshotSha256.ToLowerInvariant(),
                     out var identity, out var reportMapping);
+                if (foldedCatalog)
+                {
+                    var folded = StudioRamFoldedSearchV1.Read(reportBytes, receipt.RequestSha256.ToLowerInvariant(),
+                        architecture.SnapshotSha256.ToLowerInvariant(), pins.BirCheckpointSha256, sourceReport.Intent, 0,
+                        v2: sourceReport.Format == StudioRamFoldedSearchV1.FormatV2);
+                    if (folded.IsPartial || folded.Alternatives.SingleOrDefault(alternative => alternative.Selection == pins.Selection)?.Disposition != "CandidateOnly" ||
+                        identity is null || identity.ScheduleSha256 is not null || row.ScheduleSha256 is not null ||
+                        reportMapping is not { Disposition: "Unmapped", Reason: "NoPortSchedule" } ||
+                        record.PortMappingV1 is not null || checkedEvidence.CandidateReviewPin is not null)
+                        throw new InvalidDataException("Folded catalog requires an exact unstaged candidate without schedule or review evidence.");
+                }
                 if (!row.StructuralMetrics.SequenceEqual(projected.StructuralMetrics) ||
                     projected.RtlSha256 is { } reportRtl && !EqualDigest(reportRtl, observation.RtlSha256 ?? ""))
                     throw new InvalidDataException("Saved structural metrics or RTL differ from the pinned RAM report.");
@@ -899,6 +1038,7 @@ public static partial class CSharpHlsProducerHost
             checkedEvidence.Architecture ?? throw new InvalidDataException("Missing RAM allocation."),
             checkedEvidence.Loop ?? throw new InvalidDataException("Missing RAM loop witness."), receipt)
             { RecordSha256 = recordSha, BirCheckpointSha256 = checkpoint, BridgePin = record.BridgePin,
+                FoldedParentReportSha256 = foldedCatalog ? record.StructuralReportV1!.Sha256 : null,
                 PublicationFormat = record.PublicationFormat ?? "compilation-v1",
                 RankedReportSha256 = ranking is null ? null : outer.RootElement.GetProperty("reportSha256").GetString(),
                 RankedSummary = ranking?.DescribeRanking(),

@@ -17,7 +17,7 @@ internal static class ObjectInspectorProjection
                 $"Occurrence {instance.InstancePathId} · parent {instance.ParentInstancePathId ?? "top"} · module {instance.ModuleId} · instance {instance.InstanceId ?? "top"}" +
                 (instance.IpBindingId is { } ip ? $" · external IP binding {ip} · implementation unavailable" : ""),
             (_, { } binding, _) =>
-                $"Port {binding.ParentInstancePathId} / {binding.ParentSignalId} → {binding.InstancePathId} / {binding.PortId} · " +
+                $"Port {PortConnection(binding)} · " +
                 $"{binding.Disposition} · {binding.Direction ?? "unavailable"} · width {binding.Width?.ToString() ?? "unavailable"} · " +
                 $"{binding.Signedness ?? "unavailable"} · four-state {binding.FourState?.ToString() ?? "unavailable"} · {binding.SignalKind ?? "unavailable"}",
             (_, _, { } channel) =>
@@ -25,6 +25,18 @@ internal static class ObjectInspectorProjection
                 $"clock {channel.ClockDomain} · payload {channel.PayloadWidth} · {channel.Signedness} · four-state {channel.FourState}",
             _ => "Hierarchy row unavailable"
         };
+
+        private static string PortConnection(StudioHierarchyPortBinding binding)
+        {
+            string parent = $"{binding.ParentInstancePathId} / {binding.ParentSignalId}";
+            string child = $"{binding.InstancePathId} / {binding.PortId}";
+            return (binding.Disposition, binding.Direction) switch
+            {
+                ("Bound", "Input") => $"{parent} → {child}",
+                ("Bound", "Output") => $"{child} → {parent}",
+                _ => $"{parent} · {child}"
+            };
+        }
     }
 
     internal sealed record Facts(StudioGraphNode? Node, bool Ambiguous,
@@ -108,8 +120,6 @@ internal static class ObjectInspectorProjection
         }
         token.ThrowIfCancellationRequested();
         var facts = new Facts(selected, false, incident.ToArray());
-        if (selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or
-            StudioGraphNodeKind.IpBlock or StudioGraphNodeKind.Channel)) return facts;
         if (graph.Hierarchy is not { } hierarchy)
             return facts;
 
@@ -134,15 +144,6 @@ internal static class ObjectInspectorProjection
             };
             if (matches) paths.Add(instance.InstancePathId);
         }
-        var channelPaths = new HashSet<string>(StringComparer.Ordinal);
-        if (selected.Kind == StudioGraphNodeKind.Channel)
-            foreach (var channel in hierarchy.Channels)
-            {
-                token.ThrowIfCancellationRequested();
-                if (byPath.TryGetValue(channel.InstancePathId, out var instance) &&
-                    selected.Id == channel.LogicalNodeId)
-                    channelPaths.Add(channel.InstancePathId);
-            }
         // Store references to the admitted, bounded hierarchy. Format only the
         // visible page on the UI thread.
         var rows = new List<HierarchyRow>();
@@ -155,20 +156,29 @@ internal static class ObjectInspectorProjection
         foreach (var binding in hierarchy.PortBindings)
         {
             token.ThrowIfCancellationRequested();
-            if (!paths.Contains(binding.InstancePathId) &&
+            bool parentSignal = byPath.TryGetValue(binding.ParentInstancePathId, out var parent) &&
+                parent.ModuleId == selected.ModuleId && binding.ParentSignalId == selected.Id &&
+                selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or StudioGraphNodeKind.IpBlock);
+            bool childPort = binding.Disposition == "Bound" &&
+                selected.Kind is StudioGraphNodeKind.InputPort or StudioGraphNodeKind.OutputPort &&
+                byPath.TryGetValue(binding.InstancePathId, out var child) && child.ModuleId == selected.ModuleId &&
+                selected.Id == $"port:{child.ModuleId}:{binding.PortId}";
+            if (!paths.Contains(binding.InstancePathId) && !parentSignal && !childPort &&
                 !(selected.Kind == StudioGraphNodeKind.Module && paths.Contains(binding.ParentInstancePathId))) continue;
             rows.Add(new(null, binding, null));
         }
         foreach (var channel in hierarchy.Channels)
         {
             token.ThrowIfCancellationRequested();
-            if (selected.Kind == StudioGraphNodeKind.Channel
-                ? !channelPaths.Contains(channel.InstancePathId) ||
-                    !byPath.TryGetValue(channel.InstancePathId, out var instance) ||
-                    selected.Id != channel.LogicalNodeId
-                : !paths.Contains(channel.InstancePathId)) continue;
+            bool signal = byPath.TryGetValue(channel.InstancePathId, out var owner) &&
+                owner.ModuleId == selected.ModuleId &&
+                (selected.Id == channel.LogicalNodeId || selected.Id == channel.ValidSignalId ||
+                    selected.Id == channel.ReadySignalId);
+            if (!signal && !paths.Contains(channel.InstancePathId)) continue;
             rows.Add(new(null, null, channel));
         }
+        if (rows.Count == 0 && selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or
+            StudioGraphNodeKind.IpBlock or StudioGraphNodeKind.Channel)) return facts;
         return facts with { HierarchyStatus = $"Scope {hierarchy.Scope} · top {hierarchy.TopInstancePathId}" +
             (selected.Kind == StudioGraphNodeKind.IpBlock ? " · external implementation contract unavailable" : "") +
             (rows.Count == 0 ? " · no published occurrence for this selection" : ""),

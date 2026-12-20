@@ -79,16 +79,20 @@ public static partial class CSharpHlsProducerHost
     private static async Task<(StudioRamVariantComparisonV1 Value, string? IncompleteReason)>
         ReadVerifiedRamComparisonAsync(string root, StudioRamStructuralReportV3 report, StudioRamIntent approvedIntent,
             StudioRamStructuralCapabilitiesV3 capabilities, TimeSpan remaining, CancellationToken token,
-            StudioRamPortLineage? portLineage = null, StudioRamStructuralV5? structuralIdentity = null)
+            StudioRamPortLineage? portLineage = null, StudioRamStructuralV5? structuralIdentity = null,
+            int? maximumVerifiedRows = null)
     {
-        var pins = new List<StudioRamPhysicalPins>(report.Variants.Length);
+        int verifyCount = maximumVerifiedRows ?? report.Variants.Length;
+        if (verifyCount < 0 || verifyCount > report.Variants.Length)
+            throw new InvalidDataException("Invalid RAM comparison prefix length.");
+        var pins = new List<StudioRamPhysicalPins>(verifyCount);
         const string budgetExhausted = "The approved search time budget expired during checkpoint verification.";
-        string? reason = remaining <= TimeSpan.Zero ? budgetExhausted : null;
-        if (reason is null)
+        string? reason = verifyCount > 0 && remaining <= TimeSpan.Zero ? budgetExhausted : null;
+        if (reason is null && verifyCount > 0)
         {
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
             budget.CancelAfter(remaining);
-            foreach (var row in report.Variants)
+            foreach (var row in report.Variants.Take(verifyCount))
             {
                 try
                 {

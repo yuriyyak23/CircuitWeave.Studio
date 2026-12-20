@@ -7,6 +7,7 @@ public static class StudioStructuralGraphCapability
     public const string Format = "studio-structural-graph-v1";
     public const string FormatV2 = "studio-structural-graph-v2";
     public const string ScheduledFormatV2 = "studio-scheduled-structural-graph-v2";
+    public const string RamFormatV2 = "studio-ram-graph-v2";
     public const string GraphSchema = Contracts.StudioContractVersions.Graph;
     public const string GraphSchemaV2 = Contracts.StudioContractVersions.GraphV2;
     public const string ArtifactId = "structural-graph";
@@ -23,11 +24,14 @@ public static class StudioStructuralGraphCapability
 
     public static void Validate(ReadOnlyMemory<byte> bytes, string schema) => Validate(bytes, schema, scheduled: false);
 
-    public static void Validate(ReadOnlyMemory<byte> bytes, string schema, bool scheduled)
+    public static void Validate(ReadOnlyMemory<byte> bytes, string schema, bool scheduled) =>
+        Validate(bytes, schema, scheduled, ram: false);
+
+    public static void Validate(ReadOnlyMemory<byte> bytes, string schema, bool scheduled, bool ram)
     {
         if (bytes.Length is < 1 or > 4096)
             throw new InvalidDataException("Invalid structural graph capability size.");
-        if (scheduled && schema != GraphSchemaV2)
+        if (scheduled && ram || (scheduled || ram) && schema != GraphSchemaV2)
             throw new InvalidDataException("Scheduled structural graph requires the v2 graph schema.");
         bool hierarchy = FormatForSchema(schema) == FormatV2;
         try
@@ -36,7 +40,8 @@ public static class StudioStructuralGraphCapability
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             var capability = new
                 {
-                    schema = scheduled ? "circuitweave.studio-scheduled-structural-graph-capabilities/v1" :
+                    schema = ram ? "circuitweave.studio-ram-structural-graph-capabilities/v1" :
+                        scheduled ? "circuitweave.studio-scheduled-structural-graph-capabilities/v1" :
                         "circuitweave.studio-structural-graph-capabilities/" + (hierarchy ? "v2" : "v1"),
                     graphSchema = schema,
                     projectSchema = Contracts.StudioContractVersions.Project,
@@ -44,7 +49,8 @@ public static class StudioStructuralGraphCapability
                     artifactKind = "structuralGraph",
                     mediaType = MediaType,
                     maximumGraphBytes = Model.StudioJson.MaxGraphBytes,
-                    scope = scheduled ? "FinalScheduledFixedBindingsPublication" : "FinalUnscheduledScalarPublication",
+                    scope = ram ? "FinalUnrankedRamPublication" :
+                        scheduled ? "FinalScheduledFixedBindingsPublication" : "FinalUnscheduledScalarPublication",
                     trust = "StructuralOnly"
                 };
             var expected = JsonSerializer.SerializeToNode(capability)!.AsObject();

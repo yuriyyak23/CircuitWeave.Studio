@@ -390,7 +390,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                                     ? TextBlock("Showing the first 16 mappings.") : Empty())
                             : Empty(),
                         node.DeclaredClockAndReset is { Count: > 0 } declarations
-                            ? VStack(3, TextBlock("Clock and reset declarations from canonical HWIR").Bold(),
+                            ? VStack(3, TextBlock("Declarations from canonical HWIR").Bold(),
                                 ForEach(declarations, entry =>
                                     TextBlock(UiSafetyPolicy.Preview(entry.Key, 65) + " · " +
                                               UiSafetyPolicy.Preview(entry.Value, 180))

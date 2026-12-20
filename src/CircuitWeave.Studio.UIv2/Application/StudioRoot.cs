@@ -401,6 +401,7 @@ internal sealed class StudioRoot : Component
                 bool dedicatedFullBir = CSharpHlsProducerHost.CanResumeSavedDedicatedFullBirWriteback(saved);
                 bool sharedWriteback = CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved);
                 bool sharedHeaderFusion = CSharpHlsProducerHost.CanResumeSavedSharedHeaderFusionWriteback(saved);
+                var reportedFolded = CSharpHlsProducerHost.TryReadSavedFoldedAlternative(saved);
                 if (dedicatedFullBir || sharedWriteback)
                 {
                     var previous = _savedWritebackRetry is { } retry && retry.Record == saved.RecordSha256
@@ -408,7 +409,7 @@ internal sealed class StudioRoot : Component
                         : _savedWritebackObservation is { } cached && cached.Record == saved.RecordSha256 ? cached : null;
                     var choice = await HardwareSourceExportDialog.SelectSavedWritebackAsync(window, dedicatedFullBir, sharedHeaderFusion,
                         previous?.Certificate, previous?.Hwir, previous?.Rtl, previous?.Format, token,
-                        previous?.MemoryMappingSha256);
+                        previous?.MemoryMappingSha256, reportedFolded);
                     if (!choice.Accepted || !CanUseCurrentPublication()) return;
                     writeback = (choice.Stop, choice.Certificate, choice.Format);
                     writebackHwir = choice.Hwir;
@@ -435,11 +436,18 @@ internal sealed class StudioRoot : Component
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 string structuralFormat = requested.Intent is not null &&
-                    local.RamStructuralFormat is not (StudioRamPortLineage.Format or StudioRamStructuralV5.Format)
+                    local.RamStructuralFormat is not (StudioRamPortLineage.Format or StudioRamStructuralV5.Format or
+                        StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2)
                     ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat;
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
                     RamStructuralFormat = structuralFormat };
-                var intent = writeback.Stop is { } mappingStop && writeback.Format == "ram-writeback-v7"
+                bool exactReportedFolded = reportedFolded is { } retainedAlternative &&
+                    writeback.Format == (retainedAlternative.Selection == "dedicated" ? "ram-writeback-v7" : "ram-writeback-v9") &&
+                    writeback.Certificate == retainedAlternative.CertificateSha256 && writebackHwir == retainedAlternative.LoweredHwirSha256 &&
+                    requestedWritebackReplay?.MemoryMappingSha256 == retainedAlternative.MappingSha256;
+                var intent = exactReportedFolded && writeback.Stop is { } reportedStop
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFoldedAlternativeAsync(record, saved, reportedStop, token), token)
+                    : writeback.Stop is { } mappingStop && writeback.Format == "ram-writeback-v7"
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedHeaderFusionMappingAsync(record, saved, mappingStop,
                         writeback.Certificate, token, writebackHwir, requestedWritebackReplay?.MemoryMappingSha256), token)
                     : writeback.Stop is { } sharedMappingStop && writeback.Format == "ram-writeback-v9"
@@ -462,6 +470,8 @@ internal sealed class StudioRoot : Component
                         { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget, Intent = requested.Intent };
                 token.ThrowIfCancellationRequested();
                 StudioRamStructuralReport.Variant? selectedRow = null;
+                StudioRamFoldedAlternativeV1? selectedFolded = null;
+                CSharpHlsStopStage? foldedStop = null;
                 var dispatcher = window.DispatcherQueue;
                 Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview) =>
                     HardwareSourceExportDialog.DispatchAsync(dispatcher, token, async () =>
@@ -488,10 +498,12 @@ internal sealed class StudioRoot : Component
                                 $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Intent?.Argument() ?? intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
                                 $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
                                 $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
-                                (writeback.Stop is not null || intent.Search is not null || intent.Intent is not null ? "" : saved.BridgePin is null ?
+                                (foldedStop is not null || writeback.Stop is not null || intent.Search is not null || intent.Intent is not null ? "" : saved.BridgePin is null ?
                                     "New variant storage · local checkpoint cache only\n" :
                                     "New variant storage · retain exact roots in HardwareBridge\n") +
-                                (writeback.Stop is { } writebackStop ? $"Exact saved {writeback.Format} · certified {writebackStop} candidate · no publication" :
+                                (foldedStop is { } foldedStage && selectedFolded is { } folded ?
+                                    $"Exact folded {foldedStage} candidate · parent checkpoint {folded.ParentHwirCheckpointSha256} · Publication NotRun" :
+                                writeback.Stop is { } writebackStop ? $"Exact saved {writeback.Format} · certified {writebackStop} candidate · no publication" :
                                 intent.Search is null && intent.Intent is null ? selectedRow is null ? requested.Exact ? "Exact saved HWIR · RTL candidate" : "Fresh allocation from BIR · RTL candidate" :
                                     $"Resume exact HWIR {selectedRow.HwirSha256} · RTL candidate · verification NotRun" :
                                     $"Check Core capabilities and explore HWIR including base policies · budget {(intent.Intent?.Budget ?? intent.Budget)?.Argument() ?? "none"} · no publication")
@@ -518,18 +530,38 @@ internal sealed class StudioRoot : Component
                     if (!CanUseCurrentPublication()) return;
                     if (exploration?.SelectedPlan is not { } plan)
                     {
-                        setMessage(exploration is null ? "RAM search cancelled." :
-                            $"HWIR · {exploration.SearchStatus} · no selection · publication NotRun");
+                        setMessage(exploration is null ? "RAM search cancelled." : exploration.FoldedSearch is { IsPartial: true } partial
+                            ? $"Folded RAM · {partial.Status} · {partial.CompletedCount}/{partial.TotalCount} alternatives · Publication NotRun"
+                            : $"HWIR · {exploration.SearchStatus} · no selection · publication NotRun");
                         return;
                     }
                     if (selectedRow is null || selectedRow != plan.Row)
                         throw new InvalidDataException("Core retained a different RAM selection. Review the search again.");
-                    intent = exploration.Resume(inputs.Checkpoint);
+                    if (exploration.CanResumeFolded && exploration.FoldedSearch?.Alternatives.Single(row => row.Selection == plan.Row.Selection) is { } alternative)
+                    {
+                        var route = await HardwareSourceExportDialog.DispatchAsync(dispatcher, token,
+                            () => HardwareSourceExportDialog.SelectFoldedReplayAsync(window, alternative, token));
+                        if (!route.Accepted || !CanUseCurrentPublication()) return;
+                        foldedStop = route.Stop;
+                        if (foldedStop is not null) selectedFolded = alternative;
+                    }
+                    intent = foldedStop is { } target ? exploration.ResumeFolded(inputs.Checkpoint, target) : exploration.Resume(inputs.Checkpoint);
                 }
                 var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
                     intent, ApproveRamAsync, token, mode);
                 await using var run = runResult.Run;
                 token.ThrowIfCancellationRequested();
+                if (foldedStop is { } selectedStop && selectedFolded is { } retainedFolded)
+                {
+                    if (!CanUseCurrentPublication()) return;
+                    if (run is not null) throw new InvalidDataException("Folded replay returned a publication.");
+                    if (runResult.Stage is null) return;
+                    if (runResult.Stage.RamWriteback is not { } exact || exact.CertificateSha256 != retainedFolded.CertificateSha256 ||
+                        exact.HwirSha256 != retainedFolded.LoweredHwirSha256 || exact.MemoryMappingSha256 != retainedFolded.MappingSha256)
+                        throw new InvalidDataException("Folded replay differs from the retained search pins.");
+                    setMessage($"{exact.Format} · {selectedStop} · CandidateOnly · II {exact.Certificate.InitiationInterval} enabled edges · certificate {exact.CertificateSha256} · HWIR {exact.HwirSha256} · mapping {exact.MemoryMappingSha256} · Publication NotRun");
+                    return;
+                }
                 if (writeback.Stop is not null)
                 {
                     if (!CanUseCurrentPublication()) return;

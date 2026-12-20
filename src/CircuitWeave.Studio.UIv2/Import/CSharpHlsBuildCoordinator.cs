@@ -484,14 +484,15 @@ internal static class CSharpHlsBuildCoordinator
         Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken token,
         StudioCSharpHlsValidationMode? requestedMode,
         Func<CSharpHlsProducerHost.RamExplorationRun, Task<StudioRamStructuralReport.Variant?>>? choose = null,
-        CSharpHlsProjectCaptureHostReceipt? captureReceipt = null)
+        CSharpHlsProjectCaptureHostReceipt? captureReceipt = null,
+        CancellationToken cooperativeStop = default, Action? cooperativeStopAvailable = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
             producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent, requestedMode: requestedMode), token).ConfigureAwait(false);
         return await RunAfterApprovalAsync(preview, approve, token,
             (run, grant, ct) => CSharpHlsProducerHost.ExploreRamAsync(run, grant, cancellationToken: ct,
-                choose: choose))
+                choose: choose, cooperativeStop: cooperativeStop, cooperativeStopAvailable: cooperativeStopAvailable))
             .ConfigureAwait(false);
     }
 

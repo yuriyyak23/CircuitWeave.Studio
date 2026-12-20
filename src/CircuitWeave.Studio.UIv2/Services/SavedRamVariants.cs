@@ -35,6 +35,7 @@ internal static class SavedRamVariants
             if (!string.Equals(saved.Receipt.ManifestSha256, design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                 RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
                 saved.PhysicalPins != design.RamPhysicalPins ||
+                saved.FoldedParentReportSha256 != design.RamFoldedParentReportSha256 ||
                 !saved.ValidatedLocalCheckpointSha256s.SequenceEqual(design.RamValidatedLocalCheckpointSha256s) ||
                 saved.RankedReportSha256 != design.RankedReportSha256 ||
                 saved.PinnedComparison?.Rows[0].ConstraintsSha256 != design.PinnedRamComparison?.Rows[0].ConstraintsSha256 ||
@@ -91,7 +92,7 @@ internal static class SavedRamVariants
             ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256,
             ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256, ram.RankedSummary,
             ram.PinnedComparison, ram.RetainedComparisonConstraintsSha256, ram.PortMapping, ram.PortScheduleSha256,
-            ram.ValidatedLocalCheckpointSha256s) };
+            ram.ValidatedLocalCheckpointSha256s, ram.FoldedParentReportSha256) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(

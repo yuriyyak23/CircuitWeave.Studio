@@ -87,6 +87,27 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         return text.ToString();
     }
 
+    public static string DescribeExploration(CSharpHlsProducerHost.RamExplorationRun run)
+    {
+        string baseline = run.ReportV3 is { } report
+            ? DescribeSearchV3(report, run.VerifiedComparison, run.ComparisonIncompleteReason)
+            : DescribeSearch(run);
+        if (run.FoldedSearch is not { } folded) return baseline;
+        string coverage = folded.IsPartial ? $" · {folded.Status} ({folded.CompletedCount}/{folded.TotalCount} reviewed)" : "";
+        return baseline + $"\nFolded RAM alternatives{coverage} · reported Core candidates · baseline constraints apply to parent checkpoints · publication and independent verification NotRun\n" +
+            string.Join("\n", folded.Alternatives.Select(DescribeFoldedAlternative));
+    }
+
+    public static string DescribeFoldedAlternative(StudioRamFoldedAlternativeV1 row)
+    {
+        if (row.Disposition == "CandidateOnly")
+            return $"{row.Selection} · folded CandidateOnly · loop II {row.CertifiedInitiationInterval} enabled edges · parent loop II {row.ParentInitiationInterval}\n" +
+                $"Lowered HWIR {row.LoweredHwirSha256}\nCertificate {row.CertificateSha256} · mapping {row.MappingSha256}";
+        return row.ScheduleRefusal is { } refusal
+            ? $"{row.Selection} · folded {row.Disposition} · {refusal.Outcome} · requested II {refusal.InitiationInterval} · resource minimum {refusal.ResourceMinimumII} · recurrence minimum {refusal.RecurrenceMinimumII?.ToString() ?? "unavailable"}"
+            : $"{row.Selection} · folded {row.Disposition}";
+    }
+
     public static string DescribeSearchV3(StudioRamStructuralReportV3 r,
         StudioRamVariantComparisonV1? comparison = null, string? incompleteReason = null)
     {
