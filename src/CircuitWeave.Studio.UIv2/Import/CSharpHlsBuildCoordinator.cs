@@ -136,6 +136,10 @@ internal static class CSharpHlsBuildCoordinator
         private byte[]? semanticPin;
         public string? CaptureSha256 => frozen?.CaptureSha256;
         internal CSharpHlsProjectCaptureHostReceipt? Receipt => frozen?.HostReceipt;
+        internal StudioBridgeCommitMeasurement? PendingCommitMeasurement
+        {
+            get { lock (gate) return disposed ? null : pendingLease?.CommitMeasurement; }
+        }
 
         internal async Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token,
             CSharpHlsProducerHost.ObservedPin? approvedPrevious = null)

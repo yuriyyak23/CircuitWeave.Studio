@@ -55,6 +55,9 @@ public sealed class RamTargetReviewV1
 {
     public const string SchemaId = "circuitweave.ram-target-review/v1";
     public const int MaximumBytes = 65536;
+    public const int MaximumMeasurementBindingBytes = 8192;
+    private const int MaximumArtifactBytes = 64 * 1024 * 1024;
+    private const int MaximumArtifactSetBytes = 256 * 1024 * 1024;
     public string Schema => SchemaId;
     public string Status => "EvidenceUnavailable";
     public string Verification => "NotRun";
@@ -101,6 +104,15 @@ public sealed class RamTargetReviewV1
         string? MeasurementContextSha256, string InvocationSha256, string[] Artifacts,
         Dictionary<string, decimal> Measurements, string Verification);
 
+    private sealed record ContextBinding(string Schema, string CompilerInvocation, string CandidateSha256,
+        string RunId, string ManifestSha256, string Scope, string Producer, string Target,
+        string ToolSha256, string MeasurementContextSha256, string ConstraintsSha256);
+
+    private sealed record MeasurementManifest(string Schema, string RunId, string Scope, string Producer,
+        string RequestSha256, string SnapshotSha256, string BirSha256, string Selection,
+        string HwirSha256, string RtlSha256, string Target, string ToolSha256,
+        string ConstraintsSha256, string InvocationSha256, string[] Artifacts, Dictionary<string, decimal> Measurements);
+
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -116,6 +128,91 @@ public sealed class RamTargetReviewV1
 
     private static bool Label(string? value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= 256 && !value.Any(char.IsControl);
+
+    /// <summary>Check the original Core v3 binding for a review with a common measurement context.</summary>
+    public void VerifyMeasurementBinding(ReadOnlyMemory<byte> bytes)
+    {
+        if (MeasurementContextSha256 is null || bytes.Length is < 1 or > MaximumMeasurementBindingBytes)
+            throw new InvalidDataException("Invalid RAM measurement binding size or context.");
+        byte[] owned = bytes.ToArray();
+        if (Convert.ToHexStringLower(SHA256.HashData(owned)) != BindingSha256)
+            throw new InvalidDataException("RAM measurement binding differs from the review pin.");
+
+        ContextBinding? binding;
+        try { binding = JsonSerializer.Deserialize<ContextBinding>(owned, Options); }
+        catch (JsonException error) { throw new InvalidDataException("Invalid RAM measurement binding JSON.", error); }
+        if (binding is not { Schema: "circuitweave.ram-evidence-binding/v3", Scope: "Target" } ||
+            binding.CompilerInvocation != CompilerInvocation.ToString("D") || binding.CandidateSha256 != CandidateSha256 ||
+            binding.RunId != RunId || binding.ManifestSha256 != ManifestSha256 || binding.Producer != Producer ||
+            binding.Target != Target || binding.ToolSha256 != ToolSha256 ||
+            binding.MeasurementContextSha256 != MeasurementContextSha256 || binding.ConstraintsSha256 != TargetConstraintsSha256)
+            throw new InvalidDataException("RAM measurement binding differs from the pinned review context or candidate.");
+    }
+
+    /// <summary>Check that the diagnostic values and artifact inventory match the original target manifest.</summary>
+    public void VerifyMeasurementManifest(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > MaximumBytes)
+            throw new InvalidDataException("Invalid RAM measurement manifest size.");
+        byte[] owned = bytes.ToArray();
+        if (Convert.ToHexStringLower(SHA256.HashData(owned)) != ManifestSha256)
+            throw new InvalidDataException("RAM measurement manifest differs from the review pin.");
+
+        MeasurementManifest? manifest;
+        try { manifest = JsonSerializer.Deserialize<MeasurementManifest>(owned, Options); }
+        catch (JsonException error) { throw new InvalidDataException("Invalid RAM measurement manifest JSON.", error); }
+        if (manifest is not { Schema: "circuitweave.ram-external-evidence/v2", Scope: "Target" } ||
+            manifest.RunId != RunId || manifest.Producer != Producer || manifest.Target != Target ||
+            manifest.ToolSha256 != ToolSha256 || manifest.RequestSha256 != Subject.RequestSha256 ||
+            manifest.SnapshotSha256 != Subject.SnapshotSha256 || manifest.BirSha256 != Subject.Physical.BirSha256 ||
+            manifest.Selection != Subject.Physical.Selection || manifest.HwirSha256 != Subject.Physical.HwirSha256 ||
+            manifest.RtlSha256 != Subject.RtlSha256 || manifest.ConstraintsSha256 != TargetConstraintsSha256 ||
+            manifest.InvocationSha256 != InvocationSha256 || manifest.Artifacts is not { } artifacts ||
+            !Artifacts.SequenceEqual(artifacts) || manifest.Measurements is not { } measurements ||
+            measurements.Count != Measurements.Length || Measurements.Any(metric =>
+                !measurements.TryGetValue(metric.Name, out decimal value) || value != metric.Value))
+            throw new InvalidDataException("RAM measurement manifest differs from the diagnostic review.");
+    }
+
+    /// <summary>Hash each selected raw report and require the complete pinned inventory.</summary>
+    public async Task VerifyMeasurementArtifactsAsync(IReadOnlyList<string> paths, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        token.ThrowIfCancellationRequested();
+        if (MeasurementContextSha256 is null || paths.Count != Artifacts.Length)
+            throw new InvalidDataException("Select all original RAM measurement artifacts.");
+
+        var remaining = Artifacts.ToHashSet(StringComparer.Ordinal);
+        var buffer = new byte[64 * 1024];
+        long total = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string path in paths.ToArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Path.IsPathFullyQualified(path))
+                throw new InvalidDataException("A selected RAM measurement artifact requires a full path.");
+
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            long length = file.Length;
+            if (length is < 1 or > MaximumArtifactBytes || (total += length) > MaximumArtifactSetBytes)
+                throw new InvalidDataException("RAM measurement artifacts exceed the byte budget or contain an empty report.");
+
+            while (length > 0)
+            {
+                int count = (int)Math.Min(length, buffer.Length);
+                await file.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                hash.AppendData(buffer.AsSpan(0, count));
+                length -= count;
+            }
+            if (await file.ReadAsync(buffer.AsMemory(0, 1), token).ConfigureAwait(false) != 0 ||
+                !remaining.Remove(Convert.ToHexStringLower(hash.GetHashAndReset())))
+                throw new InvalidDataException("RAM measurement artifact digest does not match an unused inventory pin.");
+        }
+        token.ThrowIfCancellationRequested();
+        if (remaining.Count != 0)
+            throw new InvalidDataException("The selected RAM measurement artifact inventory is incomplete.");
+    }
 
     /// <summary>Compare common diagnostic measurements from separately admitted reviews.
     /// A shared context pin permits different candidate-specific target constraints.</summary>
@@ -146,6 +243,18 @@ public sealed class RamTargetReviewV1
             result.Add(new(left.Name, left.Unit, left.Value, metric.Value));
         }
         return result.ToImmutable();
+    }
+
+    /// <summary>Inspect a diagnostic review against a candidate admitted by the Studio catalog.</summary>
+    public static RamTargetReviewV1 ReadForAdmittedCandidate(ReadOnlyMemory<byte> bytes, string expectedSha256,
+        StudioRamTargetSubject subject, string expectedTargetConstraintsSha256,
+        StudioRamCandidateReviewPin expectedCandidate)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(expectedCandidate);
+        if (!expectedCandidate.MatchesAdmittedSubject(subject))
+            throw new InvalidDataException("RAM target review requires the exact admitted catalog candidate.");
+        return Read(bytes, expectedSha256, subject, expectedTargetConstraintsSha256, expectedCandidate);
     }
 
     /// <summary>Expected digests and candidate identity must come from independent pins.

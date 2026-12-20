@@ -300,6 +300,7 @@ public static partial class CSharpHlsProducerHost
     public sealed class ObservedLease : IDisposable
     {
         public ObservedPin? Pin { get; internal init; }
+        public StudioBridgeCommitMeasurement? CommitMeasurement { get; internal set; }
         private readonly object gate = new();
         private readonly Func<CancellationToken, byte[]> reuse;
         private readonly Action release;
@@ -692,6 +693,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             var outcome = StudioBridgeCommitOutcome.Failed;
             CSharpHlsProducerHost.ObservedPin? confirmedResult = null;
+            CSharpHlsProducerHost.ObservedLease? deliveredLease = null;
             bool delivered = false;
             try
             {
@@ -707,6 +709,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     return CommitCore(capture, requestSha256, reviewed is null ? null :
                         (reviewed.SnapshotSha256, reviewed.CaptureSha256), out confirmedResult, token);
                 }, token);
+                deliveredLease = result;
                 delivered = true;
                 return result;
             }
@@ -744,9 +747,11 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 Interlocked.Add(ref commitTicks, end - start);
                 string? requestPin = requestSha256 is { Length: 64 } && requestSha256.All(char.IsAsciiHexDigit)
                     ? requestSha256.ToLowerInvariant() : null;
-                Volatile.Write(ref latestCommitMeasurement, new StudioBridgeCommitMeasurement(requestPin, outcome,
+                var measurement = new StudioBridgeCommitMeasurement(requestPin, outcome,
                     System.Diagnostics.Stopwatch.GetElapsedTime(start, end), confirmedResult?.Generation, confirmedResult?.LedgerSha256)
-                    { LeaseDelivered = confirmedResult is null ? null : delivered });
+                    { LeaseDelivered = confirmedResult is null ? null : delivered };
+                if (deliveredLease is not null) deliveredLease.CommitMeasurement = measurement;
+                Volatile.Write(ref latestCommitMeasurement, measurement);
             }
         }
 

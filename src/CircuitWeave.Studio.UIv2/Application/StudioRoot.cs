@@ -31,6 +31,11 @@ using CircuitWeave.Studio.WaveformViewers;
 using CircuitWeave.Studio.UIv2.Waveforms;
 using CircuitWeave.Studio.Model.SecureArtifacts;
 using CircuitWeave.Studio.UIv2.Physical;
+using ContentDialog = Microsoft.UI.Xaml.Controls.ContentDialog;
+using ContentDialogButton = Microsoft.UI.Xaml.Controls.ContentDialogButton;
+using ContentDialogResult = Microsoft.UI.Xaml.Controls.ContentDialogResult;
+using RadioButtons = Microsoft.UI.Xaml.Controls.RadioButtons;
+using TextBox = Microsoft.UI.Xaml.Controls.TextBox;
 
 namespace CircuitWeave.Studio.UIv2.Application;
 
@@ -385,6 +390,54 @@ internal sealed class StudioRoot : Component
                     throw new InvalidOperationException("Studio window is unavailable.");
                 var saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, variant.Design, token), token);
                 if (!CanUseCurrentPublication()) return;
+                bool publishSavedFolded = false;
+                if (saved.FoldedParentReportSha256 is not null)
+                {
+                    var foldedRoutes = new RadioButtons { Items = { "Resume", "Publish and export folded RTL", "Recheck export" }, SelectedIndex = 0 };
+                    var foldedRoute = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Saved folded RAM candidate", Content = foldedRoutes,
+                        PrimaryButtonText = "Continue", CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary
+                    };
+                    ContentDialogResult selectedRoute;
+                    using (token.Register(() => window.DispatcherQueue.TryEnqueue(() => foldedRoute.Hide())))
+                        selectedRoute = await foldedRoute.ShowAsync();
+                    if (selectedRoute != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                    if (foldedRoutes.SelectedIndex == 2)
+                    {
+                        await RecheckFoldedPublicationAsync();
+                        return;
+                    }
+                    publishSavedFolded = foldedRoutes.SelectedIndex == 1;
+                }
+
+                async Task RecheckFoldedPublicationAsync()
+                {
+                    var exportPicker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
+                    var exportFolder = await exportPicker.PickSingleFolderAsync();
+                    if (exportFolder is null || !CanUseCurrentPublication()) return;
+                    var exportPin = new TextBox { Header = "Expected folded export SHA-256", MaxLength = 64 };
+                    var confirmExport = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Recheck folded RAM publication", Content = exportPin,
+                        PrimaryButtonText = "Verify", CloseButtonText = "Cancel"
+                    };
+                    using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => confirmExport.Hide()));
+                    if (await confirmExport.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                    string expectedExport = exportPin.Text.Trim().ToLowerInvariant();
+                    if (expectedExport.Length != 64 || !expectedExport.All(char.IsAsciiHexDigitLower) ||
+                        saved.RecordSha256 is not { Length: 64 } parentRecordPin)
+                        throw new InvalidDataException("Valid folded export and parent record SHA-256 pins are required.");
+                    var foldedReceipt = await CSharpHlsProducerHost.ReopenFoldedPublicationAsync(
+                        exportFolder.Path, expectedExport, record, parentRecordPin, token);
+                    if (!CanUseCurrentPublication()) return;
+                    setMessage($"Folded publication rechecked · invocation {foldedReceipt.CompilerInvocation:D} · " +
+                        $"HWIR {foldedReceipt.HwirSha256} · RTL {foldedReceipt.RtlSha256} · " +
+                        $"candidate {foldedReceipt.CandidateSha256} · manifest {foldedReceipt.ManifestSha256} · EvidenceUnavailable · NotRun");
+                }
                 var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
                 if (!CanUseCurrentPublication()) return;
                 if (retained is null)
@@ -402,7 +455,7 @@ internal sealed class StudioRoot : Component
                 bool sharedWriteback = CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved);
                 bool sharedHeaderFusion = CSharpHlsProducerHost.CanResumeSavedSharedHeaderFusionWriteback(saved);
                 var reportedFolded = CSharpHlsProducerHost.TryReadSavedFoldedAlternative(saved);
-                if (dedicatedFullBir || sharedWriteback)
+                if (!publishSavedFolded && (dedicatedFullBir || sharedWriteback))
                 {
                     var previous = _savedWritebackRetry is { } retry && retry.Record == saved.RecordSha256
                         ? retry
@@ -428,7 +481,7 @@ internal sealed class StudioRoot : Component
                     }
                 }
                 (bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact, StudioRamIntent? Intent) requested =
-                    writeback.Stop is null
+                    writeback.Stop is null && !publishSavedFolded
                         ? await HardwareSourceExportDialog.SelectRamResumePolicyAsync(window, saved.Architecture.SharedOpcode, token)
                         : (true, saved.Architecture.SharedOpcode, null, null, true, null);
                 if (!requested.Accepted || !CanUseCurrentPublication()) return;
@@ -445,7 +498,9 @@ internal sealed class StudioRoot : Component
                     writeback.Format == (retainedAlternative.Selection == "dedicated" ? "ram-writeback-v7" : "ram-writeback-v9") &&
                     writeback.Certificate == retainedAlternative.CertificateSha256 && writebackHwir == retainedAlternative.LoweredHwirSha256 &&
                     requestedWritebackReplay?.MemoryMappingSha256 == retainedAlternative.MappingSha256;
-                var intent = exactReportedFolded && writeback.Stop is { } reportedStop
+                var intent = publishSavedFolded
+                    ? await CSharpHlsProducerHost.ResumeSavedFoldedPublicationAsync(record, saved, token)
+                    : exactReportedFolded && writeback.Stop is { } reportedStop
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFoldedAlternativeAsync(record, saved, reportedStop, token), token)
                     : writeback.Stop is { } mappingStop && writeback.Format == "ram-writeback-v7"
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedHeaderFusionMappingAsync(record, saved, mappingStop,
@@ -551,6 +606,19 @@ internal sealed class StudioRoot : Component
                     intent, ApproveRamAsync, token, mode);
                 await using var run = runResult.Run;
                 token.ThrowIfCancellationRequested();
+                if (publishSavedFolded)
+                {
+                    if (!CanUseCurrentPublication() || run is null) return;
+                    var folded = run.FoldedPublication ?? throw new InvalidDataException("Missing verified folded publication.");
+                    var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
+                    var folder = await picker.PickSingleFolderAsync();
+                    if (folder is null || !CanUseCurrentPublication()) return;
+                    string foldedDestination = Path.Combine(folder.Path, "folded-" + folded.ManifestSha256);
+                    string exportPin = await CSharpHlsProducerHost.ExportFoldedPublicationAsync(foldedDestination, run, token);
+                    if (CanUseCurrentPublication()) setMessage($"Folded RAM CandidateOnly · {foldedDestination} · " +
+                        $"Export SHA-256 {exportPin} · candidate {folded.CandidateSha256}");
+                    return;
+                }
                 if (foldedStop is { } selectedStop && selectedFolded is { } retainedFolded)
                 {
                     if (!CanUseCurrentPublication()) return;

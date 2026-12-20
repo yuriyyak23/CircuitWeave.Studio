@@ -20,6 +20,8 @@ internal static class Program
         }
         static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
+        RamMeasurementBindingSmoke.Run(Check);
+
         void Refuses(byte[] manifest, byte[] request, byte[] sourceInventory, byte[] result,
             byte[] handoff, StudioCSharpHlsCandidatePublicationExpectationV1 identity, string name)
         {
@@ -246,7 +248,7 @@ internal static class Program
 
             // The very same bytes that passed the CandidateOnly reader must not
             // acquire producer-receipt authority when attached to a valid ordinary
-            // publication. Use the actual gateway, not a fabricated success result.
+            // publication. Raw receipts are refused before opening the publication.
             OperationTicket wrongRoleTicket = gate.Begin();
             WorkspaceLoadResult wrongRole = await coordinator.PrepareAsync(
                 new WorkspaceLoadRequest(samplePath,
@@ -254,14 +256,11 @@ internal static class Program
                 accepted.Documents, [], wrongRoleTicket.Token);
             Check(wrongRole.Status == WorkspaceLoadStatus.Refused && wrongRole.Prepared is null &&
                 wrongRole.Error is not null &&
-                wrongRole.Error.StartsWith("Core C# HLS receipt rejected:", StringComparison.Ordinal),
+                wrongRole.Error.StartsWith("Raw producer receipts cannot authorize publication.", StringComparison.Ordinal),
                 "caller-pinned candidate handoff cannot be used as a producer receipt");
             Check(wrongRole.RevalidationPath is null &&
-                wrongRole.ObservedPublication is { } observed &&
-                observed.Project.ProjectId == acceptedSession.Project.ProjectId &&
-                observed.ProjectManifestSha256 == acceptedSession.ProjectManifestSha256 &&
-                observed.CSharpHlsProducerReceipt is null && bindingReads == 0,
-                "ordinary sample observation is distinct from producer admission; no binding projection or fallback");
+                wrongRole.ObservedPublication is null && bindingReads == 0,
+                "raw receipt refusal precedes observation, binding projection and fallback");
             Check(ReferenceEquals(accepted.TryRetainAfterUnprepared(
                 accepted.Identity, gate, wrongRoleTicket, wrongRole), accepted),
                 "wrong-role receipt on unchanged current publication retains exact fresh last-good state");

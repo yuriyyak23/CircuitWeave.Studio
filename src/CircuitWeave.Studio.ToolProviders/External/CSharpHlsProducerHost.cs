@@ -87,6 +87,7 @@ public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCh
 }
 internal sealed record CSharpHlsRamWritebackInput(CSharpHlsStopStage Stop, string? CertificateSha256, bool BirBoundSchedule)
 {
+    internal bool PublishFoldedRtl { get; init; }
     internal string? FoldedReportSha256 { get; init; }
     internal string? HwirSha256 { get; init; }
     internal string? ApprovedMemoryMappingSha256 { get; init; }
@@ -471,7 +472,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
         StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat is StudioRamPortLineage.Format or StudioRamStructuralV5.Format or StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2
             ? "ram-structural-v3" : Profile.RamStructuralFormat);
     public string RamApprovalSummary => MemoryBir is { Writeback: { } writeback, PhysicalPlan: { } parent }
-        ? $"{writeback.Format} · {writeback.Stop} · CandidateOnly\nParent HWIR checkpoint {parent.HwirCheckpointSha256}" +
+        ? $"{(writeback.PublishFoldedRtl ? CSharpHlsProducerHost.FoldedPublicationFormat + " · new private publication" : writeback.Format + " · " + writeback.Stop)} · CandidateOnly\nParent HWIR checkpoint {parent.HwirCheckpointSha256}" +
+          (writeback.FoldedReportSha256 is { } report ? $"\nApproved folded search report {report}" : "") +
           (writeback.CertificateSha256 is { } pin ? $"\nApproved replay certificate {pin}" : "") +
           (writeback.HwirSha256 is { } hwir ? $"\nApproved replay HWIR {hwir}" : "") +
           (writeback.ApprovedMemoryMappingSha256 is { } mapping ? $"\nApproved replay memory mapping {mapping}" : "")
@@ -500,7 +502,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public CSharpHlsProducerRunPreviewRamIntent? RamIntent => MemoryBir is { } input
         ? new(input.StopAfterBir, input.RetainBir, input.SharedOpcode, input.Search, input.Budget) { Intent = input.Intent, SearchTimeBudget = input.SearchTimeBudget } : null;
     public string? ScheduleSha256 => Schedule?.Sha256;
-    public CSharpHlsStopStage? StopAfter => MemoryBir?.Writeback?.Stop ??
+    public CSharpHlsStopStage? StopAfter => MemoryBir?.Writeback is { PublishFoldedRtl: true } ? null : MemoryBir?.Writeback?.Stop ??
         (MemoryBir?.RankedPriorities is not null ? CSharpHlsStopStage.Rtl :
         MemoryBir?.Search is not null || MemoryBir?.Intent is not null ? CSharpHlsStopStage.Hwir :
         MemoryBir?.StopAfterBir == true ? CSharpHlsStopStage.Bir : Schedule?.StopAfter);
@@ -653,6 +655,7 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public StudioRamArchitecture? RamArchitecture { get; internal init; }
     public StudioRamLoopWitness? RamLoop { get; internal init; }
     public StudioRamCandidateReviewPin? CandidateReviewPin { get; internal init; }
+    public CSharpHlsFoldedPublicationReceipt? FoldedPublication { get; internal init; }
     internal CSharpHlsStageCheckpoint? RetainedRamBir { get; init; }
     internal CSharpHlsProducerHost.PhysicalRamSelection? RetainedPhysicalPlan { get; init; }
     internal byte[]? RankedReport { get; init; }
@@ -825,6 +828,10 @@ public static partial class CSharpHlsProducerHost
                     : memoryBir.SharedOpcode is not null || writebackParent.Selection is not (null or "dedicated") ||
                       writebackParent.Metrics.SharedOpcode is not null)))
                 throw new InvalidDataException("Certified writeback requires one exact saved RAM plan matching its mode.");
+            if (memoryBir.Writeback is { PublishFoldedRtl: true } folded &&
+                (clockedProfile != "hwp-bounded-ram-1r1w-v1" || folded.Stop != CSharpHlsStopStage.Rtl || folded.FoldedReportSha256 is null ||
+                 folded.ApprovedMemoryMappingSha256 is null || folded.Format is not ("ram-writeback-v7" or "ram-writeback-v9")))
+                throw new InvalidDataException("Final folded publication requires the exact reported mapping replay.");
             if (memoryBir.SavedPlan?.RankedReportSha256 is not null && !memoryBir.PublishRanking ||
                 memoryBir.PublishRanking && (memoryBir is not
                     { RankedReport.Length: > 0 and <= 8388608, RankedReportSha256.Length: 64,
@@ -1158,6 +1165,8 @@ public static partial class CSharpHlsProducerHost
                 previewDigest = HashText($"{previewDigest}\nmemory-bir-snapshot-v1\n{boundMemorySnapshot}");
             if (memoryBir.Writeback is { } writeback)
             {
+                if (writeback.PublishFoldedRtl)
+                    previewDigest = HashText($"{previewDigest}\n{FoldedPublicationFormat}\nrequire-missing-manifest");
                 previewDigest = HashText($"{previewDigest}\n{writeback.Format}\n{writeback.Stop}\n{writeback.CertificateSha256}");
                 if (writeback.HwirSha256 is { } hwir)
                     previewDigest = HashText($"{previewDigest}\nram-writeback-replay-hwir-{writeback.ReplayHwirVersion}\n{hwir}");
@@ -1676,6 +1685,12 @@ public static partial class CSharpHlsProducerHost
             return new(false, checkpoint) { SavedPlan = plan.Physical, SharedOpcode = plan.Row.Metrics.SharedOpcode,
                 Writeback = template with { Stop = stop } };
         }
+
+        public CSharpHlsMemoryBirInput ResumeFoldedPublication(CSharpHlsStageCheckpoint checkpoint)
+        {
+            var replay = ResumeFolded(checkpoint, CSharpHlsStopStage.Rtl);
+            return replay with { Writeback = replay.Writeback! with { PublishFoldedRtl = true } };
+        }
     }
 
     public static async Task<RamExplorationRun> ExploreRamAsync(CSharpHlsProducerRunPreview preview,
@@ -1944,8 +1959,10 @@ public static partial class CSharpHlsProducerHost
                 guestArgs.AddRange(["--resume-schedule", savedSchedule.StageKey]);
             if (preview.MemoryBir?.Writeback is { } writeback)
             {
-                guestArgs.AddRange(["--result-format", writeback.Format, "--stop-after",
-                    writeback.Stop.ToString().ToLowerInvariant()]);
+                if (writeback.PublishFoldedRtl)
+                    guestArgs.AddRange(["--result-format", FoldedPublicationFormat, "--require-missing-manifest", "true"]);
+                else
+                    guestArgs.AddRange(["--result-format", writeback.Format, "--stop-after", writeback.Stop.ToString().ToLowerInvariant()]);
                 if (writeback.Stop == CSharpHlsStopStage.Rtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
                 if (writeback.CertificateSha256 is { } pin) guestArgs.AddRange(["--writeback-certificate-sha256", pin]);
                 if (writeback.HwirSha256 is { } hwir) guestArgs.AddRange(["--writeback-hwir-sha256", hwir]);
@@ -2000,7 +2017,7 @@ public static partial class CSharpHlsProducerHost
                 if (schedule.CompareForwarding) guestArgs.AddRange(["--compare-forwarding", "both"]);
                 if (schedule.EmitRtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             }
-            if (preview.ClockedProfile is not null && preview.StopAfter is null)
+            if (preview.ClockedProfile is not null && preview.StopAfter is null && preview.MemoryBir?.Writeback is null)
                 guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
             if (preview.UsesRamStructuralGraph)
             {
@@ -2113,6 +2130,17 @@ public static partial class CSharpHlsProducerHost
             }
             if (preview.MemoryBir?.Writeback is { } writebackCapability)
             {
+                if (writebackCapability.PublishFoldedRtl)
+                {
+                    var foldedProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    foldedProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", FoldedPublicationFormat]);
+                    var foldedResponse = await InvokeCoreAsync(foldedProbe, true).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (foldedResponse.ExitCode != 0 || foldedResponse.OutputTruncated)
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                            "Pinned Core did not advertise final folded publication.");
+                    ValidateFoldedPublicationCapability(foldedResponse.StandardOutput);
+                }
                 var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", writebackCapability.Format]);
                 var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
@@ -3061,6 +3089,7 @@ public static partial class CSharpHlsProducerHost
             string? atomicReceiptSha256 = null;
             string? constraintsSha256 = null;
             string? guestPublication;
+            CSharpHlsFoldedPublicationReceipt? foldedPublication = null;
             using var approvedEnvelope = preview.Schedule is null && preview.ClockedProfile is null ? null :
                 JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             JsonElement approved = approvedEnvelope?.RootElement ?? default;
@@ -3077,7 +3106,11 @@ public static partial class CSharpHlsProducerHost
             }
             byte[] compilationBytes = rankedResult?.Compilation ?? process.StandardOutput;
             using var scalarResponse = approvedEnvelope is null ? ParseScalarCompilation(process.StandardOutput) : null;
-            if (scalarResponse is not null)
+            if (preview.MemoryBir?.Writeback is { PublishFoldedRtl: true })
+            {
+                guestPublication = "/output/workspace/studio.project.json";
+            }
+            else if (scalarResponse is not null)
             {
                 (receiptBytes, guestPublication, atomicReceiptSha256) = ReadCompilationResultResponse(scalarResponse.RootElement,
                     preview.RequestSha256, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256,
@@ -3110,6 +3143,10 @@ public static partial class CSharpHlsProducerHost
             OutputFile manifest = outputFiles.SingleOrDefault(file => file.RelativePath == "studio.project.json") ??
                 throw new InvalidDataException("Core producer did not publish studio.project.json.");
             using var publicationDocument = ParseInspectedManifest(outputFiles);
+            if (preview.MemoryBir is { Writeback: { PublishFoldedRtl: true } finalReplay, PhysicalPlan: { } finalParent })
+                foldedPublication = await ReadFoldedPublicationAsync(process.StandardOutput, preview, finalReplay,
+                    finalParent, approved, manifestPath, manifest, outputFiles, publicationDocument.RootElement,
+                    cancellationToken).ConfigureAwait(false);
             await ValidateStructuralGraphModeAsync(manifestPath, outputFiles, publicationDocument.RootElement,
                 preview.UsesProducerStructuralGraph ? preview.Profile.StudioGraphFormat : null,
                 preview.UsesProducerStructuralGraph && preview.Schedule is not null,
@@ -3135,7 +3172,7 @@ public static partial class CSharpHlsProducerHost
                     preview.Schedule?.ResumeCheckpoint is null ? null : preview.Schedule,
                     preview.MemoryBir?.ResumeCheckpoint, preview.MemoryBir?.SharedOpcode, rankedResult,
                     preview.Schedule?.FixedBindingV4 == true, preview.MemoryBir?.PublishCandidateReviewPin == true).ConfigureAwait(false);
-            if (preview.MemoryBir?.PhysicalPlan is { } stagedPlan)
+            if (foldedPublication is null && preview.MemoryBir?.PhysicalPlan is { } stagedPlan)
             {
                 var identity = preview.MemoryBir.StructuralIdentity;
                 string? portSchedule = ValidateCheckpointAllocation(stagedPlan.ArchitectureManifest,
@@ -3143,7 +3180,7 @@ public static partial class CSharpHlsProducerHost
                 if (identity is not null && portSchedule != identity.ScheduleSha256)
                     throw new InvalidDataException("Published allocation differs from the approved RAM port schedule.");
             }
-            if (preview.MemoryBir?.PhysicalPlan is { } approvedPlan &&
+            if (foldedPublication is null && preview.MemoryBir?.PhysicalPlan is { } approvedPlan &&
                 (validatedEvidence?.Architecture is not { } rebuilt || validatedEvidence.Loop is null ||
                  rebuilt.SnapshotSha256 != approvedPlan.SnapshotSha256 || rebuilt.RamBirSha256 != approvedPlan.Metrics.BirSha256 ||
                  rebuilt.Metrics != approvedPlan.Metrics ||
@@ -3223,12 +3260,12 @@ public static partial class CSharpHlsProducerHost
                 transitionResult = CSharpHlsTransitionResultReader.Read(process.ExitCode,
                     compilationBytes, provenanceBytes, expectedTransition);
             }
-            if (preview.MemoryBir?.PhysicalPlan is not null && transitionResult is not
+            if (foldedPublication is null && preview.MemoryBir?.PhysicalPlan is not null && transitionResult is not
                 { PublicationStatus: StudioCSharpHlsTransitionPublicationStatus.CandidateOnly,
                   ManagedRtl: StudioCSharpHlsTransitionRtlReport.ManagedCandidateReported, RtlSha256.Length: 64 })
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.PublicationFailed,
                     "Selected HWIR has no admitted RTL candidate publication.");
-            if ((preview.MemoryBir?.SelectedPlan?.RankedRtlSha256 ?? preview.MemoryBir?.SavedPlan?.SavedRtlSha256 ??
+            if (foldedPublication is null && (preview.MemoryBir?.SelectedPlan?.RankedRtlSha256 ?? preview.MemoryBir?.SavedPlan?.SavedRtlSha256 ??
                  preview.MemoryBir?.StructuralIdentity?.RtlSha256) is { } expectedRtl &&
                 !EqualDigest(expectedRtl, transitionResult?.RtlSha256 ?? ""))
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.PublicationFailed,
@@ -3257,10 +3294,10 @@ public static partial class CSharpHlsProducerHost
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
                 RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
-                    CandidateReviewPin = validatedEvidence?.CandidateReviewPin,
-                    RetainedRamBir = retainedRamBir, RetainedPhysicalPlan = preview.MemoryBir?.PhysicalPlan,
+                    CandidateReviewPin = validatedEvidence?.CandidateReviewPin, FoldedPublication = foldedPublication,
+                    RetainedRamBir = retainedRamBir, RetainedPhysicalPlan = foldedPublication is null ? preview.MemoryBir?.PhysicalPlan : null,
                     RankedReport = ranking?.RankedReport,
-                    RetainedComparison = ranking is null && preview.MemoryBir is { PhysicalPlan: { } retainedPhysical } retainedMemory &&
+                    RetainedComparison = foldedPublication is null && ranking is null && preview.MemoryBir is { PhysicalPlan: { } retainedPhysical } retainedMemory &&
                         (retainedPhysical.PublicationFormat == "ram-compilation-v2" ||
                          retainedPhysical.PublicationFormat == "compilation-v1" &&
                          (retainedMemory.SelectedPlan?.FoldedWriteback is not null ||
@@ -3923,9 +3960,9 @@ public static partial class CSharpHlsProducerHost
     }
 
     private static Dictionary<string, string> ValidateCompilationInventory(OutputFile manifest,
-        IReadOnlyList<OutputFile> outputFiles, JsonElement publication, JsonElement result)
+        IReadOnlyList<OutputFile> outputFiles, JsonElement publication, JsonElement result, string snapshotField = "studioSnapshot")
     {
-        string snapshot = result.GetProperty("studioSnapshot").GetString()!;
+        string snapshot = result.GetProperty(snapshotField).GetString()!;
         if (snapshot is not { Length: 64 } || !snapshot.All(char.IsAsciiHexDigitLower) ||
             !EqualDigest(manifest.Sha256, result.GetProperty("manifestSha256").GetString()!) ||
             publication.TryGetProperty("snapshotDigest", out var manifestSnapshot) &&

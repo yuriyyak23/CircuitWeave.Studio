@@ -61,7 +61,56 @@ internal static class HardwareSourceExportDialog
             string expected = ReadPin(reviewPin.Text);
             string constraints = ReadPin(constraintsPin.Text);
             byte[] bytes = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(path, RamTargetReviewV1.MaximumBytes, token);
-            return Current() ? await Task.Run(() => RamTargetReviewV1.Read(bytes, expected, selected, constraints, pin), token) : null;
+            if (!Current()) return null;
+            var admitted = await Task.Run(() => RamTargetReviewV1.ReadForAdmittedCandidate(bytes, expected,
+                selected, constraints, pin), token);
+            if (!Current()) return null;
+            if (admitted.MeasurementContextSha256 is not null)
+            {
+                if (await ShowAsync(new ContentDialog
+                {
+                    XamlRoot = root, Title = "Select measurement binding",
+                    Content = "Select the separate Core v3 measurement binding for this review.",
+                    PrimaryButtonText = "Select file", CloseButtonText = "Cancel"
+                }) != ContentDialogResult.Primary || !Current()) return null;
+                var bindingPicker = new FileOpenPicker(owner.AppWindow.Id);
+                bindingPicker.FileTypeFilter.Add(".json");
+                string? bindingPath = (await bindingPicker.PickSingleFileAsync())?.Path;
+                if (bindingPath is null || !Current()) return null;
+                byte[] binding = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(bindingPath,
+                    RamTargetReviewV1.MaximumMeasurementBindingBytes, token);
+                if (!Current()) return null;
+                await Task.Run(() => admitted.VerifyMeasurementBinding(binding), token);
+                if (!Current()) return null;
+                if (await ShowAsync(new ContentDialog
+                {
+                    XamlRoot = root, Title = "Select target manifest",
+                    Content = "Select the original target manifest for this review.",
+                    PrimaryButtonText = "Select file", CloseButtonText = "Cancel"
+                }) != ContentDialogResult.Primary || !Current()) return null;
+                var manifestPicker = new FileOpenPicker(owner.AppWindow.Id);
+                manifestPicker.FileTypeFilter.Add(".json");
+                string? manifestPath = (await manifestPicker.PickSingleFileAsync())?.Path;
+                if (manifestPath is null || !Current()) return null;
+                byte[] manifest = await CSharpHlsProjectCaptureDraft.ReadPinnedInputAsync(
+                    manifestPath, RamTargetReviewV1.MaximumBytes, token);
+                if (!Current()) return null;
+                await Task.Run(() => admitted.VerifyMeasurementManifest(manifest), token);
+                if (!Current()) return null;
+                if (await ShowAsync(new ContentDialog
+                {
+                    XamlRoot = root, Title = "Select measurement reports",
+                    Content = "Select exactly the raw report files pinned by this review.",
+                    PrimaryButtonText = "Select files", CloseButtonText = "Cancel"
+                }) != ContentDialogResult.Primary || !Current()) return null;
+                var reportPicker = new FileOpenPicker(owner.AppWindow.Id);
+                reportPicker.FileTypeFilter.Add("*");
+                var reports = await reportPicker.PickMultipleFilesAsync();
+                if (!Current() || reports is null || reports.Count == 0) return null;
+                string[] reportPaths = reports.Select(file => file.Path).ToArray();
+                await admitted.VerifyMeasurementArtifactsAsync(reportPaths, token);
+            }
+            return Current() ? admitted : null;
         }
         var review = await ReadAsync(subject, candidate);
         if (review is null || !Current()) return;
@@ -400,14 +449,15 @@ internal static class HardwareSourceExportDialog
         return (search, budget);
     }
 
-    internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop)> SelectFoldedReplayAsync(
-        Window window, StudioRamFoldedAlternativeV1 alternative, CancellationToken token)
+    internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop, bool PublishReview)> SelectFoldedReplayAsync(
+        Window window, StudioRamFoldedAlternativeV1 alternative, CancellationToken token, bool allowPublication = false)
     {
         token.ThrowIfCancellationRequested();
         var routes = new RadioButtons { Header = "Selected RAM implementation" };
         routes.Items.Add("Resume the original HWIR for publication review");
         routes.Items.Add("Replay folded HWIR candidate");
         routes.Items.Add("Replay folded RTL candidate");
+        if (allowPublication) routes.Items.Add("Publish folded RTL candidate with review identity");
         routes.SelectedIndex = 0;
         var dialog = new ContentDialog
         {
@@ -417,19 +467,19 @@ internal static class HardwareSourceExportDialog
             {
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
                 Text = RamArchitecturePresentation.DescribeFoldedAlternative(alternative) +
-                    "\nFolded replay requires a separate execution approval. Publication NotRun."
+                    "\nFolded replay requires a separate execution approval. Publication requires explicit selection."
             } } },
             PrimaryButtonText = "Review selected route", CloseButtonText = "Cancel"
         };
         using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
-            return (false, null);
+            return (false, null, false);
         return (true, routes.SelectedIndex switch
         {
             1 => CSharpHlsStopStage.Hwir,
             2 => CSharpHlsStopStage.Rtl,
             _ => null
-        });
+        }, routes.SelectedIndex == 3 && allowPublication);
     }
 
     internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop, string? Certificate, string? Hwir, string? Format, string? Mapping)> SelectSavedWritebackAsync(
@@ -1604,6 +1654,7 @@ internal static class HardwareSourceExportDialog
             }
             finally
             {
+                var commitMeasurement = projectSnapshot.PendingCommitMeasurement;
                 try { await projectSnapshot.FinishRetentionAsync(accepted); }
                 catch (Exception failure) { ReportCleanup(failure); }
                 var current = CSharpHlsProducerHost.LastConfirmedPin ?? projectSnapshot.PreviousPin;
@@ -1636,6 +1687,13 @@ internal static class HardwareSourceExportDialog
                           $"Ledger {current.LedgerSha256 ?? "EvidenceUnavailable"} · generation {current.Generation?.ToString() ?? "unavailable"}\n" +
                           (accepted ? "Studio accepted the publication." :
                               "Studio kept the previous workspace. Reopen with independently approved HB project pins before replay."));
+                    if (revisionFailure is null && (!CSharpHlsProducerHost.RequiresProjectReopen || refreshedAfterRejection) &&
+                        current is { Generation: { } generation, LedgerSha256: { } ledger } &&
+                        commitMeasurement is { Outcome: StudioBridgeCommitOutcome.Committed, LeaseDelivered: true,
+                            RequestSha256: { } request } && commitMeasurement.ConfirmedGeneration == generation &&
+                        commitMeasurement.ConfirmedLedgerSha256 == ledger)
+                        retentionNotice.Text += FormattableString.Invariant(
+                            $"\nMeasured HB commit and lease delivery · {commitMeasurement.Elapsed.TotalMilliseconds:F3} ms · request {request}");
                     operationHistory.Add(retentionNotice.Text);
                 }
             }
@@ -2659,8 +2717,44 @@ internal static class HardwareSourceExportDialog
                         var selected = selectedPlan.Row;
                         if (run.CanResumeFolded && run.FoldedSearch?.Alternatives.Single(row => row.Selection == selected.Selection) is { } folded)
                         {
-                            var replay = await SelectFoldedReplayAsync(window, folded, actionToken);
+                            var replay = await SelectFoldedReplayAsync(window, folded, actionToken, allowPublication: true);
                             if (!replay.Accepted || Retired() || actionToken.IsCancellationRequested) return;
+                            if (replay.PublishReview)
+                            {
+                                allocation = RamArchitecturePresentation.DescribeFoldedAlternative(folded) +
+                                    $"\nFinal RTL publication with candidate review identity · certificate {folded.CertificateSha256} · HWIR {folded.LoweredHwirSha256} · mapping {folded.MappingSha256}";
+                                intent = run.ResumeFoldedPublication(checkpoint!);
+                                var published = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request,
+                                    intent, Approve, actionToken, requestedMode, captureReceipt);
+                                await using var foldedPublication = published.Run;
+                                if (Retired() || actionToken.IsCancellationRequested) return;
+                                if (foldedPublication?.FoldedPublication is not { } receipt)
+                                    throw new InvalidDataException("Core returned no verified folded publication receipt.");
+                                if (receipt.CertificateSha256 != folded.CertificateSha256 ||
+                                    receipt.HwirSha256 != folded.LoweredHwirSha256 ||
+                                    receipt.MemoryMappingSha256 != folded.MappingSha256)
+                                    throw new InvalidDataException("Folded publication differs from the retained search pins.");
+                                var folderPicker = new FolderPicker(window.AppWindow.Id);
+                                var folder = await folderPicker.PickSingleFolderAsync();
+                                if (folder is null || Retired() || actionToken.IsCancellationRequested) return;
+                                string destination = Path.Combine(folder.Path, "folded-" + receipt.ManifestSha256);
+                                string exportSha256 = await CSharpHlsProducerHost.ExportFoldedPublicationAsync(destination, foldedPublication, actionToken);
+                                if (Retired() || actionToken.IsCancellationRequested) return;
+                                string result = $"Folded RAM candidate saved\nDirectory {destination}\nExport SHA-256 {exportSha256}\nManifest {receipt.ManifestSha256}\n" +
+                                    $"Candidate {receipt.CandidateSha256}\n" +
+                                    $"Certificate {receipt.CertificateSha256}\nHWIR {receipt.HwirSha256}\nMapping {receipt.MemoryMappingSha256}\nRTL {receipt.RtlSha256}";
+                                var savedPublication = new ContentDialog
+                                {
+                                    XamlRoot = ((FrameworkElement)window.Content).XamlRoot, Title = "Folded RAM publication · CandidateOnly",
+                                    Content = new TextBox { Text = result, IsReadOnly = true, AcceptsReturn = true,
+                                        TextWrapping = TextWrapping.Wrap, MaxHeight = 360 },
+                                    CloseButtonText = "Close"
+                                };
+                                coreStageActivity.Text = "Folded RAM · Candidate publication exported";
+                                using (actionToken.Register(() => window.DispatcherQueue.TryEnqueue(() => savedPublication.Hide())))
+                                    await savedPublication.ShowAsync();
+                                return;
+                            }
                             if (replay.Stop is { } stop)
                             {
                                 var foldedIntent = run.ResumeFolded(checkpoint!, stop);

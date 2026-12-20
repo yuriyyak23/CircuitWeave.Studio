@@ -493,6 +493,13 @@ public static partial class CSharpHlsProducerHost
         return input with { Writeback = input.Writeback! with { FoldedReportSha256 = current.FoldedParentReportSha256 } };
     }
 
+    public static async Task<CSharpHlsMemoryBirInput> ResumeSavedFoldedPublicationAsync(string recordPath,
+        CSharpHlsSavedRamVariant saved, CancellationToken token)
+    {
+        var replay = await ResumeSavedFoldedAlternativeAsync(recordPath, saved, CSharpHlsStopStage.Rtl, token).ConfigureAwait(false);
+        return replay with { Writeback = replay.Writeback! with { PublishFoldedRtl = true } };
+    }
+
     private static bool HasSavedRegisterBankWritebackLoop(CSharpHlsSavedRamVariant saved) =>
         saved is { RecordSha256: not null, BirCheckpointSha256: not null, RankedReportSha256: null,
             Architecture.ArchitectureCheckpointSha256: not null, Architecture.HwirCheckpointSha256: not null } &&

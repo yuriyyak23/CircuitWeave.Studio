@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/SavedDesignVariants.cs" Link="UIv2/SavedDesignVariants.cs" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="UIv2/StageId.cs" />
