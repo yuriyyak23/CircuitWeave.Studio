@@ -69,7 +69,7 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
             (format switch
             {
                 "scalar-stage-v2" => stop is "bir" or "architecture" or "schedule" or "hwir" or "rtl",
-                "scalar-mapping-v3" => stop is "schedule" or "hwir" or "rtl",
+                "scalar-mapping-v3" or "scalar-mapping-v4" => stop is "schedule" or "hwir" or "rtl",
                 "elastic-v2" => stop == "rtl",
                 "transition-stage-v1" => stop is "hwir" or "rtl",
                 _ => false
@@ -145,7 +145,7 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
                 mapping.Add($"{op.Id} · {op.LogicalValue} → {op.PhysicalNode} · {op.Resource}[{op.Instance}] · issue {op.Issue} · ready {op.Ready} · occupancy {op.Occupancy} · unit II {op.IssueInterval}");
             }
         }
-        if (format == "scalar-mapping-v3")
+        if (format is "scalar-mapping-v3" or "scalar-mapping-v4")
         {
             if (composition is null)
             {
@@ -166,9 +166,18 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
                     data.AsSpan().SequenceEqual(row.GetProperty("bindingsBase64").GetBytesFromBase64()));
                 using var compositionDoc = JsonDocument.Parse(data, options);
                 var c = compositionDoc.RootElement;
-                var observation = CSharpHlsScalarMappingV3.ReadHistorical(c, composition, request, snapshot,
-                    Pin(row, "birId"), scalarKeys!);
+                var stageHashes = scalarKeys!.Select(key => key.Sha256).ToArray();
+                var observation = format == "scalar-mapping-v4"
+                    ? CSharpHlsScalarMappingV3.ReadHistoricalV4(c, composition, request, snapshot, Pin(row, "birId"), stageHashes)
+                    : CSharpHlsScalarMappingV3.ReadHistorical(c, composition, request, snapshot, Pin(row, "birId"), stageHashes);
                 Require(observation is not null);
+                if (format == "scalar-mapping-v4")
+                {
+                    Require(observation!.ReportedHwirSha256 == hwir &&
+                        (observation.ReportedInstancePathId is not null) == (hwir is not null));
+                    if (hwir is not null)
+                        mapping.Add($"Declared HWIR {hwir} · path {observation.ReportedInstancePathId} · historical binding only");
+                }
                 foreach (var root in c.GetProperty("roots").EnumerateArray())
                 {
                     token.ThrowIfCancellationRequested();
@@ -179,7 +188,9 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
                 foreach (var item in observation!.Rows)
                 {
                     token.ThrowIfCancellationRequested();
-                    mapping.Add($"{item.InstancePathId} · {item.LogicalNodeId} → {item.PhysicalResourceId} · port {item.PortId ?? "—"} · issue {item.StartCycle} · latency {item.LatencyCycles} · occupancy {item.OccupancyCycles} · historical structure only");
+                    string certified = format == "scalar-mapping-v4"
+                        ? $" · certified {item.CertifiedResourceId}[{item.CertifiedResourceInstance}]" : "";
+                    mapping.Add($"{item.RootId ?? item.InstancePathId} · {item.LogicalNodeId} → {item.PhysicalResourceId}{certified} · port {item.PortId ?? "—"} · issue {item.StartCycle} · latency {item.LatencyCycles} · occupancy {item.OccupancyCycles} · historical structure only");
                 }
             }
         }

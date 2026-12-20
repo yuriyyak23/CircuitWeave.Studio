@@ -7,6 +7,188 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 
 public static partial class CSharpHlsProducerHost
 {
+    private static ImmutableArray<StudioRamWritebackAccessPin> ReadWritebackMappingAccesses(
+        ReadOnlyMemory<byte> birPayload, StudioRamAllocation allocation, CancellationToken token)
+    {
+        _ = ReadSharedWritebackBankImages(birPayload, allocation, token);
+        using var document = JsonDocument.Parse(birPayload, PartialStageJson);
+        var input = document.RootElement;
+        if (input.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
+            input = input.GetProperty("Input");
+        byte[] boundary = input.GetProperty("Boundary").GetBytesFromBase64();
+        using var decoded = JsonDocument.Parse(boundary, new JsonDocumentOptions { MaxDepth = 48, AllowDuplicateProperties = false });
+        var root = decoded.RootElement;
+        var targets = root.GetProperty("memoryTargets").EnumerateArray().ToArray();
+        var banks = allocation.Banks.ToDictionary(bank => bank.Target, bank => bank.Ordinal, StringComparer.Ordinal);
+        var phases = allocation.ControlPhases.ToDictionary(phase => phase.Block, phase => phase.Phase, StringComparer.Ordinal);
+        var backing = targets.ToDictionary(target => target.GetProperty("id").GetString()!,
+            target => target.GetProperty("backingRegionId").GetString() ?? throw new InvalidDataException("Missing backing identity."), StringComparer.Ordinal);
+        var rows = new List<StudioRamWritebackAccessPin>();
+        var identities = new HashSet<(int, int, int)>();
+        foreach (var effect in root.GetProperty("memoryOperations").EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            string target = effect.GetProperty("targetId").GetString() ?? throw new InvalidDataException("Missing memory target.");
+            string block = effect.GetProperty("blockId").GetString() ?? throw new InvalidDataException("Missing memory block.");
+            if (!banks.TryGetValue(target, out int bank) || !phases.TryGetValue(block, out int phase) || !backing.TryGetValue(target, out string? region))
+                throw new InvalidDataException("Missing memory mapping identity.");
+            int order = effect.GetProperty("order").GetInt32();
+            if (order < 0 || !identities.Add((bank, phase, order))) throw new InvalidDataException("Duplicate memory mapping access.");
+            StudioRamWritebackSourceOrigin? origin = null;
+            if (effect.TryGetProperty("origin", out var source) && source.ValueKind != JsonValueKind.Null)
+                origin = new(source.GetProperty("path").GetString()!, source.GetProperty("start").GetInt32(),
+                    source.GetProperty("length").GetInt32(), source.GetProperty("sourceSha256").GetString()!);
+            var output = effect.GetProperty("outputVersion");
+            rows.Add(new(bank, phase, order, region, effect.GetProperty("inputVersion").GetInt32(),
+                output.ValueKind == JsonValueKind.Null ? null : output.GetInt32(), origin));
+        }
+        return [.. rows.OrderBy(row => row.Bank).ThenBy(row => row.Phase).ThenBy(row => row.Order)];
+    }
+
+    private static ImmutableArray<StudioRamWritebackPhiTransfer> ReadHeaderFusionTransfers(
+        ReadOnlyMemory<byte> birPayload, StudioRamAllocation allocation, int header, int latch, CancellationToken token)
+    {
+        _ = ReadSharedWritebackBankImages(birPayload, allocation, token);
+        using var document = JsonDocument.Parse(birPayload, PartialStageJson);
+        var input = document.RootElement;
+        if (input.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
+            input = input.GetProperty("Input");
+        byte[] boundary = input.GetProperty("Boundary").GetBytesFromBase64();
+        using var decoded = JsonDocument.Parse(boundary, new JsonDocumentOptions
+            { MaxDepth = 48, AllowDuplicateProperties = false });
+        var root = decoded.RootElement;
+        var body = root.GetProperty("body");
+        var blocks = body.GetProperty("blocks");
+        if (header < 1 || latch < 1 || header > blocks.GetArrayLength() ||
+            latch > blocks.GetArrayLength() || header == latch)
+            throw new InvalidDataException("Invalid header fusion phases.");
+        var phases = new Dictionary<string, int>(StringComparer.Ordinal);
+        var predecessors = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        var definitions = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        for (int i = 0; i < blocks.GetArrayLength(); i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var block = blocks[i];
+            string id = block.GetProperty("id").GetString() ?? throw new InvalidDataException("Missing block ID.");
+            if (!phases.TryAdd(id, i + 1)) throw new InvalidDataException("Duplicate block ID.");
+            predecessors.Add(id, []);
+            var values = new HashSet<string>(StringComparer.Ordinal);
+            definitions.Add(id, values);
+            foreach (var instruction in block.GetProperty("instructions").EnumerateArray())
+                if (instruction.GetProperty("result").GetString() is not { Length: > 0 } value || !values.Add(value))
+                    throw new InvalidDataException("Invalid scalar definition.");
+        }
+        for (int i = 0; i < blocks.GetArrayLength(); i++)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (string target in new[] { blocks[i].GetProperty("trueTarget").GetString(),
+                         blocks[i].GetProperty("falseTarget").GetString() }.OfType<string>())
+                if (!predecessors.TryGetValue(target, out var incoming) || !incoming.Add(i + 1))
+                    throw new InvalidDataException("Invalid CFG predecessor.");
+        }
+        string headerId = allocation.ControlPhases[header - 1].Block;
+        if (allocation.ControlPhases[header - 1].FalseTarget is null ||
+            allocation.ControlPhases[header - 1].TrueTarget is null)
+            throw new InvalidDataException("Header must have two successors.");
+        if (allocation.ControlPhases[latch - 1].TrueTarget != headerId ||
+            allocation.ControlPhases[latch - 1].FalseTarget is not null)
+            throw new InvalidDataException("Invalid latch edge.");
+        foreach (var effect in root.GetProperty("memoryOperations").EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (effect.GetProperty("blockId").GetString() is not { } id || !phases.ContainsKey(id))
+                throw new InvalidDataException("Unknown memory effect block.");
+            if (id == headerId) throw new InvalidDataException("Header fusion cannot move memory effects.");
+            if (effect.GetProperty("kind").GetString() == "read" &&
+                (effect.GetProperty("resultValueId").GetString() is not { Length: > 0 } value ||
+                 !definitions[id].Add(value)))
+                throw new InvalidDataException("Invalid memory read definition.");
+        }
+        var arguments = body.GetProperty("blockArguments");
+        if (arguments.GetArrayLength() > 1024) throw new InvalidDataException("Too many block arguments.");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var rows = new List<(int Consumer, string Id, int Ordinal, Dictionary<int, string> Incoming)>();
+        int ordinal = 0;
+        foreach (var argument in arguments.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            string? id = argument.GetProperty("id").GetString();
+            string? block = argument.GetProperty("blockId").GetString();
+            if (string.IsNullOrEmpty(id) || id.Length > 1024 || !ids.Add(id) ||
+                block is null || !phases.TryGetValue(block, out int consumer) || !definitions[block].Add(id))
+                throw new InvalidDataException("Invalid block argument identity.");
+            var incoming = new Dictionary<int, string>();
+            foreach (var pair in argument.GetProperty("incomingByPredecessor").EnumerateArray())
+            {
+                if (pair.GetProperty("key").GetString() is not { } prior ||
+                    !phases.TryGetValue(prior, out int producer) || !predecessors[block].Contains(producer) ||
+                    pair.GetProperty("value").GetString() is not { Length: > 0 } value ||
+                    !incoming.TryAdd(producer, value))
+                    throw new InvalidDataException("Invalid block argument predecessor.");
+            }
+            if (incoming.Count != predecessors[block].Count)
+                throw new InvalidDataException("Incomplete block argument predecessors.");
+            rows.Add((consumer, id, ordinal++, incoming));
+        }
+        string entry = body.GetProperty("entryBlock").GetString() ?? throw new InvalidDataException("Missing entry block.");
+        if (!definitions.TryGetValue(entry, out var entryValues) || entry == headerId)
+            throw new InvalidDataException("Invalid header fusion entry.");
+        foreach (var commit in root.GetProperty("stateCommits").EnumerateArray())
+            foreach (var read in commit.GetProperty("reads").EnumerateArray())
+                if (read.GetProperty("value").GetString() is not { Length: > 0 } value || !entryValues.Add(value))
+                    throw new InvalidDataException("Invalid state read definition.");
+        var headerBlock = blocks[header - 1];
+        var incomingHeader = predecessors[headerId];
+        if (incomingHeader.Count != 2 || !incomingHeader.Contains(latch) ||
+            headerBlock.GetProperty("terminatorKind").GetString() != "conditionalBranch" ||
+            headerBlock.GetProperty("returnValues").GetArrayLength() != 0 ||
+            headerBlock.GetProperty("condition").GetString() is not { } condition ||
+            headerBlock.GetProperty("instructions").GetArrayLength() is < 1 or > 16)
+            throw new InvalidDataException("Unsupported header fusion branch.");
+        foreach (var selector in root.GetProperty("selectors").EnumerateArray())
+            if (selector.GetProperty("blockId").GetString() is not { } selected || selected == headerId)
+                throw new InvalidDataException("Header fusion cannot move result selectors.");
+        foreach (var commit in root.GetProperty("stateCommits").EnumerateArray())
+            foreach (var selector in commit.GetProperty("write").GetProperty("incoming").EnumerateArray())
+                if (selector.GetProperty("blockId").GetString() is not { } selected || selected == headerId)
+                    throw new InvalidDataException("Header fusion cannot move state commits.");
+        var available = rows.Where(r => r.Consumer == header).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        bool comparison = false;
+        var positions = new HashSet<int>();
+        foreach (var instruction in headerBlock.GetProperty("instructions").EnumerateArray()
+                     .OrderBy(i => i.GetProperty("effectOrder").GetInt32()))
+        {
+            token.ThrowIfCancellationRequested();
+            string? opcode = instruction.GetProperty("opcode").GetString();
+            bool isComparison = opcode is "equal" or "notEqual" or "lessThan" or "lessThanOrEqual" or
+                "greaterThan" or "greaterThanOrEqual";
+            var type = instruction.GetProperty("type");
+            string? result = instruction.GetProperty("result").GetString();
+            if ((!isComparison && opcode is not ("constant" or "copy" or "convert" or "add" or "subtract" or
+                    "bitwiseAnd" or "bitwiseOr" or "bitwiseXor" or "logicalNot")) ||
+                type.GetProperty("width").GetInt32() is < 1 or > 64 ||
+                !positions.Add(instruction.GetProperty("effectOrder").GetInt32()) ||
+                instruction.GetProperty("operands").EnumerateArray().Any(o =>
+                    o.GetString() is not { } operand || !available.Contains(operand)) ||
+                result is null || !available.Add(result))
+                throw new InvalidDataException("Unsupported header scalar instruction.");
+            if (result == condition)
+                comparison = isComparison && type.GetProperty("isBoolean").GetBoolean();
+        }
+        if (!comparison) throw new InvalidDataException("Unresolved header fusion predicate.");
+        var transfers = ImmutableArray.CreateBuilder<StudioRamWritebackPhiTransfer>();
+        foreach (var row in rows.OrderBy(r => r.Consumer).ThenBy(r => r.Id, StringComparer.Ordinal))
+        foreach (var pair in row.Incoming.OrderBy(p => p.Key))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!definitions[allocation.ControlPhases[pair.Key - 1].Block].Contains(pair.Value) ||
+                transfers.Count >= 16384)
+                throw new InvalidDataException("Invalid block argument value or transfer bound.");
+            transfers.Add(new(pair.Key, row.Consumer, row.Ordinal));
+        }
+        return transfers.ToImmutable();
+    }
+
     private static ImmutableHashSet<(int Phase, int Order)> ReadFullBirOperations(
         ReadOnlyMemory<byte> birPayload, StudioRamAllocation allocation, int header, int latch, CancellationToken token)
     {

@@ -54,6 +54,7 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
             schedule.ResumeCheckpoint is not null || schedule.ResumeSchedule is not null ||
             schedule.TemporalEdges is not null || schedule.TemporalTimeoutSeconds is not null ||
             schedule.Elastic is not null || schedule.ElasticReplay is not null || schedule.ElasticParent is not null ||
+            schedule.ScalarMappingV3 || schedule.ScalarMappingV4 || schedule.FixedBindingV4 ||
             schedule.CompareForwarding || schedule.RetainSchedule ||
             schedule.StopAfter is { } stop && stop != request.Stop ||
             schedule.EmitRtl != (request.Stop == CSharpHlsStopStage.Rtl))
@@ -73,8 +74,11 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
             if (!root.TryGetProperty("requestSha256", out var pin) || pin.ValueKind != JsonValueKind.String ||
                 !pin.ValueEquals(request.RequestSha256))
                 throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Pinned schedule belongs to a different request.");
+            if (!HasScheduleRows(root, "timing", 128) || !HasScheduleRows(root, "resources", 32))
+                throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Fixed schedule timing or resource inventory is missing or exceeds the Core bounds.");
             bool hasCertificate = root.TryGetProperty("certificate", out var certificate) && certificate.ValueKind == JsonValueKind.Object;
-            if (schema.ValueEquals("circuitweave.retained-schedule/v1") ? !hasCertificate :
+            if (schema.ValueEquals("circuitweave.retained-schedule/v1") ?
+                !hasCertificate || !HasScheduleRows(certificate, "assignments", 128) :
                 certificate.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
                 throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Schedule certificate does not match the selected schema.");
         }
@@ -84,6 +88,11 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
         }
         token.ThrowIfCancellationRequested();
         return approvedBytes;
+
+        static bool HasScheduleRows(JsonElement owner, string name, int maximum) =>
+            owner.TryGetProperty(name, out var rows) && rows.ValueKind == JsonValueKind.Array &&
+            rows.GetArrayLength() > 0 && rows.GetArrayLength() <= maximum &&
+            rows.EnumerateArray().All(row => row.ValueKind == JsonValueKind.Object);
     }
 
     internal BridgeRetentionException Refusal(ScalarResumeRequest request, CancellationToken token)
@@ -105,6 +114,17 @@ public sealed class BridgeRetentionException(BridgeRetentionStatus status, strin
     : IOException($"HB {status} · {message}", inner)
 {
     public BridgeRetentionStatus Status { get; } = status;
+}
+
+public readonly record struct StudioBridgeCommitMeasurements(long Committed, long StaleOrRefused,
+    long Canceled, long CommitUnknown, long Failed, long ElapsedStopwatchTicks);
+
+public enum StudioBridgeCommitOutcome { Committed, StaleOrRefused, Canceled, CommitUnknown, Failed }
+
+public sealed record StudioBridgeCommitMeasurement(string? RequestSha256, StudioBridgeCommitOutcome Outcome,
+    TimeSpan Elapsed, long? ConfirmedGeneration, string? ConfirmedLedgerSha256)
+{
+    public bool? LeaseDelivered { get; init; }
 }
 
 internal interface IBridgeVariantSession
@@ -378,6 +398,16 @@ public static partial class CSharpHlsProducerHost
 /// Operations are synchronous SDK calls and must be made off the UI dispatcher.</summary>
 public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 {
+    private static long committedCount, refusedCount, canceledCount, unknownCount, failedCount, commitTicks;
+    private static StudioBridgeCommitMeasurement? latestCommitMeasurement;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public static StudioBridgeCommitMeasurement? LatestCommitMeasurement => Volatile.Read(ref latestCommitMeasurement);
+
+    public static StudioBridgeCommitMeasurements CommitMeasurements => new(
+        Interlocked.Read(ref committedCount), Interlocked.Read(ref refusedCount),
+        Interlocked.Read(ref canceledCount), Interlocked.Read(ref unknownCount),
+        Interlocked.Read(ref failedCount), Interlocked.Read(ref commitTicks));
     private static bool ValidRevision(CoreHlsProjectPinV1 revision, string projectId, CoreHlsWorkspaceTrustV1 trust) =>
         revision.Schema == CoreHlsCaptureEngineV1.ProjectPinSchema && revision.ProjectId == projectId &&
         revision.LedgerSha256 is { Length: 64 } ledger && ledger.All(char.IsAsciiHexDigitLower) &&
@@ -595,25 +625,44 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             if (approved is null || acquireCurrent is null)
                 throw new BridgeRetentionException(BridgeRetentionStatus.AuthorityUnavailable, "No approved project reuse pins.");
             token.ThrowIfCancellationRequested();
-            var current = acquireCurrent(token);
-            using var inputs = current.Inputs;
-            var input = context(approved.Project.CaptureSha256, approved.RequestSha256);
+            // Until the temporary run has been released and the authoritative head
+            // reread, the old confirmation remains historical and replay stays closed.
+            requiresReopen = true;
             try
             {
-                var revision = workspace.bridge.ReadProjectPin(sourceId, token);
-                if (!ValidRevision(revision, sourceId, workspace.bridge.WorkspaceTrust) ||
-                    revision.Retention != approved.Project)
-                    throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Approved project revision provenance is unavailable or changed.");
-                var request = workspace.bridge.ReopenProjectRequest(revision, approved, current.Selection, inputs, input,
-                    requireFreshCscEvidence: false, token: token);
-                using var bound = workspace.Admit(request, approved.Project.CaptureSha256, null, token);
-                if (bound.RequestSha256 != approved.RequestSha256 || bound.SnapshotSha256 != approved.Project.SnapshotSha256)
-                    throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Reopened request or snapshot differs.");
+                var current = acquireCurrent(token);
+                byte[] bytes;
+                CoreHlsProjectPinV1 observed;
+                using (var inputs = current.Inputs)
+                {
+                    var input = context(approved.Project.CaptureSha256, approved.RequestSha256);
+                    var revision = workspace.bridge.ReadProjectPin(sourceId, token);
+                    if (!ValidRevision(revision, sourceId, workspace.bridge.WorkspaceTrust) ||
+                        revision.Retention != approved.Project)
+                        throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Approved project revision provenance is unavailable or changed.");
+                    var request = workspace.bridge.ReopenProjectRequest(revision, approved, current.Selection, inputs, input,
+                        requireFreshCscEvidence: false, token: token);
+                    using (var bound = workspace.Admit(request, approved.Project.CaptureSha256, null, token))
+                    {
+                        if (bound.RequestSha256 != approved.RequestSha256 || bound.SnapshotSha256 != approved.Project.SnapshotSha256)
+                            throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Reopened request or snapshot differs.");
+                        bytes = request.RequestBytes.ToArray();
+                    }
+                    // Reopen and release can each advance the ledger. Only the
+                    // authenticated head observed after release is current here.
+                    observed = workspace.bridge.ReadProjectPin(sourceId, token);
+                    if (!ValidRevision(observed, sourceId, workspace.bridge.WorkspaceTrust) || observed.Retention != approved.Project)
+                        throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                            "Approved project changed while releasing the reopened run. Reopen with independently approved pins.");
+                    inputs.CheckLive();
+                    token.ThrowIfCancellationRequested();
+                }
+                token.ThrowIfCancellationRequested();
                 confirmed = new(sourceId, approved.Project.SnapshotSha256, approved.Project.CaptureSha256,
                     approved.Project.CompilerGraphSha256)
-                    { LedgerSha256 = revision.LedgerSha256, Generation = revision.Generation };
+                    { LedgerSha256 = observed.LedgerSha256, Generation = observed.Generation };
                 requiresReopen = false;
-                return (request.RequestBytes.ToArray(), bound.CaptureSha256, bound.RequestSha256);
+                return (bytes, approved.Project.CaptureSha256, approved.RequestSha256);
             }
             catch (CoreHlsReuseException error)
             {
@@ -634,27 +683,78 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         public CSharpHlsProducerHost.ObservedLease ReplaceObserved(CSharpHlsProjectCaptureRun capture, string requestSha256,
             CSharpHlsProducerHost.ObservedPin previous, CancellationToken token)
         {
-            if (previous.ProjectId != sourceId)
-                throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Project authority changed.");
             return CommitObserved(capture, requestSha256, previous, token);
         }
 
         private CSharpHlsProducerHost.ObservedLease CommitObserved(CSharpHlsProjectCaptureRun capture, string requestSha256,
-            CSharpHlsProducerHost.ObservedPin? reviewed, CancellationToken token) =>
-            SerializeProjectUpdate(() =>
+            CSharpHlsProducerHost.ObservedPin? reviewed, CancellationToken token)
+        {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var outcome = StudioBridgeCommitOutcome.Failed;
+            CSharpHlsProducerHost.ObservedPin? confirmedResult = null;
+            bool delivered = false;
+            try
             {
-                // Reopen can replace the reviewed approval even when the capture
-                // digest repeats. Check the original identity inside the update lane.
-                if (!ReferenceEquals(reviewed, confirmed))
-                    throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
-                        "The reviewed HB pin was superseded. Review the current project before replacement.");
-                return CommitCore(capture, requestSha256, reviewed is null ? null :
-                    (reviewed.SnapshotSha256, reviewed.CaptureSha256), token);
-            }, token);
+                if (reviewed is not null && reviewed.ProjectId != sourceId)
+                    throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "Project authority changed.");
+                var result = SerializeProjectUpdate(() =>
+                {
+                    // Reopen can replace the reviewed approval even when the capture
+                    // digest repeats. Check the original identity inside the update lane.
+                    if (!ReferenceEquals(reviewed, confirmed))
+                        throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
+                            "The reviewed HB pin was superseded. Review the current project before replacement.");
+                    return CommitCore(capture, requestSha256, reviewed is null ? null :
+                        (reviewed.SnapshotSha256, reviewed.CaptureSha256), out confirmedResult, token);
+                }, token);
+                delivered = true;
+                return result;
+            }
+            catch (OperationCanceledException) when (confirmedResult is null && token.IsCancellationRequested)
+            {
+                outcome = StudioBridgeCommitOutcome.Canceled;
+                Interlocked.Increment(ref canceledCount);
+                throw;
+            }
+            catch (BridgeRetentionException error) when (confirmedResult is null && error.Status == BridgeRetentionStatus.CommitUnknown)
+            {
+                outcome = StudioBridgeCommitOutcome.CommitUnknown;
+                Interlocked.Increment(ref unknownCount);
+                throw;
+            }
+            catch (BridgeRetentionException error) when (confirmedResult is null && error.Status == BridgeRetentionStatus.StaleOrRefused)
+            {
+                outcome = StudioBridgeCommitOutcome.StaleOrRefused;
+                Interlocked.Increment(ref refusedCount);
+                throw;
+            }
+            catch
+            {
+                if (confirmedResult is null) Interlocked.Increment(ref failedCount);
+                throw;
+            }
+            finally
+            {
+                long end = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (confirmedResult is not null)
+                {
+                    outcome = StudioBridgeCommitOutcome.Committed;
+                    Interlocked.Increment(ref committedCount);
+                }
+                Interlocked.Add(ref commitTicks, end - start);
+                string? requestPin = requestSha256 is { Length: 64 } && requestSha256.All(char.IsAsciiHexDigit)
+                    ? requestSha256.ToLowerInvariant() : null;
+                Volatile.Write(ref latestCommitMeasurement, new StudioBridgeCommitMeasurement(requestPin, outcome,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(start, end), confirmedResult?.Generation, confirmedResult?.LedgerSha256)
+                    { LeaseDelivered = confirmedResult is null ? null : delivered });
+            }
+        }
 
         private CSharpHlsProducerHost.ObservedLease CommitCore(CSharpHlsProjectCaptureRun capture, string requestSha256,
-            (string Snapshot, string Capture)? expected, CancellationToken token)
+            (string Snapshot, string Capture)? expected, out CSharpHlsProducerHost.ObservedPin? confirmedResult,
+            CancellationToken token)
         {
+            confirmedResult = null;
             token.ThrowIfCancellationRequested();
             if (requiresReopen)
                 throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
@@ -738,6 +838,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     project.CaptureSha256, project.CompilerGraphSha256)
                     { LedgerSha256 = committed.LedgerSha256, Generation = committed.Generation };
                 confirmed = acceptedPin;
+                confirmedResult = acceptedPin;
                 return bound.TransferLease(project, requestSha256, capture.HostReceipt, input, AcquireDeployment, acceptedPin);
             }
             catch { bound.Dispose(); throw; }
@@ -1096,18 +1197,63 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         var current = bridge.GetCompilerStageRoots(project, token).ToHashSet();
         if (roots.Any(root => root is not { WorkspaceOwned: true } || !current.Contains(root)))
             throw new InvalidDataException("Selection is outside the retained project.");
-        var receipt = bridge.RetainPhysicalVariant(project, variantProjectId, roots, token);
+        CoreHlsVariantRetentionV1 receipt;
+        try { receipt = bridge.RetainPhysicalVariant(project, variantProjectId, roots, token); }
+        catch (CoreHlsAdvanceUncertainException error)
+        {
+            try
+            {
+                var method = bridge.GetType().GetMethod("ReconcilePhysicalVariant",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance, null,
+                    [typeof(CoreHlsAdvanceUncertainException), typeof(CancellationToken)], null);
+                if (method?.ReturnType != typeof(CoreHlsVariantRetentionV1) || method.ContainsGenericParameters ||
+                    !method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(
+                        new[] { typeof(CoreHlsAdvanceUncertainException), typeof(CancellationToken) }))
+                    throw new MissingMethodException("Physical variant reconciliation is unavailable.");
+                var reconcile = method.CreateDelegate<Func<CoreHlsAdvanceUncertainException, CancellationToken,
+                    CoreHlsVariantRetentionV1>>(bridge);
+                // Reconciliation can establish ownership after cancellation. Return the
+                // confirmed receipt so the caller can release it through its normal path.
+                using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                receipt = reconcile(error, recovery.Token);
+                if (!MatchesVariantReceipt(receipt, project, variantProjectId, roots))
+                    throw new InvalidDataException("Reconciled physical variant receipt differs from the request.");
+            }
+            catch (Exception reconciliationError) when (reconciliationError is not OutOfMemoryException)
+            {
+                throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                    $"Physical variant {variantProjectId} retention is unconfirmed at proposed generation " +
+                    $"{error.ProposedGeneration}, ledger {error.ProposedLedgerSha256}.",
+                    new AggregateException(error, reconciliationError));
+            }
+        }
+        // The SDK retains the source identity under the new project ID and returns
+        // the selected workspace-owned roots. Admit only that exact receipt.
+        if (!MatchesVariantReceipt(receipt, project, variantProjectId, roots))
+            throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                $"Physical variant {variantProjectId} has no matching retention receipt.");
         return new(receipt.Source, receipt.Variant.ProjectId, receipt.RetentionId, receipt.Roots.ToImmutableArray());
     }
 
     private CoreHlsVariantRetentionV1 Rebind(VariantIdentity selection, CancellationToken token)
     {
         if (selection.RetentionId == Guid.Empty || selection.Roots.IsDefaultOrEmpty || selection.Roots.Length > 256 ||
+            selection.Roots.Distinct().Count() != selection.Roots.Length ||
             selection.Roots.Any(root => root is not { WorkspaceOwned: true }))
             throw new InvalidDataException("Incomplete retained variant identity.");
-        return bridge.ReacquirePhysicalVariant(selection.Source, selection.VariantProjectId,
+        var receipt = bridge.ReacquirePhysicalVariant(selection.Source, selection.VariantProjectId,
             selection.RetentionId, selection.Roots, token);
+        if (receipt.RetentionId != selection.RetentionId ||
+            !MatchesVariantReceipt(receipt, selection.Source, selection.VariantProjectId, selection.Roots))
+            throw new InvalidDataException("HardwareBridge returned a different retained variant identity.");
+        return receipt;
     }
+
+    private static bool MatchesVariantReceipt(CoreHlsVariantRetentionV1 receipt,
+        CoreHlsProjectRetentionV1 source, string variantProjectId, IReadOnlyList<CoreHlsCompilerStageRootV1> roots) =>
+        receipt.Source == source && receipt.Variant == (source with { ProjectId = variantProjectId }) &&
+        receipt.RetentionId != Guid.Empty && receipt.Roots.Count == roots.Count &&
+        receipt.Roots.All(root => root is { WorkspaceOwned: true }) && roots.ToHashSet().SetEquals(receipt.Roots);
 
     public CoreHlsProjectRetentionV1 Reacquire(VariantIdentity selection, CancellationToken token) =>
         Rebind(selection, token).Variant;

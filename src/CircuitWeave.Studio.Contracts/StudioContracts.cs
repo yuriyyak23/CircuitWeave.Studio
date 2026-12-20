@@ -41,7 +41,11 @@ public sealed record StudioGraphNode(
     string Id, string DisplayName, StudioGraphNodeKind Kind,
     string? ModuleId = null, string? Width = null,
     StudioSourceLocation? Source = null,
-    IReadOnlyDictionary<string, string>? Properties = null);
+    IReadOnlyDictionary<string, string>? Properties = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, string>? DeclaredClockAndReset { get; init; }
+}
 
 public sealed record StudioGraphEdge(
     string Id, string FromId, string ToId,

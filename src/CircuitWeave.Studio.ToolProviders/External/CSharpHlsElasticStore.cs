@@ -1,4 +1,3 @@
-using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Model.SecureArtifacts;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -10,14 +9,15 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 /// compilation. Byte integrity alone grants no retained ownership.</summary>
 internal static class CSharpHlsElasticStore
 {
+    private static readonly JsonDocumentOptions Strict = new() { MaxDepth = 32, AllowDuplicateProperties = false };
+
     internal static string ParentAddress(CSharpHlsStageCheckpoint entry, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (entry.Bytes.Length is < 1 or > 32 * 1024 * 1024 ||
+        if (entry.Bytes.Length is < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes ||
             Convert.ToHexStringLower(SHA256.HashData(entry.Bytes.Span)) != entry.Sha256)
             throw new InvalidDataException("Elastic checkpoint address mismatch.");
-        var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
-        using var outer = JsonDocument.Parse(entry.Bytes, options);
+        using var outer = JsonDocument.Parse(entry.Bytes, Strict);
         var root = outer.RootElement;
         if (!root.GetProperty("Schema").ValueEquals("circuitweave.compiler-stage-manifest/v1") ||
             root.GetProperty("Graph").GetProperty("Keys").GetArrayLength() != 7)
@@ -26,12 +26,64 @@ internal static class CSharpHlsElasticStore
         token.ThrowIfCancellationRequested();
         if (!root.GetProperty("PayloadSha256").ValueEquals(Convert.ToHexStringLower(SHA256.HashData(payload))))
             throw new InvalidDataException("Elastic payload digest mismatch.");
-        using var inner = JsonDocument.Parse(payload, options);
+        using var inner = JsonDocument.Parse(payload, Strict);
         if (!inner.RootElement.GetProperty("Schema").ValueEquals("circuitweave.elastic-checkpoint/v1") ||
             inner.RootElement.GetProperty("CoreCheckpointSha256").GetString() is not { Length: 64 } pin ||
             !pin.All(char.IsAsciiHexDigitLower) || pin == entry.Sha256)
             throw new InvalidDataException("Missing or invalid Elastic RTL parent address.");
         return pin;
+    }
+
+    // Both manifests have already been checked against the selected addresses
+    // and stage keys. Bind the report to their actual artifact and sidecar bytes.
+    internal static void RequireResult(CSharpHlsStageObservation result, byte[] checkpoint, ReadOnlyMemory<byte> parent,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (result.Elastic is not { RtlParent: { } rtlParent } elastic)
+            throw new InvalidDataException("Missing retained Elastic result or RTL parent.");
+        using var envelope = OpenPayload(checkpoint);
+        using var parentPayload = OpenPayload(parent);
+        JsonElement saved = envelope.RootElement;
+        JsonElement core = parentPayload.RootElement;
+        if (!saved.GetProperty("Schema").ValueEquals("circuitweave.elastic-checkpoint/v1") ||
+            !saved.GetProperty("CoreCheckpointSha256").ValueEquals(rtlParent.Sha256) ||
+            !saved.GetProperty("ArchitectureSha256").ValueEquals(elastic.ArchitectureSha256) ||
+            !saved.GetProperty("WrapperModule").ValueEquals(elastic.Module) ||
+            saved.GetProperty("OutputStages").GetInt32() != elastic.OutputStages ||
+            Hash(saved.GetProperty("Wrapper")) != elastic.WrapperSha256 ||
+            Hash(core.GetProperty("Hwir")) != result.HwirSha256 ||
+            Hash(core.GetProperty("Rtl")) != result.RtlSha256)
+            throw new InvalidDataException("Elastic result differs from the retained wrapper or RTL parent.");
+
+        byte[] retainedSidecar = saved.GetProperty("Sidecar").GetBytesFromBase64();
+        if (!elastic.Replayed)
+        {
+            if (!retainedSidecar.AsSpan().SequenceEqual(elastic.Handshake.Span))
+                throw new InvalidDataException("Elastic result differs from the retained handshake.");
+        }
+        else
+        {
+            // Replay emits a new invocation but preserves the rest of the handshake.
+            using var retained = JsonDocument.Parse(retainedSidecar, Strict);
+            using var reported = JsonDocument.Parse(elastic.Handshake, Strict);
+            JsonElement prior = retained.RootElement;
+            JsonElement current = reported.RootElement;
+            Guid original = prior.GetProperty("invocation").GetGuid();
+            if (original == Guid.Empty || original == result.Invocation ||
+                prior.EnumerateObject().Count() != current.EnumerateObject().Count() ||
+                prior.EnumerateObject().Any(field => field.Name != "invocation" &&
+                    (!current.TryGetProperty(field.Name, out var value) || !JsonElement.DeepEquals(field.Value, value))))
+                throw new InvalidDataException("Elastic replay changed the retained handshake or invocation.");
+        }
+        token.ThrowIfCancellationRequested();
+
+        static JsonDocument OpenPayload(ReadOnlyMemory<byte> manifest)
+        {
+            using var document = JsonDocument.Parse(manifest, Strict);
+            return JsonDocument.Parse(document.RootElement.GetProperty("Payload").GetBytesFromBase64(), Strict);
+        }
+        static string Hash(JsonElement artifact) => Convert.ToHexStringLower(SHA256.HashData(artifact.GetBytesFromBase64()));
     }
 
     internal static async Task<byte[]> ReadAsync(string stageStoreRoot, string pin,
@@ -41,12 +93,16 @@ internal static class CSharpHlsElasticStore
         if (pin is not { Length: 64 } || !pin.All(char.IsAsciiHexDigitLower))
             throw new InvalidDataException("Invalid Core stage address.");
         using var tree = StudioSecureFileTree.Open(stageStoreRoot);
-        var reference = new StudioArtifactReference(pin, StudioArtifactKind.CandidateRunProvenance,
-            pin + ".cw-stage", pin);
-        var verified = await new StudioSecureArtifactReader().ReadFromTreeAsync(tree, reference,
-            StudioSecureArtifactReader.HardMaximumBytes, token).ConfigureAwait(false);
+        await using var file = tree.OpenRegularRead(pin + ".cw-stage");
+        long length = file.Length;
+        if (length is < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes)
+            throw new InvalidDataException("Core stage entry exceeds its byte budget.");
+        byte[] bytes = new byte[(int)length];
+        await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (file.ReadByte() != -1 || Convert.ToHexStringLower(SHA256.HashData(bytes)) != pin)
+            throw new InvalidDataException("Core stage entry differs from its address.");
         token.ThrowIfCancellationRequested();
-        using var doc = JsonDocument.Parse(verified.Content, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        using var doc = JsonDocument.Parse(bytes, Strict);
         var root = doc.RootElement;
         var keys = root.GetProperty("Graph").GetProperty("Keys");
         if (!root.GetProperty("Schema").ValueEquals("circuitweave.compiler-stage-manifest/v1") ||
@@ -63,6 +119,6 @@ internal static class CSharpHlsElasticStore
                 throw new InvalidDataException("Checkpoint lineage differs from the Core result.");
         }
         token.ThrowIfCancellationRequested();
-        return verified.Content.ToArray();
+        return bytes;
     }
 }

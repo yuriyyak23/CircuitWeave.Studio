@@ -1,15 +1,16 @@
 namespace CircuitWeave.Studio.Integration;
 
 /// <summary>
-/// Observes ONLY the stable studio.project.json pointer. Writes to staging, artifacts,
-/// temporary names and unrelated metadata are not commits. Never starts any process.
+/// Observes the stable studio.project.json pointer and optional exact package files.
+/// Never starts any process.
 /// Existing ArtifactsChanged event/constructor remain available to the WinUI consumer.
 /// </summary>
 public sealed class StudioProjectWatcher : IDisposable
 {
-    private readonly FileSystemWatcher _watcher;
+    private readonly FileSystemWatcher[] _watchers;
     private readonly object _gate = new();
     private readonly string _manifestPath;
+    private readonly Dictionary<string, HashSet<string>> _trackedNamesByDirectory;
     private readonly TimeSpan _debounce;
     private CancellationTokenSource? _pending;
     private bool _disposed;
@@ -21,6 +22,12 @@ public sealed class StudioProjectWatcher : IDisposable
         : this(projectPath, TimeSpan.FromMilliseconds(150)) { }
 
     public StudioProjectWatcher(string projectPath, TimeSpan debounce)
+        : this(projectPath, [], debounce) { }
+
+    public StudioProjectWatcher(string projectPath, IReadOnlyList<string> additionalExactPaths)
+        : this(projectPath, additionalExactPaths, TimeSpan.FromMilliseconds(150)) { }
+
+    public StudioProjectWatcher(string projectPath, IReadOnlyList<string> additionalExactPaths, TimeSpan debounce)
     {
         if (debounce < TimeSpan.Zero || debounce > TimeSpan.FromSeconds(30))
             throw new ArgumentOutOfRangeException(nameof(debounce));
@@ -28,38 +35,89 @@ public sealed class StudioProjectWatcher : IDisposable
         _manifestPath = Path.GetFullPath(projectPath);
         if (Path.GetFileName(_manifestPath) != "studio.project.json")
             throw new ArgumentException("Only studio.project.json can be watched.", nameof(projectPath));
-        string folder = Path.GetDirectoryName(_manifestPath)
-                     ?? throw new ArgumentException("Project path has no directory.", nameof(projectPath));
-        _watcher = new FileSystemWatcher(folder)
+        if (additionalExactPaths is null)
+            throw new ArgumentNullException(nameof(additionalExactPaths));
+        if (additionalExactPaths.Count > 8)
+            throw new ArgumentOutOfRangeException(nameof(additionalExactPaths), "At most eight additional files can be watched.");
+        _ = Path.GetDirectoryName(_manifestPath)
+            ?? throw new ArgumentException("Project path has no directory.", nameof(projectPath));
+        _trackedNamesByDirectory = new(OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        AddTracked(_manifestPath);
+        foreach (string additionalPath in additionalExactPaths)
         {
-            IncludeSubdirectories = false,
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size |
-                           NotifyFilters.FileName | NotifyFilters.CreationTime,
-            Filter = "*",
-            EnableRaisingEvents = false
-        };
-        _watcher.Changed += Changed;
-        _watcher.Created += Changed;
-        _watcher.Renamed += Renamed;
-        _watcher.Deleted += Changed;
-        _watcher.Error += Error;
-        _watcher.EnableRaisingEvents = true;
+            if (string.IsNullOrWhiteSpace(additionalPath) || !Path.IsPathFullyQualified(additionalPath))
+                throw new ArgumentException("Additional watched files must have absolute paths.", nameof(additionalExactPaths));
+            string fullPath = Path.GetFullPath(additionalPath);
+            if (string.Equals(fullPath, _manifestPath, OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) continue;
+            AddTracked(fullPath);
+        }
+        var watchers = new List<FileSystemWatcher>(_trackedNamesByDirectory.Count);
+        try
+        {
+            foreach (string watchedDirectory in _trackedNamesByDirectory.Keys)
+                watchers.Add(CreateWatcher(watchedDirectory));
+            _watchers = watchers.ToArray();
+        }
+        catch
+        {
+            foreach (FileSystemWatcher watcher in watchers)
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Changed -= Changed;
+                watcher.Created -= Changed;
+                watcher.Renamed -= Renamed;
+                watcher.Deleted -= Changed;
+                watcher.Error -= Error;
+                watcher.Dispose();
+            }
+            throw;
+        }
+
+        void AddTracked(string fullPath)
+        {
+            string parent = Path.GetDirectoryName(fullPath)
+                ?? throw new ArgumentException("Watched path has no directory.", nameof(additionalExactPaths));
+            if (!_trackedNamesByDirectory.TryGetValue(parent, out var names))
+                _trackedNamesByDirectory.Add(parent, names = new HashSet<string>(
+                    OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
+            names.Add(Path.GetFileName(fullPath));
+        }
+
+        FileSystemWatcher CreateWatcher(string watchedDirectory)
+        {
+            var watcher = new FileSystemWatcher(watchedDirectory)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size |
+                               NotifyFilters.FileName | NotifyFilters.CreationTime,
+                Filter = "*",
+                EnableRaisingEvents = false
+            };
+            watcher.Changed += Changed;
+            watcher.Created += Changed;
+            watcher.Renamed += Renamed;
+            watcher.Deleted += Changed;
+            watcher.Error += Error;
+            watcher.EnableRaisingEvents = true;
+            return watcher;
+        }
     }
 
     private void Changed(object sender, FileSystemEventArgs args)
     {
-        if (IsManifest(args.Name)) Schedule();
+        if (IsTracked(sender, args.Name)) Schedule();
     }
 
     private void Renamed(object sender, RenamedEventArgs args)
     {
-        if (IsManifest(args.Name) || IsManifest(args.OldName)) Schedule();
+        if (IsTracked(sender, args.Name) || IsTracked(sender, args.OldName)) Schedule();
     }
 
-    private static bool IsManifest(string? name) =>
-        string.Equals(name, "studio.project.json",
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase
-                                        : StringComparison.Ordinal);
+    private bool IsTracked(object sender, string? name) =>
+        name is not null && sender is FileSystemWatcher watcher &&
+        _trackedNamesByDirectory.TryGetValue(watcher.Path, out var names) && names.Contains(name);
 
     private void Error(object sender, ErrorEventArgs args)
         => PublishFault(args.GetException());
@@ -176,13 +234,16 @@ public sealed class StudioProjectWatcher : IDisposable
             pending = _pending;
             _pending = null;
         }
-        _watcher.EnableRaisingEvents = false;
-        _watcher.Changed -= Changed;
-        _watcher.Created -= Changed;
-        _watcher.Renamed -= Renamed;
-        _watcher.Deleted -= Changed;
-        _watcher.Error -= Error;
-        _watcher.Dispose();
+        foreach (FileSystemWatcher watcher in _watchers)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Changed -= Changed;
+            watcher.Created -= Changed;
+            watcher.Renamed -= Renamed;
+            watcher.Deleted -= Changed;
+            watcher.Error -= Error;
+            watcher.Dispose();
+        }
         try { pending?.Cancel(); }
         catch (ObjectDisposedException) { }
     }

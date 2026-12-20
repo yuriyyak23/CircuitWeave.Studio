@@ -97,6 +97,8 @@ public static partial class CSharpHlsProducerHost
         var keys = ReadElasticKeys(row, Pin("coreArchitectureId"));
         string checkpoint = Pin("checkpointSha256");
         string parent = Pin("coreCheckpointSha256");
+        Require(!replayed || preview.Schedule?.ElasticParent is { } approvedParent &&
+            parent == approvedParent.Sha256);
         byte[] handshake = row.GetProperty("handshakeBase64").GetBytesFromBase64();
         Require(EqualDigest(Convert.ToHexString(SHA256.HashData(handshake)), Pin("handshakeSha256")));
         using var doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });

@@ -35,6 +35,7 @@ internal static class SavedRamVariants
             if (!string.Equals(saved.Receipt.ManifestSha256, design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                 RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
                 saved.PhysicalPins != design.RamPhysicalPins ||
+                !saved.ValidatedLocalCheckpointSha256s.SequenceEqual(design.RamValidatedLocalCheckpointSha256s) ||
                 saved.RankedReportSha256 != design.RankedReportSha256 ||
                 saved.PinnedComparison?.Rows[0].ConstraintsSha256 != design.PinnedRamComparison?.Rows[0].ConstraintsSha256 ||
                 !CSharpHlsVariantPin.SameLocator(saved.BridgePin, design.RamRetentionLocator) ||
@@ -46,6 +47,7 @@ internal static class SavedRamVariants
                 saved.Architecture.RequestSha256 != design.RamArchitecture.RequestSha256 ||
                 saved.Architecture.SnapshotSha256 != design.RamArchitecture.SnapshotSha256 ||
                 saved.Result.ScheduleSha256 != design.ScheduleSha256 ||
+                design.PortScheduleSha256 is { } portSchedule && saved.PortScheduleSha256 != portSchedule ||
                 saved.Result.TransactionCompletion != design.RamCompletion ||
                 !string.Equals(saved.BirCheckpointSha256, design.RamBirCheckpointSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The RAM variant changed. Refresh the comparison.");
@@ -88,7 +90,8 @@ internal static class SavedRamVariants
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
             ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256,
             ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256, ram.RankedSummary,
-            ram.PinnedComparison, ram.RetainedComparisonConstraintsSha256, ram.PortMapping) };
+            ram.PinnedComparison, ram.RetainedComparisonConstraintsSha256, ram.PortMapping, ram.PortScheduleSha256,
+            ram.ValidatedLocalCheckpointSha256s) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(
@@ -156,7 +159,7 @@ internal static class SavedRamVariants
                 if (bound.DesignCatalog is not { DefaultDesign: { } foundKey } loaded ||
                     loaded.Find(foundKey) is not { } found)
                     throw new InvalidDataException("RAM package has no admitted default design.");
-                if (CompiledDesignCatalog.RamComparisonBlocker(baseline, found) is { } reason)
+                if (CompiledDesignCatalog.RamComparisonBlocker(revalidated, found) is { } reason)
                 {
                     incompatible[reason] = incompatible.GetValueOrDefault(reason) + 1;
                     continue;

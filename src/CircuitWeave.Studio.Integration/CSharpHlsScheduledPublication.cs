@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -15,6 +17,7 @@ public sealed class CSharpHlsScheduledPublication
     private readonly JsonElement requestToolchain;
     private readonly byte[]? approvedConstraints;
     private readonly string? approvedConstraintsSha256;
+    private readonly List<JsonElement> mappingRoots = [];
     private readonly Dictionary<string, string> outputByRoot = new(StringComparer.Ordinal);
     private readonly Dictionary<string,int> additionalPorts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ((int Width, string Signedness)[] Inputs,
@@ -53,6 +56,7 @@ public sealed class CSharpHlsScheduledPublication
         var roots = payload.RootElement.GetProperty("roots").EnumerateArray()
             .ToDictionary(r => r.GetProperty("rootId").GetString()!, StringComparer.Ordinal);
         var primary = roots[rootId];
+        mappingRoots.Add(primary.Clone());
         rootInterfaces.Add(rootId, RootInterface(primary));
         primaryWidth = primary.GetProperty("resultWidth").GetInt32();
         byte[] frozen = schedule.ToArray();
@@ -80,6 +84,7 @@ public sealed class CSharpHlsScheduledPublication
                     throw new InvalidDataException("Additional scheduled result contradicts the captured companion set.");
                 outputByRoot.Add(id, port);
                 rootInterfaces.Add(id, RootInterface(companionRoot));
+                mappingRoots.Add(companionRoot.Clone());
             }
         }
         expected = new(StudioCSharpHlsTransitionProfile.Scheduled, pin, snapshot, companionPin,
@@ -208,7 +213,11 @@ public sealed class CSharpHlsScheduledPublication
             versioned && !Same(selectedResponseRoots[0].GetProperty("designArtifactSha256").GetString(), result.HwirSha256) ||
             !Same(selectedIndexRoots[0].GetProperty("validatorDigest").GetString(), result.ValidatorDigest))
             throw new InvalidDataException("Schedule validator digest differs from the design index.");
-        if (versioned && session.Artifacts.Any(a => a.Artifact.Id == "scheduled-lineage"))
+        bool hasFixedBindings = session.Artifacts.Any(a => a.Artifact.Id == "fixed-bindings");
+        bool hasLineage = session.Artifacts.Any(a => a.Artifact.Id == "scheduled-lineage");
+        if (hasFixedBindings && (!versioned || !hasLineage))
+            throw new InvalidDataException("Published fixed bindings require a versioned scheduled lineage.");
+        if (versioned && hasLineage)
         {
             var pin = ArtifactSha(resultRoot.GetProperty("artifacts"), "scheduled-lineage");
             if (!Digest(pin)) throw new InvalidDataException("Missing scheduled lineage pin.");
@@ -309,8 +318,50 @@ public sealed class CSharpHlsScheduledPublication
             int intervalCycles = timing.GetProperty("initiationInterval").GetInt32();
             if (intervalCycles < 1)
                 throw new InvalidDataException("Invalid scheduled architecture initiation interval.");
+            FixedMappingObservation? fixedMapping = null;
+            if (hasFixedBindings)
+            {
+                string bindingPin = ArtifactSha(resultRoot.GetProperty("artifacts"), "fixed-bindings")
+                    ?? throw new InvalidDataException("Missing fixed bindings pin.");
+                using var bindingDocument = JsonDocument.Parse(
+                    Read("fixed-bindings", StudioArtifactKind.CandidateRunProvenance, bindingPin, 96 * 1024), options);
+                var stageKeys = row.GetProperty("stages").GetProperty("keys").EnumerateArray().ToArray();
+                int[] expectedSteps = result.RtlSha256 is null ? [0, 1, 2, 3, 4, 6] : [0, 1, 2, 3, 4, 5, 6];
+                if (!stageKeys.Select(key => key.GetProperty("step").GetInt32()).SequenceEqual(expectedSteps))
+                    throw new InvalidDataException("Fixed bindings require the full scheduled publication stage chain.");
+                string StagePin(int index) => stageKeys[index].GetProperty("digest").GetString() is { } digest &&
+                    digest.Length == 64 && digest.All(char.IsAsciiHexDigitLower)
+                    ? digest : throw new InvalidDataException("Invalid fixed bindings stage pin.");
+                string[] stagePins = Enumerable.Range(0, stageKeys.Length).Select(StagePin).ToArray();
+                int[][] parents = result.RtlSha256 is null
+                    ? [[], [0], [1], [1], [2, 3], [4]]
+                    : [[], [0], [1], [1], [2, 3], [4], [4, 5]];
+                if (stagePins.Distinct(StringComparer.Ordinal).Count() != stagePins.Length ||
+                    stageKeys.Where((key, index) => !key.GetProperty("dependencies").EnumerateArray()
+                        .Select(parent => parent.GetString()).SequenceEqual(parents[index].Select(parent => stagePins[parent]))).Any())
+                    throw new InvalidDataException("Invalid fixed bindings stage dependencies.");
+                fixedMapping = CSharpHlsScalarMappingV3.ReadPublishedV4(bindingDocument.RootElement, bindingPin,
+                    expected.RequestSha256, expected.CoreSnapshotSha256, Pin("birId"), stagePins[2], stagePins[3],
+                    ReadMappingRoots(session), certificate, ir.RootElement, result.HwirSha256);
+                if (session.Graph.SchemaVersion == StudioContractVersions.GraphV2)
+                {
+                    string top = ir.RootElement.GetProperty("topModule").GetString()!;
+                    var graph = session.Graph;
+                    if (graph.Provenance?.HwirDigest != fixedMapping.MaterializedHwirSha256 ||
+                        graph.Hierarchy?.TopInstancePathId != fixedMapping.MaterializedInstancePathId ||
+                        graph.TopModuleId != "module:" + top)
+                        throw new InvalidDataException("Scheduled graph and fixed bindings differ in their canonical HWIR or root.");
+
+                    var physicalNodes = graph.Nodes.Where(node => node.ModuleId == top)
+                        .Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
+                    if (fixedMapping.Rows.Any(mapping => mapping.PhysicalNodeId is not { } id ||
+                        !physicalNodes.Contains($"hwir:{top}:{id}")))
+                        throw new InvalidDataException("A fixed binding refers to a node outside the scheduled graph.");
+                }
+            }
             result = result with { Lineage = new(Pin("semanticId"),Pin("birId"),Pin("architectureId"),values.AsReadOnly(),dedicated)
             {
+                FixedMapping = fixedMapping,
                 ConditionalUnits = ReadConditionalUnits(row, Pin("birId"), values, resourceAssignments, capacities, issueIntervals),
                 ResourceAssignments = resourceAssignments.AsReadOnly(),
                 ResourceCapacities = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(capacities),
@@ -321,6 +372,24 @@ public sealed class CSharpHlsScheduledPublication
         var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };
     }
+
+    private FixedMappingSourcePin[] ReadMappingRoots(StudioWorkspaceSession session) =>
+        mappingRoots.Select(root =>
+        {
+            string id = root.GetProperty("rootId").GetString()!;
+            string path = root.GetProperty("sourcePath").GetString()!;
+            string? sha = root.GetProperty("sourceSha256").GetString()?.ToLowerInvariant();
+            int start = root.GetProperty("declarationStart").GetInt32();
+            int length = root.GetProperty("declarationLength").GetInt32();
+            var files = session.SourceInventory?.CapturedSourceFiles?.Where(file =>
+                file.RelativePath == path || file.Path == path).Take(2).ToArray();
+            if (files is not [var file] || session.CapturedSourceTexts is not { } texts ||
+                !texts.TryGetValue(file.Path, out string? text) || start < 0 || length < 1 ||
+                (long)start + length > text.Length ||
+                Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text))) != sha)
+                throw new InvalidDataException("Fixed bindings source declaration differs from the accepted captured source.");
+            return new FixedMappingSourcePin(id, path, sha!, start, start + length);
+        }).ToArray();
 
     private static IReadOnlyList<StudioConditionalUnit>? ReadConditionalUnits(JsonElement lineage, string bir,
         IReadOnlyList<StudioScheduledValue> values, IReadOnlyList<StudioScheduleResourceAssignment> assignments,

@@ -22,25 +22,24 @@ internal sealed record ObjectInspectorProps(
 
 internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
 {
-    private sealed record HierarchyProps(string Status, string[] Rows, int Total);
+    private sealed record HierarchyProps(string Status, IReadOnlyList<ObjectInspectorProjection.HierarchyRow> Rows);
     private sealed class HierarchyDetails : Component<HierarchyProps>
     {
         public override Element Render()
         {
             const int pageSize = 12;
             (int offset, Action<int> move) = UseState(0);
-            int start = Math.Clamp(offset, 0, Math.Max(0, Props.Rows.Length - 1));
+            int start = Math.Clamp(offset, 0, Math.Max(0, (Props.Rows.Count - 1) / pageSize * pageSize));
             return VStack(4,
                 TextBlock("Published hierarchy · structural only").Bold(),
                 TextBlock(Props.Status).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                ForEach(Props.Rows.Skip(start).Take(pageSize), (row, index) =>
-                    TextBlock(row).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
-                        .IsTextSelectionEnabled().WithKey("hierarchy:" + (start + index))),
-                Props.Rows.Length > 0 ? TextBlock($"Showing {start + 1}–{Math.Min(start + pageSize, Props.Rows.Length)} of {Props.Total}" +
-                    (Props.Total > Props.Rows.Length ? " · bounded inventory" : "")) : Empty(),
-                Props.Rows.Length > pageSize ? HStack(6,
+                ForEach(Enumerable.Range(start, Math.Min(pageSize, Props.Rows.Count - start)), (index, _) =>
+                    TextBlock(Props.Rows[index].Describe()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                        .IsTextSelectionEnabled().WithKey("hierarchy:" + index)),
+                Props.Rows.Count > 0 ? TextBlock($"Showing {start + 1}–{Math.Min(start + pageSize, Props.Rows.Count)} of {Props.Rows.Count}") : Empty(),
+                Props.Rows.Count > pageSize ? HStack(6,
                     start > 0 ? Button("Previous", () => move(Math.Max(0, start - pageSize))) : Empty(),
-                    start + pageSize < Props.Rows.Length ? Button("Next", () => move(start + pageSize)) : Empty()) : Empty());
+                    start + pageSize < Props.Rows.Count ? Button("Next", () => move(start + pageSize)) : Empty()) : Empty());
         }
     }
 
@@ -84,9 +83,11 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     {
                         facts = ObjectInspectorProjection.Read(request.Session.Graph,
                             request.NodeId, false, token);
-                        if (facts.Node is not null)
+                        if (facts.Node is { } inspectedNode)
                         {
                             token.ThrowIfCancellationRequested();
+                            facts = facts with { FixedMappings = ObjectInspectorProjection.ReadFixedMappings(
+                                request.Session, inspectedNode, token) };
                             association = ExactSourceTargets.Resolve(request.Session,
                                 request.Revision, request.NodeId);
                             token.ThrowIfCancellationRequested();
@@ -370,8 +371,31 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         facts.HierarchyStatus is { } hierarchyStatus
                             ? Microsoft.UI.Reactor.Factories.Component<HierarchyDetails, HierarchyProps>(
-                                new(hierarchyStatus, facts.HierarchyRows, facts.HierarchyRowCount))
+                                new(hierarchyStatus, facts.HierarchyRows))
                                 .WithKey("hierarchy:" + revision + ":" + node.Id)
+                            : Empty(),
+                        facts.FixedMappings.Count > 0
+                            ? VStack(3, TextBlock("Scheduled operations on this HWIR node").Bold(),
+                                ForEach(facts.FixedMappings.Take(ObjectInspectorProjection.VisibleEdgeLimit), (mapping, ordinal) =>
+                                    TextBlock($"{UiSafetyPolicy.Preview(mapping.RootId, 72)} · " +
+                                              $"{UiSafetyPolicy.Preview(mapping.LogicalNodeId, 116)}\n" +
+                                              $"{UiSafetyPolicy.Preview(mapping.PhysicalResourceId, 96)} · " +
+                                              $"start {mapping.StartCycle} · latency {mapping.LatencyCycles} · " +
+                                              UiSafetyPolicy.Preview(mapping.TimingUnit, 32) + "\n" +
+                                              $"{UiSafetyPolicy.Preview(mapping.FileId, 120)} · " +
+                                              $"source span {mapping.SpanStart}+{mapping.SpanLength}")
+                                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                                        .IsTextSelectionEnabled().WithKey("fixed-mapping:" + ordinal)),
+                                facts.FixedMappings.Count > ObjectInspectorProjection.VisibleEdgeLimit
+                                    ? TextBlock("Showing the first 16 mappings.") : Empty())
+                            : Empty(),
+                        node.DeclaredClockAndReset is { Count: > 0 } declarations
+                            ? VStack(3, TextBlock("Clock and reset declarations from canonical HWIR").Bold(),
+                                ForEach(declarations, entry =>
+                                    TextBlock(UiSafetyPolicy.Preview(entry.Key, 65) + " · " +
+                                              UiSafetyPolicy.Preview(entry.Value, 180))
+                                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                                        .WithKey("declaration:" + entry.Key)))
                             : Empty(),
                         TextBlock("Source metadata").Bold(),
                         TextBlock(current?.Definition is { } definition

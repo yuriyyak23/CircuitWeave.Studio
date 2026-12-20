@@ -124,6 +124,8 @@ internal sealed class WorkspaceLoadCoordinator(
             token.ThrowIfCancellationRequested();
             if (!Enum.IsDefined(request.Kind))
                 return WorkspaceLoadResult.Refused("Unsupported workspace open route.");
+            if (request.ProducerReceiptBytes is not null || request.ProducerRequestSha256 is not null)
+                return WorkspaceLoadResult.Refused("Raw producer receipts cannot authorize publication. Open through the approved scalar host.");
             if (request.Kind == WorkspaceOpenKind.Reload && request.ReloadFrom is null)
                 return WorkspaceLoadResult.Refused("Reload requires the accepted publication.");
             if (request.ReloadFrom is { } prior &&

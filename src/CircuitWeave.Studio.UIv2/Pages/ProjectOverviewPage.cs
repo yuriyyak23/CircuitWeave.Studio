@@ -514,6 +514,17 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                                 capacity.Value + " · " + T("issue interval") + ": " +
                                                 lineage.ResourceIssueIntervals.GetValueOrDefault(capacity.Key, 0))
                                                 .FontSize(11).WithKey(capacity.Key)),
+                                        lineage.FixedMapping is { } mapping
+                                            ? VStack(4,
+                                                TextBlock(T("Physical mapping")).Bold().FontSize(12),
+                                                Page("mapping/" + design.Key.DesignId, mapping.Rows, row => TextBlock(
+                                                    $"{row.RootId} · {row.LogicalNodeId} → {row.PhysicalNodeId} · " +
+                                                    $"{row.PhysicalResourceId} · certified {row.CertifiedResourceId}[{row.CertifiedResourceInstance}] · " +
+                                                    $"{row.StartCycle} {row.TimingUnit} · " +
+                                                    $"latency {row.LatencyCycles} · occupancy {row.OccupancyCycles} · II {row.IssueIntervalCycles}")
+                                                    .FontSize(11).TextWrapping(TextWrapping.Wrap)
+                                                    .WithKey(row.RootId + "/" + row.LogicalNodeId)))
+                                            : Empty(),
                                         TextBlock(T("Scheduled values")).Bold().FontSize(12),
                                         Page("values/" + design.Key.DesignId, lineage.Values, value => VStack(3,
                                             TextBlock(value.OperationId + " · " + T("HWIR node") + " " + value.HwirNode +

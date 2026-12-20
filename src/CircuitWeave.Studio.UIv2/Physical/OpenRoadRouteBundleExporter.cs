@@ -59,7 +59,12 @@ internal static class OpenRoadRouteBundleExporter
 {
     private const int MaximumDefBytes = 512 * 1024;
     private const int MaximumReportBytes = 1024 * 1024;
-    private const int MaximumBundlePayloadBytes = 4 * 1024 * 1024;
+    private const int MaximumReportPayloadBytes = 4 * 1024 * 1024;
+    private const int MaximumReceiptBytes = 128 * 1024;
+    private const long MaximumBundlePayloadBytes = MaximumReportPayloadBytes + MaximumReceiptBytes +
+        3L * OpenRoadWslPhysicalRun.MaximumCollateralBytes + OpenRoadWslPhysicalRun.MaximumInputBytes +
+        OpenRoadWslPhysicalRun.MaximumOutputArtifactBytes + 2 * OpenRoadWslPhysicalRun.MaximumExecutionRecipeInputBytes +
+        OpenRoadExecutionRecipeV1.MaximumBytes;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     internal static void WriteNew(string destinationPath, string projectPath, OpenRoadWslPhysicalResult result)
@@ -106,6 +111,14 @@ internal static class OpenRoadRouteBundleExporter
         RequireIdentity(result.PhysicalRecipeSha256, "OpenROAD script");
 
         List<BundleEntry> entries = [new("routed.def", routeBytes)];
+        if (result.RamTargetObservation is not null && result.RamTargetEvidence is null)
+            throw new InvalidDataException("RAM target observation requires candidate-bound run provenance.");
+        if (result.RamTargetEvidence is not null &&
+            (result.SourceRtlBytes.IsEmpty || result.MappedNetlistBytes.IsEmpty ||
+             result.TimingConstraintsBytes.IsEmpty || result.OpenRoadRuntimeLockBytes.IsEmpty ||
+             result.YosysRuntimeInventoryBytes.IsEmpty || result.LibertyBytes.IsEmpty ||
+             result.TechnologyLefBytes.IsEmpty || result.CellLefBytes.IsEmpty))
+            throw new InvalidDataException("RAM target diagnostics require captured source, netlist, constraints, runtime inventories and technology inputs.");
         if (!result.MappedNetlistBytes.IsEmpty || !result.TimingConstraintsBytes.IsEmpty)
         {
             AddCapturedInput(entries, "inputs/mapped.v", result.MappedNetlistBytes, result.NetlistSha256);
@@ -120,9 +133,11 @@ internal static class OpenRoadRouteBundleExporter
             AddCapturedInput(entries, "runtime/yosys-files.txt", result.YosysRuntimeInventoryBytes,
                 result.YosysRuntimeIdentitySha256);
         }
-        AddReport(entries, "reports/yosys-metrics.json", result.MetricsJson, result.MetricsSha256);
-        AddReport(entries, "reports/yosys-statistics.json", result.YosysStatisticsJson, result.YosysStatisticsSha256);
-        if (!result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is not null)
+        ReadOnlyMemory<byte> metricsBytes = AddReport(entries, "reports/yosys-metrics.json", result.MetricsJson, result.MetricsSha256);
+        ReadOnlyMemory<byte> statisticsBytes = AddReport(entries, "reports/yosys-statistics.json", result.YosysStatisticsJson, result.YosysStatisticsSha256);
+        byte[]? timingBytes = ReadReport("reports/opensta-timing.rpt", result.TimingReport, result.TimingReportSha256);
+        if (!result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is not null ||
+            result.RamTargetEvidence is not null)
         {
             if (result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is null)
                 throw new InvalidDataException("Incomplete OpenROAD provenance.");
@@ -154,8 +169,21 @@ internal static class OpenRoadRouteBundleExporter
             Match(provenance.OpenRoadMetricsSha256, result.MetricsSha256);
             Match(provenance.TimingReportSha256, result.TimingReportSha256);
             entries.Add(new BundleEntry("reports/openroad-run-provenance.json", provenanceBytes));
+            if (result.RamTargetEvidence is { } evidence)
+            {
+                var rebound = RamTargetEvidenceV1.Bind(evidence.Subject, provenanceBytes, result.RunProvenanceSha256);
+                if (rebound != evidence)
+                    throw new InvalidDataException("RAM candidate evidence differs from the exported OpenROAD run.");
+                entries.Add(new BundleEntry("reports/ram-target-evidence.json", rebound.Encode()));
+                if (result.RamTargetObservation is not null)
+                {
+                    var exact = OpenRoadWslPhysicalRun.RebindRamTargetObservation(result, rebound,
+                        statisticsBytes, metricsBytes, timingBytes ?? Array.Empty<byte>());
+                    entries.Add(new BundleEntry("reports/ram-target-observation.json", exact.Encode()));
+                }
+            }
         }
-        AddReport(entries, "reports/opensta-timing.rpt", result.TimingReport, result.TimingReportSha256);
+        if (timingBytes is not null) entries.Add(new BundleEntry("reports/opensta-timing.rpt", timingBytes));
         AddReport(entries, "reports/openroad-routing.rpt", result.RoutingReport, result.RoutingReportSha256);
         AddReport(entries, "reports/openroad-router-drc-metric.txt", result.RoutingDrcMetricSummary,
             result.RoutingDrcMetricSummarySha256);
@@ -164,9 +192,8 @@ internal static class OpenRoadRouteBundleExporter
         AddReport(entries, "reports/openroad-wirelength.rpt", result.RoutingWireLengthReport,
             result.RoutingWireLengthReportSha256);
 
-        int payloadBytes = entries.Sum(entry => entry.Bytes.Length);
-        if (payloadBytes > MaximumBundlePayloadBytes)
-            throw new InvalidDataException("OpenROAD export bundle exceeds its bounded payload limit.");
+        if (entries.Sum(entry => (long)entry.Bytes.Length) > MaximumReportPayloadBytes)
+            throw new InvalidDataException("OpenROAD export reports and initial inputs exceed their bounded payload limit.");
         if (!result.ExecutionRecipeBytes.IsEmpty || result.ExecutionRecipeSha256 is not null ||
             !result.YosysScriptBytes.IsEmpty || !result.AbcWrapperBytes.IsEmpty)
         {
@@ -267,9 +294,12 @@ internal static class OpenRoadRouteBundleExporter
         };
         byte[] receiptBytes = JsonSerializer.SerializeToUtf8Bytes(receipt,
             new JsonSerializerOptions { WriteIndented = true });
-        if (receiptBytes.Length > 128 * 1024)
+        if (receiptBytes.Length > MaximumReceiptBytes)
             throw new InvalidDataException("OpenROAD export receipt exceeds its size limit.");
         entries.Add(new BundleEntry("receipt.json", receiptBytes));
+        long payloadBytes = entries.Sum(entry => (long)entry.Bytes.Length);
+        if (payloadBytes > MaximumBundlePayloadBytes)
+            throw new InvalidDataException("OpenROAD export bundle exceeds its bounded payload limit.");
 
         bool created = false;
         try
@@ -308,14 +338,22 @@ internal static class OpenRoadRouteBundleExporter
         entries.Add(new BundleEntry(path, bytes));
     }
 
-    private static void AddReport(List<BundleEntry> entries, string path, string? text, string? expectedSha)
+    private static ReadOnlyMemory<byte> AddReport(List<BundleEntry> entries, string path, string? text, string? expectedSha)
     {
-        if (text is null && expectedSha is null) return;
+        byte[]? bytes = ReadReport(path, text, expectedSha);
+        if (bytes is null) return ReadOnlyMemory<byte>.Empty;
+        entries.Add(new BundleEntry(path, bytes));
+        return bytes;
+    }
+
+    private static byte[]? ReadReport(string path, string? text, string? expectedSha)
+    {
+        if (text is null && expectedSha is null) return null;
         if (text is null || expectedSha is null)
             throw new InvalidDataException("OpenROAD report body/hash pair is incomplete: " + path);
         byte[] bytes = EncodeBounded(text, MaximumReportBytes, path, allowEmpty: true);
         RequireSha(expectedSha, SHA256.HashData(bytes), path);
-        entries.Add(new BundleEntry(path, bytes));
+        return bytes;
     }
 
     private static byte[] EncodeBounded(string value, int maximumBytes, string label, bool allowEmpty = false)

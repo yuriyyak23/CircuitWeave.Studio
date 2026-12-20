@@ -79,7 +79,7 @@ public static partial class CSharpHlsProducerHost
     private static async Task<(StudioRamVariantComparisonV1 Value, string? IncompleteReason)>
         ReadVerifiedRamComparisonAsync(string root, StudioRamStructuralReportV3 report, StudioRamIntent approvedIntent,
             StudioRamStructuralCapabilitiesV3 capabilities, TimeSpan remaining, CancellationToken token,
-            StudioRamPortLineage? portLineage = null)
+            StudioRamPortLineage? portLineage = null, StudioRamStructuralV5? structuralIdentity = null)
     {
         var pins = new List<StudioRamPhysicalPins>(report.Variants.Length);
         const string budgetExhausted = "The approved search time budget expired during checkpoint verification.";
@@ -96,7 +96,8 @@ public static partial class CSharpHlsProducerHost
                         row.HwirCheckpointSha256, row.HwirSha256, row.Metrics.SharedOpcode, 64 * 1024 * 1024,
                         budget.Token, expectedBir: row.BirSha256,
                         portMapping: portLineage?.Mappings[pins.Count], comparisonRow: report.StructuralRows[pins.Count],
-                        expectedSemanticSnapshot: portLineage is null ? null : report.SnapshotSha256)
+                        expectedSemanticSnapshot: portLineage is null ? null : report.SnapshotSha256,
+                        identity: structuralIdentity?.Rows[pins.Count])
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
@@ -121,8 +122,16 @@ public static partial class CSharpHlsProducerHost
     private static async Task<RamLineage> ReadRamLineageAsync(string root, string birPin, string architecturePin,
         string hwirPin, string artifactPin, string? policy, int limit, CancellationToken token,
         Func<string, byte[]>? retained = null, string? expectedBir = null, StudioRamPortMapping? portMapping = null,
-        StudioRamStructuralReport.Row? comparisonRow = null, string? expectedSemanticSnapshot = null)
+        StudioRamStructuralReport.Row? comparisonRow = null, string? expectedSemanticSnapshot = null,
+        StudioRamStructuralIdentityRow? identity = null)
     {
+        token.ThrowIfCancellationRequested();
+        if (identity is not null &&
+            (identity.Selection != (policy ?? "dedicated") ||
+             identity.ArchitectureCheckpointSha256 != architecturePin ||
+             identity.HwirCheckpointSha256 != hwirPin || identity.HwirSha256 != artifactPin))
+            throw new InvalidDataException("RAM structural identity differs from the requested checkpoint lineage.");
+
         var bir = await ReadAsync(birPin, [0, 1]).ConfigureAwait(false);
         var architecture = await ReadAsync(architecturePin, [0, 1, 2]).ConfigureAwait(false);
         var hwir = await ReadAsync(hwirPin, [0, 1, 2, 4]).ConfigureAwait(false);
@@ -149,6 +158,8 @@ public static partial class CSharpHlsProducerHost
                 policy)
             throw new InvalidDataException("RAM Architecture does not bind the approved allocation and BIR.");
         using var hwirDoc = JsonDocument.Parse(hwir.Payload, PartialStageJson);
+        if (identity is not null)
+            StudioRamStructuralV5.ValidateRetainedSchedule(schedule, identity.ScheduleSha256);
         var retainedHwir = hwirDoc.RootElement;
         if (retainedHwir.EnumerateObject().Count() != 5 ||
             retainedHwir.GetProperty("Ports").ValueKind != JsonValueKind.Array ||
@@ -306,7 +317,8 @@ public static partial class CSharpHlsProducerHost
 
     // Core serializes the same RamAllocationPlan with PascalCase in the stage and camelCase in the artifact.
     // Compare every field, including order-sensitive unit uses, guards, version edges and memory lanes.
-    private static void ValidateCheckpointAllocation(ReadOnlyMemory<byte> manifest, byte[]? artifact)
+    private static string? ValidateCheckpointAllocation(ReadOnlyMemory<byte> manifest, byte[]? artifact,
+        bool readPortScheduleIdentity = false)
     {
         if (artifact is null) throw new InvalidDataException("The approved plan has no published allocation.");
         using var entry = JsonDocument.Parse(manifest, PartialStageJson);
@@ -314,7 +326,11 @@ public static partial class CSharpHlsProducerHost
         using var checkpoint = JsonDocument.Parse(ReadPinnedPayload(root.GetProperty("Payload"),
             root.GetProperty("PayloadSha256").GetString()!), PartialStageJson);
         using var published = JsonDocument.Parse(artifact, PartialStageJson);
-        Compare(checkpoint.RootElement.GetProperty("Allocation"), published.RootElement.GetProperty("allocation"));
+        var allocation = checkpoint.RootElement.GetProperty("Allocation");
+        Compare(allocation, published.RootElement.GetProperty("allocation"));
+        if (!readPortScheduleIdentity) return null;
+        allocation.TryGetProperty("MemorySchedule", out var schedule);
+        return StudioRamStructuralV5.ComputeRetainedScheduleDigest(schedule);
 
         static void Compare(JsonElement stage, JsonElement output)
         {

@@ -366,6 +366,7 @@ public sealed class StudioWorkspaceLoader
                     provenance.ToolchainDigest is not null || provenance.VerificationDigest is not null ||
                     StudioSnapshotValidator.Validate(graph, cancellationToken).Count != 0)
                     return new(null, "Structural graph differs from its pinned project or HWIR.");
+                IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? declaredClockAndReset = null;
                 if (graph.SchemaVersion == StudioContractVersions.GraphV2)
                 {
                     if (string.Equals(provenance.HwirDigest, hwirArtifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
@@ -373,7 +374,7 @@ public sealed class StudioWorkspaceLoader
                         if (!hwirRoot.TryGetProperty("domain", out var directDomain) ||
                             directDomain.ValueKind != JsonValueKind.String || !directDomain.ValueEquals("CircuitWeave/HWIR/canonical/v1"))
                             return new(null, "Hierarchy requires canonical HWIR.");
-                        StudioHierarchyValidator.Validate(graph, hwirRoot, cancellationToken);
+                        declaredClockAndReset = StudioHierarchyValidator.Validate(graph, hwirRoot, cancellationToken);
                     }
                     else
                     {
@@ -400,15 +401,17 @@ public sealed class StudioWorkspaceLoader
                         if (!canonicalRoot.TryGetProperty("domain", out var domain) ||
                             domain.ValueKind != JsonValueKind.String || !domain.ValueEquals("CircuitWeave/HWIR/canonical/v1"))
                             return new(null, "Hierarchy requires canonical HWIR.");
-                        StudioHierarchyValidator.Validate(graph, canonicalRoot, cancellationToken);
+                        declaredClockAndReset = StudioHierarchyValidator.Validate(graph, canonicalRoot, cancellationToken);
                     }
                 }
                 graph = graph with
                 {
                     Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof.",
-                    Nodes = Array.AsReadOnly(graph.Nodes.Select(node => node.Properties is null ? node : node with
+                    Nodes = Array.AsReadOnly(graph.Nodes.Select(node => node with
                     {
-                        Properties = new Dictionary<string, string>(node.Properties, StringComparer.Ordinal).AsReadOnly()
+                        Properties = node.Properties is null ? null :
+                            new Dictionary<string, string>(node.Properties, StringComparer.Ordinal).AsReadOnly(),
+                        DeclaredClockAndReset = declaredClockAndReset?.GetValueOrDefault(node.Id)
                     }).ToArray()),
                     Edges = Array.AsReadOnly(graph.Edges.ToArray()),
                     Hierarchy = graph.Hierarchy is { } hierarchy ? StudioHierarchyValidator.Freeze(hierarchy) : null
@@ -457,6 +460,21 @@ public sealed class StudioWorkspaceLoader
                 if (sourceMap.Mappings.GroupBy(m => m.GraphNodeId, StringComparer.Ordinal)
                     .Any(g => g.Count() != 1))
                     return new(null, "Duplicate source-map node identity.");
+                if (graph.SchemaVersion == StudioContractVersions.GraphV2)
+                {
+                    var nodes = graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+                    foreach (var mapping in sourceMap.Mappings)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string? hwirNode = mapping.GraphNodeId.StartsWith("hwir:", StringComparison.Ordinal)
+                            ? mapping.GraphNodeId[5..] : null;
+                        if (!nodes.TryGetValue(mapping.GraphNodeId, out var node) || node.Source != mapping.Source ||
+                            node.Properties?.GetValueOrDefault("assembly") != mapping.Assembly ||
+                            node.Properties?.GetValueOrDefault("sourceIdentityDigest") != mapping.SourceIdentityDigest ||
+                            node.Properties?.GetValueOrDefault("sourceRole") != mapping.Role || mapping.HwirNodeId != hwirNode)
+                            return new(null, "Hierarchy source map differs from its pinned HWIR origins.");
+                    }
+                }
             }
 
             StudioBridgeProvenance? bridgeProvenance = null;

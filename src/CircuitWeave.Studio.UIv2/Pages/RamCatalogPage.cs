@@ -44,6 +44,26 @@ internal sealed class RamDetails : Component<RamDetailsProps>
 
 internal static class RamCatalogPage
 {
+    internal static StudioRamTargetSubject? TargetSubject(StudioWorkspaceSession? session)
+    {
+        if (session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
+            catalog.Find(key) is not { } design ||
+            design.RootId != session.SelectedCSharpHlsRootId) return null;
+        return PinnedTargetSubject(design);
+    }
+
+    internal static StudioRamTargetSubject? PinnedTargetSubject(StudioCompiledDesign design)
+    {
+        if (design is not { RamPhysicalPins: { } physical, PinnedRamComparison: { } comparison,
+            Rtl: { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } rtl } }) return null;
+        try
+        {
+            var subject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+            return subject.RtlSha256 == rtl ? subject : null;
+        }
+        catch (InvalidDataException) { return null; }
+    }
+
     private static string? PinnedRtl(StudioCompiledDesign design)
     {
         if (design.RamPhysicalPins is not { } pins || design.PinnedRamComparison is not { } comparison)
@@ -56,7 +76,8 @@ internal static class RamCatalogPage
     internal static Element Wrap(StudioWorkspaceSession? session, bool stale, int stage, Element page,
         IReadOnlyList<StudioSavedRamVariant>? openedVariants = null, string? discoveryStatus = null,
         Action<bool>? discover = null, Action<StudioSavedRamVariant>? openVariant = null,
-        Action<StudioSavedRamVariant>? resumeVariant = null)
+        Action<StudioSavedRamVariant>? resumeVariant = null,
+        Action<StudioRamTargetSubject>? inspectTarget = null)
     {
         if (session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
             catalog.Find(key) is not { RamArchitecture: { } ram, RamLoop: { } loop,
@@ -100,7 +121,7 @@ internal static class RamCatalogPage
                 design.Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } rtl }
                     ? $"SystemVerilog · CandidateOnly · {rtl}" : "SystemVerilog · EvidenceUnavailable" },
             _ => new[] { $"Structural HWIR metrics · {ram.Metrics.Operations} operations · {ram.Metrics.SharedUnits} allocated FU · {ram.Metrics.OperandMuxes} muxes · {ram.Metrics.Registers} registers",
-                    "Mapped PPA, Fmax, and throughput · EvidenceUnavailable",
+                    "Independent semantic equivalence, reset/hold, and target measurements · EvidenceUnavailable",
                     $"Catalog record · {design.RamRecordSha256 ?? "EvidenceUnavailable"}",
                     $"Allocation · {design.RamAllocationSha256 ?? "EvidenceUnavailable"}",
                     $"Architecture lineage · {design.RamLineageSha256 ?? "EvidenceUnavailable"}",
@@ -145,15 +166,22 @@ internal static class RamCatalogPage
                     ? TextBlock($"RAM search constraints SHA-256 · {comparison.Rows[0].ConstraintsSha256} · Target {comparison.TargetMeasurements}")
                         .TextWrapping(TextWrapping.Wrap)
                     : TextBlock("RAM search constraints · EvidenceUnavailable"),
+                (design.PortScheduleSha256 ?? design.PortMapping?.ScheduleSha256) is { } selectedPortSchedule
+                    ? TextBlock($"Memory port schedule · {selectedPortSchedule}").TextWrapping(TextWrapping.Wrap)
+                    : Empty(),
                 stage == 4 && discover is not null ? HStack(6,
                     Button("Find saved RAM variants", () => discover(false)),
                     Button("Search another folder…", () => discover(true))) : Empty(),
                 stage == 4 && discoveryStatus is not null ? TextBlock(discoveryStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
+                stage == 8 && inspectTarget is not null && TargetSubject(session) is { } target
+                    ? Button("Inspect pinned target review…", () => inspectTarget(target)) : Empty(),
                 stage == 4 && resumeVariant is not null && currentEntry.RecordPath is not null
                     ? NeedsAuthority(design) ? MissingAuthority() : Button("Explore or resume current BIR…", () => resumeVariant(currentEntry)) : Empty(),
                 details,
                 compatible.Length > 1 ? VStack(4,
-                    TextBlock("Compatible variants · CandidateOnly").Bold(),
+                    TextBlock(design.PinnedRamComparison is null
+                        ? "Structural comparison · CandidateOnly · search constraints EvidenceUnavailable"
+                        : "Compatible variants · CandidateOnly").Bold(),
                     ForEach(compatible, entry =>
                     {
                         var variant = entry.Design.RamArchitecture!;
@@ -161,8 +189,11 @@ internal static class RamCatalogPage
                             entry.Design.RamRecordSha256 == design.RamRecordSha256;
                         string selection = entry.Design.RamPhysicalPins?.Selection ?? variant.SharedOpcode ?? "dedicated";
                         return VStack(2,
-                              TextBlock($"RTL · {PinnedRtl(entry.Design) ?? "EvidenceUnavailable"}")
-                                  .TextWrapping(TextWrapping.Wrap),
+                            TextBlock($"RTL · {PinnedRtl(entry.Design) ?? "EvidenceUnavailable"}")
+                                .TextWrapping(TextWrapping.Wrap),
+                            (entry.Design.PortScheduleSha256 ?? entry.Design.PortMapping?.ScheduleSha256) is { } portSchedule
+                                ? TextBlock($"Memory port schedule · {portSchedule}").TextWrapping(TextWrapping.Wrap)
+                                : Empty(),
                             TextBlock($"{selection} · HWIR {variant.HwirSha256[..12]} · " +
                                 $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
                                 $"{variant.Metrics.SharedUnits} allocated FU · {variant.Metrics.OperandMuxes} muxes · " +

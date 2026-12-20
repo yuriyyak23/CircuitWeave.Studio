@@ -105,29 +105,12 @@ internal sealed class ReadOnlyProjectGateway
         return _open(path, token);
     }
 
-    public async Task<ProducerPublicationLoad> OpenCSharpHlsAsync(
+    public Task<ProducerPublicationLoad> OpenCSharpHlsAsync(
         string path, string requestSha256, ReadOnlyMemory<byte> producerReceipt,
         CancellationToken token)
     {
-        // The caller can own mutable backing storage. Freeze before the first await.
-        byte[]? receipt = producerReceipt.Length is >= 1 and <= CSharpHlsProducerReceiptReader.MaximumBytes
-            ? producerReceipt.ToArray() : null;
-        StudioLoadResult<StudioWorkspaceSession> result = await
-            OpenAsync(path, token).ConfigureAwait(false);
-        if (!result.Success || result.Value is null) return new(result, null);
-        StudioWorkspaceSession observed = result.Value;
-        try
-        {
-            if (receipt is null) throw new InvalidDataException("Core C# HLS receipt exceeds its byte bound.");
-            StudioCSharpHlsProducerReceipt parsed = CSharpHlsProducerReceiptReader.Read(
-                receipt, requestSha256, result.Value);
-            return new(result with { Value = observed with { CSharpHlsProducerReceipt = parsed } }, observed);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or
-            ArgumentException or InvalidOperationException or OverflowException or KeyNotFoundException or FormatException)
-        {
-            return new(new(null, "Core C# HLS receipt rejected: " + ex.Message), observed);
-        }
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(new ProducerPublicationLoad(new(null,
+            "Raw producer receipts cannot authorize publication. Open through the approved scalar host."), null));
     }
 }
-

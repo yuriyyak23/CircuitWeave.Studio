@@ -11,8 +11,10 @@ internal static class StudioHierarchyValidator
     private readonly record struct SignalType(int Width, string Signedness, bool FourState);
     private sealed record SignalContract(SignalType Type, string? Direction = null, string? Kind = null);
 
-    internal static void Validate(StudioGraphSnapshot graph, JsonElement hwir, CancellationToken token)
+    internal static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Validate(
+        StudioGraphSnapshot graph, JsonElement hwir, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         static InvalidDataException Invalid() => new("Graph hierarchy differs from the pinned HWIR declarations.");
         static string Text(JsonElement obj, string name) =>
             obj.GetProperty(name).ValueKind == JsonValueKind.String &&
@@ -44,16 +46,104 @@ internal static class StudioHierarchyValidator
         string top = Text(hwir, "topModule");
         var modules = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var module in hwir.GetProperty("modules").EnumerateArray())
-            if (!modules.TryAdd(Text(module, "id"), module)) throw Invalid();
+        {
+            token.ThrowIfCancellationRequested();
+            if (modules.Count >= 10_000 || !modules.TryAdd(Text(module, "id"), module)) throw Invalid();
+        }
         if (!modules.ContainsKey(top) || graph.TopModuleId != "module:" + top) throw Invalid();
         var graphNodes = graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         var graphEdges = graph.Edges.ToDictionary(edge => edge.Id, StringComparer.Ordinal);
-        var instanceNodes = new HashSet<string>(StringComparer.Ordinal);
-        var channelNodes = new HashSet<string>(StringComparer.Ordinal);
         var verifiedEdges = new HashSet<string>(StringComparer.Ordinal);
+        var declaredFacts = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        // Display facts are taken only from the pinned declarations, after validation.
+        static void AddFact(Dictionary<string, string> facts, string label, JsonElement value)
+        {
+            if (value.ValueKind == JsonValueKind.Null) return;
+            if (value.ValueKind != JsonValueKind.String) throw Invalid();
+            string text = value.GetString()!;
+            facts.Add(label, text.Length <= 256 && !text.Any(c => char.IsControl(c) ||
+                char.IsSurrogate(c) || char.GetUnicodeCategory(c) is
+                    System.Globalization.UnicodeCategory.Format or
+                    System.Globalization.UnicodeCategory.LineSeparator or
+                    System.Globalization.UnicodeCategory.ParagraphSeparator)
+                ? text : $"[omitted, {text.Length} characters]");
+        }
+        void AddModuleFacts(string nodeId, JsonElement module)
+        {
+            if (!module.TryGetProperty("clockDomains", out var domains) || domains.ValueKind == JsonValueKind.Null) return;
+            if (domains.ValueKind != JsonValueKind.Array) return;
+            var facts = new Dictionary<string, string>(StringComparer.Ordinal);
+            int index = 0;
+            foreach (var domain in domains.EnumerateArray())
+            {
+                token.ThrowIfCancellationRequested();
+                if (index >= 8) break;
+                string label = "Clock domain " + (++index).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                AddFact(facts, label + " name", domain.GetProperty("name"));
+                AddFact(facts, label + " edge", domain.GetProperty("edge"));
+                if (domain.TryGetProperty("resetName", out var resetName)) AddFact(facts, label + " reset", resetName);
+            }
+            if (domains.GetArrayLength() > index)
+                facts.Add("Declared clock domain count", domains.GetArrayLength().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (facts.Count != 0) declaredFacts.Add(nodeId,
+                new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(facts));
+        }
+        void AddRegisterFacts(string nodeId, JsonElement node)
+        {
+            var facts = new Dictionary<string, string>(StringComparer.Ordinal);
+            AddFact(facts, "Clock", node.GetProperty("clock"));
+            if (node.TryGetProperty("enable", out var enable)) AddFact(facts, "Enable", enable);
+            if (node.TryGetProperty("enablePolicy", out var policy)) AddFact(facts, "Enable policy", policy);
+            if (node.TryGetProperty("reset", out var reset) && reset.ValueKind != JsonValueKind.Null)
+            {
+                AddFact(facts, "Reset signal", reset.GetProperty("signal"));
+                AddFact(facts, "Reset kind", reset.GetProperty("kind"));
+                AddFact(facts, "Reset polarity", reset.GetProperty("polarity"));
+                AddFact(facts, "Reset value", reset.GetProperty("value"));
+            }
+            if (node.TryGetProperty("initialValue", out var initial)) AddFact(facts, "Initial value", initial);
+            declaredFacts.Add(nodeId, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(facts));
+        }
+        void AddChannelFacts(string nodeId, JsonElement node, IReadOnlyDictionary<string, JsonElement> clockDomains)
+        {
+            string name = Text(node, "clockDomain");
+            var facts = new Dictionary<string, string>(StringComparer.Ordinal);
+            AddFact(facts, "Channel clock domain", node.GetProperty("clockDomain"));
+            if (clockDomains.TryGetValue(name, out var domain))
+            {
+                AddFact(facts, "Declared clock edge", domain.GetProperty("edge"));
+                if (domain.TryGetProperty("resetName", out var reset))
+                    AddFact(facts, "Declared domain reset", reset);
+            }
+            else
+                facts.Add("Clock domain declaration", "Unavailable in pinned HWIR");
+            declaredFacts.Add(nodeId, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(facts));
+        }
         void RequireNode(string id, StudioGraphNodeKind? kind = null)
         {
             if (!graphNodes.TryGetValue(id, out var node) || kind is not null && node.Kind != kind) throw Invalid();
+        }
+        void RequireOrigin(string id, JsonElement declaration)
+        {
+            if (!graphNodes.TryGetValue(id, out var node)) throw Invalid();
+            StudioSourceLocation? source = null;
+            string? assembly = null, digest = null, role = null;
+            if (declaration.ValueKind == JsonValueKind.Object && declaration.TryGetProperty("origin", out var origin) && origin.ValueKind != JsonValueKind.Null)
+            {
+                string Read(string name) => origin.GetProperty(name).GetString() ?? throw Invalid();
+                int? Number(string name) => origin.TryGetProperty(name, out var value) &&
+                    value.ValueKind != JsonValueKind.Null ? value.GetInt32() : null;
+                source = new(Read("repository"), Read("commit"), Read("path"),
+                    Number("line"), Number("column"), Read("type") + "." + Read("member"));
+                assembly = Read("assembly");
+                digest = Read("identityDigest");
+                role = Read("role");
+            }
+            if (node.Source != source ||
+                node.Properties?.GetValueOrDefault("assembly") != assembly ||
+                node.Properties?.GetValueOrDefault("sourceIdentityDigest") != digest ||
+                node.Properties?.GetValueOrDefault("sourceRole") != role)
+                throw Invalid();
         }
         void RequireEdge(string id, string from, string to, StudioGraphEdgeKind kind, string? label = null)
         {
@@ -61,6 +151,7 @@ internal static class StudioHierarchyValidator
                 edge.Kind != kind || edge.Label != label) throw Invalid();
             verifiedEdges.Add(id);
         }
+        ValidateContainment();
         string topPath = PathId([top]);
         if (hierarchy.TopInstancePathId != topPath) throw Invalid();
         var instances = new List<StudioHierarchyInstance>();
@@ -84,8 +175,11 @@ internal static class StudioHierarchyValidator
             RequireNode("module:" + occurrence.Module, StudioGraphNodeKind.Module);
             var signals = new Dictionary<string, string>(StringComparer.Ordinal);
             var contracts = new Dictionary<string, SignalContract>(StringComparer.Ordinal);
+            var instanceOutputTargets = new HashSet<string>(StringComparer.Ordinal);
+            var driven = new HashSet<string>(StringComparer.Ordinal);
             foreach (var port in module.GetProperty("ports").EnumerateArray())
             {
+                token.ThrowIfCancellationRequested();
                 string name = Text(port, "name");
                 string direction = EnumName(port, "direction", "Input", "Output", "InOut");
                 string kind = EnumName(port, "kind", "Data", "Clock", "Reset", "Channel", "Memory");
@@ -94,15 +188,22 @@ internal static class StudioHierarchyValidator
                 var type = Type(port.GetProperty("type"));
                 if (!signals.TryAdd(name, signal) || !contracts.TryAdd(name, new(type, direction, kind)))
                     throw Invalid();
+                if (direction == "Output" && kind is not ("Clock" or "Reset")) instanceOutputTargets.Add(name);
                 RequireNode(signal, direction == "Input" ? StudioGraphNodeKind.InputPort : StudioGraphNodeKind.OutputPort);
                 if (graphNodes[signal].Width != type.Width.ToString(System.Globalization.CultureInfo.InvariantCulture)) throw Invalid();
             }
             var nodes = module.GetProperty("nodes").EnumerateArray().ToArray();
             foreach (var node in nodes)
             {
+                token.ThrowIfCancellationRequested();
                 string id = Text(node, "id");
                 string signal = $"hwir:{occurrence.Module}:{id}";
                 if (!signals.TryAdd(id, signal)) throw Invalid();
+                string? tag = Optional(node, "kind");
+                if (tag == "wire" || tag is null && node.TryGetProperty("wireType", out _))
+                    instanceOutputTargets.Add(id);
+                if (tag == "drive" || tag is null && node.TryGetProperty("outputPort", out _) && node.TryGetProperty("value", out _))
+                    driven.Add(Text(node, "outputPort"));
                 // HWIR preview serializes concrete node types. A node without a
                 // result type cannot serve as a typed connection.
                 string[] typeFields = ["type", "resultType", "wireType", "payloadType"];
@@ -111,7 +212,6 @@ internal static class StudioHierarchyValidator
                 if (present.Length == 1)
                 {
                     string field = present[0];
-                    string? tag = Optional(node, "kind");
                     if (tag is not null && (tag, field) is not
                         (("const", "type") or ("register", "type") or ("wire", "type") or
                          ("op", "resultType") or ("mux", "resultType") or ("romRead", "resultType") or
@@ -172,11 +272,6 @@ internal static class StudioHierarchyValidator
                 var channelNode = graphNodes[channelSignal];
                 if (channelNode.Width != type.Width.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
                     channelNode.Properties?.GetValueOrDefault("clockDomain") != Text(node, "clockDomain")) throw Invalid();
-                channelNodes.Add(channelSignal);
-                RequireEdge($"ref:{occurrence.Module}:{channelId}:valid", validSignal, channelSignal,
-                    StudioGraphEdgeKind.Protocol, "valid");
-                RequireEdge($"ref:{occurrence.Module}:{channelId}:ready", readySignal, channelSignal,
-                    StudioGraphEdgeKind.Protocol, "ready");
                 channels.Add(new(path, channelSignal, validSignal, readySignal,
                     Text(node, "clockDomain"), type.Width, type.Signedness, type.FourState));
                 CheckRows();
@@ -188,30 +283,21 @@ internal static class StudioHierarchyValidator
                 string id = Text(child, "id"), target = Text(child, "moduleReference");
                 string? ip = Optional(child, "ipBindingId");
                 bool exists = modules.TryGetValue(target, out var childModule);
-                if ((ip is not null) == exists) throw Invalid();
-                string instanceNodeId = $"instance:{occurrence.Module}:{id}";
-                RequireNode(instanceNodeId, ip is null ? StudioGraphNodeKind.Instance : StudioGraphNodeKind.IpBlock);
-                instanceNodes.Add(instanceNodeId);
-                RequireEdge("owns:" + instanceNodeId, "module:" + occurrence.Module, instanceNodeId,
-                    StudioGraphEdgeKind.Instantiates);
-                var instanceProperties = graphNodes[instanceNodeId].Properties;
-                if (instanceProperties is null || instanceProperties.GetValueOrDefault("targetModule") != target ||
-                    instanceProperties.GetValueOrDefault("targetStatus") != (ip is null ? "present" : "external") ||
-                    instanceProperties.GetValueOrDefault("ipBindingId") != ip) throw Invalid();
                 string[] segments = [.. occurrence.Segments, id];
                 string childPath = PathId(segments);
                 var connections = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var pin in child.GetProperty("portConnections").EnumerateObject())
+                {
+                    token.ThrowIfCancellationRequested();
                     if (string.IsNullOrWhiteSpace(pin.Name) || pin.Value.ValueKind != JsonValueKind.String ||
                         !connections.TryAdd(pin.Name, pin.Value.GetString()!)) throw Invalid();
+                }
                 if (ip is not null)
                 {
-                    if (instanceProperties.Keys.Count(key => key.StartsWith("externalPort:", StringComparison.Ordinal)) != connections.Count)
-                        throw Invalid();
                     foreach (var (pin, local) in connections)
                     {
+                        token.ThrowIfCancellationRequested();
                         string signal = Signal(local);
-                        if (instanceProperties.GetValueOrDefault("externalPort:" + pin) != signal) throw Invalid();
                         bindings.Add(new(path, childPath, pin, signal, "ExternalContractUnavailable",
                             null, null, null, null, null));
                         CheckRows();
@@ -219,13 +305,13 @@ internal static class StudioHierarchyValidator
                 }
                 else
                 {
-                    RequireEdge("target:" + instanceNodeId, instanceNodeId, "module:" + target,
-                        StudioGraphEdgeKind.Instantiates);
+                    if (!exists) throw Invalid();
                     var ports = childModule.GetProperty("ports").EnumerateArray().ToArray();
                     if (ports.Length != connections.Count) throw Invalid();
                     var portNames = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var port in ports)
                     {
+                        token.ThrowIfCancellationRequested();
                         string name = Text(port, "name");
                         if (!portNames.Add(name) || !connections.TryGetValue(name, out string? local)) throw Invalid();
                         var type = Type(port.GetProperty("type"));
@@ -234,13 +320,9 @@ internal static class StudioHierarchyValidator
                         var parent = Contract(local);
                         if (direction == "InOut" || parent.Type != type ||
                             kind is "Clock" or "Reset" && (direction != "Input" || parent.Direction != "Input" || parent.Kind != kind) ||
-                            direction == "Output" && parent.Kind is ("Clock" or "Reset")) throw Invalid();
+                            kind is not ("Clock" or "Reset") && parent.Kind is ("Clock" or "Reset") ||
+                            direction == "Output" && (!instanceOutputTargets.Contains(local) || !driven.Add(local))) throw Invalid();
                         string signal = Signal(local);
-                        string edgeId = $"pin:{occurrence.Module}:{id}:{name}";
-                        if (direction == "Input")
-                            RequireEdge(edgeId, signal, instanceNodeId, StudioGraphEdgeKind.Data, name);
-                        else
-                            RequireEdge(edgeId, instanceNodeId, signal, StudioGraphEdgeKind.Drives, name);
                         bindings.Add(new(path, childPath, name, signal, "Bound", direction, type.Width,
                             type.Signedness, type.FourState, kind));
                         CheckRows();
@@ -249,19 +331,181 @@ internal static class StudioHierarchyValidator
                 pending.Push((segments, target, path, id, ip));
             }
         }
-        foreach (var edge in graph.Edges)
-        {
-            token.ThrowIfCancellationRequested();
-            if ((instanceNodes.Contains(edge.FromId) || instanceNodes.Contains(edge.ToId) ||
-                 edge.Kind == StudioGraphEdgeKind.Protocol &&
-                    (channelNodes.Contains(edge.FromId) || channelNodes.Contains(edge.ToId))) &&
-                !verifiedEdges.Contains(edge.Id)) throw Invalid();
-        }
         if (!hierarchy.Instances.SequenceEqual(instances.OrderBy(row => row.InstancePathId, StringComparer.Ordinal)) ||
             !hierarchy.PortBindings.SequenceEqual(bindings.OrderBy(row => row.InstancePathId, StringComparer.Ordinal)
                 .ThenBy(row => row.PortId, StringComparer.Ordinal)) ||
             !hierarchy.Channels.SequenceEqual(channels.OrderBy(row => row.InstancePathId, StringComparer.Ordinal)
                 .ThenBy(row => row.LogicalNodeId, StringComparer.Ordinal))) throw Invalid();
+        token.ThrowIfCancellationRequested();
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>(declaredFacts);
+
+        void ValidateContainment()
+        {
+            // Occurrence expansion below starts at top. The module definition
+            // graph must be acyclic even outside that reachable subtree.
+            var children = modules.Keys.ToDictionary(id => id, _ => new List<string>(), StringComparer.Ordinal);
+            var incoming = modules.Keys.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
+            var declaredNodes = new HashSet<string>(StringComparer.Ordinal);
+            void Declare(string id)
+            {
+                if (declaredNodes.Count >= 100_000 || !declaredNodes.Add(id)) throw Invalid();
+            }
+            foreach (var (moduleId, module) in modules)
+            {
+                token.ThrowIfCancellationRequested();
+                Declare("module:" + moduleId);
+                RequireNode("module:" + moduleId, StudioGraphNodeKind.Module);
+                RequireOrigin("module:" + moduleId, module);
+                AddModuleFacts("module:" + moduleId, module);
+                var clockDomains = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                if (module.TryGetProperty("clockDomains", out var domains) && domains.ValueKind != JsonValueKind.Null)
+                {
+                    if (domains.ValueKind != JsonValueKind.Array || domains.GetArrayLength() > 32) throw Invalid();
+                    foreach (var domain in domains.EnumerateArray())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (!clockDomains.TryAdd(Text(domain, "name"), domain)) throw Invalid();
+                    }
+                }
+                var signals = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var port in module.GetProperty("ports").EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    string id = $"port:{moduleId}:{Text(port, "name")}";
+                    Declare(id);
+                    string direction = EnumName(port, "direction", "Input", "Output", "InOut");
+                    if (direction == "InOut") throw Invalid();
+                    RequireNode(id, direction == "Input" ? StudioGraphNodeKind.InputPort : StudioGraphNodeKind.OutputPort);
+                    if (graphNodes[id].ModuleId != moduleId) throw Invalid();
+                    RequireOrigin(id, default);
+                    if (!signals.TryAdd(Text(port, "name"), id)) throw Invalid();
+                    RequireEdge("owns:" + id, "module:" + moduleId, id, StudioGraphEdgeKind.Data);
+                }
+                foreach (var node in module.GetProperty("nodes").EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    string id = $"hwir:{moduleId}:{Text(node, "id")}";
+                    Declare(id);
+                    RequireNode(id);
+                    if (graphNodes[id].ModuleId != moduleId) throw Invalid();
+                    RequireOrigin(id, node);
+                    if (!signals.TryAdd(Text(node, "id"), id)) throw Invalid();
+                    RequireEdge("owns:" + id, "module:" + moduleId, id, StudioGraphEdgeKind.Data);
+                }
+                foreach (var node in module.GetProperty("nodes").EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    string nodeId = Text(node, "id"), target = signals[nodeId];
+                    string? kind = Optional(node, "kind");
+                    if (kind == "register") AddRegisterFacts(target, node);
+                    void Reference(string field, string label, StudioGraphEdgeKind edgeKind)
+                    {
+                        string signal = Text(node, field);
+                        if (signals.TryGetValue(signal, out string? from))
+                            RequireEdge($"ref:{moduleId}:{nodeId}:{label}", from, target, edgeKind, label);
+                    }
+                    switch (kind)
+                    {
+                        case "op":
+                            int ordinal = 0;
+                            foreach (var operand in node.GetProperty("operands").EnumerateArray())
+                            {
+                                token.ThrowIfCancellationRequested();
+                                string label = (ordinal++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                if (operand.ValueKind != JsonValueKind.String) throw Invalid();
+                                if (signals.TryGetValue(operand.GetString()!, out string? from))
+                                    RequireEdge($"ref:{moduleId}:{nodeId}:{label}", from, target, StudioGraphEdgeKind.Data, label);
+                            }
+                            break;
+                        case "mux":
+                            Reference("condition", "condition", StudioGraphEdgeKind.Data);
+                            Reference("whenTrue", "true", StudioGraphEdgeKind.Data);
+                            Reference("whenFalse", "false", StudioGraphEdgeKind.Data);
+                            break;
+                        case "register":
+                            Reference("nextValue", "next", StudioGraphEdgeKind.Data);
+                            Reference("clock", "clock", StudioGraphEdgeKind.Clock);
+                            break;
+                        case "channel":
+                            AddChannelFacts(target, node, clockDomains);
+                            Reference("valid", "valid", StudioGraphEdgeKind.Protocol);
+                            Reference("ready", "ready", StudioGraphEdgeKind.Protocol);
+                            break;
+                        case "drive":
+                            Reference("value", "source", StudioGraphEdgeKind.Data);
+                            string output = Text(node, "outputPort");
+                            if (signals.TryGetValue(output, out string? outputId))
+                                RequireEdge($"drive:{moduleId}:{nodeId}", target, outputId, StudioGraphEdgeKind.Drives, output);
+                            break;
+                    }
+                }
+                var declared = module.GetProperty("instances");
+                if (declared.ValueKind != JsonValueKind.Array || declared.GetArrayLength() > 512) throw Invalid();
+                foreach (var instance in declared.EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    string id = Text(instance, "id"), target = Text(instance, "moduleReference");
+                    string? ip = Optional(instance, "ipBindingId");
+                    string nodeId = $"instance:{moduleId}:{id}";
+                    Declare(nodeId);
+                    if ((ip is not null) == modules.ContainsKey(target))
+                        throw Invalid();
+                    RequireNode(nodeId, ip is null ? StudioGraphNodeKind.Instance : StudioGraphNodeKind.IpBlock);
+                    RequireOrigin(nodeId, instance);
+                    var node = graphNodes[nodeId];
+                    if (node.ModuleId != moduleId || node.Properties is not { } properties ||
+                        properties.GetValueOrDefault("targetModule") != target ||
+                        properties.GetValueOrDefault("targetStatus") != (ip is null ? "present" : "external") ||
+                        properties.GetValueOrDefault("ipBindingId") != ip) throw Invalid();
+                    RequireEdge("owns:" + nodeId, "module:" + moduleId, nodeId, StudioGraphEdgeKind.Instantiates);
+                    var connections = instance.GetProperty("portConnections");
+                    if (ip is not null)
+                    {
+                        if (properties.Keys.Count(key => key.StartsWith("externalPort:", StringComparison.Ordinal)) !=
+                            connections.EnumerateObject().Count()) throw Invalid();
+                        foreach (var pin in connections.EnumerateObject())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (string.IsNullOrWhiteSpace(pin.Name) || pin.Value.ValueKind != JsonValueKind.String ||
+                                !signals.TryGetValue(pin.Value.GetString()!, out string? signal) ||
+                                properties.GetValueOrDefault("externalPort:" + pin.Name) != signal) throw Invalid();
+                        }
+                        continue;
+                    }
+                    RequireEdge("target:" + nodeId, nodeId, "module:" + target, StudioGraphEdgeKind.Instantiates);
+                    var targetPorts = modules[target].GetProperty("ports").EnumerateArray()
+                        .ToDictionary(port => Text(port, "name"), StringComparer.Ordinal);
+                    if (connections.EnumerateObject().Count() != targetPorts.Count) throw Invalid();
+                    foreach (var (pin, port) in targetPorts)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (!connections.TryGetProperty(pin, out var local) || local.ValueKind != JsonValueKind.String ||
+                            !signals.TryGetValue(local.GetString()!, out string? signal)) throw Invalid();
+                        string direction = EnumName(port, "direction", "Input", "Output", "InOut");
+                        string edgeId = $"pin:{moduleId}:{id}:{pin}";
+                        if (direction == "Input") RequireEdge(edgeId, signal, nodeId, StudioGraphEdgeKind.Data, pin);
+                        else if (direction == "Output") RequireEdge(edgeId, nodeId, signal, StudioGraphEdgeKind.Drives, pin);
+                        else throw Invalid();
+                    }
+                    children[moduleId].Add(target);
+                    incoming[target]++;
+                }
+            }
+            if (!declaredNodes.SetEquals(graphNodes.Keys))
+                throw Invalid();
+            if (!verifiedEdges.SetEquals(graphEdges.Keys)) throw Invalid();
+            var ready = new Queue<string>(incoming.Where(pair => pair.Value == 0).Select(pair => pair.Key));
+            int visited = 0;
+            while (ready.TryDequeue(out var moduleId))
+            {
+                token.ThrowIfCancellationRequested();
+                visited++;
+                foreach (string child in children[moduleId])
+                    if (--incoming[child] == 0) ready.Enqueue(child);
+            }
+            if (visited != modules.Count)
+                throw new InvalidDataException("Pinned HWIR contains cyclic module containment.");
+        }
     }
 
     internal static StudioHierarchy Freeze(StudioHierarchy hierarchy) => hierarchy with

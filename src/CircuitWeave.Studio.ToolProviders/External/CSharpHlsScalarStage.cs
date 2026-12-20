@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -87,8 +88,16 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         Require(!row.GetProperty("partialHwir").GetBoolean(), "A partial stage cannot be a completed candidate.");
         var plan = parsed.ReadBindings(keys);
         bool mappingV3 = preview.Schedule?.ScalarMappingV3 == true;
-        var mapping = parsed.ReadMapping(keys, mappingV3,
-            mappingV3 ? ReadApprovedRoots(preview) : []);
+        bool mappingV4 = preview.Schedule?.ScalarMappingV4 == true;
+        var mapping = parsed.ReadMapping(keys, mappingV3, mappingV4,
+            mappingV3 || mappingV4 ? ReadApprovedRoots(preview) : []);
+        if (mappingV4)
+        {
+            string? expectedHwir = Optional("hwirSha256", stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl);
+            Require(mapping!.ReportedHwirSha256 == expectedHwir &&
+                (mapping.ReportedInstancePathId is not null) == (expectedHwir is not null),
+                "Fixed mapping is not bound to the requested stage.");
+        }
         return new(stage, parsed.Invocation, parsed.RequestSha256, parsed.SnapshotSha256, Pin("semanticId"),
             Pin("birId"), architecture, Optional("hwirSha256", stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
             Optional("rtlSha256", stage == CSharpHlsStopStage.Rtl),
@@ -139,7 +148,8 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var bindings = doc.RootElement.GetProperty("bindings");
             Require(keys.Count >= 4 && (doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v1") ||
-                doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v3")) &&
+                doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v3") ||
+                doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v4")) &&
                 bindings.GetProperty("architectureStageSha256").ValueEquals(keys[2].Sha256) &&
                 bindings.GetProperty("scheduleStageSha256").ValueEquals(keys[3].Sha256) &&
                 Digest(bindings.GetProperty("problemDigest").GetString()), "Unbound fixed operation plan.");
@@ -268,21 +278,104 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         }
     }
 
-    internal FixedMappingObservation? ReadMapping(IReadOnlyList<CSharpHlsStageKey> keys, bool required,
+    internal FixedMappingObservation? ReadMapping(IReadOnlyList<CSharpHlsStageKey> keys, bool required, bool v4,
         IReadOnlyList<FixedMappingSourcePin> approvedRoots)
     {
         if (VerifiedBindings is not { } verified)
         {
-            Require(!required, "Missing requested fixed mapping.");
+            Require(!required && !v4, "Missing requested fixed mapping.");
             return null;
         }
         using var doc = JsonDocument.Parse(verified,
             new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         var root = doc.RootElement;
         bool v3 = root.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v3");
-        Require(v3 == required, "Unexpected fixed mapping version.");
-        return v3 ? CSharpHlsScalarMappingV3.Read(root, Result.GetProperty("bindingsSha256").GetString()!,
-            RequestSha256, SnapshotSha256, Result.GetProperty("birId").GetString()!, keys, approvedRoots) : null;
+        bool isV4 = root.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v4");
+        Require(v4 ? isV4 : v3 == required && !isV4, "Unexpected fixed mapping version.");
+        if (!v3 && !isV4) return null;
+        string digest = Result.GetProperty("bindingsSha256").GetString()!;
+        string bir = Result.GetProperty("birId").GetString()!;
+        var stageHashes = keys.Select(key => key.Sha256).ToArray();
+        return isV4 ? CSharpHlsScalarMappingV3.ReadV4(root, digest, RequestSha256, SnapshotSha256, bir, stageHashes, approvedRoots)
+            : CSharpHlsScalarMappingV3.Read(root, digest, RequestSha256, SnapshotSha256, bir, stageHashes, approvedRoots);
+    }
+
+    // Called only for a live v3 result after the content-addressed stage
+    // manifest and its complete lineage have been read from the secure store.
+    internal static FixedMappingObservation ConfirmMaterializedMapping(
+        CSharpHlsStageObservation observed, byte[] manifest, CancellationToken token)
+    {
+        static void Require(bool ok)
+        {
+            if (!ok) throw new InvalidDataException("Fixed mapping differs from the retained HWIR checkpoint.");
+        }
+        static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+        token.ThrowIfCancellationRequested();
+        Require(observed.FixedMapping is not null && observed.FixedBindings is not null &&
+            observed.HwirSha256 is { Length: 64 } && manifest.Length is > 0 and <= 32 * 1024 * 1024);
+        var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
+        using var outer = JsonDocument.Parse(manifest, options);
+        var envelope = outer.RootElement;
+        Require(envelope.GetProperty("Schema").ValueEquals("circuitweave.compiler-stage-manifest/v1"));
+        byte[] payload = envelope.GetProperty("Payload").GetBytesFromBase64();
+        Require(payload.Length is > 0 and <= 32 * 1024 * 1024 &&
+            envelope.GetProperty("PayloadSha256").ValueEquals(Hash(payload)));
+        using var inner = JsonDocument.Parse(payload, options);
+        var state = inner.RootElement;
+        var certificate = state.GetProperty("Certificate");
+        var assignments = certificate.GetProperty("Assignments");
+        Require(assignments.GetArrayLength() is >= 1 and <= 128);
+        // Core hashes the Web JSON encoding of ScheduleCertificate and its
+        // ScheduleAssignment records, whose checkpoint names use Pascal case.
+        var canonicalCertificate = new
+        {
+            problemDigest = certificate.GetProperty("ProblemDigest").GetString(),
+            assignments = assignments.EnumerateArray().Select(a => new
+            {
+                operationId = a.GetProperty("OperationId").GetString(),
+                startCycle = a.GetProperty("StartCycle").GetInt32(),
+                resourceId = a.GetProperty("ResourceId").GetString(),
+                resourceInstance = a.GetProperty("ResourceInstance").ValueKind == JsonValueKind.Null
+                    ? (int?)null : a.GetProperty("ResourceInstance").GetInt32()
+            }).ToArray()
+        };
+        Require(Hash(JsonSerializer.SerializeToUtf8Bytes(canonicalCertificate, JsonSerializerOptions.Web)) ==
+            observed.FixedMapping!.CertificateSha256);
+        byte[] hwir = state.GetProperty("Hwir").GetBytesFromBase64();
+        Require(hwir.Length is > 0 and <= 32 * 1024 * 1024 && Hash(hwir) == observed.HwirSha256);
+        using var design = JsonDocument.Parse(hwir, options);
+        var root = design.RootElement;
+        Require(root.GetProperty("domain").ValueEquals("CircuitWeave/HWIR/canonical/v1") &&
+            root.GetProperty("schemaVersion").ValueEquals("hwir/v0.1"));
+        string? top = root.GetProperty("topModule").GetString();
+        var modules = root.GetProperty("modules");
+        Require(!string.IsNullOrWhiteSpace(top) && modules.GetArrayLength() == 1);
+        var module = modules[0];
+        Require(module.GetProperty("id").ValueEquals(top!) && module.GetProperty("instances").GetArrayLength() == 0);
+        var nodes = module.GetProperty("nodes").EnumerateArray().ToDictionary(
+            n => n.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        foreach (var operation in observed.FixedBindings!.Operations)
+        {
+            token.ThrowIfCancellationRequested();
+            Require(nodes.TryGetValue(operation.PhysicalNode, out var node) &&
+                node.GetProperty("kind").GetString() is "op" or "mux" or "romRead");
+        }
+        var ports = module.GetProperty("ports").EnumerateArray().ToDictionary(
+            port => port.GetProperty("name").GetString()!, StringComparer.Ordinal);
+        foreach (var output in observed.FixedMapping!.RootOutputs)
+        {
+            token.ThrowIfCancellationRequested();
+            Require(ports.TryGetValue(output.Port, out var port) && port.GetProperty("direction").ValueEquals("Output") &&
+                nodes.TryGetValue(output.Driver, out var driver) && driver.GetProperty("kind").ValueEquals("drive") &&
+                driver.GetProperty("outputPort").ValueEquals(output.Port) && driver.GetProperty("value").ValueEquals(output.Signal) &&
+                nodes.TryGetValue(output.Signal, out var register) && register.GetProperty("kind").ValueEquals("register"));
+        }
+        string pathId = "instance-path:" + Hash(JsonSerializer.SerializeToUtf8Bytes(new[] { top }));
+        Require(!observed.FixedMapping!.IsV4 ||
+            (observed.FixedMapping.ReportedInstancePathId == pathId &&
+             observed.FixedMapping.ReportedHwirSha256 == observed.HwirSha256));
+        token.ThrowIfCancellationRequested();
+        return observed.FixedMapping! with { MaterializedInstancePathId = pathId, MaterializedHwirSha256 = observed.HwirSha256 };
     }
     // The caller must independently bind producer, snapshot and schedule pins.
     // A stage result never constitutes a publication.

@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.ToolProviders.External;
 using System.Collections.Immutable;
 
 namespace CircuitWeave.Studio.Integration;
@@ -84,6 +85,7 @@ public sealed record StudioConditionalUnit(string ResourceId, int Instance, stri
 public sealed record StudioScheduledLineage(string SemanticId, string BirId, string ArchitectureId,
     IReadOnlyList<StudioScheduledValue> Values, bool DedicatedForwarding)
 {
+    public FixedMappingObservation? FixedMapping { get; internal init; }
     // Null means that the producer did not export the conditional unit inventory.
     public IReadOnlyList<StudioConditionalUnit>? ConditionalUnits { get; init; }
     public IReadOnlyList<StudioScheduleResourceAssignment> ResourceAssignments { get; init; } =
@@ -116,9 +118,12 @@ public sealed record StudioCompiledDesign(
     public string? ScheduledRequestSha256 { get; internal init; }
     public string? ScheduledSnapshotSha256 { get; internal init; }
     public string? RamBirCheckpointSha256 { get; internal init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ImmutableArray<string> RamValidatedLocalCheckpointSha256s { get; internal init; } = [];
     public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
     public StudioRamPhysicalPins? RamPhysicalPins { get; internal init; }
     public StudioRamPortMapping? PortMapping { get; internal init; }
+    public string? PortScheduleSha256 { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -273,9 +278,44 @@ public sealed class CompiledDesignCatalog
         string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null,
         StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null, string? rankedReportSha256 = null, string? rankedSummary = null,
         StudioRamVariantComparisonV1? pinnedComparison = null, string? approvedRetainedConstraintsSha256 = null,
-        StudioRamPortMapping? portMapping = null)
+        StudioRamPortMapping? portMapping = null) =>
+        BindRamCandidate(manifest, rootId, result, architecture, loop, runtimeIdentity, birCheckpointSha256,
+            retentionLocator, physicalPins, recordSha256, rankedReportSha256, rankedSummary,
+            pinnedComparison, approvedRetainedConstraintsSha256, portMapping, null);
+
+    public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
+        StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
+        string runtimeIdentity, string? birCheckpointSha256, CSharpHlsVariantPin? retentionLocator,
+        StudioRamPhysicalPins? physicalPins, string? recordSha256, string? rankedReportSha256, string? rankedSummary,
+        StudioRamVariantComparisonV1? pinnedComparison, string? approvedRetainedConstraintsSha256,
+        StudioRamPortMapping? portMapping, string? portScheduleSha256) =>
+        BindRamCandidate(manifest, rootId, result, architecture, loop, runtimeIdentity, birCheckpointSha256,
+            retentionLocator, physicalPins, recordSha256, rankedReportSha256, rankedSummary,
+            pinnedComparison, approvedRetainedConstraintsSha256, portMapping, portScheduleSha256, []);
+
+    public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
+        StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
+        string runtimeIdentity, string? birCheckpointSha256, CSharpHlsVariantPin? retentionLocator,
+        StudioRamPhysicalPins? physicalPins, string? recordSha256, string? rankedReportSha256, string? rankedSummary,
+        StudioRamVariantComparisonV1? pinnedComparison, string? approvedRetainedConstraintsSha256,
+        StudioRamPortMapping? portMapping, string? portScheduleSha256, ImmutableArray<string> validatedLocalCheckpointSha256s)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        if (validatedLocalCheckpointSha256s.IsDefault || validatedLocalCheckpointSha256s.Length is not (0 or 1 or 3) ||
+            validatedLocalCheckpointSha256s.Any(pin => pin is not { Length: 64 } || !pin.All(char.IsAsciiHexDigitLower)) ||
+            !validatedLocalCheckpointSha256s.IsEmpty &&
+                (retentionLocator is not null || !Digest(recordSha256) ||
+                 !Same(validatedLocalCheckpointSha256s[0], birCheckpointSha256) ||
+                 validatedLocalCheckpointSha256s.Length == 3 &&
+                    (!Same(validatedLocalCheckpointSha256s[1], architecture.ArchitectureCheckpointSha256) ||
+                     !Same(validatedLocalCheckpointSha256s[2], architecture.HwirCheckpointSha256) ||
+                     validatedLocalCheckpointSha256s.Distinct(StringComparer.Ordinal).Count() != 3)))
+            throw new InvalidDataException("Local RAM checkpoint closure differs from the admitted package.");
+        if (portScheduleSha256 is not null &&
+            (portScheduleSha256.Length != 64 || !portScheduleSha256.All(char.IsAsciiHexDigitLower) ||
+             physicalPins is null || architecture.MemorySchedule is null ||
+             portMapping?.ScheduleSha256 is { } mapped && mapped != portScheduleSha256))
+            throw new InvalidDataException("RAM port schedule differs from the pinned candidate.");
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
         if (result.Physical != physicalPins || staged != (physicalPins is not null) || staged &&
             (architecture.AllocationSchema != "circuitweave.ram-allocation/v2" ||
@@ -353,8 +393,10 @@ public sealed class CompiledDesignCatalog
             Array.AsReadOnly(new[] { design with { ProfileId = architecture.Profile, RamArchitecture = architecture,
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
+                RamValidatedLocalCheckpointSha256s = validatedLocalCheckpointSha256s,
                 RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256,
                 PortMapping = portMapping,
+                PortScheduleSha256 = portScheduleSha256 ?? portMapping?.ScheduleSha256,
                 RankedReportSha256 = rankedReportSha256, RankedSummary = rankedSummary,
                 PinnedRamComparison = pinnedComparison,
                 RankingLineageSha256 = rankedReportSha256 is null ? null : PinnedProvenance("ram-ranking-lineage"),
@@ -423,8 +465,15 @@ public sealed class CompiledDesignCatalog
         if (a.RootId != b.RootId) return "different root";
         if (a.ProfileId != b.ProfileId) return "different profile";
         if (a.BirId != b.BirId) return "different BIR";
-        if (left.PinnedRamComparison is { } lc && right.PinnedRamComparison is { } rc &&
-            lc.Rows[0].ConstraintsSha256 != rc.Rows[0].ConstraintsSha256) return "different RAM search constraints";
+        if (left.PinnedRamComparison is not null || right.PinnedRamComparison is not null)
+        {
+            if (left.PinnedRamComparison is not { Rows: [var leftRow] } ||
+                right.PinnedRamComparison is not { Rows: [var rightRow] } ||
+                !IsConstraintsPin(leftRow?.ConstraintsSha256) || !IsConstraintsPin(rightRow?.ConstraintsSha256))
+                return "RAM search constraints unavailable on one or both candidates";
+            if (leftRow!.ConstraintsSha256 != rightRow!.ConstraintsSha256)
+                return "different RAM search constraints";
+        }
         if (!string.Equals(a.SnapshotSha256, b.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
             return "different snapshot";
         if (!string.Equals(a.RequestSha256, b.RequestSha256, StringComparison.OrdinalIgnoreCase))
@@ -435,6 +484,8 @@ public sealed class CompiledDesignCatalog
         if (!left.RamArchitecture.Allocation.Banks.SequenceEqual(right.RamArchitecture.Allocation.Banks))
             return "different RAM bank layout";
         return a.RuntimeIdentity == b.RuntimeIdentity ? null : "different runtime or toolchain";
+
+        static bool IsConstraintsPin(string? pin) => pin is { Length: 64 } && pin.All(char.IsAsciiHexDigitLower);
     }
 
     public StudioCompiledDesign? Find(StudioCompiledDesignKey key) =>

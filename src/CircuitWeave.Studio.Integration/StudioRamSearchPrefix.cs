@@ -19,11 +19,17 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
 {
     public const string ResultSchema = "circuitweave.ram-structural-prefix/v1";
     public const string CapabilitySchema = "circuitweave.ram-structural-prefix-capabilities/v1";
+    public const string ResultSchemaV2 = "circuitweave.ram-structural-prefix/v2";
+    public const string CapabilitySchemaV2 = "circuitweave.ram-structural-prefix-capabilities/v2";
     public const int MaximumBytes = 8 * 1024 * 1024;
     public const int MaximumBudgetMilliseconds = 300_000;
 
     public static StudioRamSearchPrefixV1 Read(ReadOnlyMemory<byte> bytes, string request,
         string snapshot, string birCheckpoint, string bir, StudioRamIntent intent, int exitCode)
+        => Read(bytes, request, snapshot, birCheckpoint, bir, intent, exitCode, false);
+
+    public static StudioRamSearchPrefixV1 Read(ReadOnlyMemory<byte> bytes, string request,
+        string snapshot, string birCheckpoint, string bir, StudioRamIntent intent, int exitCode, bool includeSchedule)
     {
         ArgumentNullException.ThrowIfNull(intent);
         intent.Validate();
@@ -43,7 +49,7 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
         if (status is not ("SearchExhausted" or "Cancelled") ||
             reason != (status == "Cancelled" ? "callerCancelled" : "timeBudgetExceeded") ||
             exitCode != (status == "Cancelled" ? 130 : 2) ||
-            Text(root, "schema") != ResultSchema ||
+            Text(root, "schema") != (includeSchedule ? ResultSchemaV2 : ResultSchema) ||
             Text(root, "publication") != "NotRun" || Text(root, "verification") != "NotRun")
             throw new InvalidDataException("Invalid RAM search prefix status.");
 
@@ -95,17 +101,25 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
             RequireHash(architecture, "architecture checkpoint");
             RequireHash(hwirCheckpoint, "HWIR checkpoint");
             RequireHash(hwir, "HWIR");
+            JsonElement scheduleElement = rowElement.GetProperty("scheduleSha256");
+            string? schedule = scheduleElement.ValueKind == JsonValueKind.String ? scheduleElement.GetString() : null;
+            bool requiresSchedule = includeSchedule && StudioRamStagedPolicy.Parse(selection)?.WritePorts is not null;
+            if (requiresSchedule)
+                RequireHash(schedule ?? string.Empty, "schedule");
             if (architecture == hwirCheckpoint ||
-                rowElement.GetProperty("scheduleSha256").ValueKind != JsonValueKind.Null ||
+                (!requiresSchedule && scheduleElement.ValueKind != JsonValueKind.Null) ||
                 rowElement.GetProperty("rtlSha256").ValueKind != JsonValueKind.Null)
                 throw new InvalidDataException("RAM prefix contains invalid stage identities.");
-            rows.Add(new(selection, architecture, hwirCheckpoint, hwir, null, null));
+            rows.Add(new(selection, architecture, hwirCheckpoint, hwir, schedule, null));
         }
-        return new(ResultSchema, status, reason, request, snapshot, birCheckpoint, bir,
+        return new(includeSchedule ? ResultSchemaV2 : ResultSchema, status, reason, request, snapshot, birCheckpoint, bir,
             intent.IntentSha256(), requested, completed, rows.MoveToImmutable(), "NotRun", "NotRun");
     }
 
     public static void ValidateCapability(ReadOnlyMemory<byte> bytes)
+        => ValidateCapability(bytes, false);
+
+    public static void ValidateCapability(ReadOnlyMemory<byte> bytes, bool includeSchedule)
     {
         if (bytes.Length is < 1 or > 4096)
             throw new InvalidDataException("Invalid RAM search prefix capability size.");
@@ -116,9 +130,9 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
         });
         JsonElement root = document.RootElement;
         Fields(root, "schema", "option", "resultSchema", "maximumBudgetMilliseconds");
-        if (Text(root, "schema") != CapabilitySchema ||
+        if (Text(root, "schema") != (includeSchedule ? CapabilitySchemaV2 : CapabilitySchema) ||
             Text(root, "option") != "--ram-prefix-budget-ms" ||
-            Text(root, "resultSchema") != ResultSchema ||
+            Text(root, "resultSchema") != (includeSchedule ? ResultSchemaV2 : ResultSchema) ||
             !root.GetProperty("maximumBudgetMilliseconds").TryGetInt32(out int maximum) ||
             maximum != MaximumBudgetMilliseconds)
             throw new InvalidDataException("Unsupported RAM search prefix capability.");

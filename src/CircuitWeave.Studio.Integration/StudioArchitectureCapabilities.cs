@@ -6,6 +6,7 @@ public static class StudioStructuralGraphCapability
 {
     public const string Format = "studio-structural-graph-v1";
     public const string FormatV2 = "studio-structural-graph-v2";
+    public const string ScheduledFormatV2 = "studio-scheduled-structural-graph-v2";
     public const string GraphSchema = Contracts.StudioContractVersions.Graph;
     public const string GraphSchemaV2 = Contracts.StudioContractVersions.GraphV2;
     public const string ArtifactId = "structural-graph";
@@ -20,10 +21,14 @@ public static class StudioStructuralGraphCapability
 
     public static void Validate(ReadOnlyMemory<byte> bytes) => Validate(bytes, GraphSchema);
 
-    public static void Validate(ReadOnlyMemory<byte> bytes, string schema)
+    public static void Validate(ReadOnlyMemory<byte> bytes, string schema) => Validate(bytes, schema, scheduled: false);
+
+    public static void Validate(ReadOnlyMemory<byte> bytes, string schema, bool scheduled)
     {
         if (bytes.Length is < 1 or > 4096)
             throw new InvalidDataException("Invalid structural graph capability size.");
+        if (scheduled && schema != GraphSchemaV2)
+            throw new InvalidDataException("Scheduled structural graph requires the v2 graph schema.");
         bool hierarchy = FormatForSchema(schema) == FormatV2;
         try
         {
@@ -31,14 +36,15 @@ public static class StudioStructuralGraphCapability
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             var capability = new
                 {
-                    schema = "circuitweave.studio-structural-graph-capabilities/" + (hierarchy ? "v2" : "v1"),
+                    schema = scheduled ? "circuitweave.studio-scheduled-structural-graph-capabilities/v1" :
+                        "circuitweave.studio-structural-graph-capabilities/" + (hierarchy ? "v2" : "v1"),
                     graphSchema = schema,
                     projectSchema = Contracts.StudioContractVersions.Project,
                     artifactId = ArtifactId,
                     artifactKind = "structuralGraph",
                     mediaType = MediaType,
                     maximumGraphBytes = Model.StudioJson.MaxGraphBytes,
-                    scope = "FinalUnscheduledScalarPublication",
+                    scope = scheduled ? "FinalScheduledFixedBindingsPublication" : "FinalUnscheduledScalarPublication",
                     trust = "StructuralOnly"
                 };
             var expected = JsonSerializer.SerializeToNode(capability)!.AsObject();
@@ -178,7 +184,11 @@ public static class StudioArchitectureCapabilities
         return new(project, transition);
     }
 
-    public static bool SupportsScalarMappingV3(ReadOnlyMemory<byte> bytes)
+    public static bool SupportsScalarMappingV3(ReadOnlyMemory<byte> bytes) => SupportsScalarMapping(bytes, "v3");
+
+    public static bool SupportsScalarMappingV4(ReadOnlyMemory<byte> bytes) => SupportsScalarMapping(bytes, "v4");
+
+    public static bool SupportsPublishedFixedBindingsV4(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 4096) return false;
         try
@@ -187,9 +197,45 @@ public static class StudioArchitectureCapabilities
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
             {
-                schema = "circuitweave.scalar-mapping-capabilities/v3",
+                schema = "circuitweave.fixed-binding-publication-capabilities/v1",
+                resultFormat = "compilation-v1", composition = "circuitweave.fixed-bindings/v4",
+                artifactId = "fixed-bindings", scope = "StandaloneScalarRoots", architecture = "fixed",
+                schedulePinRequired = true, maximumRoots = 16, maximumArtifactBytes = 96 * 1024,
+                publication = "CandidateOnly", verification = "NotRun"
+            }));
+        }
+        catch (JsonException) { return false; }
+    }
+
+    public static bool SupportsRamCandidateReviewPinV1(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 4096) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
+            {
+                schema = "circuitweave.ram-candidate-pin-capabilities/v1", artifactId = "ram-candidate-review-pin",
+                format = "circuitweave.ram-candidate-review-pin/v1", resultFormat = "ram-compilation-v2",
+                maximumArtifactBytes = 4096
+            }));
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool SupportsScalarMapping(ReadOnlyMemory<byte> bytes, string version)
+    {
+        if (bytes.Length is < 1 or > 4096) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
+            {
+                schema = "circuitweave.scalar-mapping-capabilities/" + version,
                 resultSchema = "circuitweave.compiler-stage-result/v2",
-                composition = "circuitweave.fixed-bindings/v3",
+                composition = "circuitweave.fixed-bindings/" + version,
                 scope = "StandaloneScalarRoots", architecture = "fixed", schedulePinRequired = true,
                 maximumRoots = 16, maximumInlineCompositionBytes = 96 * 1024,
                 stops = new[] { "schedule", "hwir", "rtl" },

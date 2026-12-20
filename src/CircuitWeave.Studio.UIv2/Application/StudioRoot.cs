@@ -42,8 +42,10 @@ namespace CircuitWeave.Studio.UIv2.Application;
 internal sealed class StudioRoot : Component
 {
     private readonly List<StudioSavedRamVariant> _openedRamVariants = [];
-    private sealed record SavedWritebackObservation(string Record, string Format, string Certificate, string Hwir, string? Rtl);
+    private sealed record SavedWritebackObservation(string Record, string Format, string Certificate, string Hwir, string? Rtl,
+        string? MemoryMappingSha256 = null);
     private SavedWritebackObservation? _savedWritebackObservation;
+    private SavedWritebackObservation? _savedWritebackRetry;
     private (StudioProjectManifest Project, string Manifest, CSharpHlsProducerHost.ObservedPin Pin)? _acceptedBridgeRevision;
 
     private static readonly string? RepositorySamplePath =
@@ -224,6 +226,70 @@ internal sealed class StudioRoot : Component
             else setMessage(error.Message + " · refresh the comparison.");
         }
 
+        async Task InspectRamTargetAsync(StudioRamTargetSubject subject)
+        {
+            if (!CanUseCurrentPublication() || workspace is null ||
+                RamCatalogPage.TargetSubject(workspace) != subject ||
+                ReactorApp.PrimaryWindow?.NativeWindow is not { } owner) return;
+            using var owned = _rootOperations.TryEnter("inspect-ram-target", exclusive: true);
+            if (owned is null) return;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
+            var token = cancellation.Token;
+            bool Current() => !token.IsCancellationRequested && CanUseCurrentPublication() &&
+                RamCatalogPage.TargetSubject(workspace) == subject;
+            try
+            {
+                if (workspace.DesignCatalog is not { DefaultDesign: { } key } catalog ||
+                    catalog.Find(key) is not { } design)
+                    return;
+                string package = Path.GetDirectoryName(Path.GetDirectoryName(workspace.ProjectPath)!)!;
+                string record = Path.Combine(package, "variant.cw-ram");
+                var saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, design, token), token);
+                if (!Current()) return;
+                if (saved is not { PhysicalPins: { } savedPhysical, PinnedComparison: { } savedComparison } ||
+                    StudioRamTargetSubject.FromPinnedComparison(savedPhysical, savedComparison) != subject)
+                    throw new InvalidDataException("The saved RAM package differs from the admitted review subject.");
+                if (saved.CandidateReviewPin is not { } candidate)
+                {
+                    setMessage("RAM target review unavailable · the saved publication has no exact candidate pin.");
+                    return;
+                }
+                var choices = CurrentRamChoices().Where(choice => choice.RecordPath is not null &&
+                    choice.Design.Key != design.Key && CompiledDesignCatalog.CanCompareRam(design, choice.Design) &&
+                    RamCatalogPage.PinnedTargetSubject(choice.Design) is { } otherSubject &&
+                    !subject.HasSameImplementation(otherSubject)).ToArray();
+                async Task<(StudioRamTargetSubject Subject, StudioRamCandidateReviewPin Pin)?> ChooseComparisonAsync()
+                {
+                    var choice = await HardwareSourceExportDialog.SelectRamTargetComparisonAsync(owner, choices, token);
+                    if (choice?.RecordPath is not { } path || !Current()) return null;
+                    var other = await Task.Run(() => SavedRamVariants.RevalidateAsync(path, choice.Design, token), token);
+                    if (!Current()) return null;
+                    if (other is not { PhysicalPins: { } physical, PinnedComparison: { } comparison,
+                        CandidateReviewPin: { } pin })
+                        throw new InvalidDataException("The selected RAM package has no pinned candidate review identity.");
+                    var otherSubject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+                    if (otherSubject != RamCatalogPage.PinnedTargetSubject(choice.Design))
+                        throw new InvalidDataException("The selected RAM package differs from the admitted review subject.");
+                    if (subject.HasSameImplementation(otherSubject))
+                        throw new InvalidDataException("The selected RAM package has the same physical implementation.");
+                    return (otherSubject, pin);
+                }
+                await HardwareSourceExportDialog.InspectRamTargetAsync(owner, subject, candidate, Current, token,
+                    choices.Length > 0 ? ChooseComparisonAsync : null);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (SavedRamVariants.RevalidationFailure error)
+            {
+                ReportRamRevalidationFailure(error, token);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or
+                System.Security.SecurityException)
+            {
+                if (Current()) setMessage("RAM target review refused · " + ex.Message);
+            }
+        }
+
         async Task DiscoverRamVariantsAsync(bool chooseFolder)
         {
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
@@ -294,12 +360,14 @@ internal sealed class StudioRoot : Component
             var operationLifetime = _ramPublicationLifetime;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token, producerTicket.Token);
             var token = cancellation.Token;
-            async Task ReportPartialAsync(string message, IReadOnlyList<CSharpHlsPartialRamStage> stages)
+            SavedWritebackObservation? requestedWritebackReplay = null;
+            async Task ReportPartialAsync(string message, IReadOnlyList<CSharpHlsPartialRamStage> stages,
+                StudioRamWritebackStage? writeback = null)
             {
                 if (token.IsCancellationRequested || !CanUseCurrentPublication()) return;
                 setMessage(message);
                 if (stages.Count == 0 || ReactorApp.PrimaryWindow?.NativeWindow is not { } owner) return;
-                try { await HardwareSourceExportDialog.InspectPartialAsync(owner, stages, token); }
+                try { await HardwareSourceExportDialog.InspectPartialAsync(owner, stages, token, writeback); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
                 {
@@ -332,17 +400,31 @@ internal sealed class StudioRoot : Component
                 string? writebackHwir = null;
                 bool dedicatedFullBir = CSharpHlsProducerHost.CanResumeSavedDedicatedFullBirWriteback(saved);
                 bool sharedWriteback = CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved);
+                bool sharedHeaderFusion = CSharpHlsProducerHost.CanResumeSavedSharedHeaderFusionWriteback(saved);
                 if (dedicatedFullBir || sharedWriteback)
                 {
-                    var previous = _savedWritebackObservation is { } cached && cached.Record == saved.RecordSha256
-                        ? cached : null;
-                    var choice = await HardwareSourceExportDialog.SelectSavedWritebackAsync(window, dedicatedFullBir,
-                        previous?.Certificate, previous?.Hwir, previous?.Rtl, previous?.Format, token);
+                    var previous = _savedWritebackRetry is { } retry && retry.Record == saved.RecordSha256
+                        ? retry
+                        : _savedWritebackObservation is { } cached && cached.Record == saved.RecordSha256 ? cached : null;
+                    var choice = await HardwareSourceExportDialog.SelectSavedWritebackAsync(window, dedicatedFullBir, sharedHeaderFusion,
+                        previous?.Certificate, previous?.Hwir, previous?.Rtl, previous?.Format, token,
+                        previous?.MemoryMappingSha256);
                     if (!choice.Accepted || !CanUseCurrentPublication()) return;
                     writeback = (choice.Stop, choice.Certificate, choice.Format);
-                    if (previous is not null && choice.Reused && choice.Format == previous.Format &&
-                        choice.Certificate == previous.Certificate)
-                        writebackHwir = previous.Hwir;
+                    writebackHwir = choice.Hwir;
+                    if (choice.Stop is (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
+                        choice.Format is ("ram-writeback-v6" or "ram-writeback-v7" or "ram-writeback-v8" or "ram-writeback-v9") &&
+                        saved.RecordSha256 is { } replayRecordSha && choice.Certificate is { } certificateSha &&
+                        choice.Hwir is { } hwirSha)
+                    {
+                        string? priorMapping = previous is not null && previous.Format == choice.Format &&
+                            previous.Certificate == certificateSha && previous.Hwir == hwirSha
+                            ? previous.MemoryMappingSha256 : null;
+                        if (choice.Mapping is { } entered && priorMapping is not null && entered != priorMapping)
+                            throw new InvalidDataException("The entered mapping pin differs from the previously observed replay.");
+                        requestedWritebackReplay = new(replayRecordSha, choice.Format, certificateSha, hwirSha, null,
+                            choice.Mapping ?? priorMapping);
+                    }
                 }
                 (bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact, StudioRamIntent? Intent) requested =
                     writeback.Stop is null
@@ -352,11 +434,23 @@ internal sealed class StudioRoot : Component
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
-                string structuralFormat = requested.Intent is not null && local.RamStructuralFormat != StudioRamPortLineage.Format
+                string structuralFormat = requested.Intent is not null &&
+                    local.RamStructuralFormat is not (StudioRamPortLineage.Format or StudioRamStructuralV5.Format)
                     ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat;
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
                     RamStructuralFormat = structuralFormat };
-                var intent = writeback.Stop is { } fullStop && writeback.Format == "ram-writeback-v5"
+                var intent = writeback.Stop is { } mappingStop && writeback.Format == "ram-writeback-v7"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedHeaderFusionMappingAsync(record, saved, mappingStop,
+                        writeback.Certificate, token, writebackHwir, requestedWritebackReplay?.MemoryMappingSha256), token)
+                    : writeback.Stop is { } sharedMappingStop && writeback.Format == "ram-writeback-v9"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedSharedHeaderFusionMappingAsync(record, saved,
+                        sharedMappingStop, writeback.Certificate, token, writebackHwir, requestedWritebackReplay?.MemoryMappingSha256), token)
+                    : writeback.Stop is { } sharedFusionStop && writeback.Format == "ram-writeback-v8"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedSharedHeaderFusionWritebackAsync(record, saved,
+                        sharedFusionStop, writeback.Certificate, token, writebackHwir), token)
+                    : writeback.Stop is { } fusionStop && writeback.Format == "ram-writeback-v6"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedHeaderFusionWritebackAsync(record, saved, fusionStop, writeback.Certificate, token, writebackHwir), token)
+                    : writeback.Stop is { } fullStop && writeback.Format == "ram-writeback-v5"
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedDedicatedFullBirWritebackAsync(record, saved, fullStop, writeback.Certificate, token, writebackHwir), token)
                     : writeback.Stop is { } sharedFullStop && writeback.Format == "ram-writeback-v4"
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFullBirWritebackAsync(record, saved, sharedFullStop, writeback.Certificate, token, writebackHwir), token)
@@ -444,21 +538,48 @@ internal sealed class StudioRoot : Component
                         throw new InvalidDataException("Certified writeback result is unavailable.");
                     if (saved.RecordSha256 is not { Length: 64 } observedRecordSha)
                         throw new InvalidDataException("Saved record identity is unavailable.");
+                    if (requestedWritebackReplay?.MemoryMappingSha256 is { } mappingPin &&
+                        observation.MemoryMappingSha256 != mappingPin)
+                        throw new InvalidDataException("Writeback replay differs from the previously observed RAM mapping.");
                     string? retainedRtl = observation.RtlSha256;
                     if (_savedWritebackObservation is { } previous && previous.Record == observedRecordSha &&
                         previous.Format == writeback.Format &&
                         writeback.Certificate == previous.Certificate)
                     {
                         if (observation.CertificateSha256 != previous.Certificate || observation.HwirSha256 != previous.Hwir ||
+                            observation.MemoryMappingSha256 != previous.MemoryMappingSha256 ||
                             previous.Rtl is not null && retainedRtl is not null && retainedRtl != previous.Rtl)
                             throw new InvalidDataException("Writeback replay differs from the previously observed pins.");
                         retainedRtl ??= previous.Rtl;
                     }
                     _savedWritebackObservation = new(observedRecordSha, observation.Format, observation.CertificateSha256,
-                        observation.HwirSha256, retainedRtl);
-                    setMessage($"{observation.Format} · {writeback.Stop} · CandidateOnly · II {observation.Certificate.InitiationInterval}" +
+                        observation.HwirSha256, retainedRtl, observation.MemoryMappingSha256);
+                    if (_savedWritebackRetry is { } completedRetry && completedRetry.Record == observedRecordSha)
+                        _savedWritebackRetry = null;
+                    var certificate = observation.Certificate;
+                    string schedule = $"II {certificate.InitiationInterval} enabled edges" +
+                        (observation.Format is "ram-writeback-v6" or "ram-writeback-v7" or "ram-writeback-v8" or "ram-writeback-v9"
+                            ? $" (parent II {certificate.InitiationInterval + 1})" : "") +
+                        $" · resource minimum {certificate.ResourceMinimumII} · recurrence minimum {certificate.RecurrenceMinimumII}";
+                    setMessage($"{observation.Format} · {writeback.Stop} · CandidateOnly · {schedule}" +
                         $" · certificate {observation.CertificateSha256} · HWIR {observation.HwirSha256}" +
-                        (observation.RtlSha256 is { } rtl ? $" · RTL {rtl}" : "") + " · publication NotRun");
+                        (observation.RtlSha256 is { } rtl ? $" · RTL {rtl}" : "") +
+                        (observation.MemoryMapping is { } mapping ? $" · {mapping.Scope} · {mapping.Rows.Count} rows · mapping {observation.MemoryMappingSha256}" : "") + " · publication NotRun");
+                    if (observation.MemoryMapping is { } acceptedMapping && CanUseCurrentPublication())
+                    {
+                        try
+                        {
+                            await HardwareSourceExportDialog.DispatchAsync(window.DispatcherQueue, token, async () =>
+                            {
+                                if (CanUseCurrentPublication())
+                                    await HardwareSourceExportDialog.InspectMemoryMappingAsync(window, acceptedMapping,
+                                        observation.MemoryMappingSha256, token);
+                                return true;
+                            });
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                        catch (System.Runtime.InteropServices.COMException) when (!CanUseCurrentPublication()) { }
+                    }
                     return;
                 }
                 if (run is null || !CanUseCurrentPublication()) return;
@@ -516,14 +637,48 @@ internal sealed class StudioRoot : Component
             }
             catch (CSharpHlsHostException error)
             {
-                if (token.IsCancellationRequested || !_gates.Load.IsCurrent(producerTicket) || !CanUseCurrentPublication()) return;
+                if (!_gates.Load.Owns(producerTicket) || !CanUseCurrentPublication() ||
+                    !ReferenceEquals(_ramPublicationLifetime, operationLifetime)) return;
+                if (error.Kind == CSharpHlsHostFailure.CommitUnknown)
+                {
+                    setMessage(error.Message);
+                    return;
+                }
+                if (token.IsCancellationRequested) return;
                 if (error.PartialRamSearch is { } prefix)
                 {
                     string rows = string.Join("\n", prefix.Rows.Take(6)
-                        .Select(row => $"{row.Selection} · HWIR {row.HwirSha256}"));
+                        .Select(row => prefix.Schema == StudioRamSearchPrefixV1.ResultSchemaV2
+                            ? $"{row.Selection} · HWIR {row.HwirSha256} · schedule {row.ScheduleSha256 ?? "NotRun"}"
+                            : $"{row.Selection} · HWIR {row.HwirSha256}"));
                     string detail = $"RAM · {prefix.Status} · {prefix.CompletedSelectionCount}/{prefix.RequestedSelections.Length} selections completed" +
                         $" · {prefix.Rows.Length} checkpoint candidates verified · publication NotRun";
                     setMessage(rows.Length == 0 ? detail : $"{detail}\n{rows}");
+                    return;
+                }
+                if (error.WritebackScheduleRefusal is { } scheduleRefusal)
+                {
+                    string scheduleDetail = scheduleRefusal.Outcome switch
+                    {
+                        StudioRamWritebackScheduleOutcome.SearchExhausted =>
+                            "Search exhausted · no schedule conclusion established",
+                        StudioRamWritebackScheduleOutcome.FixedPlacementConflict =>
+                            "Required fixed placement conflicts with the supported schedule",
+                        StudioRamWritebackScheduleOutcome.ResourceBound =>
+                            "Resource lower bound exceeds the requested II",
+                        StudioRamWritebackScheduleOutcome.RecurrenceBound =>
+                            "Recurrence lower bound exceeds the requested II",
+                        StudioRamWritebackScheduleOutcome.TimingBound =>
+                            "Supported placement did not satisfy timing constraints",
+                        _ => "Schedule refused"
+                    };
+                    string recurrenceBound = scheduleRefusal.RecurrenceMinimumII is { } recurrenceMinimum
+                        ? recurrenceMinimum.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        : "no finite II";
+                    string detail = $"RAM writeback schedule refused · {scheduleDetail} · " +
+                        $"requested II {scheduleRefusal.InitiationInterval} enabled edges · resource minimum {scheduleRefusal.ResourceMinimumII} · " +
+                        $"recurrence minimum {recurrenceBound} · publication NotRun · verification NotRun";
+                    await ReportPartialAsync(detail, error.RetainedStages);
                     return;
                 }
                 string reason = error.PolicyRefusal is { } refusal
@@ -531,8 +686,21 @@ internal sealed class StudioRoot : Component
                     : error.Message;
                 if (error.PartialRamWriteback is { Stage: "Hwir", IsPartialHwir: true } partial)
                 {
+                    if (requestedWritebackReplay?.MemoryMappingSha256 is { } mappingPin &&
+                        partial.MemoryMappingSha256 != mappingPin)
+                    {
+                        await ReportPartialAsync("Partial writeback differs from the previously observed RAM mapping.", []);
+                        return;
+                    }
+                    if (requestedWritebackReplay is { } replay && partial.Format == replay.Format &&
+                        partial.CertificateSha256 == replay.Certificate && partial.HwirSha256 == replay.Hwir &&
+                        !(_savedWritebackObservation is { } good && good.Record == replay.Record &&
+                          good.Format == replay.Format && good.Certificate == replay.Certificate))
+                        _savedWritebackRetry = replay with { MemoryMappingSha256 = partial.MemoryMappingSha256 };
+                    string mapping = partial.MemoryMappingSha256 is { } digest ? $" · mapping {digest}" : "";
+                    string diagnostic = partial.BackendDiagnostic is { } backendDetail ? $"\n{backendDetail}" : "";
                     await ReportPartialAsync($"RAM · RTL backend failed · Stage Hwir · certificate {partial.CertificateSha256}" +
-                        $" · HWIR {partial.HwirSha256} · {reason} · publication not established", error.RetainedStages);
+                        $" · HWIR {partial.HwirSha256}{mapping} · publication NotRun · verification NotRun{diagnostic}", error.RetainedStages, partial);
                     return;
                 }
                 await ReportPartialAsync($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established",
@@ -712,14 +880,28 @@ internal sealed class StudioRoot : Component
             {
                 ManifestWatchIdentity identity = new(workspace,
                     workspace.Project.ProjectId, docs.Revision, workspace.ProjectPath);
-                StudioProjectWatcher watcher = new(identity.ManifestPath);
+                var watchedRamFiles = new List<string>();
+                if (workspace.DesignCatalog is { DefaultDesign: { } ramKey } ramCatalog &&
+                    ramCatalog.Find(ramKey) is { RamRecordSha256: not null, RamArchitecture: not null } ramDesign)
+                {
+                    string package = Path.GetDirectoryName(Path.GetDirectoryName(identity.ManifestPath)!)!;
+                    watchedRamFiles.Add(Path.Combine(package, "variant.cw-ram"));
+                    watchedRamFiles.Add(Path.Combine(package, "request.json"));
+                    if (ramDesign.RankedReportSha256 is not null)
+                        watchedRamFiles.Add(Path.Combine(package, "ranked-report.json"));
+                    foreach (string checkpoint in ramDesign.RamValidatedLocalCheckpointSha256s)
+                        watchedRamFiles.Add(Path.Combine(package, checkpoint + ".cw-stage"));
+                }
+                StudioProjectWatcher watcher = new(identity.ManifestPath, watchedRamFiles);
                 long generation = ++_manifestWatchGeneration;
                 watcher.ArtifactsChanged += (_, _) => ReportManifestWatchSignal(identity, generation, fault: false);
                 watcher.Faulted += (_, _) => ReportManifestWatchSignal(identity, generation, fault: true);
                 _manifestWatchIdentity = identity;
                 _manifestWatcher = watcher;
                 setManifestWatchEnabled(true);
-                setManifestWatchNotice("Watching studio.project.json only. A change never reloads or accepts data automatically.");
+                setManifestWatchNotice(watchedRamFiles.Count == 0
+                    ? "Watching studio.project.json. A change marks the accepted capture stale."
+                    : $"Watching studio.project.json and {watchedRamFiles.Count} accepted RAM package files. A change marks the capture stale.");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
                 InvalidOperationException or System.Security.SecurityException)
@@ -1999,9 +2181,37 @@ internal sealed class StudioRoot : Component
                 if (!string.Equals(verified.Sha256, input.Sha256, StringComparison.OrdinalIgnoreCase) ||
                     verified.ByteLength != input.Size)
                     throw new InvalidDataException("Secure RTL snapshot no longer matches the accepted candidate.");
-                return await new OpenRoadWslPhysicalRun().RunAsync(profile.YosysWslRuntime,
-                        profile.OpenRoadWslRuntime, artifactId, top, verified.Content,
-                        input.Sha256, userApproved: true, cancellationToken: token);
+                var openRoad = new OpenRoadWslPhysicalRun();
+                if (expectedWorkspace.DesignCatalog is { DefaultDesign: { } key } catalog &&
+                    catalog.Find(key) is { RamPhysicalPins: { } physical, PinnedRamComparison: { } comparison } design &&
+                    design.Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } rtl &&
+                    rtl.ArtifactId == artifactId && design.ModuleName == top)
+                {
+                    var subject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+                    if (!string.Equals(rtl.RawSha256, subject.RtlSha256, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(verified.Sha256, subject.RtlSha256, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Secure RTL snapshot differs from the pinned RAM target subject.");
+                    StudioRamCandidateReviewPin? candidatePin = null;
+                    if (design.RamRecordSha256 is not null)
+                    {
+                        string package = Path.GetDirectoryName(projectDirectory)
+                            ?? throw new InvalidDataException("Saved RAM package directory is unavailable.");
+                        var saved = await SavedRamVariants.RevalidateAsync(Path.Combine(package, "variant.cw-ram"), design, token);
+                        if (saved.CandidateReviewPin is not null)
+                        {
+                            if (saved.PhysicalPins is not { } savedPhysical || saved.PinnedComparison is not { } savedComparison ||
+                                StudioRamTargetSubject.FromPinnedComparison(savedPhysical, savedComparison) != subject)
+                                throw new InvalidDataException("Revalidated RAM candidate differs from the accepted target subject.");
+                        }
+                        candidatePin = saved.CandidateReviewPin;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    return await openRoad.RunRamCandidateAsync(profile.YosysWslRuntime, profile.OpenRoadWslRuntime, artifactId, top,
+                        verified.Content, input.Sha256, userApproved: true, ramCandidate: subject, cancellationToken: token,
+                        candidatePin: candidatePin);
+                }
+                return await openRoad.RunAsync(profile.YosysWslRuntime, profile.OpenRoadWslRuntime, artifactId, top,
+                    verified.Content, input.Sha256, userApproved: true, cancellationToken: token);
             }, setPhysicalOpenRoadResult, result => result.Status,
                 (status, detail) => new(status, detail));
         }
@@ -3112,6 +3322,8 @@ internal sealed class StudioRoot : Component
                 ? ramState.Status : null,
             openRamVariant: variant => _ = OpenRamVariantAsync(variant),
             resumeRamVariant: variant => _ = ResumeRamVariantAsync(variant),
+            inspectRamTarget: isSelected && !busy && !stale && !_closing && !_rootOperations.CleanupUnconfirmed
+                ? subject => _ = InspectRamTargetAsync(subject) : null,
             discoverRamVariants: ramDiscovery is { Busy: true } ramSearch && ReferenceEquals(ramSearch.Session, workspace)
                 ? null : chooseFolder => _ = DiscoverRamVariantsAsync(chooseFolder),
             inspectAllTools: CanCheckAll() ? () => _ = InspectAllToolsAsync() : null,

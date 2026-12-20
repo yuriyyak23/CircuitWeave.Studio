@@ -36,7 +36,7 @@ public static class StudioRamVariantComparisonReaderV1
     {
         ArgumentNullException.ThrowIfNull(verifiedPrefix);
         ArgumentNullException.ThrowIfNull(capabilities);
-        string constraints = GetConstraintsPin(report, approvedIntent, capabilities);
+        string constraints = GetConstraintsPin(report, approvedIntent, capabilities.MaximumSelections);
         if (verifiedPrefix.Count > report.Variants.Length)
             throw new InvalidDataException("RAM prefix exceeds the approved inventory.");
 
@@ -57,7 +57,18 @@ public static class StudioRamVariantComparisonReaderV1
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(capabilities);
-        string constraints = GetConstraintsPin(report, approvedIntent, capabilities);
+        return ProjectPinnedSelection(report, approvedIntent, expected, capabilities.MaximumSelections);
+    }
+
+    private static StudioRamVariantComparisonV1 ProjectPinnedSelection(
+        StudioRamStructuralReportV3 report, StudioRamIntent approvedIntent, StudioRamPhysicalPins expected,
+        int maximumSelections)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(approvedIntent);
+        ArgumentNullException.ThrowIfNull(expected);
+        if (maximumSelections <= 0) throw new ArgumentOutOfRangeException(nameof(maximumSelections));
+        string constraints = GetConstraintsPin(report, approvedIntent, maximumSelections);
         int ordinal = -1;
         for (int i = 0; i < report.Variants.Length; i++)
         {
@@ -70,11 +81,64 @@ public static class StudioRamVariantComparisonReaderV1
             report.SnapshotSha256, report.BirSha256, [ProjectPinnedRow(report, ordinal, expected, constraints)],
             "EvidenceUnavailable");
         return Read(comparison, report.RequestSha256, report.SnapshotSha256, report.BirSha256,
-            constraints, capabilities);
+            constraints, maximumSelections);
+    }
+
+    internal static StudioRamVariantRowV1 ReprojectPinnedSelection(ReadOnlyMemory<byte> bytes, string format,
+        StudioRamIntent approvedIntent, StudioRamPhysicalPins physical, string request, string snapshot,
+        out StudioRamStructuralIdentityRow? structuralIdentity, out StudioRamPortMapping? portMapping)
+    {
+        structuralIdentity = null;
+        portMapping = null;
+        ArgumentNullException.ThrowIfNull(approvedIntent);
+        ArgumentNullException.ThrowIfNull(physical);
+        if (format is null) throw new ArgumentNullException(nameof(format));
+        if (request is null) throw new ArgumentNullException(nameof(request));
+        if (snapshot is null) throw new ArgumentNullException(nameof(snapshot));
+
+        StudioRamStructuralReportV3 report;
+        switch (format)
+        {
+            case "ram-structural-v3":
+                report = StudioRamStructuralReportV3.Read(bytes, request, physical.BirCheckpointSha256,
+                    approvedIntent, 0);
+                break;
+            case StudioRamPortLineage.Format:
+            {
+                var lineage = StudioRamPortLineage.Read(bytes, request, snapshot, physical.BirCheckpointSha256,
+                    approvedIntent, 0);
+                report = lineage.Report;
+                portMapping = lineage.Mappings.SingleOrDefault(mapping => mapping.SelectionId == physical.Selection)
+                    ?? throw new InvalidDataException("Selected RAM port mapping is absent.");
+                break;
+            }
+            case StudioRamStructuralV5.Format:
+            {
+                var identityReport = StudioRamStructuralV5.Read(bytes, request, snapshot,
+                    physical.BirCheckpointSha256, approvedIntent, 0);
+                report = identityReport.Lineage.Report;
+                portMapping = identityReport.Lineage.Mappings.SingleOrDefault(mapping =>
+                    mapping.SelectionId == physical.Selection)
+                    ?? throw new InvalidDataException("Selected RAM port mapping is absent.");
+                structuralIdentity = identityReport.Rows.SingleOrDefault(row => row.Selection == physical.Selection)
+                    ?? throw new InvalidDataException("Selected RAM structural identity is absent.");
+                break;
+            }
+            default:
+                throw new InvalidDataException("Unsupported RAM structural report format.");
+        }
+
+        MatchHash(report.RequestSha256, request, "request");
+        MatchHash(report.SnapshotSha256, snapshot, "snapshot");
+        MatchHash(report.BirCheckpointSha256, physical.BirCheckpointSha256, "BIR checkpoint");
+        MatchHash(report.BirSha256, physical.BirSha256, "BIR");
+        var comparison = ProjectPinnedSelection(report, approvedIntent, physical, 259);
+        return ReadPinnedSelection(comparison, request, snapshot, physical.BirSha256,
+            approvedIntent.IntentSha256());
     }
 
     private static string GetConstraintsPin(StudioRamStructuralReportV3 report, StudioRamIntent approvedIntent,
-        StudioRamStructuralCapabilitiesV3 capabilities)
+        int maximumSelections)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(approvedIntent);
@@ -86,7 +150,7 @@ public static class StudioRamVariantComparisonReaderV1
             report.MaximumInitiationInterval != approvedIntent.MaximumInitiationInterval ||
             report.RequestedSelections.IsDefault || !report.RequestedSelections.SequenceEqual(approvedIntent.Policies) ||
             report.Variants.IsDefault || report.StructuralRows.IsDefault || report.Objectives.IsDefault ||
-            report.Variants.Length != report.StructuralRows.Length || report.Variants.Length > capabilities.MaximumSelections)
+            report.Variants.Length != report.StructuralRows.Length || report.Variants.Length > maximumSelections)
             throw new InvalidDataException("RAM comparison differs from the approved parent intent.");
         return constraints;
     }

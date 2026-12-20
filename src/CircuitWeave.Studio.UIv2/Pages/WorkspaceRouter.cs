@@ -79,7 +79,8 @@ internal static class WorkspaceRouter
         Action<StudioSavedScheduledVariant>? openScheduledVariant = null,
         IReadOnlyList<StudioSavedRamVariant>? openedRamVariants = null, string? ramDiscoveryStatus = null,
         Action<bool>? discoverRamVariants = null, Action<StudioSavedRamVariant>? openRamVariant = null,
-        Action<StudioSavedRamVariant>? resumeRamVariant = null) => view switch
+        Action<StudioSavedRamVariant>? resumeRamVariant = null,
+        Action<StudioRamTargetSubject>? inspectRamTarget = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -148,7 +149,7 @@ internal static class WorkspaceRouter
                 PowerResult: physicalPowerResult, CancelPower: cancelPhysicalPower,
                 RunOpenSta: runPhysicalOpenSta, OpenStaRunning: physicalOpenStaRunning,
                 OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta, Handoff: physicalHint, Operation: physicalOperation))
-            .WithKey("s08:" + StageIdentity(session, revision))),
+            .WithKey("s08:" + StageIdentity(session, revision)), inspectTarget: isSelected ? inspectRamTarget : null),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,

@@ -87,6 +87,20 @@ public sealed class StudioRunPolicyPair
 /// Neither a valid fixture nor a local profile enables that route.</summary>
 public static class CSharpHlsRunPolicyCompatibility
 {
+    /// <summary>Reads the exact applied-run artifact selected by an independently verified inventory.
+    /// A matching artifact pin still requires separate publication and authority admission.</summary>
+    public static bool TryReadAppliedRunV1(ReadOnlySpan<byte> bytes, string expectedArtifactSha256,
+        ReadOnlySpan<byte> sessionBytes, ReadOnlySpan<byte> resultBytes, StudioRunPolicyRequestPins requestPins,
+        StudioAppliedRunPinsV1 pins, out StudioAppliedRunV1? appliedRun)
+    {
+        appliedRun = null;
+        if (bytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes || !IsLowerSha256(expectedArtifactSha256))
+            return false;
+        byte[] owned = bytes.ToArray();
+        return Convert.ToHexStringLower(SHA256.HashData(owned)) == expectedArtifactSha256 &&
+            TryReadAppliedRunV1(owned, sessionBytes, resultBytes, requestPins, pins, out appliedRun);
+    }
+
     /// <summary>Reads Core applied-run/v1 against separately pinned inputs. A successful read
     /// is an observation only and does not enable explicit routes.</summary>
     public static bool TryReadAppliedRunV1(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> sessionBytes,
@@ -475,7 +489,17 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
         static byte[] Decode(JsonElement v, string key)
         {
-            try { return Convert.FromBase64String(v.GetProperty(key).GetString()!); }
+            const int maximumBytes = CSharpHlsRunPolicyReader.MaximumBytes;
+            string? encoded = v.GetProperty(key).GetString();
+            if (encoded is null || encoded.Length < 4 || encoded.Length > 4 * ((maximumBytes + 2) / 3))
+                throw new InvalidDataException("Policy canonical bytes exceed their bounds.");
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(encoded);
+                if (bytes.Length is < 1 or > maximumBytes || Convert.ToBase64String(bytes) != encoded)
+                    throw new InvalidDataException("Invalid policy canonical byte encoding.");
+                return bytes;
+            }
             catch (FormatException ex) { throw new InvalidDataException("Invalid policy canonical bytes.", ex); }
         }
         Fields(e, "schema", "status", "code", "requestedMode", "effectiveMode", "runId", "sessionSha256",

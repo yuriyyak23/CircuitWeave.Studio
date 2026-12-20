@@ -54,6 +54,8 @@ public sealed record OpenRoadWslPhysicalResult(ToolRunStatus Status, string Mess
     public string? YosysStatisticsSha256 { get; init; }
     public ReadOnlyMemory<byte> RunProvenanceBytes { get; internal init; }
     public string? RunProvenanceSha256 { get; internal init; }
+    public RamTargetEvidenceV1? RamTargetEvidence { get; internal init; }
+    public RamTargetObservationV1? RamTargetObservation { get; internal init; }
     public ReadOnlyMemory<byte> OpenRoadRuntimeLockBytes { get; internal init; }
     public ReadOnlyMemory<byte> YosysRuntimeInventoryBytes { get; internal init; }
 }
@@ -109,6 +111,70 @@ public sealed class OpenRoadWslPhysicalRun
         CancellationToken cancellationToken = default) => RunCoreAsync(yosysProfile, openRoadProfile,
             artifactId, top, source, expectedSourceSha256, userApproved, null, null, cancellationToken);
 
+    public Task<OpenRoadWslPhysicalResult> RunRamCandidateAsync(YosysWslRuntimeProfile yosysProfile,
+        OpenRoadWslRuntimeProfile openRoadProfile, string artifactId, string top,
+        ReadOnlyMemory<byte> source, string expectedSourceSha256, bool userApproved,
+        StudioRamTargetSubject ramCandidate, CancellationToken cancellationToken = default)
+        => RunRamCandidateAsync(yosysProfile, openRoadProfile, artifactId, top, source, expectedSourceSha256,
+            userApproved, ramCandidate, cancellationToken, null);
+
+    public Task<OpenRoadWslPhysicalResult> RunRamCandidateAsync(YosysWslRuntimeProfile yosysProfile,
+        OpenRoadWslRuntimeProfile openRoadProfile, string artifactId, string top,
+        ReadOnlyMemory<byte> source, string expectedSourceSha256, bool userApproved,
+        StudioRamTargetSubject ramCandidate, CancellationToken cancellationToken, StudioRamCandidateReviewPin? candidatePin)
+    {
+        ArgumentNullException.ThrowIfNull(ramCandidate);
+        return RunCoreAsync(yosysProfile, openRoadProfile, artifactId, top, source, expectedSourceSha256,
+            userApproved, null, null, cancellationToken, ramCandidate, candidatePin);
+    }
+
+    /// <summary>Reconstructs a diagnostic observation from the exact reports retained for export.</summary>
+    public static RamTargetObservationV1 RebindRamTargetObservation(OpenRoadWslPhysicalResult result,
+        RamTargetEvidenceV1 evidence, ReadOnlyMemory<byte> statistics, ReadOnlyMemory<byte> metrics,
+        ReadOnlyMemory<byte> timing)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(evidence);
+        if (result.Status != ToolRunStatus.CompletedUnqualified || result.RamTargetEvidence != evidence ||
+            result.RamTargetObservation is not { } observation || result.Top != evidence.Provenance.Top)
+            throw new InvalidDataException("OpenROAD result differs from the admitted RAM observation.");
+
+        static byte[] OwnReport(ReadOnlyMemory<byte> bytes, string expected, string label)
+        {
+            if (bytes.Length is < 1 or > MaximumOutputArtifactBytes)
+                throw new InvalidDataException("OpenROAD report exceeds its captured byte bounds: " + label);
+            byte[] owned = bytes.ToArray();
+            if (Convert.ToHexStringLower(SHA256.HashData(owned)) != expected)
+                throw new InvalidDataException("OpenROAD report differs from the pinned run: " + label);
+            return owned;
+        }
+
+        var provenance = evidence.Provenance;
+        byte[] statsBytes = OwnReport(statistics, provenance.YosysStatisticsSha256, "Yosys statistics");
+        byte[] metricsBytes = OwnReport(metrics, provenance.OpenRoadMetricsSha256, "OpenROAD metrics");
+        byte[] timingBytes = OwnReport(timing, provenance.TimingReportSha256, "timing report");
+        try
+        {
+            var utf8 = new UTF8Encoding(false, true);
+            var (area, cells) = ValidateYosysStatistics(utf8.GetString(statsBytes), provenance.Top);
+            double utilization = ValidateMetrics(metricsBytes);
+            var (slack, startpoint, endpoint) = ValidateTimingReport(utf8.GetString(timingBytes).Trim());
+            if (area != result.CellAreaUm2 || cells != result.CellCount || utilization != result.UtilizationPercent ||
+                slack != result.ExperimentalWorstPathSlackNs || startpoint != result.ExperimentalStartpoint ||
+                endpoint != result.ExperimentalEndpoint)
+                throw new InvalidDataException("OpenROAD result metrics differ from the pinned reports.");
+            var exact = RamTargetObservationV1.Bind(evidence, observation.Candidate, area, utilization, cells, slack);
+            if (exact.ObservationId != observation.ObservationId)
+                throw new InvalidDataException("RAM target observation differs from the pinned reports.");
+            return exact;
+        }
+        catch (Exception error) when (error is JsonException or DecoderFallbackException or FormatException or
+            OverflowException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new InvalidDataException("OpenROAD report is invalid for RAM target export.", error);
+        }
+    }
+
     public async Task<OpenRoadWslPhysicalResult> RunCoreCandidatePowerExperimentAsync(YosysWslRuntimeProfile yosysProfile,
         OpenRoadWslRuntimeProfile openRoadProfile, ReadOnlyMemory<byte> source, string expectedSourceSha256,
         ReadOnlyMemory<byte> activityVcd, string expectedActivityVcdSha256,
@@ -136,7 +202,8 @@ public sealed class OpenRoadWslPhysicalRun
         OpenRoadWslRuntimeProfile openRoadProfile, string artifactId, string top,
         ReadOnlyMemory<byte> source, string expectedSourceSha256, bool userApproved,
         ReadOnlyMemory<byte>? activityVcd, string? expectedActivityVcdSha256,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, StudioRamTargetSubject? ramCandidate = null,
+        StudioRamCandidateReviewPin? candidatePin = null)
     {
         if (!userApproved) return new(ToolRunStatus.Blocked, "No explicit user approval for the OpenROAD experiment.");
         if (cancellationToken.IsCancellationRequested) return new(ToolRunStatus.Cancelled, "OpenROAD experiment cancelled.");
@@ -161,6 +228,11 @@ public sealed class OpenRoadWslPhysicalRun
             byte[] sourceHash = SHA256.HashData(sourceBytes);
             if (!CryptographicOperations.FixedTimeEquals(sourceHash, Convert.FromHexString(expectedDigest)))
                 throw new InvalidDataException("STALE: accepted RTL bytes differ from the requested SHA-256.");
+            if (ramCandidate is not null &&
+                !string.Equals(ramCandidate.RtlSha256, Convert.ToHexStringLower(sourceHash), StringComparison.Ordinal))
+                throw new InvalidDataException("RAM candidate RTL differs from the accepted source.");
+            if (candidatePin is not null && (ramCandidate is null || !candidatePin.MatchesAdmittedSubject(ramCandidate)))
+                throw new InvalidDataException("RAM candidate pin differs from the accepted subject.");
 
             YosysWslRuntimeSnapshot yosys = await YosysWslRuntimeSnapshot.CaptureAsync(yosysProfile,
                 cancellationToken, includeSky130HdLiberty: true).ConfigureAwait(false);
@@ -490,6 +562,10 @@ public sealed class OpenRoadWslPhysicalRun
             string abcWrapperSha256 = Convert.ToHexStringLower(SHA256.HashData(abcWrapperBytes));
             byte[] executionRecipe = new OpenRoadExecutionRecipeV1(provenanceSha256,
                 yosysScriptSha256, abcWrapperSha256).Encode();
+            var evidence = ramCandidate is null ? null : RamTargetEvidenceV1.Bind(ramCandidate, provenance, provenanceSha256);
+            var observation = evidence is not null && candidatePin is not null
+                ? RamTargetObservationV1.Bind(evidence, candidatePin, cellArea, utilization, cellCount, worstPathSlackNs)
+                : null;
             cancellationToken.ThrowIfCancellationRequested();
             return result with { MappedNetlistBytes = netlistBytes, TimingConstraintsBytes = timingConstraintsBytes,
                 LibertyBytes = libertyBytes, TechnologyLefBytes = technologyLefBytes, CellLefBytes = cellLefBytes,
@@ -499,6 +575,8 @@ public sealed class OpenRoadWslPhysicalRun
                 OpenRoadRuntimeLockBytes = openRoad.LockBytes,
                 YosysRuntimeInventoryBytes = YosysWslRuntimeSnapshot.EncodeInventory(yosys.FileSha256),
                 RunProvenanceBytes = provenance,
+                RamTargetEvidence = evidence,
+                RamTargetObservation = observation,
                 RunProvenanceSha256 = provenanceSha256 };
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)

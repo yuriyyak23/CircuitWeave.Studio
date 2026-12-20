@@ -422,9 +422,9 @@ internal static class CSharpHlsBuildCoordinator
         if (scheduled is not null)
         {
             if (scheduled.Bytes.Length is < 1 or > 1024 * 1024 ||
-                scheduled.ElasticReplay is { Bytes.Length: < 1 or > 32 * 1024 * 1024 } ||
-                scheduled.ElasticParent is { Bytes.Length: < 1 or > 32 * 1024 * 1024 } ||
-                scheduled.ResumeCheckpoint is { Bytes.Length: < 1 or > 64 * 1024 * 1024 } ||
+                scheduled.ElasticReplay is { Bytes.Length: < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes } ||
+                scheduled.ElasticParent is { Bytes.Length: < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes } ||
+                scheduled.ResumeCheckpoint is { Bytes.Length: < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes } ||
                 scheduled.ResumeSchedule is { Bytes.Length: < 1 or > CSharpHlsProducerHost.MaximumStoredScheduleBytes })
                 throw new InvalidDataException("Scheduled inputs exceed the approved Host bounds.");
             scheduled = scheduled with

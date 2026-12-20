@@ -568,6 +568,23 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         {
             openRoadResult = Section("▣", L("ASIC placement and routing results"),
                 Receipt(openRoadRun.Status, openRoadRun.Message, () => PhysicalExperimentSummary.OpenRoad(openRoadRun)),
+                openRoadRun.RamTargetEvidence is { } ramTarget
+                    ? VStack(4,
+                        InspectorLine(L("RAM target evidence"), $"{ramTarget.Status} · {ramTarget.EvidenceId}"),
+                        InspectorLine(L("Candidate constraints SHA-256"), ramTarget.Subject.ConstraintsSha256),
+                        InspectorLine(L("Target timing constraint binding"), ramTarget.Status))
+                    : Empty(),
+                openRoadRun.RamTargetObservation is { } observation
+                    ? VStack(4,
+                        TextBlock(L("Candidate-bound physical experiment")).Bold(),
+                        InspectorLine(L("Candidate SHA-256"), observation.Candidate.CandidateSha256),
+                        InspectorLine(L("Compiler invocation"), observation.Candidate.CompilerInvocation.ToString("D")),
+                        InspectorLine(L("Experimental timing constraints SHA-256"), observation.ExperimentalSdcSha256),
+                        InspectorLine(L("Cell area"), Number(observation.CellAreaUm2, " µm²")),
+                        InspectorLine(L("Utilization"), Number(observation.UtilizationPercent, " %")),
+                        InspectorLine(L("Cell count"), Count(observation.CellCount)),
+                        InspectorLine(L("Experimental slack"), Number(observation.ExperimentalSlackNs, " ns")))
+                    : Empty(),
                 TextBlock("CW-INT-16: " + asicScope.PlaceRoute.Relation +
                     " · experimental observations only; no target acceptance")
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),

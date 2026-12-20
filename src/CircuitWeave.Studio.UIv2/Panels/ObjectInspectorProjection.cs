@@ -1,4 +1,6 @@
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Panels;
 
@@ -6,16 +8,75 @@ namespace CircuitWeave.Studio.UIv2.Panels;
 internal static class ObjectInspectorProjection
 {
     internal const int VisibleEdgeLimit = 16;
+    internal readonly record struct HierarchyRow(StudioHierarchyInstance? Instance,
+        StudioHierarchyPortBinding? Port, StudioHierarchyChannel? Channel)
+    {
+        internal string Describe() => (Instance, Port, Channel) switch
+        {
+            ({ } instance, _, _) =>
+                $"Occurrence {instance.InstancePathId} · parent {instance.ParentInstancePathId ?? "top"} · module {instance.ModuleId} · instance {instance.InstanceId ?? "top"}" +
+                (instance.IpBindingId is { } ip ? $" · external IP binding {ip} · implementation unavailable" : ""),
+            (_, { } binding, _) =>
+                $"Port {binding.ParentInstancePathId} / {binding.ParentSignalId} → {binding.InstancePathId} / {binding.PortId} · " +
+                $"{binding.Disposition} · {binding.Direction ?? "unavailable"} · width {binding.Width?.ToString() ?? "unavailable"} · " +
+                $"{binding.Signedness ?? "unavailable"} · four-state {binding.FourState?.ToString() ?? "unavailable"} · {binding.SignalKind ?? "unavailable"}",
+            (_, _, { } channel) =>
+                $"Channel {channel.InstancePathId} / {channel.LogicalNodeId} · valid {channel.ValidSignalId} · ready {channel.ReadySignalId} · " +
+                $"clock {channel.ClockDomain} · payload {channel.PayloadWidth} · {channel.Signedness} · four-state {channel.FourState}",
+            _ => "Hierarchy row unavailable"
+        };
+    }
 
     internal sealed record Facts(StudioGraphNode? Node, bool Ambiguous,
         StudioGraphEdge[] Edges)
     {
         internal string? HierarchyStatus { get; init; }
-        internal string[] HierarchyRows { get; init; } = [];
-        internal int HierarchyRowCount { get; init; }
+        internal IReadOnlyList<HierarchyRow> HierarchyRows { get; init; } = [];
+        internal IReadOnlyList<FixedMappingRow> FixedMappings { get; init; } = [];
     }
 
-    private const int HierarchyRowLimit = 256;
+    internal static IReadOnlyList<FixedMappingRow> ReadFixedMappings(StudioWorkspaceSession session,
+        StudioGraphNode node, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(node);
+        token.ThrowIfCancellationRequested();
+        var graph = session.Graph;
+        var mapping = session.ScheduledCandidate?.Lineage?.FixedMapping;
+        if (mapping is null || graph.SchemaVersion != StudioContractVersions.GraphV2 ||
+            graph.Hierarchy is not { } hierarchy || graph.Provenance?.HwirDigest is not { } graphHwir ||
+            mapping.MaterializedHwirSha256 is not { } materializedHwir ||
+            !string.Equals(graphHwir, materializedHwir, StringComparison.Ordinal) ||
+            !string.Equals(graph.TopModuleId, $"module:{node.ModuleId}", StringComparison.Ordinal))
+            return [];
+
+        string? topPath = null;
+        int topCount = 0;
+        foreach (var instance in hierarchy.Instances)
+        {
+            token.ThrowIfCancellationRequested();
+            if (instance.ParentInstancePathId is null && instance.ModuleId == node.ModuleId)
+            {
+                topCount++;
+                topPath = instance.InstancePathId;
+            }
+        }
+        if (topCount != 1 || topPath is null || hierarchy.TopInstancePathId != topPath ||
+            mapping.MaterializedInstancePathId != topPath)
+            return [];
+
+        var rows = new List<FixedMappingRow>(VisibleEdgeLimit + 1);
+        foreach (var row in mapping.Rows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (row is null || row.PhysicalNodeId is not { Length: > 0 } physicalNode ||
+                row.InstancePathId != topPath ||
+                node.Id != $"hwir:{node.ModuleId}:{physicalNode}") continue;
+            rows.Add(row);
+            if (rows.Count > VisibleEdgeLimit) break;
+        }
+        return rows.AsReadOnly();
+    }
 
     internal static Facts Read(StudioGraphSnapshot? graph, string? nodeId,
         bool stale, CancellationToken token = default)
@@ -82,28 +143,21 @@ internal static class ObjectInspectorProjection
                     selected.Id == channel.LogicalNodeId)
                     channelPaths.Add(channel.InstancePathId);
             }
-        var rows = new List<string>();
-        int count = 0;
-        void Add(string row)
-        {
-            count++;
-            if (rows.Count < HierarchyRowLimit) rows.Add(row);
-        }
+        // Store references to the admitted, bounded hierarchy. Format only the
+        // visible page on the UI thread.
+        var rows = new List<HierarchyRow>();
         foreach (var instance in hierarchy.Instances)
         {
             token.ThrowIfCancellationRequested();
             if (!paths.Contains(instance.InstancePathId)) continue;
-            Add($"Occurrence {instance.InstancePathId} · parent {instance.ParentInstancePathId ?? "top"} · module {instance.ModuleId} · instance {instance.InstanceId ?? "top"}" +
-                (instance.IpBindingId is { } ip ? $" · external IP binding {ip} · implementation unavailable" : ""));
+            rows.Add(new(instance, null, null));
         }
         foreach (var binding in hierarchy.PortBindings)
         {
             token.ThrowIfCancellationRequested();
             if (!paths.Contains(binding.InstancePathId) &&
                 !(selected.Kind == StudioGraphNodeKind.Module && paths.Contains(binding.ParentInstancePathId))) continue;
-            Add($"Port {binding.ParentInstancePathId} / {binding.ParentSignalId} → {binding.InstancePathId} / {binding.PortId} · " +
-                $"{binding.Disposition} · {binding.Direction ?? "unavailable"} · width {binding.Width?.ToString() ?? "unavailable"} · " +
-                $"{binding.Signedness ?? "unavailable"} · four-state {binding.FourState?.ToString() ?? "unavailable"} · {binding.SignalKind ?? "unavailable"}");
+            rows.Add(new(null, binding, null));
         }
         foreach (var channel in hierarchy.Channels)
         {
@@ -113,12 +167,11 @@ internal static class ObjectInspectorProjection
                     !byPath.TryGetValue(channel.InstancePathId, out var instance) ||
                     selected.Id != channel.LogicalNodeId
                 : !paths.Contains(channel.InstancePathId)) continue;
-            Add($"Channel {channel.InstancePathId} / {channel.LogicalNodeId} · valid {channel.ValidSignalId} · ready {channel.ReadySignalId} · " +
-                $"clock {channel.ClockDomain} · payload {channel.PayloadWidth} · {channel.Signedness} · four-state {channel.FourState}");
+            rows.Add(new(null, null, channel));
         }
         return facts with { HierarchyStatus = $"Scope {hierarchy.Scope} · top {hierarchy.TopInstancePathId}" +
             (selected.Kind == StudioGraphNodeKind.IpBlock ? " · external implementation contract unavailable" : "") +
-            (count == 0 ? " · no published occurrence for this selection" : ""),
-            HierarchyRows = rows.ToArray(), HierarchyRowCount = count };
+            (rows.Count == 0 ? " · no published occurrence for this selection" : ""),
+            HierarchyRows = rows.AsReadOnly() };
     }
 }

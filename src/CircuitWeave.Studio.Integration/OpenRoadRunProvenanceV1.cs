@@ -56,11 +56,12 @@ public sealed record OpenRoadRunProvenanceV1(
         RequireHash(expectedSha256);
         if (bytes.Length is < 1 or > MaximumBytes)
             throw new InvalidDataException("OpenROAD provenance is empty or exceeds its byte limit.");
-        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes.Span), Convert.FromHexString(expectedSha256)))
+        byte[] owned = bytes.ToArray();
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(owned), Convert.FromHexString(expectedSha256)))
             throw new InvalidDataException("OpenROAD provenance digest mismatch.");
         try
         {
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            using var document = JsonDocument.Parse(owned, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             var root = document.RootElement;
             static bool Match(JsonElement root, string key, string expected) =>
                 root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);

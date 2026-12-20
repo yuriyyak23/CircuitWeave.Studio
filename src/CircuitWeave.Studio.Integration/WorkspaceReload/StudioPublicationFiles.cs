@@ -54,6 +54,16 @@ public sealed class StudioPublicationFiles : IDisposable
                     .ConfigureAwait(false);
                 await PinAsync(package, "request.json", ram.RequestSha256,
                     StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes, null).ConfigureAwait(false);
+                // Only checkpoints actually read and validated from the local
+                // package by the provider belong here. HB-owned checkpoints
+                // have a separate authority and must not be inferred from paths.
+                foreach (string checkpoint in design.RamValidatedLocalCheckpointSha256s)
+                {
+                    if (checkpoint is not { Length: 64 } || !checkpoint.All(char.IsAsciiHexDigitLower))
+                        throw new InvalidDataException("Invalid admitted RAM checkpoint pin.");
+                    await PinAsync(package, checkpoint + ".cw-stage", checkpoint, 64 * 1024 * 1024, null)
+                        .ConfigureAwait(false);
+                }
                 if (design.RankedReportSha256 is { } report)
                     await PinAsync(package, "ranked-report.json", report, 8 * 1024 * 1024, null)
                         .ConfigureAwait(false);
@@ -74,7 +84,7 @@ public sealed class StudioPublicationFiles : IDisposable
                 token.ThrowIfCancellationRequested();
                 var file = directory.OpenRegularRead(relativePath);
                 lease._handles.Add(file);
-                if (expected is not { Length: 64 } || file.Length > maximum ||
+                if (expected is not { Length: 64 } || file.Length < 1 || file.Length > maximum ||
                     (size.HasValue && file.Length != size.Value) ||
                     !Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false))
                         .Equals(expected, StringComparison.OrdinalIgnoreCase))
