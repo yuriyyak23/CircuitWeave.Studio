@@ -37,6 +37,19 @@ public sealed record StudioRunPolicyRequestPins(
 public sealed record StudioRunPolicyCheck(string Id, StudioRunPolicyReason Reason, StudioRunPolicyCheckOutcome Outcome);
 public sealed record StudioRunPolicyStage(string Id, StudioRunPolicyStageOutcome Outcome);
 
+/// <summary>Independently supplied pins for the Core applied-run/v1 envelope.</summary>
+public sealed record StudioAppliedRunPinsV1(string RunId, string ProducerId, string SemanticProfile,
+    StudioCSharpHlsValidationMode Mode, string RequestSha256, string SnapshotSha256,
+    string SessionSha256, string IsolationReceiptSha256, string CompilationSha256,
+    string InventorySha256, string DesignSetSha256, string? SessionLockSha256,
+    string? IndependentDecisionSha256, string PolicySha256, string ResultSha256);
+
+public sealed record StudioAppliedRunV1(string RunId, string ProducerId, string SemanticProfile,
+    StudioCSharpHlsValidationMode Mode, string RequestSha256, string SnapshotSha256,
+    string SessionSha256, string PolicySha256, string IsolationReceiptSha256,
+    string ResultSha256, string CompilationSha256, string InventorySha256,
+    string DesignSetSha256, string? SessionLockSha256, string? IndependentDecisionSha256);
+
 /// <summary>Validated sidecar pair only. Raw byte digests are observations, not
 /// independent pins or evidence of binding to a manifest or accepted workspace.</summary>
 public sealed class StudioRunPolicyPair
@@ -74,6 +87,100 @@ public sealed class StudioRunPolicyPair
 /// Neither a valid fixture nor a local profile enables that route.</summary>
 public static class CSharpHlsRunPolicyCompatibility
 {
+    /// <summary>Reads Core applied-run/v1 against separately pinned inputs. A successful read
+    /// is an observation only and does not enable explicit routes.</summary>
+    public static bool TryReadAppliedRunV1(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> sessionBytes,
+        ReadOnlySpan<byte> resultBytes, StudioRunPolicyRequestPins requestPins, StudioAppliedRunPinsV1 pins,
+        out StudioAppliedRunV1? appliedRun)
+    {
+        appliedRun = null;
+        ArgumentNullException.ThrowIfNull(pins);
+        if (bytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes ||
+            !TryReadRequestBoundPair(sessionBytes, resultBytes, pins.Mode, requestPins, out var pair, out _) ||
+            pair is null || requestPins.RequestSha256 != pins.RequestSha256 ||
+            pair.Session.SnapshotSha256 != pins.SnapshotSha256 || pair.Session.RunId != pins.RunId ||
+            pair.Session.ProducerId != pins.ProducerId || pair.Session.SemanticProfile != pins.SemanticProfile ||
+            pair.SessionBytesSha256 != pins.SessionSha256 || pair.ResultBytesSha256 != pins.ResultSha256 ||
+            pair.ReportedMode != pins.Mode || !MatchesAppliedDecision(pair, pins.PolicySha256))
+            return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(bytes.ToArray(),
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            JsonElement root = document.RootElement;
+            string[] fields = ["schema", "runId", "producerId", "semanticProfile", "requestedMode", "effectiveMode",
+                "requestSha256", "snapshotSha256", "sessionSha256", "policySha256", "isolationReceiptSha256",
+                "resultSha256", "compilationSha256", "inventorySha256", "designSetSha256", "sessionLockSha256",
+                "independentDecisionSha256"];
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length ||
+                fields.Any(field => !root.TryGetProperty(field, out _)) ||
+                root.GetProperty("schema").GetString() != "circuitweave.csharp-hls-applied-run/v1")
+                return false;
+            string mode = pins.Mode.ToString();
+            bool Pin(string name, string expected) => root.GetProperty(name).GetString() == expected &&
+                CSharpHlsRunPolicyCompatibility.IsLowerSha256(expected);
+            bool OptionalPin(string name, string? expected, bool required)
+            {
+                JsonElement value = root.GetProperty(name);
+                return expected is null ? !required && value.ValueKind == JsonValueKind.Null :
+                    CSharpHlsRunPolicyCompatibility.IsLowerSha256(expected) && value.ValueKind == JsonValueKind.String &&
+                    value.GetString() == expected;
+            }
+            if (root.GetProperty("runId").GetString() != pins.RunId ||
+                root.GetProperty("producerId").GetString() != pins.ProducerId ||
+                root.GetProperty("semanticProfile").GetString() != pins.SemanticProfile ||
+                root.GetProperty("requestedMode").GetString() != mode || root.GetProperty("effectiveMode").GetString() != mode ||
+                !Pin("requestSha256", pins.RequestSha256) || !Pin("snapshotSha256", pins.SnapshotSha256) ||
+                !Pin("sessionSha256", pins.SessionSha256) || !Pin("policySha256", pins.PolicySha256) ||
+                !Pin("isolationReceiptSha256", pins.IsolationReceiptSha256) || !Pin("resultSha256", pins.ResultSha256) ||
+                !Pin("compilationSha256", pins.CompilationSha256) || !Pin("inventorySha256", pins.InventorySha256) ||
+                !Pin("designSetSha256", pins.DesignSetSha256) ||
+                !OptionalPin("sessionLockSha256", pins.SessionLockSha256, pins.Mode != StudioCSharpHlsValidationMode.Prototype) ||
+                !OptionalPin("independentDecisionSha256", pins.IndependentDecisionSha256, pins.Mode == StudioCSharpHlsValidationMode.Qualification))
+                return false;
+            appliedRun = new(pins.RunId, pins.ProducerId, pins.SemanticProfile, pins.Mode, pins.RequestSha256,
+                pins.SnapshotSha256, pins.SessionSha256, pins.PolicySha256, pins.IsolationReceiptSha256,
+                pins.ResultSha256, pins.CompilationSha256, pins.InventorySha256, pins.DesignSetSha256,
+                pins.SessionLockSha256, pins.IndependentDecisionSha256);
+            return true;
+        }
+        catch (JsonException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    private static bool MatchesAppliedDecision(StudioRunPolicyPair pair, string expectedPolicySha256)
+    {
+        string[] required = ["compile-inputs", "byte-identity", "isolation", "root-ownership", "hwir-legality"];
+        if (pair.RequestedMode != StudioCSharpHlsValidationMode.Prototype)
+            required = [.. required, "engineering-session-lock"];
+        if (pair.RequestedMode == StudioCSharpHlsValidationMode.Qualification)
+            required = [.. required, "independent-qualification"];
+        if (!required.All(id => pair.Checks.Any(check => check.Id == id && check.Outcome == StudioRunPolicyCheckOutcome.Passed)) ||
+            !pair.Checks.Select(check => check.Id).SequenceEqual(pair.Checks.Select(check => check.Id).Order(StringComparer.Ordinal)) ||
+            pair.Checks.Any(check => check.Outcome != StudioRunPolicyCheckOutcome.Passed &&
+                !(pair.RequestedMode == StudioCSharpHlsValidationMode.Prototype &&
+                  check.Outcome == StudioRunPolicyCheckOutcome.Warning &&
+                  check.Reason is StudioRunPolicyReason.Provenance or StudioRunPolicyReason.Qualification)) ||
+            !pair.Stages.Any(stage => stage is { Id: "Hwir", Outcome: StudioRunPolicyStageOutcome.Passed }) ||
+            pair.Stages.Any(stage => stage.Outcome is not (StudioRunPolicyStageOutcome.Passed or StudioRunPolicyStageOutcome.NotRun)))
+            return false;
+
+        var session = pair.Session;
+        byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "circuitweave.csharp-hls-policy-decision/v1",
+            mode = pair.RequestedMode.ToString(),
+            session.RunId,
+            session.SnapshotSha256,
+            session.ProducerId,
+            session.SemanticProfile,
+            required = required.Order(StringComparer.Ordinal).ToArray(),
+            checks = pair.Checks.Select(check => new { check.Id, reason = check.Reason.ToString(), outcome = check.Outcome.ToString() }).ToArray()
+        });
+        return canonical.Length <= CSharpHlsRunPolicyReader.MaximumBytes &&
+            Convert.ToHexStringLower(SHA256.HashData(canonical)) == expectedPolicySha256;
+    }
+
     // Populate only when an explicit production publication route is connected.
     public static IReadOnlyList<StudioCSharpHlsValidationMode> ConnectedExplicitModes { get; } =
         Array.AsReadOnly(Array.Empty<StudioCSharpHlsValidationMode>());

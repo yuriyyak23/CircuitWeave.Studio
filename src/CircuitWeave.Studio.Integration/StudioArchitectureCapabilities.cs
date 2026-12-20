@@ -2,6 +2,63 @@ using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
+public static class StudioStructuralGraphCapability
+{
+    public const string Format = "studio-structural-graph-v1";
+    public const string FormatV2 = "studio-structural-graph-v2";
+    public const string GraphSchema = Contracts.StudioContractVersions.Graph;
+    public const string GraphSchemaV2 = Contracts.StudioContractVersions.GraphV2;
+    public const string ArtifactId = "structural-graph";
+    public const string MediaType = "application/vnd.circuitweave.structural-graph+json";
+
+    public static string FormatForSchema(string schema) => schema switch
+    {
+        GraphSchema => Format,
+        GraphSchemaV2 => FormatV2,
+        _ => throw new InvalidDataException("Unsupported Studio structural graph format.")
+    };
+
+    public static void Validate(ReadOnlyMemory<byte> bytes) => Validate(bytes, GraphSchema);
+
+    public static void Validate(ReadOnlyMemory<byte> bytes, string schema)
+    {
+        if (bytes.Length is < 1 or > 4096)
+            throw new InvalidDataException("Invalid structural graph capability size.");
+        bool hierarchy = FormatForSchema(schema) == FormatV2;
+        try
+        {
+            using var document = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            var capability = new
+                {
+                    schema = "circuitweave.studio-structural-graph-capabilities/" + (hierarchy ? "v2" : "v1"),
+                    graphSchema = schema,
+                    projectSchema = Contracts.StudioContractVersions.Project,
+                    artifactId = ArtifactId,
+                    artifactKind = "structuralGraph",
+                    mediaType = MediaType,
+                    maximumGraphBytes = Model.StudioJson.MaxGraphBytes,
+                    scope = "FinalUnscheduledScalarPublication",
+                    trust = "StructuralOnly"
+                };
+            var expected = JsonSerializer.SerializeToNode(capability)!.AsObject();
+            if (hierarchy)
+            {
+                expected["maximumHierarchyOccurrences"] = 4096;
+                expected["maximumHierarchyRows"] = 65536;
+                expected["maximumHierarchyDepth"] = 128;
+                expected["maximumHierarchySegmentBytes"] = 1024;
+            }
+            if (!JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(expected)))
+                throw new InvalidDataException("Incompatible structural graph capability.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Malformed structural graph capability.", exception);
+        }
+    }
+}
+
 public static class StudioArchitectureCapabilities
 {
     public sealed record Limits(int MaximumPublishedBankElements, int MaximumSearchSeconds,
@@ -119,6 +176,27 @@ public static class StudioArchitectureCapabilities
         bool transition = Available(root.GetProperty("transitionSdk"));
         if (transition && !project) throw new InvalidDataException("Transition requires project SDK.");
         return new(project, transition);
+    }
+
+    public static bool SupportsScalarMappingV3(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > 4096) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
+            {
+                schema = "circuitweave.scalar-mapping-capabilities/v3",
+                resultSchema = "circuitweave.compiler-stage-result/v2",
+                composition = "circuitweave.fixed-bindings/v3",
+                scope = "StandaloneScalarRoots", architecture = "fixed", schedulePinRequired = true,
+                maximumRoots = 16, maximumInlineCompositionBytes = 96 * 1024,
+                stops = new[] { "schedule", "hwir", "rtl" },
+                publication = "NotRun", verification = "NotRun", rtl = "CandidateOnly"
+            }));
+        }
+        catch (JsonException) { return false; }
     }
 
     public static void Validate(ReadOnlyMemory<byte> bytes)

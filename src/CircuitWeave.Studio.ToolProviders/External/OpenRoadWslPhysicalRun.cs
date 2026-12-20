@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -34,7 +35,19 @@ public sealed record OpenRoadWslPhysicalResult(ToolRunStatus Status, string Mess
     int? WellContinuityFillerCellCount = null, string? WellContinuityFillerCellMasters = null,
     int? PdnSpecialNetCount = null, int? PdnStripeSegmentCount = null,
     int? TapCellPowerGroundConnectionCount = null, int? TapCellSpecialNetDefReferenceCount = null,
-    int? TapCellSpecialNetDefWildcardMappingCount = null);
+    int? TapCellSpecialNetDefWildcardMappingCount = null)
+{
+    public string? GuestDistribution { get; init; }
+    public string? OpenRoadLockSha256 { get; init; }
+    public ReadOnlyMemory<byte> MappedNetlistBytes { get; internal init; }
+    public ReadOnlyMemory<byte> TimingConstraintsBytes { get; internal init; }
+    public string? YosysStatisticsJson { get; init; }
+    public string? YosysStatisticsSha256 { get; init; }
+    public ReadOnlyMemory<byte> RunProvenanceBytes { get; internal init; }
+    public string? RunProvenanceSha256 { get; internal init; }
+    public ReadOnlyMemory<byte> OpenRoadRuntimeLockBytes { get; internal init; }
+    public ReadOnlyMemory<byte> YosysRuntimeInventoryBytes { get; internal init; }
+}
 
 /// <summary>One explicit Yosys-to-OpenROAD experimental placement/routing run from exact accepted RTL bytes.</summary>
 public sealed class OpenRoadWslPhysicalRun
@@ -127,7 +140,7 @@ public sealed class OpenRoadWslPhysicalRun
             OpenRoadWslRuntimeSnapshot.ValidateProfile(openRoadProfile);
             string topName = top ?? string.Empty;
             string expectedDigest = expectedSourceSha256 ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(artifactId) || artifactId.Length > 256 ||
+            if (string.IsNullOrWhiteSpace(artifactId) || artifactId.Length > 256 || artifactId.Any(char.IsControl) ||
                 !Regex.IsMatch(topName, @"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant) ||
                 source.Length is < 1 or > MaximumInputBytes ||
                 !Regex.IsMatch(expectedDigest, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant))
@@ -203,9 +216,9 @@ public sealed class OpenRoadWslPhysicalRun
                 !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(scriptLease, cancellationToken), SHA256.HashData(Encoding.UTF8.GetBytes(openRoadScript))) ||
                 !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(abcWrapperLease, cancellationToken), SHA256.HashData(Encoding.UTF8.GetBytes(abcWrapper))))
                 throw new InvalidDataException("STALE: staged OpenROAD collateral changed before guest execution.");
-            if (activityPath is not null)
+            await using FileStream? activityLease = activityPath is null ? null : OpenReadLease(activityPath);
+            if (activityLease is not null)
             {
-                await using FileStream activityLease = OpenReadLease(activityPath);
                 if (!CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(activityLease, cancellationToken),
                         Convert.FromHexString(expectedActivityVcdSha256!)))
                     throw new InvalidDataException("STALE: staged OpenROAD activity VCD differs from the accepted trace.");
@@ -328,7 +341,9 @@ public sealed class OpenRoadWslPhysicalRun
             string? powerReport = powerStart < 0 ? null : output[(powerStart + PowerMarker.Length)..].Trim();
             byte[] netlistBytes = Encoding.UTF8.GetBytes(mapped);
             byte[] metricsBytes = Encoding.UTF8.GetBytes(metrics);
+            byte[] statisticsBytes = Encoding.UTF8.GetBytes(stats);
             if (netlistBytes.Length is < 1 or > MaximumOutputArtifactBytes || metricsBytes.Length is < 1 or > MaximumOutputArtifactBytes ||
+                statisticsBytes.Length is < 1 or > MaximumOutputArtifactBytes ||
                 Encoding.UTF8.GetByteCount(timingReport) is < 1 or > MaximumOutputArtifactBytes ||
                 Encoding.UTF8.GetByteCount(routingDef) is < 1 or > MaximumRoutingDefBytes ||
                 !routingDef.StartsWith("VERSION", StringComparison.Ordinal) || !routingDef.Contains("END DESIGN", StringComparison.Ordinal))
@@ -419,8 +434,9 @@ public sealed class OpenRoadWslPhysicalRun
                 @"\bSHAPE\s+STRIPE\b", RegexOptions.CultureInvariant).Count;
             if (pdnStripeSegmentCount == 0)
                 throw new InvalidDataException("OpenROAD route DEF did not retain experimental PDN stripe geometry.");
+            byte[] timingConstraintsBytes = Encoding.UTF8.GetBytes(ExperimentalSdc);
             string physicalRecipeSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(openRoadScript)));
-            return new(ToolRunStatus.CompletedUnqualified,
+            var result = new OpenRoadWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
                 "SKY130 HD ROUTING EXPERIMENT · sample-only virtual-clock STA smoke (10 ns period, 1 ns input/output delay, 0.10 ns input transition, 0.005 pF output load) · arbitrary 100×100 µm test die and 5 µm core margin · 25% placement target density · met1-met5 global + detailed route, max 10 detailed-route iterations; congestion/DRC are diagnostics, no target acceptance/PEX/signoff · lineage Unmapped · " +
                 WslCgroupProcessRunner.BoundaryDescription,
                 artifactId, topName, Convert.ToHexString(sourceHash), netlistSha,
@@ -429,7 +445,7 @@ public sealed class OpenRoadWslPhysicalRun
                 openRoadProfile.IdentitySha256, openRoadProfile.LibertySha256,
                 openRoadProfile.TechnologyLefSha256, openRoadProfile.CellLefSha256,
                 metricsSha, metrics, cellArea, coreArea, utilization, cellCount, placedCells, placementFailures,
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ExperimentalSdc))),
+                Convert.ToHexString(SHA256.HashData(timingConstraintsBytes)),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(timingReport))), timingReport,
                 worstPathSlackNs, startpoint, endpoint, expectedActivityVcdSha256, activityReport, powerReport,
                 directVcdAnnotatedPinCount, unannotatedCellPinCount,
@@ -447,7 +463,20 @@ public sealed class OpenRoadWslPhysicalRun
                 PdnSpecialNetCount: 2, PdnStripeSegmentCount: pdnStripeSegmentCount,
                 TapCellPowerGroundConnectionCount: tapDbConnectionCount,
                 TapCellSpecialNetDefReferenceCount: explicitTapInstancePinReferences,
-                TapCellSpecialNetDefWildcardMappingCount: wildcardTapPinMappings);
+                TapCellSpecialNetDefWildcardMappingCount: wildcardTapPinMappings)
+            {
+                GuestDistribution = openRoadProfile.Distribution,
+                OpenRoadLockSha256 = openRoad.Profile.LockFileSha256,
+                YosysStatisticsJson = stats,
+                YosysStatisticsSha256 = Convert.ToHexString(SHA256.HashData(statisticsBytes))
+            };
+            byte[] provenance = EncodeRunProvenance(result);
+            cancellationToken.ThrowIfCancellationRequested();
+            return result with { MappedNetlistBytes = netlistBytes, TimingConstraintsBytes = timingConstraintsBytes,
+                OpenRoadRuntimeLockBytes = openRoad.LockBytes,
+                YosysRuntimeInventoryBytes = YosysWslRuntimeSnapshot.EncodeInventory(yosys.FileSha256),
+                RunProvenanceBytes = provenance,
+                RunProvenanceSha256 = Convert.ToHexStringLower(SHA256.HashData(provenance)) };
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
@@ -667,6 +696,31 @@ public sealed class OpenRoadWslPhysicalRun
             new DriveInfo(root).DriveType is DriveType.Network or DriveType.CDRom)
             throw new InvalidDataException("OpenROAD runner requires a local Windows drive path.");
         return "/mnt/" + char.ToLowerInvariant(root[0]) + "/" + full[3..].Replace('\\', '/');
+    }
+
+    private static byte[] EncodeRunProvenance(OpenRoadWslPhysicalResult result)
+    {
+        static string Pin(string? value) => (value ??
+            throw new InvalidDataException("OpenROAD run provenance is missing a digest.")).ToLowerInvariant();
+        return new OpenRoadRunProvenanceV1(
+            ArtifactId: result.ArtifactId!,
+            Top: result.Top!,
+            SourceSha256: Pin(result.SourceSha256),
+            MappedNetlistSha256: Pin(result.NetlistSha256),
+            YosysExecutableSha256: Pin(result.YosysSha256),
+            YosysRuntimeIdentitySha256: Pin(result.YosysRuntimeIdentitySha256),
+            OpenRoadExecutableSha256: Pin(result.OpenRoadSha256),
+            OpenRoadRuntimeIdentitySha256: Pin(result.OpenRoadRuntimeIdentitySha256),
+            OpenRoadLockSha256: Pin(result.OpenRoadLockSha256),
+            GuestDistributionSelector: result.GuestDistribution!,
+            LibertySha256: Pin(result.LibertySha256),
+            TechnologyLefSha256: Pin(result.TechnologyLefSha256),
+            CellLefSha256: Pin(result.CellLefSha256),
+            ExperimentalSdcSha256: Pin(result.TimingConstraintsSha256),
+            OpenRoadRecipeSha256: Pin(result.PhysicalRecipeSha256),
+            YosysStatisticsSha256: Pin(result.YosysStatisticsSha256),
+            OpenRoadMetricsSha256: Pin(result.MetricsSha256),
+            TimingReportSha256: Pin(result.TimingReportSha256)).Encode();
     }
 
     private static void ValidateMappedNetlist(string netlist, string top)

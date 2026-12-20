@@ -87,7 +87,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         return text.ToString();
     }
 
-    public static string DescribeSearchV3(StudioRamStructuralReportV3 r)
+    public static string DescribeSearchV3(StudioRamStructuralReportV3 r,
+        StudioRamVariantComparisonV1? comparison = null, string? incompleteReason = null)
     {
         var text = new StringBuilder()
             .AppendLine($"{r.Schema} · {r.Status} · {r.EvidenceScope}")
@@ -100,6 +101,14 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"Core objectives · {string.Join(", ", r.Objectives.Select(x => $"{x.Name} ({x.Unit})"))}")
             .AppendLine($"Candidates {r.Variants.Length} · refused {r.Rejected.Length} · Pareto {r.Pareto.Selections.Length}")
             .AppendLine("Structural bounds only · publication, verification and target measurements NotRun.");
+        if (comparison is not null)
+        {
+            text.AppendLine($"Checkpoint comparison · {comparison.Status} · {comparison.Rows.Length}/{r.Variants.Length} verified · target {comparison.TargetMeasurements}");
+            foreach (var row in comparison.Rows.Take(32))
+                text.AppendLine($"Verified {row.Selection} · Architecture {row.ArchitectureCheckpointSha256} · HWIR {row.HwirCheckpointSha256}");
+            if (comparison.Rows.Length > 32) text.AppendLine("Additional verified selections omitted from this view.");
+        }
+        if (incompleteReason is not null) text.AppendLine("Checkpoint comparison · " + incompleteReason);
         if (r.Compiler is { } compiler)
             text.AppendLine($"Core · extractions {compiler.Extractions} · fresh plans {compiler.FreshPlans} · plan revalidations {compiler.PlanRevalidations} · replay materializations {compiler.ReplayMaterializations}");
         text.AppendLine($"Core store · manifests opened {r.Store.ManifestOpens} · bytes read {r.Store.ManifestBytesRead} · retained reads {r.Store.RetainedReads}");
@@ -121,6 +130,28 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             if (refusal.Timing is { } timing)
                 text.AppendLine($"Declared completion {timing.MaximumEnabledEdges} enabled edges · II {timing.InitiationInterval}");
         }
+        return text.ToString();
+    }
+
+    public static string DescribePortLineage(StudioRamPortMapping mapping, int offset = 0, int count = 32)
+    {
+        if (mapping.Disposition == "Unmapped")
+            return $"Port mapping unavailable · {mapping.SelectionId} · {mapping.Reason ?? "reason unavailable"}\n";
+        offset = Math.Clamp(offset, 0, mapping.Rows.Length);
+        count = Math.Clamp(count, 1, 32);
+        int length = Math.Min(count, mapping.Rows.Length - offset);
+        var text = new StringBuilder().AppendLine($"Memory ports · {mapping.SelectionId} · {mapping.Rows.Length} mapped accesses · schedule {mapping.ScheduleSha256}")
+            .AppendLine($"Architecture checkpoint {mapping.ArchitectureCheckpointSha256} · HWIR checkpoint {mapping.HwirCheckpointSha256} · HWIR {mapping.HwirSha256}");
+        for (int i = offset; i < offset + length; i++)
+        {
+            var row = mapping.Rows[i];
+            text.AppendLine($"{i + 1} · {row.InstancePathId} · logical {row.LogicalNodeId} · selection {row.SelectionId}")
+                .AppendLine($"Source {row.SourceOrigin.FileId}[{row.SourceOrigin.SpanStart}+{row.SourceOrigin.SpanLength}] · SHA-256 {row.SourceOrigin.SourceSha256}")
+                .AppendLine($"Bank {row.Bank} · phase {row.Phase} · order {row.Order} · resource {row.PhysicalResourceId} · port {row.PortId} · backing {row.BackingId}")
+                .AppendLine($"Version {row.InputVersion} → {row.OutputVersion?.ToString() ?? "read"} · {row.TimingUnit} cycle {row.Cycle} · latency {row.LatencyCycles} · occupancy {row.OccupancyCycles} · issue interval {row.IssueIntervalCycles}");
+        }
+        if (mapping.Rows.Length > length)
+            text.AppendLine($"Showing {length} of {mapping.Rows.Length} mapped accesses · offset {offset}.");
         return text.ToString();
     }
     public static string DescribeInput(ReadOnlyMemory<byte> request, bool structuralSearch = false)

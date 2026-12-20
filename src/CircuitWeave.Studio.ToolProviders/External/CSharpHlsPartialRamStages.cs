@@ -76,9 +76,52 @@ public static partial class CSharpHlsProducerHost
     private sealed record RamLineage(byte[] BirPayload, byte[] ArchitecturePayload, byte[] Artifact,
         byte[] ArchitectureManifest, byte[] HwirManifest, byte[] BirManifest);
 
+    private static async Task<(StudioRamVariantComparisonV1 Value, string? IncompleteReason)>
+        ReadVerifiedRamComparisonAsync(string root, StudioRamStructuralReportV3 report, StudioRamIntent approvedIntent,
+            StudioRamStructuralCapabilitiesV3 capabilities, TimeSpan remaining, CancellationToken token,
+            StudioRamPortLineage? portLineage = null)
+    {
+        var pins = new List<StudioRamPhysicalPins>(report.Variants.Length);
+        const string budgetExhausted = "The approved search time budget expired during checkpoint verification.";
+        string? reason = remaining <= TimeSpan.Zero ? budgetExhausted : null;
+        if (reason is null)
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            budget.CancelAfter(remaining);
+            foreach (var row in report.Variants)
+            {
+                try
+                {
+                    await ReadRamLineageAsync(root, row.BirCheckpointSha256, row.ArchitectureCheckpointSha256,
+                        row.HwirCheckpointSha256, row.HwirSha256, row.Metrics.SharedOpcode, 64 * 1024 * 1024,
+                        budget.Token, expectedBir: row.BirSha256,
+                        portMapping: portLineage?.Mappings[pins.Count], comparisonRow: report.StructuralRows[pins.Count],
+                        expectedSemanticSnapshot: portLineage is null ? null : report.SnapshotSha256)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
+                {
+                    reason = budgetExhausted;
+                    break;
+                }
+                catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException ||
+                    error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 3 })
+                {
+                    reason = $"Checkpoint bytes for {row.Selection} are unavailable in this run.";
+                    break;
+                }
+                pins.Add(new(row.Selection, row.BirSha256, row.BirCheckpointSha256, row.ArchitectureCheckpointSha256,
+                    row.HwirCheckpointSha256, row.HwirSha256));
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        return (StudioRamVariantComparisonReaderV1.ProjectPinnedPrefix(report, approvedIntent, pins, capabilities), reason);
+    }
+
     private static async Task<RamLineage> ReadRamLineageAsync(string root, string birPin, string architecturePin,
         string hwirPin, string artifactPin, string? policy, int limit, CancellationToken token,
-        Func<string, byte[]>? retained = null, string? expectedBir = null)
+        Func<string, byte[]>? retained = null, string? expectedBir = null, StudioRamPortMapping? portMapping = null,
+        StudioRamStructuralReport.Row? comparisonRow = null, string? expectedSemanticSnapshot = null)
     {
         var bir = await ReadAsync(birPin, [0, 1]).ConfigureAwait(false);
         var architecture = await ReadAsync(architecturePin, [0, 1, 2]).ConfigureAwait(false);
@@ -117,6 +160,20 @@ public static partial class CSharpHlsProducerHost
         using var artifactDoc = JsonDocument.Parse(artifact, PartialStageJson);
         if (artifactDoc.RootElement.GetProperty("schemaVersion").GetString() != "hwir/v0.1")
             throw new InvalidDataException("RAM HWIR has an unsupported schema.");
+        if (comparisonRow is not null)
+            RequireRetainedStructuralFacts(artifactDoc.RootElement, comparisonRow, token);
+        if (portMapping is not null)
+        {
+            StudioRamPortLineage.ValidateRetainedMapping(portMapping, schedule,
+                artifactDoc.RootElement.GetProperty("topModule").GetString());
+            if (portMapping.Disposition == "Mapped")
+            {
+                if (expectedSemanticSnapshot is null ||
+                    InspectRamBir(bir.Manifest, expectedSemanticSnapshotSha256: expectedSemanticSnapshot) is not { HasBoundSemanticSnapshot: true })
+                    throw new InvalidDataException("Mapped RAM lineage requires an independently bound semantic snapshot.");
+                ValidatePortOrigins(portMapping, bir.Payload, token);
+            }
+        }
         token.ThrowIfCancellationRequested();
         return new(bir.Payload, architecture.Payload, artifact, architecture.Manifest, hwir.Manifest, bir.Manifest);
 
@@ -156,6 +213,95 @@ public static partial class CSharpHlsProducerHost
             }
             return (keys, ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? ""), bytes);
         }
+    }
+
+    private static void RequireRetainedStructuralFacts(JsonElement design, StudioRamStructuralReport.Row row,
+        CancellationToken token)
+    {
+        var modules = design.GetProperty("modules");
+        if (modules.GetArrayLength() != 1 ||
+            !modules[0].GetProperty("id").ValueEquals(design.GetProperty("topModule").GetString()))
+            throw new InvalidDataException("RAM comparison requires the retained standalone HWIR module.");
+        var module = modules[0];
+        var timing = module.GetProperty("contract").GetProperty("timing");
+        var nodes = module.GetProperty("nodes");
+        int ops = 0, registers = 0, muxes = 0, add = 0, mul = 0;
+        foreach (var node in nodes.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            switch (node.GetProperty("kind").GetString())
+            {
+                case "op":
+                    ops++;
+                    string? opcode = node.GetProperty("opcode").GetString();
+                    if (opcode == "add") add++;
+                    if (opcode == "mul") mul++;
+                    break;
+                case "register": registers++; break;
+                case "mux": muxes++; break;
+            }
+        }
+        if (nodes.GetArrayLength() != row.HwirNodes || ops != row.Metrics.Operations ||
+            registers != row.Metrics.Registers || muxes != row.Muxes ||
+            add != row.PhysicalOperators.Add || mul != row.PhysicalOperators.Mul ||
+            timing.GetProperty("latencyCycles").GetInt32() != row.Timing.MaximumEnabledEdges ||
+            timing.GetProperty("initiationInterval").GetInt32() != row.DeclaredInitiationIntervalCeilingEnabledEdges)
+            throw new InvalidDataException("Comparison facts differ from the retained RAM HWIR.");
+    }
+
+    private static void ValidatePortOrigins(StudioRamPortMapping mapping, byte[] birPayload, CancellationToken token)
+    {
+        using var envelope = JsonDocument.Parse(birPayload, PartialStageJson);
+        var root = envelope.RootElement;
+        if (root.GetProperty("Schema").GetString() == "circuitweave.memory-bir-snapshot/v1")
+            root = root.GetProperty("Input");
+        if (root.GetProperty("Schema").GetString() is not ("circuitweave.memory-materialization-input/v1" or
+            "circuitweave.memory-materialization-input/v2" or "circuitweave.memory-semantic-input/v1"))
+            throw new InvalidDataException("Unsupported RAM BIR materialization input.");
+        var input = root;
+        using var document = JsonDocument.Parse(input.GetProperty("Boundary").GetBytesFromBase64(), PartialStageJson);
+        var boundary = document.RootElement;
+        var blocks = boundary.GetProperty("body").GetProperty("blocks");
+        var targets = boundary.GetProperty("memoryTargets");
+        var operations = boundary.GetProperty("memoryOperations");
+        var accesses = mapping.Schedule?.GetProperty("accesses") ?? throw new InvalidDataException("Missing RAM schedule.");
+        if (boundary.GetProperty("schemaVersion").GetInt32() != 3 || operations.GetArrayLength() != mapping.Rows.Length ||
+            accesses.GetArrayLength() != mapping.Rows.Length)
+            throw new InvalidDataException("RAM port source inventory differs from the retained BIR.");
+        var origins = new Dictionary<(string? Block, int Order), JsonElement>();
+        foreach (var operation in operations.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!origins.TryAdd((operation.GetProperty("blockId").GetString(), operation.GetProperty("order").GetInt32()), operation))
+                throw new InvalidDataException("Retained BIR repeats a RAM access identity.");
+        }
+        for (int i = 0; i < mapping.Rows.Length; i++)
+        {
+            var row = mapping.Rows[i];
+            var access = accesses[i];
+            token.ThrowIfCancellationRequested();
+            if ((uint)(row.Phase - 1) >= blocks.GetArrayLength() || (uint)row.Bank >= targets.GetArrayLength() ||
+                !origins.Remove((blocks[row.Phase - 1].GetProperty("id").GetString(), row.Order), out var operation) ||
+                operation.GetProperty("targetId").GetString() != targets[row.Bank].GetProperty("id").GetString() ||
+                targets[row.Bank].GetProperty("backingRegionId").GetString() != row.BackingId ||
+                access.GetProperty("bank").GetInt32() != row.Bank || access.GetProperty("phase").GetInt32() != row.Phase ||
+                access.GetProperty("order").GetInt32() != row.Order ||
+                operation.GetProperty("inputVersion").GetInt32() != row.InputVersion ||
+                (operation.GetProperty("outputVersion").ValueKind == JsonValueKind.Null ? (int?)null :
+                    operation.GetProperty("outputVersion").GetInt32()) != row.OutputVersion ||
+                operation.GetProperty("kind").GetString() != (row.OutputVersion.HasValue ? "write" : "read") ||
+                operation.GetProperty("indexValueId").GetString() != access.GetProperty("address").GetString() ||
+                operation.GetProperty(row.OutputVersion.HasValue ? "valueId" : "resultValueId").GetString() != access.GetProperty("data").GetString() ||
+                operation.GetProperty("guardValueId").GetString() != access.GetProperty("guard").GetString())
+                throw new InvalidDataException("RAM port access differs from the retained BIR identity.");
+            var origin = operation.GetProperty("origin");
+            if (!origin.GetProperty("path").ValueEquals(row.SourceOrigin.FileId) ||
+                !origin.GetProperty("sourceSha256").ValueEquals(row.SourceOrigin.SourceSha256) ||
+                origin.GetProperty("start").GetInt32() != row.SourceOrigin.SpanStart ||
+                origin.GetProperty("length").GetInt32() != row.SourceOrigin.SpanLength)
+                throw new InvalidDataException("RAM port source range differs from the retained BIR.");
+        }
+        if (origins.Count != 0) throw new InvalidDataException("RAM port mapping omits retained BIR accesses.");
     }
 
     // Core serializes the same RamAllocationPlan with PascalCase in the stage and camelCase in the artifact.

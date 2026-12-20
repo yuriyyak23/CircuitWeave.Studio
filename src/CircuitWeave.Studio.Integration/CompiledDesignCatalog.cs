@@ -109,6 +109,7 @@ public sealed record StudioCompiledDesign(
     public string? RamRecordSha256 { get; internal init; }
     public string? RankedReportSha256 { get; internal init; }
     public string? RankedSummary { get; internal init; }
+    public StudioRamVariantComparisonV1? PinnedRamComparison { get; internal init; }
     public string? RankingLineageSha256 { get; internal init; }
     public string? RamAllocationSha256 { get; internal init; }
     public string? RamLineageSha256 { get; internal init; }
@@ -117,6 +118,7 @@ public sealed record StudioCompiledDesign(
     public string? RamBirCheckpointSha256 { get; internal init; }
     public CSharpHlsVariantPin? RamRetentionLocator { get; internal init; }
     public StudioRamPhysicalPins? RamPhysicalPins { get; internal init; }
+    public StudioRamPortMapping? PortMapping { get; internal init; }
     public string? ScheduleSha256 { get; internal init; }
     public int? LatencyCycles { get; internal init; }
     public int? InitiationIntervalCycles => Lineage?.InitiationIntervalCycles;
@@ -269,7 +271,9 @@ public sealed class CompiledDesignCatalog
     public CompiledDesignCatalog BindRamCandidate(string manifest, string rootId,
         StudioCSharpHlsTransitionResultV1 result, StudioRamArchitecture architecture, StudioRamLoopWitness loop,
         string runtimeIdentity, string? birCheckpointSha256 = null, CSharpHlsVariantPin? retentionLocator = null,
-        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null, string? rankedReportSha256 = null, string? rankedSummary = null)
+        StudioRamPhysicalPins? physicalPins = null, string? recordSha256 = null, string? rankedReportSha256 = null, string? rankedSummary = null,
+        StudioRamVariantComparisonV1? pinnedComparison = null, string? approvedRetainedConstraintsSha256 = null,
+        StudioRamPortMapping? portMapping = null)
     {
         static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         bool staged = StudioRamStagedPolicy.Parse(architecture.SharedOpcode) is not null;
@@ -285,6 +289,29 @@ public sealed class CompiledDesignCatalog
              !Same(physicalPins.HwirSha256, architecture.HwirSha256) ||
              physicalPins.Selection != (architecture.SharedOpcode ?? "dedicated")))
             throw new InvalidDataException("Physical plan differs from the catalog candidate.");
+        if (portMapping is not null && (physicalPins is null || recordSha256 is null ||
+            portMapping.SelectionId != physicalPins.Selection ||
+            !Same(portMapping.ArchitectureCheckpointSha256, physicalPins.ArchitectureCheckpointSha256) ||
+            !Same(portMapping.HwirCheckpointSha256, physicalPins.HwirCheckpointSha256) ||
+            !Same(portMapping.HwirSha256, physicalPins.HwirSha256)))
+            throw new InvalidDataException("Port mapping differs from the pinned catalog candidate.");
+        if (approvedRetainedConstraintsSha256 is not null &&
+            (rankedReportSha256 is not null || pinnedComparison is null || recordSha256 is null))
+            throw new InvalidDataException("Retained comparison requires its approved record pin.");
+        if (pinnedComparison is { } comparison &&
+            (rankedReportSha256 is null && approvedRetainedConstraintsSha256 is null || physicalPins is null ||
+             comparison.Schema != StudioRamVariantComparisonReaderV1.Schema ||
+             comparison.Status != "CandidateOnly" || comparison.TargetMeasurements != "EvidenceUnavailable" ||
+             comparison.RequestSha256 != architecture.RequestSha256 || comparison.SnapshotSha256 != architecture.SnapshotSha256 ||
+             comparison.BirSha256 != architecture.RamBirSha256 || comparison.Rows.IsDefault || comparison.Rows.Length != 1 ||
+             comparison.Rows[0] is not { } row || row.Selection != physicalPins.Selection ||
+             row.ArchitectureCheckpointSha256 != physicalPins.ArchitectureCheckpointSha256 ||
+             row.HwirCheckpointSha256 != physicalPins.HwirCheckpointSha256 || row.HwirSha256 != physicalPins.HwirSha256 ||
+             row.ScheduleSha256 != result.ScheduleSha256 || row.RtlSha256 != result.RtlSha256 ||
+             row.TargetEvidenceId is not null || !Digest(row.ConstraintsSha256) ||
+             approvedRetainedConstraintsSha256 is not null && row.ConstraintsSha256 != approvedRetainedConstraintsSha256 ||
+             !row.ConstraintsSha256.All(char.IsAsciiHexDigitLower)))
+            throw new InvalidDataException("Pinned comparison differs from the admitted RAM candidate.");
         if (recordSha256 is not null && !Digest(recordSha256) ||
             string.IsNullOrWhiteSpace(runtimeIdentity) || !Digest(architecture.RequestSha256) ||
             !Digest(architecture.SnapshotSha256) || !Digest(architecture.RamBirSha256) ||
@@ -327,7 +354,9 @@ public sealed class CompiledDesignCatalog
                 RamLoop = loop, RamCompletion = completion, RamRuntimeIdentity = runtimeIdentity,
                 RamBirCheckpointSha256 = birCheckpointSha256, RamRetentionLocator = retentionLocator,
                 RamRecordSha256 = recordSha256, RamPhysicalPins = physicalPins, ScheduleSha256 = result.ScheduleSha256,
+                PortMapping = portMapping,
                 RankedReportSha256 = rankedReportSha256, RankedSummary = rankedSummary,
+                PinnedRamComparison = pinnedComparison,
                 RankingLineageSha256 = rankedReportSha256 is null ? null : PinnedProvenance("ram-ranking-lineage"),
                 RamAllocationSha256 = PinnedProvenance("ram-allocation"), RamLineageSha256 = PinnedProvenance("ram-architecture-lineage") } }),
             PublicationArtifacts);
@@ -394,6 +423,8 @@ public sealed class CompiledDesignCatalog
         if (a.RootId != b.RootId) return "different root";
         if (a.ProfileId != b.ProfileId) return "different profile";
         if (a.BirId != b.BirId) return "different BIR";
+        if (left.PinnedRamComparison is { } lc && right.PinnedRamComparison is { } rc &&
+            lc.Rows[0].ConstraintsSha256 != rc.Rows[0].ConstraintsSha256) return "different RAM search constraints";
         if (!string.Equals(a.SnapshotSha256, b.SnapshotSha256, StringComparison.OrdinalIgnoreCase))
             return "different snapshot";
         if (!string.Equals(a.RequestSha256, b.RequestSha256, StringComparison.OrdinalIgnoreCase))

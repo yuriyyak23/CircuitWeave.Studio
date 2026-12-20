@@ -313,6 +313,15 @@ public sealed class StudioWorkspaceLoader
                 inspections.FirstOrDefault(a => a.Artifact.Id == previewGraphId &&
                                                 a.Artifact.Kind == StudioArtifactKind.HardwareIr);
             string? pinnedHwir = hwirArtifact is null ? null : pinnedFiles[hwirArtifact.Artifact.Id];
+            var structuralGraphs = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.StructuralGraph ||
+                a.Artifact.Id == StudioStructuralGraphCapability.ArtifactId ||
+                a.Artifact.MediaType == StudioStructuralGraphCapability.MediaType).ToArray();
+            if (structuralGraphs.Length > 1 || structuralGraphs.Length == 1 &&
+                (hwirArtifact is null || project.DefaultGraphArtifactId != "hwir" || previewGraphId != "hwir" ||
+                 structuralGraphs[0].Artifact.Id != StudioStructuralGraphCapability.ArtifactId ||
+                 structuralGraphs[0].Artifact.Kind != StudioArtifactKind.StructuralGraph ||
+                 structuralGraphs[0].Artifact.MediaType != StudioStructuralGraphCapability.MediaType))
+                return new(null, "Structural graph declaration is ambiguous or lacks its default HWIR.");
             StudioGraphSnapshot graph;
             if (hwirArtifact is null)
             {
@@ -326,6 +335,84 @@ public sealed class StudioWorkspaceLoader
                 graph = new("studio.source-only/v1", project.ProjectId, "", "No HWIR: local source draft",
                     Array.Empty<StudioGraphNode>(), Array.Empty<StudioGraphEdge>(), Trust: StudioDocumentTrust.Untrusted,
                     Notice: "Local C# draft only. No HWIR was published.");
+            }
+            else if (structuralGraphs.Length == 1)
+            {
+                var structural = structuralGraphs[0];
+                if (!structural.HasDeclaredDigest || structural.Artifact.ByteLength != structural.ActualSize ||
+                    !hwirArtifact.HasDeclaredDigest || hwirArtifact.Artifact.ByteLength != hwirArtifact.ActualSize)
+                    return new(null, "Structural graph and HWIR require declared byte pins.");
+                byte[] graphBytes = await ReadBoundedAsync(pinnedFiles[structural.Artifact.Id], StudioJson.MaxGraphBytes, cancellationToken).ConfigureAwait(false);
+                byte[] hwirBytes = await ReadBoundedAsync(pinnedHwir!, (int)StudioSecureArtifactReader.HardMaximumBytes, cancellationToken).ConfigureAwait(false);
+                if (graphBytes.LongLength != structural.ActualSize || hwirBytes.LongLength != hwirArtifact.ActualSize ||
+                    !string.Equals(Convert.ToHexString(SHA256.HashData(graphBytes)), structural.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(Convert.ToHexString(SHA256.HashData(hwirBytes)), hwirArtifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                    return new(null, "Structural graph or HWIR changed after capture.");
+                graph = StudioJson.DeserializeStrict<StudioGraphSnapshot>(graphBytes, cancellationToken);
+                using var hwirDocument = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions { MaxDepth = 64 });
+                RejectDuplicateSourceMapProperties(hwirDocument.RootElement, cancellationToken);
+                var hwirRoot = hwirDocument.RootElement;
+                string? top = hwirRoot.ValueKind == JsonValueKind.Object &&
+                    hwirRoot.TryGetProperty("topModule", out var topElement) && topElement.ValueKind == JsonValueKind.String
+                    ? topElement.GetString() : null;
+                var provenance = graph.Provenance;
+                if (string.IsNullOrWhiteSpace(top) || !hwirRoot.TryGetProperty("schemaVersion", out var schema) ||
+                    schema.ValueKind != JsonValueKind.String || !schema.ValueEquals("hwir/v0.1") ||
+                    graph.TopModuleId != "module:" + top || graph.SnapshotId != project.ProjectId ||
+                    graph.Trust != StudioDocumentTrust.StructuralOnly || provenance is null ||
+                    (!string.Equals(provenance.HwirDigest, hwirArtifact.ActualSha256, StringComparison.OrdinalIgnoreCase) &&
+                     capturedIndex?.HasDefaultRootArtifactPin(provenance.HwirDigest) != true) ||
+                    provenance.SourceDigest is not null || provenance.BindingsLockDigest is not null || provenance.RtlDigest is not null ||
+                    provenance.ToolchainDigest is not null || provenance.VerificationDigest is not null ||
+                    StudioSnapshotValidator.Validate(graph, cancellationToken).Count != 0)
+                    return new(null, "Structural graph differs from its pinned project or HWIR.");
+                if (graph.SchemaVersion == StudioContractVersions.GraphV2)
+                {
+                    if (string.Equals(provenance.HwirDigest, hwirArtifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!hwirRoot.TryGetProperty("domain", out var directDomain) ||
+                            directDomain.ValueKind != JsonValueKind.String || !directDomain.ValueEquals("CircuitWeave/HWIR/canonical/v1"))
+                            return new(null, "Hierarchy requires canonical HWIR.");
+                        StudioHierarchyValidator.Validate(graph, hwirRoot, cancellationToken);
+                    }
+                    else
+                    {
+                        // The index may bind the graph to canonical root HWIR while
+                        // the default graph artifact is a visualization preview.
+                        // Reopen the exact indexed bytes before admitting hierarchy.
+                        if (capturedIndex?.HasDefaultRootArtifactPin(provenance.HwirDigest) != true)
+                            return new(null, "Hierarchy has no exact canonical HWIR pin.");
+                        var candidates = inspections.Where(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr &&
+                            string.Equals(item.ActualSha256, provenance.HwirDigest, StringComparison.OrdinalIgnoreCase) &&
+                            item.HasDeclaredDigest && item.Artifact.ByteLength == item.ActualSize).ToArray();
+                        if (candidates.Length != 1)
+                            return new(null, "Hierarchy canonical HWIR artifact is ambiguous.");
+                        var canonical = candidates[0];
+                        byte[] canonicalBytes = await ReadBoundedAsync(pinnedFiles[canonical.Artifact.Id],
+                            (int)StudioSecureArtifactReader.HardMaximumBytes, cancellationToken).ConfigureAwait(false);
+                        if (canonicalBytes.LongLength != canonical.ActualSize ||
+                            !string.Equals(Convert.ToHexString(SHA256.HashData(canonicalBytes)), provenance.HwirDigest,
+                                StringComparison.OrdinalIgnoreCase))
+                            return new(null, "Hierarchy canonical HWIR changed after capture.");
+                        using var canonicalDocument = JsonDocument.Parse(canonicalBytes, new JsonDocumentOptions
+                            { MaxDepth = 64, AllowDuplicateProperties = false });
+                        var canonicalRoot = canonicalDocument.RootElement;
+                        if (!canonicalRoot.TryGetProperty("domain", out var domain) ||
+                            domain.ValueKind != JsonValueKind.String || !domain.ValueEquals("CircuitWeave/HWIR/canonical/v1"))
+                            return new(null, "Hierarchy requires canonical HWIR.");
+                        StudioHierarchyValidator.Validate(graph, canonicalRoot, cancellationToken);
+                    }
+                }
+                graph = graph with
+                {
+                    Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof.",
+                    Nodes = Array.AsReadOnly(graph.Nodes.Select(node => node.Properties is null ? node : node with
+                    {
+                        Properties = new Dictionary<string, string>(node.Properties, StringComparer.Ordinal).AsReadOnly()
+                    }).ToArray()),
+                    Edges = Array.AsReadOnly(graph.Edges.ToArray()),
+                    Hierarchy = graph.Hierarchy is { } hierarchy ? StudioHierarchyValidator.Freeze(hierarchy) : null
+                };
             }
             else
             {

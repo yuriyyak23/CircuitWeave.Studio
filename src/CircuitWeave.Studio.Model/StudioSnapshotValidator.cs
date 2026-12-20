@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.Model;
@@ -20,8 +23,19 @@ public static class StudioSnapshotValidator
             if (errors.Count < 64) errors.Add(message);
         }
 
-        if (snapshot.SchemaVersion != StudioContractVersions.Graph)
+        if (snapshot.SchemaVersion is not (StudioContractVersions.Graph or StudioContractVersions.GraphV2))
             Error("Unsupported graph schema.");
+        if (snapshot.SchemaVersion == StudioContractVersions.Graph && snapshot.Hierarchy is not null)
+            Error("Graph v1 cannot contain hierarchy.");
+        if (snapshot.SchemaVersion == StudioContractVersions.GraphV2 &&
+            (snapshot.Hierarchy is not { Scope: "StructuralOnly" } hierarchy ||
+             !ValidText(hierarchy.TopInstancePathId, 256) ||
+             hierarchy.Instances is not { Count: > 0 and <= 4096 } ||
+             hierarchy.PortBindings is not { Count: <= 65536 } || hierarchy.Channels is not { Count: <= 65536 }))
+            Error("Graph v2 requires bounded structural hierarchy.");
+        else if (snapshot.SchemaVersion == StudioContractVersions.GraphV2 && snapshot.Hierarchy is { } validHierarchy &&
+            !ValidHierarchy(validHierarchy, snapshot.TopModuleId, cancellationToken))
+            Error("Graph hierarchy has invalid occurrence, port, or channel identities.");
         if (!ValidText(snapshot.SnapshotId, 256))
             Error("SnapshotId must be nonempty and bounded.");
         if (!ValidText(snapshot.TopModuleId, 256))
@@ -172,6 +186,92 @@ public static class StudioSnapshotValidator
         nodes.TryGetValue("module:" + moduleId, out StudioGraphNode? prefixed);
         ambiguous = exact is not null && prefixed is not null;
         return ambiguous ? null : exact ?? prefixed;
+    }
+
+    private static bool ValidHierarchy(StudioHierarchy hierarchy, string topModuleId, CancellationToken token)
+    {
+        if (topModuleId is null || !topModuleId.StartsWith("module:", StringComparison.Ordinal)) return false;
+        var instances = new Dictionary<string, StudioHierarchyInstance>(StringComparer.Ordinal);
+        string? previous = null;
+        foreach (var row in hierarchy.Instances)
+        {
+            token.ThrowIfCancellationRequested();
+            if (row is null || !ValidText(row.InstancePathId, 256) || !ValidText(row.ModuleId, 256) ||
+                previous is not null && StringComparer.Ordinal.Compare(previous, row.InstancePathId) >= 0 ||
+                !instances.TryAdd(row.InstancePathId, row)) return false;
+            previous = row.InstancePathId;
+        }
+        if (!instances.TryGetValue(hierarchy.TopInstancePathId, out var root) ||
+            root.ParentInstancePathId is not null || root.InstanceId is not null || root.IpBindingId is not null ||
+            root.ModuleId != topModuleId[7..]) return false;
+        foreach (var row in instances.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            var segments = new List<string>();
+            var cursor = row;
+            while (cursor.ParentInstancePathId is { } parent)
+            {
+                if (segments.Count >= 127 || !ValidText(cursor.InstanceId, 1024) ||
+                    cursor.IpBindingId is not null && !ValidText(cursor.IpBindingId, 256) ||
+                    !instances.TryGetValue(parent, out var next) || next.IpBindingId is not null) return false;
+                segments.Add(cursor.InstanceId!);
+                cursor = next;
+            }
+            if (cursor != root) return false;
+            segments.Add(root.ModuleId);
+            segments.Reverse();
+            if (segments.Any(s => Encoding.UTF8.GetByteCount(s) > 1024) ||
+                "instance-path:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(segments))) !=
+                row.InstancePathId) return false;
+        }
+        if ((long)hierarchy.PortBindings.Count + hierarchy.Channels.Count > 65536) return false;
+        (string Path, string Port)? previousPort = null;
+        foreach (var port in hierarchy.PortBindings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (port is null || !ValidText(port.InstancePathId, 256) || !ValidText(port.ParentInstancePathId, 256) ||
+                !ValidText(port.PortId, 256) || !ValidText(port.ParentSignalId, 256) ||
+                !instances.TryGetValue(port.InstancePathId, out var child) ||
+                child.ParentInstancePathId != port.ParentInstancePathId ||
+                !instances.TryGetValue(port.ParentInstancePathId, out var parent) ||
+                !IsSignal(port.ParentSignalId, parent.ModuleId) ||
+                previousPort is { } pp && Compare(pp, (port.InstancePathId, port.PortId)) >= 0) return false;
+            if (child.IpBindingId is not null)
+            {
+                if (port.Disposition != "ExternalContractUnavailable" || port.Direction is not null ||
+                    port.Width is not null || port.Signedness is not null || port.FourState is not null ||
+                    port.SignalKind is not null) return false;
+            }
+            else if (port.Disposition != "Bound" || port.Direction is not ("Input" or "Output" or "InOut") ||
+                port.Width is not (>= 1 and <= 1_000_000) || port.Signedness is not ("Unsigned" or "Signed" or "Mixed") ||
+                port.FourState is null || port.SignalKind is not ("Data" or "Clock" or "Reset" or "Channel" or "Memory"))
+                return false;
+            previousPort = (port.InstancePathId, port.PortId);
+        }
+        (string Path, string Node)? previousChannel = null;
+        foreach (var channel in hierarchy.Channels)
+        {
+            token.ThrowIfCancellationRequested();
+            if (channel is null || !ValidText(channel.InstancePathId, 256) ||
+                !instances.TryGetValue(channel.InstancePathId, out var owner) || owner.IpBindingId is not null ||
+                !ValidText(channel.LogicalNodeId, 256) || !channel.LogicalNodeId.StartsWith("hwir:" + owner.ModuleId + ":", StringComparison.Ordinal) ||
+                !ValidText(channel.ValidSignalId, 256) || !ValidText(channel.ReadySignalId, 256) ||
+                !IsSignal(channel.ValidSignalId, owner.ModuleId) || !IsSignal(channel.ReadySignalId, owner.ModuleId) ||
+                channel.ValidSignalId == channel.ReadySignalId || !ValidText(channel.ClockDomain, 256) ||
+                channel.PayloadWidth is < 1 or > 1_000_000 || channel.Signedness is not ("Unsigned" or "Signed" or "Mixed") ||
+                previousChannel is { } pc && Compare(pc, (channel.InstancePathId, channel.LogicalNodeId)) >= 0) return false;
+            previousChannel = (channel.InstancePathId, channel.LogicalNodeId);
+        }
+        return true;
+
+        static bool IsSignal(string id, string module) =>
+            id.StartsWith("port:" + module + ":", StringComparison.Ordinal) ||
+            id.StartsWith("hwir:" + module + ":", StringComparison.Ordinal);
+        static int Compare((string First, string Second) a, (string First, string Second) b)
+        {
+            int first = StringComparer.Ordinal.Compare(a.First, b.First);
+            return first != 0 ? first : StringComparer.Ordinal.Compare(a.Second, b.Second);
+        }
     }
 
     private static bool SafeContent(string? value, int max) =>

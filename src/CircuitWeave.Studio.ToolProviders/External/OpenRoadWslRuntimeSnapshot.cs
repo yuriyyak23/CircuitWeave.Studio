@@ -22,14 +22,16 @@ public sealed class OpenRoadWslRuntimeSnapshot
 
     public OpenRoadWslRuntimeProfile Profile { get; }
     public IReadOnlyDictionary<string, (long Length, string Sha256)> Files { get; }
+    internal ReadOnlyMemory<byte> LockBytes { get; }
     public long TotalBytes { get; }
 
     private OpenRoadWslRuntimeSnapshot(OpenRoadWslRuntimeProfile profile,
-        SortedDictionary<string, (long Length, string Sha256)> files, long totalBytes)
+        SortedDictionary<string, (long Length, string Sha256)> files, long totalBytes, byte[] lockBytes)
     {
         Profile = profile;
         Files = new ReadOnlyDictionary<string, (long Length, string Sha256)>(files);
         TotalBytes = totalBytes;
+        LockBytes = lockBytes;
     }
 
     public static async Task<OpenRoadWslRuntimeSnapshot> CaptureAsync(OpenRoadWslRuntimeProfile profile,
@@ -116,7 +118,7 @@ public sealed class OpenRoadWslRuntimeSnapshot
         await VerifyCollateralAsync(profile.LibertyPath, profile.LibertySha256, cancellationToken).ConfigureAwait(false);
         await VerifyCollateralAsync(profile.TechnologyLefPath, profile.TechnologyLefSha256, cancellationToken).ConfigureAwait(false);
         await VerifyCollateralAsync(profile.CellLefPath, profile.CellLefSha256, cancellationToken).ConfigureAwait(false);
-        return new(profile, expected, total);
+        return new(profile, expected, total, lockBytes);
     }
 
     public static void ValidateProfile(OpenRoadWslRuntimeProfile profile)

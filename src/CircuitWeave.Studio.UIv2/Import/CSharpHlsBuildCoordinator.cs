@@ -505,7 +505,7 @@ internal static class CSharpHlsBuildCoordinator
         ArgumentNullException.ThrowIfNull(intent);
         await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
             producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent, requestedMode: requestedMode), token).ConfigureAwait(false);
-        if (intent.StopAfterBir)
+        if (preview.StopAfter is not null)
             return (await RunAfterApprovalAsync(preview, approve, token, RunStageAsync), null);
         var candidate = await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync);
         if (candidate is null) return (null, null);

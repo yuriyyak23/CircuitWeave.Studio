@@ -789,7 +789,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             CoreHlsProjectRetentionV1 project, CancellationToken token)
         {
             var bir = workspace.OpenCheckpoint(project, identity.Roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
-            if (CSharpHlsProducerHost.InspectRamBir(bir.Bytes)!.BoundarySha256 != saved.Architecture.RamBirSha256)
+            if (CSharpHlsProducerHost.InspectRamBir(bir.Bytes,
+                    expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256)!.BoundarySha256 != saved.Architecture.RamBirSha256)
                 throw new InvalidDataException("Authoritative checkpoint differs from the published BIR.");
             return bir;
         }
@@ -1127,6 +1128,13 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 var pins = CSharpHlsProducerHost.InspectRamBir(bytes, discovery: true);
                 if (pins is null || !string.Equals(pins.BoundarySha256, baseline.Architecture.RamBirSha256,
                     StringComparison.OrdinalIgnoreCase)) return;
+                if (pins.SemanticSnapshotSha256 is { } snapshot && !string.Equals(snapshot,
+                    baseline.Result.CoreSnapshotSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (baseline.BirCheckpointSha256 is not null)
+                        throw new InvalidDataException("The selected RAM BIR belongs to another semantic snapshot.");
+                    return;
+                }
                 if (found is not null)
                     throw new BridgeRetentionException(BridgeRetentionStatus.Ambiguous,
                         "Ambiguous RAM BIR. Select an explicit retained checkpoint.");

@@ -9,13 +9,16 @@ using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
-public enum CSharpHlsHostFailure { UnsupportedCapability, Refused, NeedsContract, FreshRunRequired, ProcessFailed, Cancelled, PublicationFailed, SearchTimedOut, CaptureBindingRefused, ProjectCaptureRefused, GeneratorAdmissionRefused, PolicyRefused, GeneratorRouteRefused, DiagnosticOnly }
+public enum CSharpHlsHostFailure { UnsupportedCapability, Refused, NeedsContract, FreshRunRequired, ProcessFailed, Cancelled, PublicationFailed, SearchTimedOut, CaptureBindingRefused, ProjectCaptureRefused, GeneratorAdmissionRefused, PolicyRefused, GeneratorRouteRefused, DiagnosticOnly, CommitUnknown }
 public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string detail, Exception? cause = null)
     : IOException($"{kind} · {detail}", cause)
 {
     public CSharpHlsHostFailure Kind { get; } = kind;
     public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
+    public string? ProposedManifestSha256 { get; internal init; }
+    public string? ObservedManifestSha256 { get; internal init; }
     public CSharpHlsStageCheckpoint? PartialScalarHwir { get; internal init; }
+    public StudioRamWritebackStage? PartialRamWriteback { get; internal init; }
     public IReadOnlyList<CSharpHlsPartialRamStage> RetainedStages { get; internal init; } = [];
 }
 
@@ -40,6 +43,7 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
     public CSharpHlsStageCheckpoint? ElasticReplay { get; init; }
     public CSharpHlsStageCheckpoint? ElasticParent { get; init; }
     public bool ScalarV2 { get; init; }
+    public bool ScalarMappingV3 { get; init; }
     public int? TemporalEdges { get; init; }
     public int? TemporalTimeoutSeconds { get; init; }
     public CSharpHlsStopStage? StopAfter { get; init; }
@@ -51,6 +55,7 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 /// <summary>RAM semantic BIR checkpoint control, independent of scalar schedule input.</summary>
 public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null)
 {
+    internal CSharpHlsRamWritebackInput? Writeback { get; init; }
     public bool PublishRanking { get; init; }
     internal byte[]? RankedReport => SelectedPlan?.RankedReport ?? SavedPlan?.RankedReport;
     internal string? RankedReportSha256 => SelectedPlan?.RankedReportSha256 ?? SavedPlan?.RankedReportSha256;
@@ -61,10 +66,26 @@ public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCh
     public CSharpHlsProducerHost.RamPlan? SelectedPlan { get; init; }
     internal CSharpHlsProducerHost.PhysicalRamSelection? SavedPlan { get; init; }
     internal CSharpHlsProducerHost.PhysicalRamSelection? PhysicalPlan => SelectedPlan?.Physical ?? SavedPlan;
+    internal StudioRetainedRamPortMapping? CatalogPortMapping => PhysicalPlan?.RetainedPortMapping;
+    internal CSharpHlsProducerHost.RetainedRamComparison? CatalogComparison =>
+        SelectedPlan is { PinnedComparison: { } comparison, ApprovedComparisonConstraintsSha256: { } constraints }
+            ? new(comparison, constraints) : SavedPlan?.RetainedComparison;
     public StudioRamSearch? Search { get; init; }
     public StudioRamIntent? Intent { get; init; }
     public TimeSpan? SearchTimeBudget { get; init; }
     public StudioRamBudget? Budget { get; init; }
+}
+internal sealed record CSharpHlsRamWritebackInput(CSharpHlsStopStage Stop, string? CertificateSha256, bool BirBoundSchedule)
+{
+    internal string? HwirSha256 { get; init; }
+    internal StudioRamAllocation? SharedAllocation { get; init; }
+    internal (int Header, int Latch)? SharedPhases { get; init; }
+    internal System.Collections.Immutable.ImmutableArray<string> SharedRegisters { get; init; }
+    internal System.Collections.Immutable.ImmutableHashSet<(int Bank, int Phase)>? SharedBankImages { get; init; }
+    internal bool FullBirSchedule { get; init; }
+    internal System.Collections.Immutable.ImmutableHashSet<(int Phase, int Order)>? BirOperations { get; init; }
+    internal string Format => FullBirSchedule ? "ram-writeback-v4" : SharedAllocation is not null ? "ram-writeback-v3" :
+        BirBoundSchedule ? "ram-writeback-v2" : "ram-writeback-v1";
 }
 public sealed record CSharpHlsProducerRunPreviewRamIntent(bool StopAfterBir, bool RetainBir, string? SharedOpcode,
     StudioRamSearch? Search, StudioRamBudget? Budget)
@@ -72,7 +93,10 @@ public sealed record CSharpHlsProducerRunPreviewRamIntent(bool StopAfterBir, boo
     public StudioRamIntent? Intent { get; init; }
     public TimeSpan? SearchTimeBudget { get; init; }
 }
-public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes);
+public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes)
+{
+    internal (string RequestSha256, string SnapshotSha256)? SavedRamOrigin { get; init; }
+}
 public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
 public sealed record CSharpHlsStageKey(string Stage, string Sha256, IReadOnlyList<string> Dependencies);
 public sealed record CSharpHlsScheduleAssignment(string OperationId, int StartCycle, string? ResourceId, int? ResourceInstance);
@@ -91,11 +115,13 @@ public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid In
     public string? ScheduleInputSha256 { get; internal init; }
     public ElasticObservation? Elastic { get; internal init; }
     public FixedBindingObservation? FixedBindings { get; internal init; }
+    public FixedMappingObservation? FixedMapping { get; internal init; }
     public ReadOnlyMemory<byte> ProducerReport { get; internal init; }
     public string? ResumedCheckpointSha256 { get; internal init; }
     public string? ResumedScheduleKey { get; internal init; }
     public CSharpHlsStoredSchedule? StoredSchedule { get; internal init; }
     public CSharpHlsScheduleEvidence? ScheduleEvidence { get; internal init; }
+    public StudioRamWritebackStage? RamWriteback { get; internal init; }
     public string? CheckpointSha256 { get; internal init; }
     public byte[]? CheckpointBytes { get; internal init; }
     public string? MemoryBirCheckpointSha256 { get; internal init; }
@@ -116,6 +142,7 @@ public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string
     public bool EnableStageCheckpoints { get; init; }
     public string? SourceSnapshotSha256 { get; init; }
     public string RamStructuralFormat { get; init; } = StudioRamStructuralCapabilities.V2;
+    public string? StudioGraphFormat { get; init; }
     public string? CaptureRuntimeDirectory { get; init; }
     public string? CaptureRuntimeLockFilePath { get; init; }
     public string? CaptureRuntimeLockFileSha256 { get; init; }
@@ -146,6 +173,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
     public string? GeneratorAttestationPublicKeySha256 { get; init; }
     public string? GeneratorAttestationKeyId { get; init; }
     public string RamStructuralFormat { get; init; } = StudioRamStructuralCapabilities.V2;
+    public string? StudioGraphFormat { get; init; }
     public string? CaptureRuntimeDirectory { get; init; }
     public string? CaptureRuntimeLockFilePath { get; init; }
     public string? CaptureRuntimeLockFileSha256 { get; init; }
@@ -173,7 +201,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         string[] generatorRouteNames = ["generatorRouteProfilePath", "generatorRouteProfileSha256"];
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
-            if (property.Name != "ramStructuralFormat" && !names.Contains(property.Name, StringComparer.Ordinal) &&
+            if (property.Name is not ("ramStructuralFormat" or "studioGraphFormat") && !names.Contains(property.Name, StringComparer.Ordinal) &&
                 !optionalTrustNames.Contains(property.Name, StringComparer.Ordinal) &&
                 !captureRuntimeNames.Contains(property.Name, StringComparer.Ordinal) &&
                 !generatorRouteNames.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
@@ -189,7 +217,17 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
             Value("firtoolRuntimeDirectory"), Value("firtoolRuntimeLockPath"), Value("firtoolRuntimeLockSha256"),
             Value("bindDataLauncherPath"), Value("bindDataLauncherSha256"));
         if (seen.Contains("ramStructuralFormat"))
-            profile = profile with { RamStructuralFormat = StudioRamStructuralCapabilities.ForFormat(Value("ramStructuralFormat")).ResultFormat };
+        {
+            string requestedFormat = Value("ramStructuralFormat");
+            profile = profile with { RamStructuralFormat = requestedFormat == StudioRamPortLineage.Format
+                ? requestedFormat : StudioRamStructuralCapabilities.ForFormat(requestedFormat).ResultFormat };
+        }
+        if (seen.Contains("studioGraphFormat"))
+        {
+            string requestedFormat = Value("studioGraphFormat");
+            _ = StudioStructuralGraphCapability.FormatForSchema(requestedFormat);
+            profile = profile with { StudioGraphFormat = requestedFormat };
+        }
         // Validate the schema's field groups before opening any referenced profile.
         bool hasCapture = captureRuntimeNames.All(seen.Contains);
         bool hasRoute = generatorRouteNames.All(seen.Contains);
@@ -292,6 +330,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
     {
         SourceSnapshotSha256 = SourceSnapshotSha256,
         RamStructuralFormat = RamStructuralFormat,
+        StudioGraphFormat = StudioGraphFormat,
         FirtoolRuntimeDirectory = FirtoolRuntimeDirectory,
         FirtoolRuntimeLockPath = FirtoolRuntimeLockPath,
         FirtoolRuntimeLockSha256 = FirtoolRuntimeLockSha256,
@@ -369,16 +408,25 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
     internal bool ArchitectureSearch => Schedule?.TemporalEdges is not null || MemoryBir?.RankedPriorities is not null;
+    public bool UsesProducerStructuralGraph { get; internal init; }
     internal CSharpHlsMemoryBirInput? MemoryBir { get; init; }
     internal CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
+    internal string? BoundMemorySnapshotSha256 { get; init; }
     public StudioRamStructuralCapabilities? StructuralContract => MemoryBir?.Search is null && MemoryBir?.Intent is null ? null :
-        StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat);
-    public string RamApprovalSummary => MemoryBir?.RankedPriorities is { } priorities
+        StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat == "ram-structural-v4"
+            ? "ram-structural-v3" : Profile.RamStructuralFormat);
+    public string RamApprovalSummary => MemoryBir is { Writeback: { } writeback, PhysicalPlan: { } parent }
+        ? $"{writeback.Format} · {writeback.Stop} · CandidateOnly\nParent HWIR checkpoint {parent.HwirCheckpointSha256}" +
+          (writeback.CertificateSha256 is { } pin ? $"\nApproved replay certificate {pin}" : "") +
+          (writeback.HwirSha256 is { } hwir ? $"\nApproved replay HWIR {hwir}" : "")
+        : MemoryBir?.RankedPriorities is { } priorities
         ? $"ram-ranked-v1 · RTL CandidateOnly · priorities {priorities} · publication NotRun"
         : MemoryBir is { PublishRanking: true, PhysicalPlan: { } ranked }
         ? $"{StudioRankedPublication.Format} · CandidateOnly · report {MemoryBir.RankedReportSha256}\nArchitecture {ranked.ArchitectureCheckpointSha256}\nHWIR checkpoint {ranked.HwirCheckpointSha256}\nHWIR {ranked.HwirSha256}\nExpected RTL {MemoryBir.SelectedPlan?.RankedRtlSha256 ?? ranked.SavedRtlSha256}"
         : StructuralContract is { } contract
-        ? $"{contract.ResultFormat} · {contract.ResultSchema} · contract SHA-256 {contract.ContractSha256()}"
+        ? (MemoryBir?.Intent is not null && Profile.RamStructuralFormat == StudioRamPortLineage.Format
+            ? $"{StudioRamPortLineage.Format} · {StudioRamPortLineage.ResultSchema}\n" : "") +
+          $"{contract.ResultFormat} · {contract.ResultSchema} · contract SHA-256 {contract.ContractSha256()}"
         : MemoryBir?.SelectedPlan is { } plan
             ? $"{plan.Physical.PublicationFormat} · {plan.Contract.ResultSchema} · contract {plan.Contract.ContractSha256()} · report {plan.ResponseSha256}\nArchitecture {plan.Row.ArchitectureCheckpointSha256}\nHWIR checkpoint {plan.Row.HwirCheckpointSha256}\nHWIR {plan.Row.HwirSha256}"
             : MemoryBir?.SavedPlan is { } saved
@@ -388,15 +436,17 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public CSharpHlsProducerRunPreviewRamIntent? RamIntent => MemoryBir is { } input
         ? new(input.StopAfterBir, input.RetainBir, input.SharedOpcode, input.Search, input.Budget) { Intent = input.Intent, SearchTimeBudget = input.SearchTimeBudget } : null;
     public string? ScheduleSha256 => Schedule?.Sha256;
-    public CSharpHlsStopStage? StopAfter => MemoryBir?.RankedPriorities is not null ? CSharpHlsStopStage.Rtl :
+    public CSharpHlsStopStage? StopAfter => MemoryBir?.Writeback?.Stop ??
+        (MemoryBir?.RankedPriorities is not null ? CSharpHlsStopStage.Rtl :
         MemoryBir?.Search is not null || MemoryBir?.Intent is not null ? CSharpHlsStopStage.Hwir :
-        MemoryBir?.StopAfterBir == true ? CSharpHlsStopStage.Bir : Schedule?.StopAfter;
+        MemoryBir?.StopAfterBir == true ? CSharpHlsStopStage.Bir : Schedule?.StopAfter);
     public bool IsDirectPacked { get; internal init; }
     public string? ClockedProfile { get; internal init; }
     public byte[] CopyRequestBytes() => RequestBytes.ToArray();
-    public string DescribeRequest() => ClockedProfile == "hwp-clocked-sync-enable-v1"
+    public string DescribeRequest() => (ClockedProfile == "hwp-clocked-sync-enable-v1"
         ? CSharpHlsProducerHost.DescribeTransition(RequestBytes)
-        : StudioCSharpHlsRequestCaptureScope.DescribeApproval(RequestBytes);
+        : StudioCSharpHlsRequestCaptureScope.DescribeApproval(RequestBytes)) +
+        (UsesProducerStructuralGraph ? $"\nStructural graph · {StudioStructuralGraphCapability.FormatForSchema(Profile.StudioGraphFormat!)} · StructuralOnly" : "");
     internal CSharpHlsProducerRuntimeProfile Profile { get; }
     internal YosysWslRuntimeProfile SystemProfile { get; }
     internal string PreviewDigest { get; }
@@ -447,7 +497,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
 
     // Only the admitted run owns the stage while it is active. Its terminal path
     // releases that ownership, or transfers it to the returned publication object.
-    internal void CompleteRun(bool publicationTransferred, Exception? leaseReleaseFailure = null)
+    internal void CompleteRun(bool publicationTransferred, Exception? leaseReleaseFailure = null,
+        bool preserveUnconfirmedStage = false)
     {
         lock (_lifecycle)
         {
@@ -455,7 +506,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
                 throw new InvalidOperationException("No active C# HLS run owns this preview.");
             _state = PreviewState.Terminal;
         }
-        FinishStage(remove: !publicationTransferred, leaseReleaseFailure);
+        if (preserveUnconfirmedStage) PrivateWindowsToolStage.AbandonOwned(StageRoot);
+        FinishStage(remove: !publicationTransferred && !preserveUnconfirmedStage, leaseReleaseFailure);
     }
 
     private void FinishStage(bool remove, Exception? leaseReleaseFailure = null)
@@ -538,6 +590,8 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     internal CSharpHlsStageCheckpoint? RetainedRamBir { get; init; }
     internal CSharpHlsProducerHost.PhysicalRamSelection? RetainedPhysicalPlan { get; init; }
     internal byte[]? RankedReport { get; init; }
+    internal CSharpHlsProducerHost.RetainedRamComparison? RetainedComparison { get; init; }
+    internal StudioRetainedRamPortMapping? RetainedPortMapping { get; init; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
     public void KeepPublication()
@@ -655,8 +709,30 @@ public static partial class CSharpHlsProducerHost
         string? clockedProfile = !ReferenceEquals(semanticRequest, frozenRequest) ? "hwp-clocked-sync-enable-v1" :
             inspected.Profile is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" ? inspected.Profile : null;
         bool directPacked = clockedProfile == "hwp-packed-transition-v1";
+        if (profile.StudioGraphFormat is { } requestedGraphFormat)
+            _ = StudioStructuralGraphCapability.FormatForSchema(requestedGraphFormat);
+        bool useProducerStructuralGraph = profile.StudioGraphFormat is not null &&
+            inspected.Profile == "hwp-scalar-v1" && clockedProfile is null && scheduled is null && memoryBir is null;
+        string? boundMemorySnapshot = null;
         if (memoryBir is not null)
         {
+            if (memoryBir.Writeback is { } writebackInput &&
+                (memoryBir is not { SavedPlan: { } writebackParent, SelectedPlan: null,
+                    Search: null, Intent: null, RankedPriorities: null, PublishRanking: false } ||
+                 writebackInput.FullBirSchedule &&
+                    (writebackInput.SharedAllocation is null || writebackInput.BirOperations is not { IsEmpty: false }) ||
+                 writebackInput.HwirSha256 is { } hwirPin &&
+                    (writebackInput.SharedAllocation is null || writebackInput.CertificateSha256 is null ||
+                     hwirPin.Length != 64 || !hwirPin.All(char.IsAsciiHexDigitLower)) ||
+                 (writebackInput.SharedAllocation is { } shared
+                    ? !IsSharedWritebackSelection(memoryBir.SharedOpcode) || memoryBir.SharedOpcode != shared.Opcode ||
+                      shared.BirSha256 != writebackParent.Metrics.BirSha256 ||
+                      writebackParent.Metrics.SharedOpcode != shared.Opcode ||
+                      writebackInput.SharedPhases is null || writebackInput.SharedRegisters.IsDefaultOrEmpty ||
+                      writebackInput.SharedBankImages is not { IsEmpty: false }
+                    : memoryBir.SharedOpcode is not null || writebackParent.Selection is not (null or "dedicated") ||
+                      writebackParent.Metrics.SharedOpcode is not null)))
+                throw new InvalidDataException("Certified writeback requires one exact saved RAM plan matching its mode.");
             if (memoryBir.SavedPlan?.RankedReportSha256 is not null && !memoryBir.PublishRanking ||
                 memoryBir.PublishRanking && (memoryBir is not
                     { RankedReport.Length: > 0 and <= 8388608, RankedReportSha256.Length: 64,
@@ -671,13 +747,13 @@ public static partial class CSharpHlsProducerHost
                 explicitIntent.Validate();
                 if (memoryBir.SearchTimeBudget is { } time && (time <= TimeSpan.Zero || time > TimeSpan.FromSeconds(300)))
                     throw new InvalidDataException("Search time budget must be within the advertised v3 maximum of 300 seconds.");
-                if (profile.RamStructuralFormat != "ram-structural-v3" || memoryBir.Search is not null || memoryBir.Budget is not null ||
+                if (profile.RamStructuralFormat is not ("ram-structural-v3" or "ram-structural-v4") || memoryBir.Search is not null || memoryBir.Budget is not null ||
                     memoryBir.StopAfterBir || memoryBir.RetainBir || memoryBir.SharedOpcode is not null || memoryBir.ResumeCheckpoint is null)
                     throw new InvalidDataException("Explicit RAM intent requires v3 and a pinned BIR.");
             }
             if (memoryBir.Search is { } search)
             {
-                if (profile.RamStructuralFormat == "ram-structural-v3")
+                if (profile.RamStructuralFormat is "ram-structural-v3" or "ram-structural-v4")
                     throw new InvalidDataException("Use explicit typed intent for structural v3.");
                 search.Validate(memoryBir.Budget);
                 if (memoryBir.StopAfterBir || memoryBir.RetainBir || memoryBir.SharedOpcode is not null ||
@@ -705,7 +781,21 @@ public static partial class CSharpHlsProducerHost
                 string actual = Convert.ToHexString(SHA256.HashData(frozen));
                 if (!EqualDigest(actual, memoryResume.Sha256))
                     throw new InvalidDataException("Memory BIR checkpoint bytes differ from the selected SHA-256.");
-                var inspectedBir = InspectRamBir(frozen)!;
+                string? expectedSnapshot = memoryBir.PhysicalPlan?.SnapshotSha256 ?? memoryBir.RankedBaseline?.SnapshotSha256;
+                bool portLineage = profile.RamStructuralFormat == StudioRamPortLineage.Format &&
+                    memoryBir is { Intent: not null, RankedBaseline: null };
+                if (portLineage && expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
+                    EqualDigest(origin.RequestSha256, requestSha))
+                    expectedSnapshot = origin.SnapshotSha256;
+                var inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot)!;
+                if (portLineage && !inspectedBir.HasBoundSemanticSnapshot)
+                    throw new InvalidDataException("RAM port lineage requires a BIR bound to the saved semantic snapshot.");
+                if (inspectedBir.SemanticSnapshotSha256 is not null)
+                {
+                    if (!inspectedBir.HasBoundSemanticSnapshot)
+                        throw new InvalidDataException("A snapshot-bound RAM checkpoint requires an approved snapshot from its physical plan or ranked baseline.");
+                    boundMemorySnapshot = inspectedBir.SemanticSnapshotSha256;
+                }
                 if (memoryBir.RankedBaseline is { } baseline && !EqualDigest(inspectedBir.BoundarySha256, baseline.BirSha256))
                     throw new InvalidDataException("Ranked baseline differs from the pinned BIR.");
                 if (memoryBir.PhysicalPlan is { } physical && !EqualDigest(physical.Metrics.BirSha256, inspectedBir.BoundarySha256))
@@ -728,6 +818,9 @@ public static partial class CSharpHlsProducerHost
                 scheduled.TemporalEdges is not null || scheduled.CompareForwarding || scheduled.RetainSchedule ||
                 scheduled.ResumeSchedule is not null || !profile.EnableStageCheckpoints))
                 throw new InvalidDataException("Scalar v2 requires one fixed checkpoint stop.");
+            if (scheduled.ScalarMappingV3 && (!scheduled.ScalarV2 ||
+                scheduled.StopAfter is not (CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)))
+                throw new InvalidDataException("Scalar mapping requires a fixed Schedule, HWIR or RTL checkpoint stop.");
             if ((scheduled.Elastic?.ReplaySha256 is null) != (scheduled.ElasticReplay is null) ||
                 (scheduled.ElasticReplay is null) != (scheduled.ElasticParent is null))
                 throw new InvalidDataException("Elastic replay requires the approved entry and its exact RTL parent.");
@@ -848,6 +941,8 @@ public static partial class CSharpHlsProducerHost
             "closed-fs-v1", "output-v1", "LegacyStrict"));
         previewDigest = HashText($"{previewDigest}\nsnapshot-addressed-transport-v1\n{profile.UseSnapshotAddressedTransport}");
         previewDigest = HashText($"{previewDigest}\nstage-checkpoints-v1\n{profile.EnableStageCheckpoints}");
+        if (useProducerStructuralGraph)
+            previewDigest = HashText($"{previewDigest}\n{StudioStructuralGraphCapability.FormatForSchema(profile.StudioGraphFormat!)}\n{profile.StudioGraphFormat}\nFinalUnscheduledScalarPublication");
         if (scheduled is not null)
             previewDigest = HashText($"{previewDigest}\nschedule-v1\n{scheduled.Sha256}\n{scheduled.EmitRtl}");
         if (scheduled?.ResumeCheckpoint is { } resumeCheckpoint)
@@ -858,8 +953,12 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\nram-allocation-v1\n{memoryBir.SharedOpcode ?? "dedicated"}");
             if (memoryBir.Intent is { } explicitIntent)
             {
-                var contract = StudioRamStructuralCapabilities.ForFormat(profile.RamStructuralFormat);
+                var contract = StudioRamStructuralCapabilities.ForFormat(profile.RamStructuralFormat == "ram-structural-v4"
+                    ? "ram-structural-v3" : profile.RamStructuralFormat);
+                if (profile.RamStructuralFormat == "ram-structural-v4")
+                    previewDigest = HashText($"{previewDigest}\nram-structural-v4\ncircuitweave.ram-structural-capabilities/v4");
                 previewDigest = HashText($"{previewDigest}\n{contract.ResultFormat}\n{contract.ContractSha256()}\n{explicitIntent.Argument()}\n{explicitIntent.Budget?.Argument() ?? "unbounded"}\n{explicitIntent.MaximumEnabledEdges}\n{explicitIntent.MaximumInitiationInterval}\n{memoryBir.SearchTimeBudget?.Ticks}");
+                previewDigest = HashText($"{previewDigest}\nram-parent-intent/v1\n{explicitIntent.IntentSha256()}");
             }
             if (memoryBir.Search is { } ranges)
             {
@@ -873,7 +972,7 @@ public static partial class CSharpHlsProducerHost
                     !EqualDigest(resume.Sha256, plan.BirCheckpointSha256) || memoryBir.SharedOpcode != plan.Metrics.SharedOpcode ||
                     !EqualDigest(requestSha, plan.RequestSha256) ||
                     memoryBir.SelectedPlan is { } selected && (memoryBir.SavedPlan is not null ||
-                        profile.RamStructuralFormat != selected.Contract.ResultFormat) ||
+                        (profile.RamStructuralFormat == "ram-structural-v4" ? "ram-structural-v3" : profile.RamStructuralFormat) != selected.Contract.ResultFormat) ||
                     !EqualDigest(producer.ImageIdentitySha256, plan.Image) ||
                     !EqualDigest(producer.SourceSnapshotSha256, plan.Source) ||
                     producer.IdentitySha256 != plan.Runtime || system.IdentitySha256 != plan.SystemRuntime ||
@@ -890,12 +989,35 @@ public static partial class CSharpHlsProducerHost
                     previewDigest = HashText($"{previewDigest}\n{StudioRankedPublication.Format}\n{memoryBir.RankedReportSha256}");
                 if (memoryBir.SavedPlan?.SavedRtlSha256 is { } savedRtl)
                     previewDigest = HashText($"{previewDigest}\nsaved-rtl\n{savedRtl}");
+                if (memoryBir.CatalogComparison is { } comparison)
+                {
+                    if (comparison.Comparison.Rows is not [var comparisonRow] ||
+                        comparisonRow.ConstraintsSha256 != comparison.ApprovedConstraintsSha256)
+                        throw new InvalidDataException("Selected RAM comparison differs from the approved constraints.");
+                    previewDigest = HashText($"{previewDigest}\n{comparison.Comparison.Schema}\n{comparison.ApprovedConstraintsSha256}");
+                }
+                if (memoryBir.CatalogPortMapping is { } portMapping)
+                {
+                    portMapping.ValidateIdentity(requestSha.ToLowerInvariant(), plan.SnapshotSha256,
+                        new StudioRamPhysicalPins(plan.Selection ?? throw new InvalidDataException("Missing RAM selection."),
+                            plan.Metrics.BirSha256, plan.BirCheckpointSha256, plan.ArchitectureCheckpointSha256,
+                            plan.HwirCheckpointSha256, plan.HwirSha256));
+                    previewDigest = HashText($"{previewDigest}\nretained-ram-port-mapping-v1\n{portMapping.ParentIntentSha256}\n{portMapping.ReportSha256}\n{portMapping.MappingSha256}");
+                }
                 previewDigest = HashText($"{previewDigest}\n{plan.PublicationFormat}\n{plan.Selection}\n{origin}\n{plan.OriginSha256}\n{plan.SnapshotSha256}\n{plan.Metrics.BirSha256}\n{plan.ArchitectureCheckpointSha256}\n{plan.HwirCheckpointSha256}\n{plan.HwirSha256}");
             }
             if (memoryBir.RetainBir)
                 previewDigest = HashText($"{previewDigest}\nretain-memory-bir-v1");
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
                 previewDigest = HashText($"{previewDigest}\nresume-memory-bir-v1\n{memoryResume.Sha256}");
+            if (boundMemorySnapshot is not null)
+                previewDigest = HashText($"{previewDigest}\nmemory-bir-snapshot-v1\n{boundMemorySnapshot}");
+            if (memoryBir.Writeback is { } writeback)
+            {
+                previewDigest = HashText($"{previewDigest}\n{writeback.Format}\n{writeback.Stop}\n{writeback.CertificateSha256}");
+                if (writeback.HwirSha256 is { } hwir)
+                    previewDigest = HashText($"{previewDigest}\n{(writeback.FullBirSchedule ? "ram-writeback-replay-hwir-v2" : "ram-writeback-replay-hwir-v1")}\n{hwir}");
+            }
         }
         if (scheduled?.ElasticParent is { } parentEntry)
             previewDigest = HashText($"{previewDigest}\nelastic-rtl-parent\n{parentEntry.Sha256}");
@@ -908,7 +1030,8 @@ public static partial class CSharpHlsProducerHost
         if (scheduled?.CompareForwarding == true) previewDigest = HashText($"{previewDigest}\ncompare-forwarding\nboth");
         if (scheduled?.Elastic is { } elastic)
             previewDigest = HashText(FormattableString.Invariant($"{previewDigest}\nelastic-v{(elastic.Persistent ? 2 : 1)}\n{elastic.WrapperModule}\n{elastic.OutputStages}\n{elastic.ReplaySha256}"));
-        if (scheduled?.ScalarV2 == true) previewDigest = HashText($"{previewDigest}\nscalar-stage-v2");
+        if (scheduled?.ScalarV2 == true)
+            previewDigest = HashText($"{previewDigest}\n{(scheduled.ScalarMappingV3 ? "scalar-mapping-v3" : "scalar-stage-v2")}");
         if (scheduled?.StopAfter is { } stopAfter) previewDigest = HashText($"{previewDigest}\nstop-after\n{stopAfter}");
         cancellationToken.ThrowIfCancellationRequested();
         if (scheduled?.TemporalEdges is { } edges)
@@ -929,7 +1052,9 @@ public static partial class CSharpHlsProducerHost
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
             generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, MemoryBir = memoryBir,
                 ResumeCheckpoint = memoryBir?.ResumeCheckpoint ?? scheduled?.ResumeCheckpoint,
-                IsDirectPacked = directPacked, ClockedProfile = clockedProfile };
+                BoundMemorySnapshotSha256 = boundMemorySnapshot,
+                IsDirectPacked = directPacked, ClockedProfile = clockedProfile,
+                UsesProducerStructuralGraph = useProducerStructuralGraph };
     }
 
     /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
@@ -1289,6 +1414,8 @@ public static partial class CSharpHlsProducerHost
     }
 
     // Host-owned inputs. A reopened publication has a manifest pin, not a new search receipt.
+    internal sealed record RetainedRamComparison(StudioRamVariantComparisonV1 Comparison, string ApprovedConstraintsSha256);
+
     internal sealed record PhysicalRamSelection(string RequestSha256, string SnapshotSha256,
         string BirCheckpointSha256, string ArchitectureCheckpointSha256, string HwirCheckpointSha256,
         StudioRamMetrics Metrics, int LogicalEdges, int PhysicalEdges, string Runtime, string Image,
@@ -1296,6 +1423,8 @@ public static partial class CSharpHlsProducerHost
         ReadOnlyMemory<byte> ArchitectureManifest, ReadOnlyMemory<byte> HwirManifest)
     {
         internal string HwirSha256 => Metrics.HwirSha256;
+        internal RetainedRamComparison? RetainedComparison { get; init; }
+        internal StudioRetainedRamPortMapping? RetainedPortMapping { get; init; }
         internal string? SavedRtlSha256 { get; init; }
         internal byte[]? RankedReport { get; init; }
         internal string? RankedReportSha256 { get; init; }
@@ -1305,7 +1434,8 @@ public static partial class CSharpHlsProducerHost
 
     public sealed class RamPlan
     {
-        internal RamPlan(RamExplorationRun run, StudioRamStructuralReport.Variant row, byte[] architecture, byte[] hwir)
+        internal RamPlan(RamExplorationRun run, StudioRamStructuralReport.Variant row, byte[] architecture, byte[] hwir,
+            StudioRetainedRamPortMapping? retainedPortMapping = null)
         {
             if (!run.Variants.Contains(row)) throw new InvalidDataException("Selection is outside the approved report.");
             Row = row;
@@ -1314,7 +1444,8 @@ public static partial class CSharpHlsProducerHost
                 row.LogicalMaximumEnabledEdges, row.PhysicalMaximumEnabledEdges, run.RuntimeIdentitySha256,
                 run.ProducerImageSha256, run.ProducerSourceSnapshotSha256, run.SystemRuntime, run.FirtoolRuntime,
                 run.StdoutSha256, architecture, hwir)
-                { Selection = row.Selection, PublicationFormat = run.Contract.ResultFormat == "ram-structural-v3" && StudioRamStagedPolicy.Parse(row.Selection) is not null ? "ram-compilation-v2" : "compilation-v1" };
+                { Selection = row.Selection, RetainedPortMapping = retainedPortMapping,
+                    PublicationFormat = run.Contract.ResultFormat == "ram-structural-v3" && StudioRamStagedPolicy.Parse(row.Selection) is not null ? "ram-compilation-v2" : "compilation-v1" };
             RequestSha256 = run.RequestSha256;
             SnapshotSha256 = run.SnapshotSha256;
             Contract = run.Contract;
@@ -1327,6 +1458,8 @@ public static partial class CSharpHlsProducerHost
         public string SnapshotSha256 { get; }
         public StudioRamStructuralCapabilities Contract { get; }
         public string ResponseSha256 { get; }
+        public StudioRamVariantComparisonV1? PinnedComparison { get; internal init; }
+        internal string? ApprovedComparisonConstraintsSha256 { get; init; }
         public string? RankedReportSha256 { get; internal init; }
         internal byte[]? RankedReport { get; init; }
         public string? RankedRtlSha256 { get; internal init; }
@@ -1339,6 +1472,9 @@ public static partial class CSharpHlsProducerHost
         internal string SystemRuntime { get; init; } = "";
         internal string FirtoolRuntime { get; init; } = "";
         public StudioRamStructuralReportV3? ReportV3 { get; internal init; }
+        public StudioRamPortLineage? PortLineage { get; internal init; }
+        public StudioRamVariantComparisonV1? VerifiedComparison { get; internal init; }
+        public string? ComparisonIncompleteReason { get; internal init; }
         public StudioRamStructuralReport Report => LegacyReport ??
             throw new InvalidOperationException("Use the v3 report for explicit RAM intent.");
         public string RequestSha256 => ReportV3?.RequestSha256 ?? Report.RequestSha256;
@@ -1395,6 +1531,7 @@ public static partial class CSharpHlsProducerHost
         string stageRoot = preview.StageRoot;
         List<PinnedRuntimeLease> leases = new();
         bool success = false;
+        bool retainUncertainStage = false;
         Exception? processCleanupFailure = null;
         JsonDocument? managedCompilation = null;
         if (!preview.TryBegin(approval)) throw new UnauthorizedAccessException("One-use C# HLS approval is invalid, stale, or already consumed.");
@@ -1619,7 +1756,15 @@ public static partial class CSharpHlsProducerHost
             if (useScheduleStore) guestArgs.AddRange(["--schedule-store", "/output/schedules"]);
             if (preview.Schedule?.ResumeSchedule is { } savedSchedule)
                 guestArgs.AddRange(["--resume-schedule", savedSchedule.StageKey]);
-            if (preview.MemoryBir?.RankedPriorities is { } priorities)
+            if (preview.MemoryBir?.Writeback is { } writeback)
+            {
+                guestArgs.AddRange(["--result-format", writeback.Format, "--stop-after",
+                    writeback.Stop.ToString().ToLowerInvariant()]);
+                if (writeback.Stop == CSharpHlsStopStage.Rtl) guestArgs.AddRange(["--clocked-rtl", "CandidateOnly"]);
+                if (writeback.CertificateSha256 is { } pin) guestArgs.AddRange(["--writeback-certificate-sha256", pin]);
+                if (writeback.HwirSha256 is { } hwir) guestArgs.AddRange(["--writeback-hwir-sha256", hwir]);
+            }
+            else if (preview.MemoryBir?.RankedPriorities is { } priorities)
                 guestArgs.AddRange(["--stop-after", "rtl", "--clocked-rtl", "CandidateOnly", "--ram-priorities", priorities]);
             else if (preview.Schedule?.Elastic is { } elasticIntent)
             {
@@ -1628,7 +1773,8 @@ public static partial class CSharpHlsProducerHost
                 if (elasticIntent.ReplaySha256 is { } address) guestArgs.AddRange(["--resume-elastic", address]);
             }
             else if (preview.Schedule?.ScalarV2 == true)
-                guestArgs.AddRange(["--result-format", "scalar-stage-v2", "--stop-after", preview.StopAfter!.Value.ToString().ToLowerInvariant()]);
+                guestArgs.AddRange(["--result-format", preview.Schedule.ScalarMappingV3 ? "scalar-mapping-v3" : "scalar-stage-v2",
+                    "--stop-after", preview.StopAfter!.Value.ToString().ToLowerInvariant()]);
             else if (preview.Schedule?.TemporalEdges is { } bound)
                 guestArgs.AddRange(["--result-format", "temporal-structural-v1", "--stop-after", "hwir",
                     "--architecture", "temporal", "--temporal-max-edges", bound.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
@@ -1641,7 +1787,8 @@ public static partial class CSharpHlsProducerHost
             else guestArgs.AddRange(["--result-format", "compilation-v1"]);
             if (preview.MemoryBir?.Intent is { } explicitIntent)
             {
-                guestArgs.AddRange(["--result-format", preview.ArchitectureSearch ? "ram-ranked-v1" : preview.StructuralContract!.ResultFormat, "--architecture", "ram-variants",
+                guestArgs.AddRange(["--result-format", preview.ArchitectureSearch ? "ram-ranked-v1" :
+                    preview.Profile.RamStructuralFormat == "ram-structural-v4" ? "ram-structural-v4" : preview.StructuralContract!.ResultFormat, "--architecture", "ram-variants",
                     "--architecture-unit", explicitIntent.Argument()]);
                 if (explicitIntent.Budget is { } budget) guestArgs.AddRange(["--ram-operator-budget", budget.Argument()]);
                 if (explicitIntent.MaximumEnabledEdges is { } edges) guestArgs.AddRange(["--ram-max-edges", edges.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
@@ -1697,7 +1844,8 @@ public static partial class CSharpHlsProducerHost
             Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery) =>
                 WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
                 systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, arguments, stageRoot,
-                environment, discovery ? 16384 : preview.ArchitectureSearch ? 8 * 1024 * 1024 : (preview.StructuralContract?.MaximumBytes ?? MaximumOutputBytesPerStream),
+                environment, discovery ? 16384 : preview.ArchitectureSearch || preview.MemoryBir?.Writeback is not null
+                    ? 8 * 1024 * 1024 : (preview.StructuralContract?.MaximumBytes ?? MaximumOutputBytesPerStream),
                 discovery ? TimeSpan.FromSeconds(15) : preview.MemoryBir?.SearchTimeBudget ??
                     TimeSpan.FromSeconds(preview.Schedule?.TemporalTimeoutSeconds ?? (preview.MemoryBir?.Intent is null ? 120 : 300)), cancellationToken,
                 memoryLimitBytes: 4L * 1024 * 1024 * 1024,
@@ -1713,10 +1861,95 @@ public static partial class CSharpHlsProducerHost
                 writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray());
 
             StudioRamStructuralCapabilities? negotiated = null;
+            StudioRamStructuralCapabilitiesV3? negotiatedV3 = null;
             StudioArchitectureCapabilities.Limits? architectureLimits = null;
+            if (preview.UsesProducerStructuralGraph)
+            {
+                string graphSchema = preview.Profile.StudioGraphFormat!;
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", StudioStructuralGraphCapability.FormatForSchema(graphSchema)]);
+                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (response.ExitCode != 0 || response.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Pinned Core did not return structural graph capabilities.");
+                try { StudioStructuralGraphCapability.Validate(response.StandardOutput, graphSchema); }
+                catch (Exception error) when (error is JsonException or InvalidDataException)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Incompatible structural graph capability. No fallback was attempted.", error);
+                }
+                guestArgs.AddRange(["--studio-graph-format", graphSchema]);
+            }
+            if (preview.MemoryBir?.Writeback is { } writebackCapability)
+            {
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", writebackCapability.Format]);
+                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (response.ExitCode != 0 || response.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "The pinned producer did not advertise certified RAM writeback.");
+                if (writebackCapability.SharedAllocation is not null)
+                    CSharpHlsRamWritebackReader.ReadSharedCapabilities(response.StandardOutput, writebackCapability.FullBirSchedule);
+                else CSharpHlsRamWritebackReader.ReadCapabilities(response.StandardOutput, writebackCapability.BirBoundSchedule);
+                if (writebackCapability.HwirSha256 is not null)
+                {
+                    var hwirProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    hwirProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format",
+                        writebackCapability.FullBirSchedule ? "ram-writeback-replay-hwir-v2" : "ram-writeback-replay-hwir-v1"]);
+                    var hwirResponse = await InvokeCoreAsync(hwirProbe, true).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (hwirResponse.ExitCode != 0 || hwirResponse.OutputTruncated)
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                            "Pinned Core does not support exact HWIR replay. No fallback was attempted.");
+                    try
+                    {
+                        using var json = JsonDocument.Parse(hwirResponse.StandardOutput,
+                            new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
+                        var root = json.RootElement;
+                        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
+                            root.GetProperty("schema").GetString() != (writebackCapability.FullBirSchedule
+                                ? "circuitweave.ram-writeback-replay-hwir-capabilities/v2" : "circuitweave.ram-writeback-replay-hwir-capabilities/v1") ||
+                            root.GetProperty("resultFormat").GetString() != writebackCapability.Format ||
+                            root.GetProperty("hwirPin").GetString() != "--writeback-hwir-sha256" ||
+                            root.GetProperty("replayPin").GetString() != "--writeback-certificate-sha256" ||
+                            root.GetProperty("mismatch").GetString() != "RefusedBeforeBackend")
+                            throw new InvalidDataException("Incompatible exact HWIR replay capability.");
+                    }
+                    catch (Exception error) when (error is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
+                    {
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                            "Incompatible exact HWIR replay capability. No fallback was attempted.", error);
+                    }
+                }
+            }
+            if (preview.BoundMemorySnapshotSha256 is not null)
+            {
+                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "memory-bir-snapshot-v1"]);
+                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (response.ExitCode != 0 || response.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "The pinned producer did not advertise snapshot-bound memory BIR.");
+                using var capabilities = JsonDocument.Parse(response.StandardOutput,
+                    new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
+                if (!JsonElement.DeepEquals(capabilities.RootElement, JsonSerializer.SerializeToElement(new
+                {
+                    schema = "circuitweave.memory-bir-snapshot-capabilities/v1",
+                    option = "--memory-bir-format",
+                    format = "snapshot-bound-v1",
+                    envelope = "circuitweave.memory-bir-snapshot/v1"
+                })))
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "The pinned producer advertised an incompatible memory BIR contract.");
+                guestArgs.AddRange(["--memory-bir-format", "snapshot-bound-v1"]);
+            }
             if (preview.Schedule is { Elastic: not null } or { ScalarV2: true })
             {
-                string format = preview.Schedule.ScalarV2 ? "scalar-stage-v2" :
+                string format = preview.Schedule.ScalarMappingV3 ? "scalar-mapping-v3" :
+                    preview.Schedule.ScalarV2 ? "scalar-stage-v2" :
                     preview.Schedule.Elastic!.Persistent ? "elastic-v2" : "elastic-v1";
                 var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", format]);
@@ -1726,6 +1959,7 @@ public static partial class CSharpHlsProducerHost
                     {
                         "elastic-v1" => SupportsElastic(response.StandardOutput),
                         "elastic-v2" => SupportsPersistentElastic(response.StandardOutput),
+                        "scalar-mapping-v3" => StudioArchitectureCapabilities.SupportsScalarMappingV3(response.StandardOutput),
                         _ => CSharpHlsScalarStage.Supports(response.StandardOutput)
                     }))
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -1787,12 +2021,14 @@ public static partial class CSharpHlsProducerHost
                 {
                     var v3 = StudioRamStructuralCapabilitiesV3.Read(capabilities.StandardOutput);
                     var policies = preview.MemoryBir?.Intent?.Policies ?? System.Collections.Immutable.ImmutableArray<string>.Empty;
-                    if (policies.Any(p => StudioRamStagedPolicy.Parse(p) is not null && !v3.StagedPolicies.Contains(p)) ||
+                    if (policies.Length > v3.MaximumSelections ||
+                        policies.Any(p => StudioRamStagedPolicy.Parse(p) is not null && !v3.StagedPolicies.Contains(p)) ||
                         preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } exact &&
                         (v3.SupportFor(StudioCompilerService.ExactHwirResume) != StudioCompilerServiceStatus.Supported ||
                          v3.SupportFor(StudioCompilerService.CandidatePublication) != StudioCompilerServiceStatus.Supported ||
                          exact.Selection is null || !v3.StagedPolicies.Contains(exact.Selection)))
                         throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability, "Pinned producer does not advertise the selected staged policy.");
+                    negotiatedV3 = v3;
                     negotiated = requiredContract;
                 }
                 else negotiated = StudioRamStructuralCapabilities.Read(capabilities.StandardOutput, requiredContract.ResultFormat);
@@ -1800,14 +2036,34 @@ public static partial class CSharpHlsProducerHost
                     negotiated.SupportFor(StudioCompilerService.StructuralHwirStop) != StudioCompilerServiceStatus.Supported)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "The approved runtime did not confirm the HWIR search contract.");
+                if (preview.MemoryBir is { Intent: not null, RankedBaseline: null } &&
+                    preview.Profile.RamStructuralFormat == StudioRamPortLineage.Format)
+                {
+                    if (preview.BoundMemorySnapshotSha256 is null)
+                        throw new InvalidDataException("RAM port lineage requires a bound semantic snapshot.");
+                    var lineageProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    lineageProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "ram-structural-v4"]);
+                    var lineageCapability = await InvokeCoreAsync(lineageProbe, true).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (lineageCapability.ExitCode != 0 || lineageCapability.OutputTruncated)
+                        throw new InvalidDataException("RAM port lineage capability probe failed.");
+                    StudioRamPortLineage.ValidateCapability(lineageCapability.StandardOutput);
+                }
             }
             guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
                 ["--ro-bind", inputWsl, "/input", "--bind", outputWsl, "/output"]);
+            var searchElapsed = System.Diagnostics.Stopwatch.StartNew();
             ToolProcessResult process;
             try { process = await InvokeCoreAsync(guestArgs, false).ConfigureAwait(false); }
             catch (TimeoutException ex) when ((preview.ArchitectureSearch || preview.MemoryBir?.Intent is not null) && !cancellationToken.IsCancellationRequested)
             {
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut, "Structural search exceeded the approved host time budget; no candidate was accepted.", ex);
+            }
+            // A completed producer response may report an uncertain commit even when cancellation races its delivery.
+            if (cancellationToken.IsCancellationRequested && process.ExitCode == 2 && !process.OutputTruncated)
+            {
+                ThrowIfCoreRefusal(process.StandardOutput, commitUnknownOnly: true);
+                ThrowIfCoreRefusal(process.StandardError, commitUnknownOnly: true);
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
@@ -1905,7 +2161,15 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("RAM exploration requires a negotiated contract and no publication.");
                 StudioRamStructuralReport? legacy = null;
                 StudioRamStructuralReportV3? current = null;
-                if (intent.Intent is { } approvedV3)
+                StudioRamPortLineage? portLineage = null;
+                if (intent.Intent is { } approvedV4 && preview.Profile.RamStructuralFormat == "ram-structural-v4")
+                {
+                    portLineage = StudioRamPortLineage.Read(process.StandardOutput, preview.RequestSha256.ToLowerInvariant(),
+                        preview.BoundMemorySnapshotSha256 ?? throw new InvalidDataException("Missing bound memory snapshot."),
+                        bir.Sha256.ToLowerInvariant(), approvedV4, process.ExitCode);
+                    current = portLineage.Report;
+                }
+                else if (intent.Intent is { } approvedV3)
                     current = StudioRamStructuralReportV3.Read(process.StandardOutput, preview.RequestSha256.ToLowerInvariant(),
                         bir.Sha256.ToLowerInvariant(), approvedV3, process.ExitCode);
                 else
@@ -1915,26 +2179,73 @@ public static partial class CSharpHlsProducerHost
                     preview.ProducerSourceSnapshotSha256, producer.IdentitySha256, approval.Nonce)
                     { ReportV3 = current, Contract = negotiated, SystemRuntime = preview.SystemIdentitySha256,
                         FirtoolRuntime = preview.FirtoolRuntimeIdentitySha256 };
-                if (!EqualDigest(exploration.BirSha256, InspectRamBir(bir.Bytes)!.BoundarySha256))
+                if ((preview.BoundMemorySnapshotSha256 is { } boundSnapshot &&
+                        !EqualDigest(exploration.SnapshotSha256, boundSnapshot)) ||
+                    !EqualDigest(exploration.BirSha256, InspectRamBir(bir.Bytes,
+                        expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256)!.BoundarySha256))
                     throw new InvalidDataException("Structural response differs from the approved BIR boundary.");
                 cancellationToken.ThrowIfCancellationRequested();
+                if (current is { Variants.IsEmpty: false } && intent.Intent is { } approvedIntent)
+                {
+                    TimeSpan timeBudget = intent.SearchTimeBudget ?? TimeSpan.FromSeconds(300);
+                    var comparison = await ReadVerifiedRamComparisonAsync(stageStoreRoot, current, approvedIntent,
+                        negotiatedV3 ?? throw new InvalidDataException("RAM v3 capability was not confirmed."),
+                        timeBudget - searchElapsed.Elapsed, cancellationToken, portLineage).ConfigureAwait(false);
+                    exploration = exploration with { VerifiedComparison = comparison.Value,
+                        ComparisonIncompleteReason = comparison.IncompleteReason,
+                        PortLineage = comparison.IncompleteReason is null ? portLineage : null };
+                }
                 // The callback may display a complete refusal. Only a reported candidate can transfer manifests.
                 if (choose is not null && await choose(exploration).WaitAsync(cancellationToken).ConfigureAwait(false) is { } row)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (exploration.Disposition != StudioRamDisposition.CandidateFound || !exploration.Variants.Contains(row))
                         throw new InvalidDataException("Selection is outside the approved search.");
+                    var physicalPins = new StudioRamPhysicalPins(row.Selection, row.BirSha256, row.BirCheckpointSha256,
+                        row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256);
+                    var selectedMapping = exploration.VerifiedComparison is not null && exploration.PortLineage is { } selectedLineage
+                        ? selectedLineage.Mappings.Single(m => m.SelectionId == row.Selection) : null;
                     var lineage = await ReadRamLineageAsync(stageStoreRoot, row.BirCheckpointSha256,
                         row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256,
-                        row.Metrics.SharedOpcode, 64 * 1024 * 1024, cancellationToken, expectedBir: row.BirSha256).ConfigureAwait(false);
+                        row.Metrics.SharedOpcode, 64 * 1024 * 1024, cancellationToken, expectedBir: row.BirSha256,
+                        portMapping: selectedMapping,
+                        expectedSemanticSnapshot: selectedMapping is null ? null : exploration.SnapshotSha256,
+                        comparisonRow: current?.StructuralRows.Single(metrics => metrics.Selection == row.Selection))
+                        .ConfigureAwait(false);
+                    StudioRamVariantComparisonV1? comparison = current is null ? null :
+                        StudioRamVariantComparisonReaderV1.ProjectPinnedSelection(current, intent.Intent!,
+                            physicalPins,
+                            negotiatedV3 ?? throw new InvalidDataException("RAM v3 capability was not confirmed."));
+                    var retainedMapping = selectedMapping is { Disposition: "Mapped" } && comparison is not null
+                        ? StudioRetainedRamPortMapping.Create(exploration.RequestSha256.ToLowerInvariant(),
+                            exploration.SnapshotSha256, physicalPins, intent.Intent!.IntentSha256(), stdoutSha256.ToLowerInvariant(), selectedMapping)
+                        : null;
                     exploration = exploration with { SelectedPlan = new(exploration, row,
-                        lineage.ArchitectureManifest, lineage.HwirManifest) };
+                        lineage.ArchitectureManifest, lineage.HwirManifest, retainedMapping)
+                    {
+                        PinnedComparison = comparison,
+                        ApprovedComparisonConstraintsSha256 = comparison is null ? null : intent.Intent!.IntentSha256()
+                    } };
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 return (null, null, exploration);
             }
             if (process.ExitCode != 0)
             {
+                if (process.ExitCode == 2 &&
+                    preview.MemoryBir is { Writeback: { Stop: CSharpHlsStopStage.Rtl, SharedAllocation: { } allocation } failedWriteback,
+                        PhysicalPlan: { } writebackParent } &&
+                    CSharpHlsRamWritebackReader.TryReadSharedBackendFailure(process.StandardError,
+                        WritebackPins(failedWriteback, writebackParent), allocation, failedWriteback.FullBirSchedule) is { } writebackPartial)
+                {
+                    if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
+                        throw new InvalidDataException("Failed writeback stage wrote a publication.");
+                    RequireSharedWritebackParent(failedWriteback, writebackPartial);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.ProcessFailed,
+                        "Core RTL backend failed after producing verified writeback stage bytes.")
+                    { PartialRamWriteback = writebackPartial };
+                }
                 if (backend is { } failure)
                 {
                     if (preview.MemoryBir?.PhysicalPlan is { } failedPlan && failure.PartialStages is { } failedStages &&
@@ -1970,10 +2281,51 @@ public static partial class CSharpHlsProducerHost
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
             }
 
+            StudioRamWritebackPins WritebackPins(CSharpHlsRamWritebackInput input, PhysicalRamSelection parent) =>
+                new(requestSha, parent.SnapshotSha256.ToLowerInvariant(), preview.ProducerImageSha256.ToLowerInvariant(),
+                    preview.ProducerSourceSnapshotSha256.ToLowerInvariant(), parent.Metrics.BirSha256.ToLowerInvariant(),
+                    parent.ArchitectureCheckpointSha256.ToLowerInvariant(), parent.HwirCheckpointSha256.ToLowerInvariant(),
+                    parent.HwirSha256.ToLowerInvariant(), input.CertificateSha256, input.Stop.ToString())
+                { BankImages = input.SharedBankImages, BirOperations = input.BirOperations };
+            static void RequireSharedWritebackParent(CSharpHlsRamWritebackInput input, StudioRamWritebackStage observed)
+            {
+                if (input.HwirSha256 is { } hwir && !string.Equals(hwir, observed.HwirSha256, StringComparison.Ordinal))
+                    throw new InvalidDataException("Shared writeback differs from the approved HWIR replay pin.");
+                if (input.SharedAllocation is not null &&
+                    (input.SharedPhases != (observed.Plan.HeaderPhase, observed.Plan.LatchPhase) ||
+                     !input.SharedRegisters.SequenceEqual(observed.Plan.Registers, StringComparer.Ordinal)))
+                    throw new InvalidDataException("Shared writeback differs from the saved loop or written bank registers.");
+            }
+
             if (preview.StopAfter is { } requested)
             {
                 if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot,"workspace")).Any())
                     throw new InvalidDataException("Stage-only run wrote a publication.");
+                if (preview.MemoryBir is { Writeback: { } writebackStop, PhysicalPlan: { } parent,
+                    ResumeCheckpoint: { } parentBir })
+                {
+                    var pins = WritebackPins(writebackStop, parent);
+                    var observed = writebackStop.SharedAllocation is { } shared
+                        ? CSharpHlsRamWritebackReader.ReadSharedStage(process.StandardOutput, pins, shared, writebackStop.FullBirSchedule)
+                        : CSharpHlsRamWritebackReader.ReadStage(process.StandardOutput, pins, writebackStop.BirBoundSchedule);
+                    RequireSharedWritebackParent(writebackStop, observed);
+                    var keys = InspectRamBir(parentBir.Bytes, expectedSemanticSnapshotSha256: parent.SnapshotSha256)!.Keys;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return (null, new CSharpHlsStageObservation(requested, observed.Invocation, observed.RequestSha256,
+                        observed.SnapshotSha256, keys[0].Sha256, keys[1].Sha256, null, observed.HwirSha256,
+                        observed.RtlSha256, stdoutSha256, approval.Nonce)
+                    {
+                        RamWriteback = observed,
+                        StageKeys = keys,
+                        ResumedCheckpointSha256 = parent.HwirCheckpointSha256,
+                        ProducerImageSha256 = preview.ProducerImageSha256,
+                        ProducerSourceSnapshotSha256 = preview.ProducerSourceSnapshotSha256,
+                        ProducerRuntimeIdentitySha256 = producer.IdentitySha256,
+                        SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
+                        FirtoolRuntimeIdentitySha256 = firtoolRuntime.IdentitySha256,
+                        ProducerReport = process.StandardOutput
+                    }, null);
+                }
                 if (preview.Schedule is { ScalarV2: true } or { Elastic.Persistent: true })
                 {
                     CSharpHlsStageObservation observed;
@@ -2042,7 +2394,12 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
-                    var storedKeys = InspectRamBir(memoryBytes)!.Keys;
+                    var stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256)!;
+                    if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot
+                        ? !stored.HasBoundSemanticSnapshot || !EqualDigest(memorySnapshot, boundSnapshot)
+                        : stored.SemanticSnapshotSha256 is not null)
+                        throw new InvalidDataException("Memory BIR bytes differ from the approved snapshot contract.");
+                    var storedKeys = stored.Keys;
                     if (!storedKeys.Select(key => key.Sha256).SequenceEqual(memoryKeys.Select(key => key.Sha256),
                             StringComparer.OrdinalIgnoreCase))
                         throw new InvalidDataException("Memory BIR report differs from the retained checkpoint DAG.");
@@ -2241,6 +2598,8 @@ public static partial class CSharpHlsProducerHost
             OutputFile manifest = outputFiles.SingleOrDefault(file => file.RelativePath == "studio.project.json") ??
                 throw new InvalidDataException("Core producer did not publish studio.project.json.");
             using var publicationDocument = ParseInspectedManifest(outputFiles);
+            await ValidateStructuralGraphModeAsync(manifestPath, outputFiles, publicationDocument.RootElement,
+                preview.UsesProducerStructuralGraph ? preview.Profile.StudioGraphFormat : null, cancellationToken).ConfigureAwait(false);
             if (scalarResponse is not null)
             {
                 var inventory = ValidateCompilationInventory(manifest, outputFiles, publicationDocument.RootElement, scalarResponse.RootElement);
@@ -2356,9 +2715,19 @@ public static partial class CSharpHlsProducerHost
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
                     RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
                     RetainedRamBir = retainedRamBir, RetainedPhysicalPlan = preview.MemoryBir?.PhysicalPlan,
-                    RankedReport = ranking?.RankedReport };
+                    RankedReport = ranking?.RankedReport,
+                    RetainedComparison = ranking is null && preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2"
+                        ? preview.MemoryBir.CatalogComparison : null,
+                    RetainedPortMapping = ranking is null && preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2"
+                        ? preview.MemoryBir.CatalogPortMapping : null };
             success = true;
             return (run, null, null);
+        }
+        catch (CSharpHlsHostException error) when (error.Kind == CSharpHlsHostFailure.CommitUnknown)
+        {
+            // Preserve the private handoff for authoritative reconciliation. It is never admitted.
+            retainUncertainStage = true;
+            throw;
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
@@ -2392,7 +2761,7 @@ public static partial class CSharpHlsProducerHost
                 catch (Exception ex) { leaseReleaseFailure ??= ex; }
             }
             if (leaseReleaseFailure is not null) PrivateWindowsToolStage.AbandonOwned(stageRoot);
-            preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure);
+            preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure, retainUncertainStage);
         }
     }
 
@@ -2594,13 +2963,38 @@ public static partial class CSharpHlsProducerHost
         return Array.AsReadOnly(keys);
     }
 
-    internal static void ThrowIfCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview = null)
+    internal static void ThrowIfCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview = null,
+        bool commitUnknownOnly = false)
     {
         if (bytes.Length is < 1 or > CSharpHlsBackendFailureReader.MaximumBytes) return;
         try
         {
             using var document = JsonDocument.Parse(bytes, PartialStageJson);
             var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && !root.TryGetProperty("schema", out _) &&
+                root.TryGetProperty("status", out var unknownStatus) && unknownStatus.ValueKind == JsonValueKind.String &&
+                unknownStatus.ValueEquals("Refused") && root.TryGetProperty("code", out var unknownCode) &&
+                unknownCode.ValueKind == JsonValueKind.String && unknownCode.ValueEquals("CWHLS2003") &&
+                root.TryGetProperty("publication", out var unknownPublication) &&
+                unknownPublication.ValueKind == JsonValueKind.String && unknownPublication.ValueEquals("CommitUnknown"))
+            {
+                static string ReadManifestPin(JsonElement pin)
+                {
+                    string? value = pin.ValueKind == JsonValueKind.String ? pin.GetString() : null;
+                    if (value is not { Length: 64 } || !value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                        throw new InvalidDataException("Invalid CommitUnknown manifest pin.");
+                    return value;
+                }
+                if (!root.TryGetProperty("proposedManifestSha256", out var proposed) ||
+                    !root.TryGetProperty("observedManifestSha256", out var observed))
+                    throw new InvalidDataException("Missing CommitUnknown manifest pins.");
+                string proposal = ReadManifestPin(proposed);
+                string? observation = observed.ValueKind == JsonValueKind.Null ? null : ReadManifestPin(observed);
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                    $"CWHLS2003 · publication CommitUnknown · proposed {proposal} · observed {observation ?? "unavailable"} · no publication admitted.")
+                    { ProposedManifestSha256 = proposal, ObservedManifestSha256 = observation };
+            }
+            if (commitUnknownOnly) return;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out var reuseSchema) &&
                 reuseSchema.ValueKind == JsonValueKind.String && reuseSchema.ValueEquals("circuitweave.project-reuse-refusal/v1"))
             {
@@ -2817,7 +3211,43 @@ public static partial class CSharpHlsProducerHost
         catch { document.Dispose(); throw; }
     }
 
-    private sealed record ManagedEvidence(byte[] Provenance, StudioRamArchitecture? Architecture, StudioRamLoopWitness? Loop, byte[]? Allocation);
+    private sealed record ManagedEvidence(byte[] Provenance, StudioRamArchitecture? Architecture,
+        StudioRamLoopWitness? Loop, byte[]? Allocation, string? RankingLineageSha256);
+
+    private static async Task ValidateStructuralGraphModeAsync(string manifestPath, IReadOnlyList<OutputFile> outputFiles,
+        JsonElement manifest, string? approvedSchema, CancellationToken token)
+    {
+        JsonElement[] graphs = manifest.GetProperty("artifacts").EnumerateArray()
+            .Where(a => a.GetProperty("id").GetString() == StudioStructuralGraphCapability.ArtifactId ||
+                        a.GetProperty("kind").GetString() == "structuralGraph" ||
+                        a.TryGetProperty("mediaType", out var media) &&
+                        media.GetString() == StudioStructuralGraphCapability.MediaType)
+            .ToArray();
+        if (approvedSchema is null && graphs.Length == 0) return;
+        if (approvedSchema is null || graphs.Length != 1 || graphs[0].GetProperty("id").GetString() != StudioStructuralGraphCapability.ArtifactId ||
+            graphs[0].GetProperty("kind").GetString() != "structuralGraph" ||
+            !graphs[0].TryGetProperty("mediaType", out var mediaType) ||
+            mediaType.GetString() != StudioStructuralGraphCapability.MediaType ||
+            !graphs[0].TryGetProperty("byteLength", out var length) ||
+            !length.TryGetInt64(out long bytes) || bytes is < 1 or > 16777216)
+            throw new InvalidDataException("Published structural graph differs from the approved producer mode.");
+        string? path = graphs[0].GetProperty("relativePath").GetString();
+        string? pin = graphs[0].GetProperty("sha256").GetString();
+        if (path is null || !SafeRelative(path) || pin is null ||
+            outputFiles.SingleOrDefault(file => file.RelativePath == path) is not { } output ||
+            output.Bytes != bytes || !EqualDigest(output.Sha256, pin))
+            throw new InvalidDataException("Structural graph differs from the inspected output inventory.");
+        using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(manifestPath)!);
+        await using var stream = tree.OpenRegularRead(path);
+        if (stream.Length != bytes) throw new InvalidDataException("Structural graph size changed.");
+        byte[] content = new byte[checked((int)bytes)];
+        await stream.ReadExactlyAsync(content, token).ConfigureAwait(false);
+        if (stream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(content)), pin))
+            throw new InvalidDataException("Structural graph bytes changed.");
+        var graph = CircuitWeave.Studio.Model.StudioJson.DeserializeStrict<StudioGraphSnapshot>(content, token);
+        if (graph.SchemaVersion != approvedSchema || graph.Trust != StudioDocumentTrust.StructuralOnly)
+            throw new InvalidDataException("Structural graph schema differs from the approved producer mode.");
+    }
 
     private static Dictionary<string, string> ValidateCompilationInventory(OutputFile manifest,
         IReadOnlyList<OutputFile> outputFiles, JsonElement publication, JsonElement result)
@@ -2908,10 +3338,13 @@ public static partial class CSharpHlsProducerHost
         }
         if (artifactDigests.ContainsKey("ram-ranking-lineage") != (ranking is not null))
             throw new InvalidDataException("Missing or unsolicited ranking lineage.");
+        string? rankingLineageSha256 = null;
         if (ranking is not null)
         {
             using var rankingProof = await ReadPinnedAsync("ram-ranking-lineage").ConfigureAwait(false);
-            ranking.ValidateLineage(rankingProof.RootElement, artifactDigests["ram-ranking-lineage"]);
+            string lineagePin = artifactDigests["ram-ranking-lineage"];
+            ranking.ValidateLineage(rankingProof.RootElement, lineagePin);
+            rankingLineageSha256 = lineagePin;
         }
         if (approvedResume is not null)
         {
@@ -3032,7 +3465,7 @@ public static partial class CSharpHlsProducerHost
         else if (approvedOpcode is not null || ramIds.Any(ids.Contains))
             throw new InvalidDataException("RAM allocation requires the approved transaction FSM profile.");
         return new(pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned."),
-            architecture, loop, ramBytes.GetValueOrDefault("ram-allocation"));
+            architecture, loop, ramBytes.GetValueOrDefault("ram-allocation"), rankingLineageSha256);
     }
 
     private static void ValidateTransactionCompletionHwir(JsonElement design, JsonElement completion)

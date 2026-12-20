@@ -106,7 +106,55 @@ internal static class OpenRoadRouteBundleExporter
         RequireIdentity(result.PhysicalRecipeSha256, "OpenROAD script");
 
         List<BundleEntry> entries = [new("routed.def", routeBytes)];
+        if (!result.MappedNetlistBytes.IsEmpty || !result.TimingConstraintsBytes.IsEmpty)
+        {
+            AddCapturedInput(entries, "inputs/mapped.v", result.MappedNetlistBytes, result.NetlistSha256);
+            AddCapturedInput(entries, "inputs/experimental.sdc", result.TimingConstraintsBytes, result.TimingConstraintsSha256);
+        }
+        if (!result.OpenRoadRuntimeLockBytes.IsEmpty || !result.YosysRuntimeInventoryBytes.IsEmpty)
+        {
+            if (result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is null)
+                throw new InvalidDataException("Captured runtime inventory requires the completed run provenance.");
+            AddCapturedInput(entries, "runtime/openroad-lock.json", result.OpenRoadRuntimeLockBytes,
+                result.OpenRoadLockSha256, OpenRoadWslRuntimeSnapshot.MaximumManifestBytes);
+            AddCapturedInput(entries, "runtime/yosys-files.txt", result.YosysRuntimeInventoryBytes,
+                result.YosysRuntimeIdentitySha256);
+        }
         AddReport(entries, "reports/yosys-metrics.json", result.MetricsJson, result.MetricsSha256);
+        AddReport(entries, "reports/yosys-statistics.json", result.YosysStatisticsJson, result.YosysStatisticsSha256);
+        if (!result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is not null)
+        {
+            if (result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is null)
+                throw new InvalidDataException("Incomplete OpenROAD provenance.");
+            if (result.RunProvenanceBytes.Length > OpenRoadRunProvenanceV1.MaximumBytes)
+                throw new InvalidDataException("OpenROAD run provenance exceeds its byte limit.");
+            byte[] provenanceBytes = result.RunProvenanceBytes.ToArray();
+            var provenance = OpenRoadRunProvenanceV1.Read(provenanceBytes, result.RunProvenanceSha256);
+            void Match(string? actual, string? expected)
+            {
+                if (!string.Equals(actual, RequireIdentity(expected, "provenance input"), StringComparison.Ordinal))
+                    throw new InvalidDataException("OpenROAD provenance differs from the result.");
+            }
+            if (provenance.ArtifactId != result.ArtifactId || provenance.Top != result.Top ||
+                provenance.GuestDistributionSelector != result.GuestDistribution || provenance.RunStatus != result.Status.ToString())
+                throw new InvalidDataException("OpenROAD provenance context differs from the result.");
+            Match(provenance.SourceSha256, result.SourceSha256);
+            Match(provenance.MappedNetlistSha256, result.NetlistSha256);
+            Match(provenance.YosysExecutableSha256, result.YosysSha256);
+            Match(provenance.YosysRuntimeIdentitySha256, result.YosysRuntimeIdentitySha256);
+            Match(provenance.OpenRoadExecutableSha256, result.OpenRoadSha256);
+            Match(provenance.OpenRoadRuntimeIdentitySha256, result.OpenRoadRuntimeIdentitySha256);
+            Match(provenance.OpenRoadLockSha256, result.OpenRoadLockSha256);
+            Match(provenance.LibertySha256, result.LibertySha256);
+            Match(provenance.TechnologyLefSha256, result.TechnologyLefSha256);
+            Match(provenance.CellLefSha256, result.CellLefSha256);
+            Match(provenance.ExperimentalSdcSha256, result.TimingConstraintsSha256);
+            Match(provenance.OpenRoadRecipeSha256, result.PhysicalRecipeSha256);
+            Match(provenance.YosysStatisticsSha256, result.YosysStatisticsSha256);
+            Match(provenance.OpenRoadMetricsSha256, result.MetricsSha256);
+            Match(provenance.TimingReportSha256, result.TimingReportSha256);
+            entries.Add(new BundleEntry("reports/openroad-run-provenance.json", provenanceBytes));
+        }
         AddReport(entries, "reports/opensta-timing.rpt", result.TimingReport, result.TimingReportSha256);
         AddReport(entries, "reports/openroad-routing.rpt", result.RoutingReport, result.RoutingReportSha256);
         AddReport(entries, "reports/openroad-router-drc-metric.txt", result.RoutingDrcMetricSummary,
@@ -213,6 +261,16 @@ internal static class OpenRoadRouteBundleExporter
         }
     }
 
+    private static void AddCapturedInput(List<BundleEntry> entries, string path,
+        ReadOnlyMemory<byte> content, string? expectedSha256, int maximumBytes = OpenRoadRunProvenanceV1.MaximumBytes)
+    {
+        if (content.Length < 1 || content.Length > maximumBytes)
+            throw new InvalidDataException("Captured OpenROAD input is missing or exceeds its byte limit: " + path);
+        byte[] bytes = content.ToArray();
+        RequireSha(expectedSha256, SHA256.HashData(bytes), path);
+        entries.Add(new BundleEntry(path, bytes));
+    }
+
     private static void AddReport(List<BundleEntry> entries, string path, string? text, string? expectedSha)
     {
         if (text is null && expectedSha is null) return;
@@ -233,10 +291,11 @@ internal static class OpenRoadRouteBundleExporter
         return bytes;
     }
 
-    private static void RequireIdentity(string? value, string label)
+    private static string RequireIdentity(string? value, string label)
     {
         if (value is null || value.Length != 64 || !value.All(Uri.IsHexDigit))
             throw new InvalidDataException("OpenROAD route result is missing a valid " + label + " SHA-256 identity.");
+        return value.ToLowerInvariant();
     }
 
     private static void RequireSha(string? expected, byte[] actual, string label)

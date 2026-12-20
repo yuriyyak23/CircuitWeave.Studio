@@ -1,15 +1,139 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 public static partial class CSharpHlsProducerHost
 {
+    private static ImmutableHashSet<(int Phase, int Order)> ReadFullBirOperations(
+        ReadOnlyMemory<byte> birPayload, StudioRamAllocation allocation, int header, int latch, CancellationToken token)
+    {
+        // Validate the bank, block and boundary identities using the same parent as v3.
+        _ = ReadSharedWritebackBankImages(birPayload, allocation, token);
+        using var document = JsonDocument.Parse(birPayload, PartialStageJson);
+        var input = document.RootElement;
+        if (input.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
+            input = input.GetProperty("Input");
+        byte[] boundary = input.GetProperty("Boundary").GetBytesFromBase64();
+        using var decoded = JsonDocument.Parse(boundary, PartialStageJson);
+        var root = decoded.RootElement;
+        var blocks = root.GetProperty("body").GetProperty("blocks");
+        if (header < 1 || latch < 1 || header > blocks.GetArrayLength() || latch > blocks.GetArrayLength())
+            throw new InvalidDataException("Invalid full BIR loop range.");
+        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < blocks.GetArrayLength(); i++)
+            if (!positions.TryAdd(blocks[i].GetProperty("id").GetString()!, i + 1))
+                throw new InvalidDataException("Duplicate BIR block.");
+        var periodic = new HashSet<int>();
+        int current = header;
+        while (periodic.Add(current))
+        {
+            token.ThrowIfCancellationRequested();
+            if (current == latch) break;
+            string? next = blocks[current - 1].GetProperty("trueTarget").GetString();
+            if (next is null || !positions.TryGetValue(next, out current))
+                throw new InvalidDataException("Invalid full BIR loop successor.");
+        }
+        if (!periodic.Contains(latch))
+            throw new InvalidDataException("Full BIR loop does not reach its latch.");
+        var operations = ImmutableHashSet.CreateBuilder<(int Phase, int Order)>();
+        var all = new HashSet<(int Phase, int Order)>();
+        void Add(int phase, int order)
+        {
+            token.ThrowIfCancellationRequested();
+            if (order < 0 || !all.Add((phase, order)) || all.Count > 1024)
+                throw new InvalidDataException("Invalid full BIR operation order.");
+            if (periodic.Contains(phase)) operations.Add((phase, order));
+        }
+        for (int i = 0; i < blocks.GetArrayLength(); i++)
+        {
+            var block = blocks[i];
+            int phase = i + 1;
+            foreach (var instruction in block.GetProperty("instructions").EnumerateArray())
+                Add(phase, instruction.GetProperty("effectOrder").GetInt32());
+        }
+        foreach (var effect in root.GetProperty("memoryOperations").EnumerateArray())
+        {
+            if (!positions.TryGetValue(effect.GetProperty("blockId").GetString()!, out int phase))
+                throw new InvalidDataException("Unknown BIR effect block.");
+            Add(phase, effect.GetProperty("order").GetInt32());
+        }
+        if (operations.Count == 0) throw new InvalidDataException("Empty full BIR operation inventory.");
+        return operations.ToImmutable();
+    }
+
     // A manifest SHA, a stage key and the digest of the serialized BIR boundary
     // have separate meanings. Core still validates the semantic prefix on resume.
-    internal sealed record RamBirPins(IReadOnlyList<CSharpHlsStageKey> Keys, string BoundarySha256);
+    internal sealed record RamBirPins(IReadOnlyList<CSharpHlsStageKey> Keys, string BoundarySha256,
+        string? SemanticSnapshotSha256, bool HasBoundSemanticSnapshot);
 
-    internal static RamBirPins? InspectRamBir(ReadOnlyMemory<byte> bytes, bool discovery = false)
+    // Writeback models one bank image per phase containing a read or a write.
+    // Project membership only; dependence and guard legality remain in Core.
+    private static ImmutableHashSet<(int Bank, int Phase)> ReadSharedWritebackBankImages(
+        ReadOnlyMemory<byte> birPayload, StudioRamAllocation allocation, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var document = JsonDocument.Parse(birPayload, PartialStageJson);
+        JsonElement row = document.RootElement;
+        if (row.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
+            row = row.GetProperty("Input");
+        byte[] boundary = row.GetProperty("Boundary").GetBytesFromBase64();
+        if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(boundary)), allocation.BirSha256))
+            throw new InvalidDataException("Shared writeback bank inventory differs from the retained BIR.");
+        using var decoded = JsonDocument.Parse(boundary, new JsonDocumentOptions
+            { MaxDepth = 48, AllowDuplicateProperties = false });
+        var root = decoded.RootElement;
+        if (root.GetProperty("schemaVersion").GetInt32() is not (1 or 2 or 3))
+            throw new InvalidDataException("Unsupported shared writeback BIR boundary.");
+        var targets = root.GetProperty("memoryTargets");
+        var operations = root.GetProperty("memoryOperations");
+        if (targets.GetArrayLength() is < 1 or > 4 || targets.GetArrayLength() != allocation.Banks.Count ||
+            operations.GetArrayLength() is < 1 or > 512)
+            throw new InvalidDataException("Shared writeback BIR bank inventory exceeds its bounds.");
+        var banks = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < targets.GetArrayLength(); i++)
+        {
+            var bank = allocation.Banks[i];
+            var target = targets[i];
+            if (bank.Ordinal != i || !target.GetProperty("id").ValueEquals(bank.Target) ||
+                target.GetProperty("elementCount").GetInt32() != bank.Elements || !banks.TryAdd(bank.Target, i))
+                throw new InvalidDataException("Shared writeback bank identity differs from its allocation.");
+        }
+        var blocks = root.GetProperty("body").GetProperty("blocks");
+        if (blocks.GetArrayLength() is < 2 or > 32 || blocks.GetArrayLength() != allocation.ControlPhases.Count)
+            throw new InvalidDataException("Shared writeback phase inventory differs from the retained BIR.");
+        var phases = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < blocks.GetArrayLength(); i++)
+        {
+            var phase = allocation.ControlPhases[i];
+            var block = blocks[i];
+            if (phase.Phase != i + 1 || !block.GetProperty("id").ValueEquals(phase.Block) ||
+                block.GetProperty("trueTarget").GetString() != phase.TrueTarget ||
+                block.GetProperty("falseTarget").GetString() != phase.FalseTarget ||
+                !phases.TryAdd(phase.Block, phase.Phase))
+                throw new InvalidDataException("Shared writeback phase differs from the retained BIR block.");
+        }
+        var images = ImmutableHashSet.CreateBuilder<(int Bank, int Phase)>();
+        foreach (var operation in operations.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            string? kind = operation.GetProperty("kind").GetString();
+            if (kind is not ("read" or "write") ||
+                operation.GetProperty("outputVersion").ValueKind !=
+                    (kind == "read" ? JsonValueKind.Null : JsonValueKind.Number) ||
+                operation.GetProperty("targetId").GetString() is not { } target ||
+                operation.GetProperty("blockId").GetString() is not { } block ||
+                !banks.TryGetValue(target, out int bank) || !phases.TryGetValue(block, out int phase))
+                throw new InvalidDataException("Shared writeback access has no retained bank or phase.");
+            images.Add((bank, phase));
+        }
+        return images.ToImmutable();
+    }
+
+    internal static RamBirPins? InspectRamBir(ReadOnlyMemory<byte> bytes, bool discovery = false,
+        string? expectedSemanticSnapshotSha256 = null)
     {
         if (bytes.Length is < 1 or > 64 * 1024 * 1024)
             throw new InvalidDataException("RAM checkpoint exceeds the manifest bound.");
@@ -35,14 +159,35 @@ public static partial class CSharpHlsProducerHost
         byte[] payload = ReadPinnedPayload(encoded, entry.GetProperty("PayloadSha256").GetString() ?? "");
         if (payload.Length > maxPayload) throw new InvalidDataException("Oversized RAM BIR payload.");
         using var materialization = JsonDocument.Parse(payload, PartialStageJson);
-        var row = materialization.RootElement;
+        JsonElement row = materialization.RootElement;
+        string? semanticSnapshot = null;
+        bool hasBoundSnapshot = false;
+        if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("Schema", out var envelopeSchema) &&
+            envelopeSchema.ValueKind == JsonValueKind.String &&
+            envelopeSchema.GetString() == "circuitweave.memory-bir-snapshot/v1")
+        {
+            if (row.EnumerateObject().Count() != 3 ||
+                !row.TryGetProperty("SemanticSnapshotSha256", out var pin) || pin.ValueKind != JsonValueKind.String ||
+                !row.TryGetProperty("Input", out var input) || input.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid snapshot-bound RAM BIR envelope.");
+            semanticSnapshot = pin.GetString();
+            if (semanticSnapshot is not { Length: 64 } || !semanticSnapshot.All(char.IsAsciiHexDigitLower) ||
+                expectedSemanticSnapshotSha256 is not null &&
+                !string.Equals(semanticSnapshot, expectedSemanticSnapshotSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("RAM BIR semantic snapshot differs from its independent pin.");
+            row = input;
+            hasBoundSnapshot = expectedSemanticSnapshotSha256 is not null;
+        }
         if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("Schema", out var schema) ||
+            schema.ValueKind != JsonValueKind.String ||
             schema.GetString() is not ("circuitweave.memory-materialization-input/v1" or
                 "circuitweave.memory-materialization-input/v2" or "circuitweave.memory-semantic-input/v1"))
         {
             if (discovery) return null;
             throw new InvalidDataException("Unsupported RAM BIR payload schema.");
         }
+        if (semanticSnapshot is not null && schema.GetString() != "circuitweave.memory-materialization-input/v2")
+            throw new InvalidDataException("Unsupported snapshot-bound RAM BIR input schema.");
         if (row.EnumerateObject().Count() != 6 || !row.GetProperty("Boundary").TryGetBytesFromBase64(out var boundary) ||
             boundary.Length == 0 || row.GetProperty("Origin").ValueKind != JsonValueKind.Object ||
             row.GetProperty("OrderedInputPorts").GetArrayLength() > 128 ||
@@ -54,6 +199,6 @@ public static partial class CSharpHlsProducerHost
                 : canonical.ValueKind != JsonValueKind.Null) ||
             schema.GetString() == "circuitweave.memory-semantic-input/v1" && bound.ValueKind == JsonValueKind.Null)
             throw new InvalidDataException("Incomplete RAM BIR evidence.");
-        return new(stages, Convert.ToHexStringLower(SHA256.HashData(boundary)));
+        return new(stages, Convert.ToHexStringLower(SHA256.HashData(boundary)), semanticSnapshot, hasBoundSnapshot);
     }
 }

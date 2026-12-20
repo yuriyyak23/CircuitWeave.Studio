@@ -69,6 +69,7 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
             (format switch
             {
                 "scalar-stage-v2" => stop is "bir" or "architecture" or "schedule" or "hwir" or "rtl",
+                "scalar-mapping-v3" => stop is "schedule" or "hwir" or "rtl",
                 "elastic-v2" => stop == "rtl",
                 "transition-stage-v1" => stop is "hwir" or "rtl",
                 _ => false
@@ -86,6 +87,7 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
         bool elastic = format == "elastic-v2" && !failed;
         bool scalarPayload = !transition && !elastic;
         FixedBindingObservation? physical = null;
+        IReadOnlyList<CSharpHlsStageKey>? scalarKeys = null;
         if (scalarPayload)
         {
             var result = row.GetProperty("result");
@@ -98,6 +100,7 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
             var terminal = failed ? CSharpHlsStopStage.Hwir : Enum.Parse<CSharpHlsStopStage>(stop, true);
             var stageKeys = CSharpHlsProducerHost.ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"),
                 terminal, null, stringSteps: true);
+            scalarKeys = stageKeys;
             physical = parsed.ReadBindings(stageKeys);
         }
         else if (transition && !failed)
@@ -142,7 +145,45 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
                 mapping.Add($"{op.Id} · {op.LogicalValue} → {op.PhysicalNode} · {op.Resource}[{op.Instance}] · issue {op.Issue} · ready {op.Ready} · occupancy {op.Occupancy} · unit II {op.IssueInterval}");
             }
         }
-        if (composition is null)
+        if (format == "scalar-mapping-v3")
+        {
+            if (composition is null)
+            {
+                Require(failed && physical is null && inline.ValueKind == JsonValueKind.Null &&
+                    r.GetProperty("compositionBytes").ValueKind == JsonValueKind.Null &&
+                    row.GetProperty("bindingsSha256").ValueKind == JsonValueKind.Null &&
+                    row.GetProperty("bindingsBytes").ValueKind == JsonValueKind.Null &&
+                    row.GetProperty("bindingsBase64").ValueKind == JsonValueKind.Null);
+            }
+            else
+            {
+                Require(scalarKeys is not null && physical is not null && inline.ValueKind == JsonValueKind.String &&
+                    Pin(r, "compositionSha256") == Pin(row, "bindingsSha256"));
+                int size = r.GetProperty("compositionBytes").GetInt32();
+                Require(size is > 0 and <= 96 * 1024 && size == row.GetProperty("bindingsBytes").GetInt32());
+                byte[] data = inline.GetBytesFromBase64();
+                Require(data.Length == size && Hash(data) == composition &&
+                    data.AsSpan().SequenceEqual(row.GetProperty("bindingsBase64").GetBytesFromBase64()));
+                using var compositionDoc = JsonDocument.Parse(data, options);
+                var c = compositionDoc.RootElement;
+                var observation = CSharpHlsScalarMappingV3.ReadHistorical(c, composition, request, snapshot,
+                    Pin(row, "birId"), scalarKeys!);
+                Require(observation is not null);
+                foreach (var root in c.GetProperty("roots").EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    var iface = root.GetProperty("interface");
+                    roots.Add($"{Text(iface, "rootId")} · {root.GetProperty("arguments").GetArrayLength()} arguments · " +
+                        $"{root.GetProperty("operations").GetArrayLength()} operations · {Text(root, "returnValueId")} → {Text(root, "outputSignal")} → {Text(root, "outputDriver")} → {Text(iface.GetProperty("output"), "name")}");
+                }
+                foreach (var item in observation!.Rows)
+                {
+                    token.ThrowIfCancellationRequested();
+                    mapping.Add($"{item.InstancePathId} · {item.LogicalNodeId} → {item.PhysicalResourceId} · port {item.PortId ?? "—"} · issue {item.StartCycle} · latency {item.LatencyCycles} · occupancy {item.OccupancyCycles} · historical structure only");
+                }
+            }
+        }
+        else if (composition is null)
             Require(inline.ValueKind == JsonValueKind.Null && r.GetProperty("compositionBytes").ValueKind == JsonValueKind.Null &&
                 (!scalarPayload || row.GetProperty("bindingsSha256").ValueKind == JsonValueKind.Null));
         else

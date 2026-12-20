@@ -74,8 +74,10 @@ public sealed class HwirGraphImport : IStudioGraphReader
         List<StudioGraphNode> nodes = new List<StudioGraphNode>();
         List<StudioGraphEdge> edges = new List<StudioGraphEdge>();
         HashSet<string> knownModules = new HashSet<string>(StringComparer.Ordinal);
-        Dictionary<string, Dictionary<string, string>> directionsByModule = new(StringComparer.Ordinal);
+        Dictionary<string, Dictionary<string, JsonElement>> portsByModule = new(StringComparer.Ordinal);
         Dictionary<string, JsonElement> moduleElements = new(StringComparer.Ordinal);
+        Dictionary<string, List<string>> containment = new(StringComparer.Ordinal);
+        Dictionary<string, int> incoming = new(StringComparer.Ordinal);
         foreach (JsonElement module in modules.EnumerateArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -84,6 +86,8 @@ public sealed class HwirGraphImport : IStudioGraphReader
                 !knownModules.Add(id))
                 return new(null, "Duplicate or missing HWIR module ID.");
             moduleElements.Add(id, module);
+            containment.Add(id, new());
+            incoming.Add(id, 0);
             nodes.Add(new("module:" + id, Text(module, "name") ?? id, StudioGraphNodeKind.Module));
         }
         foreach (JsonElement module in modules.EnumerateArray())
@@ -116,12 +120,26 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     string nodeId = OperationId(moduleId, id);
                     string? opcode = Text(op, "opcode");
                     string? outputPort = Text(op, "outputPort");
+                    bool channel = IsChannel(op);
+                    string? width = null;
+                    Dictionary<string, string>? channelProperties = null;
+                    if (channel)
+                    {
+                        if (!op.TryGetProperty("payloadType", out JsonElement payload) ||
+                            payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("width", out JsonElement w) ||
+                            w.ValueKind != JsonValueKind.Number || !w.TryGetInt32(out int bits) || bits is < 1 or > 1_000_000 ||
+                            string.IsNullOrWhiteSpace(Text(op, "clockDomain")) ||
+                            string.IsNullOrWhiteSpace(Text(op, "valid")) || string.IsNullOrWhiteSpace(Text(op, "ready")))
+                            return new(null, "Invalid HWIR channel payload, clock domain or controls.");
+                        width = bits.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        channelProperties = new(StringComparer.Ordinal) { ["clockDomain"] = Text(op, "clockDomain")! };
+                    }
                     bool isWire = op.TryGetProperty("wireType", out JsonElement wireType) && wireType.ValueKind == JsonValueKind.Object;
                     bool isMux = op.TryGetProperty("condition", out _) && op.TryGetProperty("whenTrue", out _) && op.TryGetProperty("whenFalse", out _);
                     nodes.Add(new(nodeId, opcode ?? (outputPort is not null ? "drive " + outputPort : isWire ? "wire" : isMux ? "mux" : id),
-                        opcode is not null || outputPort is not null || isWire || isMux
+                        channel ? StudioGraphNodeKind.Channel : opcode is not null || outputPort is not null || isWire || isMux
                             ? StudioGraphNodeKind.Operation : StudioGraphNodeKind.Unknown,
-                        moduleId));
+                        moduleId, width, Properties: channelProperties));
                     edges.Add(new("owns:" + nodeId, "module:" + moduleId, nodeId,
                         StudioGraphEdgeKind.Data, "HWIR node"));
                 }
@@ -131,14 +149,15 @@ public sealed class HwirGraphImport : IStudioGraphReader
             if (module.TryGetProperty("nodes", out JsonElement wires) &&
                 wires.ValueKind == JsonValueKind.Array)
             {
-                HashSet<string> declaredOps = new HashSet<string>(StringComparer.Ordinal);
+                Dictionary<string, JsonElement> declaredOps = new(StringComparer.Ordinal);
                 foreach (JsonElement op in wires.EnumerateArray())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     string? id = Text(op, "id");
-                    if (!string.IsNullOrWhiteSpace(id)) declaredOps.Add(id);
+                    if (!string.IsNullOrWhiteSpace(id))
+                        declaredOps.TryAdd(id, op);
                 }
-                Dictionary<string, string> declaredPorts = new Dictionary<string, string>(StringComparer.Ordinal);
+                Dictionary<string, JsonElement> declaredPorts = new(StringComparer.Ordinal);
                 if (module.TryGetProperty("ports", out JsonElement declared) &&
                     declared.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement port in declared.EnumerateArray())
@@ -146,12 +165,12 @@ public sealed class HwirGraphImport : IStudioGraphReader
                         cancellationToken.ThrowIfCancellationRequested();
                         string? portName = Text(port, "name");
                         if (!string.IsNullOrWhiteSpace(portName))
-                            declaredPorts.TryAdd(portName, Text(port, "direction") ?? "");
+                            declaredPorts.TryAdd(portName, port);
                     }
 
                 string? OperandNode(string name)
                 {
-                    bool isOp = declaredOps.Contains(name);
+                    bool isOp = declaredOps.ContainsKey(name);
                     bool isPort = declaredPorts.ContainsKey(name);
                     // Repeated/ambiguous/absent references are not guessed.
                     if (isOp == isPort) return null;
@@ -164,6 +183,30 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     string? id = Text(op, "id");
                     if (string.IsNullOrWhiteSpace(id)) continue;
                     string destination = OperationId(moduleId, id);
+                    if (IsChannel(op))
+                    {
+                        string valid = Text(op, "valid")!;
+                        string ready = Text(op, "ready")!;
+                        string? validNode = OperandNode(valid);
+                        string? readyNode = OperandNode(ready);
+                        if (valid == ready || valid == id || ready == id || validNode is null || readyNode is null)
+                            return new(null, "Unresolved or ambiguous HWIR channel controls.");
+                        SignalType? ControlType(string name) => declaredPorts.TryGetValue(name, out JsonElement port)
+                            ? ReadSignalType(port, true) : ReadSignalType(declaredOps[name], false);
+                        SignalType controlType = new(1, 0, false);
+                        if ((ControlType(valid) is { } validType && validType != controlType) ||
+                            (ControlType(ready) is { } readyType && readyType != controlType))
+                            return new(null, "HWIR channel controls must be unsigned one-bit two-state signals.");
+                        if (declaredPorts.TryGetValue(valid, out var validPort) &&
+                            declaredPorts.TryGetValue(ready, out var readyPort) &&
+                            Text(validPort, "direction") is { Length: > 0 } validDirection &&
+                            Text(readyPort, "direction") is { Length: > 0 } readyDirection &&
+                            !((IsInput(validDirection) && string.Equals(readyDirection, "output", StringComparison.OrdinalIgnoreCase)) ||
+                              (IsInput(readyDirection) && string.Equals(validDirection, "output", StringComparison.OrdinalIgnoreCase))))
+                            return new(null, "HWIR channel control ports must have opposite input/output directions.");
+                        edges.Add(new($"ref:{moduleId}:{id}:valid", validNode, destination, StudioGraphEdgeKind.Protocol, "valid"));
+                        edges.Add(new($"ref:{moduleId}:{id}:ready", readyNode, destination, StudioGraphEdgeKind.Protocol, "ready"));
+                    }
                     if (op.TryGetProperty("operands", out JsonElement operands))
                     {
                         if (operands.ValueKind != JsonValueKind.Array ||
@@ -194,8 +237,8 @@ public sealed class HwirGraphImport : IStudioGraphReader
                             ? driven.GetString() : null;
                         string? value = Text(op, "value");
                         string? valueNode = value is null ? null : OperandNode(value);
-                        if (output is null || !declaredPorts.TryGetValue(output,
-                                out string? direction) || !string.Equals(direction, "output", StringComparison.OrdinalIgnoreCase) ||
+                        if (output is null || !declaredPorts.TryGetValue(output, out JsonElement outputPort) ||
+                            !string.Equals(Text(outputPort, "direction"), "output", StringComparison.OrdinalIgnoreCase) ||
                             valueNode is null)
                             return new(null, "Unresolved HWIR output drive; no guessed connection.");
                         edges.Add(new($"wire:{moduleId}:{id}:source", valueNode,
@@ -216,7 +259,22 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     }
                 }
             }
-            Dictionary<string, string?>? localSignals = null;
+            Dictionary<string, (string Id, JsonElement Source, bool IsPort)?>? localSignals = null;
+            Dictionary<string, (string Id, JsonElement Source, bool IsPort)?> ReadLocalSignals()
+            {
+                Dictionary<string, (string Id, JsonElement Source, bool IsPort)?> result = new(StringComparer.Ordinal);
+                void AddLocal(string? name, string prefix, JsonElement source, bool isPort)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (string.IsNullOrWhiteSpace(name)) return;
+                    if (!result.TryAdd(name, ($"{prefix}:{moduleId}:{name}", source, isPort))) result[name] = null;
+                }
+                if (module.TryGetProperty("ports", out JsonElement parentPorts) && parentPorts.ValueKind == JsonValueKind.Array)
+                    foreach (JsonElement parentPort in parentPorts.EnumerateArray()) AddLocal(Text(parentPort, "name"), "port", parentPort, true);
+                if (module.TryGetProperty("nodes", out JsonElement parentNodes) && parentNodes.ValueKind == JsonValueKind.Array)
+                    foreach (JsonElement parentNode in parentNodes.EnumerateArray()) AddLocal(Text(parentNode, "id"), "hwir", parentNode, false);
+                return result;
+            }
             if (module.TryGetProperty("instances", out JsonElement instances) &&
                 instances.ValueKind == JsonValueKind.Array)
                 foreach (JsonElement instance in instances.EnumerateArray())
@@ -225,14 +283,43 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     string? id = Text(instance, "id");
                     string? target = Text(instance, "moduleReference");
                     if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(target)) continue;
+                    string? ipBinding = Text(instance, "ipBindingId");
+                    if (instance.TryGetProperty("ipBindingId", out var ip) && ip.ValueKind != JsonValueKind.Null &&
+                        (string.IsNullOrWhiteSpace(ipBinding) || knownModules.Contains(target)))
+                        return new(null, "Ambiguous or invalid external IP binding.");
+                    bool external = ipBinding is not null;
+                    bool internalTarget = !external && knownModules.Contains(target);
                     string instanceId = $"instance:{moduleId}:{id}";
-                    nodes.Add(new(instanceId, id, StudioGraphNodeKind.Instance, moduleId, Properties:
-                        new Dictionary<string, string>(StringComparer.Ordinal) { ["targetModule"] = target,
-                            ["targetStatus"] = knownModules.Contains(target) ? "present" : "unresolved" }.AsReadOnly()));
+                    Dictionary<string, string> properties = new(StringComparer.Ordinal)
+                    {
+                        ["targetModule"] = target,
+                        ["targetStatus"] = external ? "external" : internalTarget ? "present" : "unresolved"
+                    };
+                    if (external) properties["ipBindingId"] = ipBinding!;
+                    if (external && instance.TryGetProperty("portConnections", out JsonElement externalConnections))
+                    {
+                        if (externalConnections.ValueKind != JsonValueKind.Object)
+                            return new(null, "Invalid external IP port mapping.");
+                        localSignals ??= ReadLocalSignals();
+                        HashSet<string> pins = new(StringComparer.Ordinal);
+                        foreach (JsonProperty pin in externalConnections.EnumerateObject())
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (pins.Count >= 1024 || string.IsNullOrWhiteSpace(pin.Name) || !pins.Add(pin.Name) ||
+                                pin.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(pin.Value.GetString()) ||
+                                !localSignals.TryGetValue(pin.Value.GetString()!, out var signal) || signal is null)
+                                return new(null, "Invalid or unresolved external IP port mapping.");
+                            properties.Add("externalPort:" + pin.Name, signal.Value.Id);
+                        }
+                    }
+                    nodes.Add(new(instanceId, id, external ? StudioGraphNodeKind.IpBlock : StudioGraphNodeKind.Instance,
+                        moduleId, Properties: properties.AsReadOnly()));
                     edges.Add(new("owns:" + instanceId, "module:" + moduleId,
                         instanceId, StudioGraphEdgeKind.Instantiates));
-                    if (knownModules.Contains(target))
+                    if (internalTarget)
                     {
+                        containment[moduleId].Add(target);
+                        incoming[target]++;
                         edges.Add(new("target:" + instanceId, instanceId, "module:" + target,
                             StudioGraphEdgeKind.Instantiates));
                         if (instance.TryGetProperty("portConnections", out JsonElement connections))
@@ -241,50 +328,76 @@ public sealed class HwirGraphImport : IStudioGraphReader
                                 !moduleElements[target].TryGetProperty("ports", out JsonElement childPorts) || childPorts.ValueKind != JsonValueKind.Array)
                                 return new(null, "Instance pin mapping or target ports are invalid.");
                             // A parent signal table and each target interface are invariant across instances.
-                            if (localSignals is null)
+                            localSignals ??= ReadLocalSignals();
+                            if (!portsByModule.TryGetValue(target, out var childPortMap))
                             {
-                                localSignals = new(StringComparer.Ordinal);
-                                void AddLocal(string? name, string prefix)
-                                {
-                                    cancellationToken.ThrowIfCancellationRequested();
-                                    if (string.IsNullOrWhiteSpace(name)) return;
-                                    if (!localSignals.TryAdd(name, $"{prefix}:{moduleId}:{name}")) localSignals[name] = null;
-                                }
-                                if (module.TryGetProperty("ports", out JsonElement parentPorts) && parentPorts.ValueKind == JsonValueKind.Array)
-                                    foreach (JsonElement parentPort in parentPorts.EnumerateArray()) AddLocal(Text(parentPort, "name"), "port");
-                                if (module.TryGetProperty("nodes", out JsonElement parentNodes) && parentNodes.ValueKind == JsonValueKind.Array)
-                                    foreach (JsonElement parentNode in parentNodes.EnumerateArray()) AddLocal(Text(parentNode, "id"), "hwir");
-                            }
-                            if (!directionsByModule.TryGetValue(target, out var childDirections))
-                            {
-                                childDirections = new(StringComparer.Ordinal);
+                                childPortMap = new(StringComparer.Ordinal);
                                 foreach (JsonElement childPort in childPorts.EnumerateArray())
                                 {
                                     cancellationToken.ThrowIfCancellationRequested();
                                     string? name = Text(childPort, "name");
-                                    if (name is null || !childDirections.TryAdd(name, Text(childPort, "direction") ?? ""))
+                                    if (name is null || !childPortMap.TryAdd(name, childPort))
                                         return new(null, "Invalid or duplicate child port.");
                                 }
-                                directionsByModule.Add(target, childDirections);
+                                portsByModule.Add(target, childPortMap);
                             }
                             HashSet<string> seenPins = new HashSet<string>(StringComparer.Ordinal);
                             foreach (JsonProperty pin in connections.EnumerateObject())
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                if (!seenPins.Add(pin.Name) || !childDirections.TryGetValue(pin.Name, out string? direction) ||
+                                if (!seenPins.Add(pin.Name) || !childPortMap.TryGetValue(pin.Name, out JsonElement childPort) ||
                                     pin.Value.ValueKind != JsonValueKind.String || pin.Value.GetString() is not { } local ||
-                                    !localSignals.TryGetValue(local, out string? signal) || signal is null)
+                                    !localSignals.TryGetValue(local, out var entry) || entry is null)
                                     return new(null, "Unresolved or duplicate instance pin mapping.");
-                                if (string.Equals(direction, "input", StringComparison.OrdinalIgnoreCase))
+                                var (signal, source, isPort) = entry.Value;
+                                var childType = ReadSignalType(childPort, true);
+                                var parentType = ReadSignalType(source, isPort);
+                                if (childType.HasValue && parentType.HasValue && childType != parentType)
+                                    return new(null, "Instance pin type does not match its parent signal.");
+                                string? direction = Text(childPort, "direction");
+                                string? childKind = Text(childPort, "kind");
+                                string? parentKind = isPort ? Text(source, "kind") : null;
+                                if (IsClockOrReset(childKind) &&
+                                    (!IsInput(direction) || !isPort || !IsInput(Text(source, "direction")) ||
+                                     (source.TryGetProperty("kind", out _) &&
+                                      !string.Equals(childKind, parentKind, StringComparison.OrdinalIgnoreCase))))
+                                    return new(null, "Instance clock/reset pin must connect to a matching parent input.");
+                                if (string.Equals(direction, "output", StringComparison.OrdinalIgnoreCase) && IsClockOrReset(parentKind))
+                                    return new(null, "Instance output cannot drive a parent clock/reset port.");
+                                if (IsInput(direction))
                                     edges.Add(new($"pin:{moduleId}:{id}:{pin.Name}", signal, instanceId, StudioGraphEdgeKind.Data, pin.Name));
                                 else if (string.Equals(direction, "output", StringComparison.OrdinalIgnoreCase))
                                     edges.Add(new($"pin:{moduleId}:{id}:{pin.Name}", instanceId, signal, StudioGraphEdgeKind.Drives, pin.Name));
                                 else return new(null, "Unsupported instance port direction.");
                             }
+                            if (seenPins.Count != childPortMap.Count)
+                                return new(null, "Incomplete instance pin mapping.");
                         }
                     }
                 }
         }
+        // Check every declared module, including those unreachable from the top.
+        // Count each instance separately so parallel instances are handled correctly.
+        Queue<string> roots = new();
+        foreach (var entry in incoming)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.Value == 0) roots.Enqueue(entry.Key);
+        }
+        int visited = 0;
+        while (roots.Count != 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string current = roots.Dequeue();
+            visited++;
+            foreach (string target in containment[current])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (--incoming[target] == 0) roots.Enqueue(target);
+            }
+        }
+        if (visited != knownModules.Count)
+            return new(null, "Cyclic HWIR module instance containment.");
         StudioGraphSnapshot snapshot = new StudioGraphSnapshot(
             StudioContractVersions.Graph, "hwir:" + top, "module:" + top,
             "CircuitWeave HWIR (structural inspection)", nodes.AsReadOnly(), edges.AsReadOnly(),
@@ -294,10 +407,77 @@ public sealed class HwirGraphImport : IStudioGraphReader
         return issues.Count == 0 ? new(snapshot, null) : new(null, string.Join("; ", issues));
     }
 
+    private readonly record struct SignalType(int Width, int Signedness, bool FourState);
+
+    // Older structural previews omit types. An explicitly supplied type must
+    // describe a valid bit vector, using the HWIR defaults for omitted fields.
+    private static bool IsInput(string? direction) =>
+        string.Equals(direction, "input", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsClockOrReset(string? kind) =>
+        string.Equals(kind, "clock", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(kind, "reset", StringComparison.OrdinalIgnoreCase);
+
+    private static SignalType? ReadSignalType(JsonElement source, bool isPort)
+    {
+        if (!isPort && Text(source, "kind") == "ram1r1w")
+            return new SignalType(8, 0, false);
+
+        SignalType? result = null;
+        foreach (string key in isPort
+            ? new[] { "type" }
+            : new[] { "type", "resultType", "wireType", "payloadType" })
+        {
+            if (!source.TryGetProperty(key, out JsonElement type)) continue;
+            if (type.ValueKind != JsonValueKind.Object ||
+                !type.TryGetProperty("width", out JsonElement width) ||
+                width.ValueKind != JsonValueKind.Number || !width.TryGetInt32(out int bits) ||
+                bits is < 1 or > 65536)
+                throw new InvalidDataException("Invalid HWIR signal width.");
+
+            int signedness = 0;
+            if (type.TryGetProperty("signedness", out JsonElement sign))
+            {
+                if (sign.ValueKind == JsonValueKind.Number)
+                {
+                    if (!sign.TryGetInt32(out signedness) || signedness is < 0 or > 2)
+                        throw new InvalidDataException("Invalid HWIR signal signedness.");
+                }
+                else if (sign.ValueKind == JsonValueKind.String)
+                {
+                    string? name = sign.GetString();
+                    signedness = string.Equals(name, "Unsigned", StringComparison.OrdinalIgnoreCase) ? 0 :
+                        string.Equals(name, "Signed", StringComparison.OrdinalIgnoreCase) ? 1 :
+                        string.Equals(name, "Mixed", StringComparison.OrdinalIgnoreCase) ? 2 : -1;
+                    if (signedness < 0) throw new InvalidDataException("Invalid HWIR signal signedness.");
+                }
+                else throw new InvalidDataException("Invalid HWIR signal signedness.");
+            }
+            bool fourState = false;
+            if (type.TryGetProperty("fourState", out JsonElement four))
+            {
+                if (four.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException("Invalid HWIR signal state.");
+                fourState = four.GetBoolean();
+            }
+            SignalType current = new(bits, signedness, fourState);
+            if (result.HasValue && result.Value != current)
+                throw new InvalidDataException("Conflicting HWIR signal types.");
+            result = current;
+        }
+        return result;
+    }
+
     private static string? Text(JsonElement obj, string key) =>
         obj.ValueKind == JsonValueKind.Object &&
         obj.TryGetProperty(key, out JsonElement value) &&
         value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool IsChannel(JsonElement node) =>
+        Text(node, "kind") == "channel" ||
+        (node.ValueKind == JsonValueKind.Object && !node.TryGetProperty("kind", out _) &&
+         node.TryGetProperty("payloadType", out _) && node.TryGetProperty("valid", out _) &&
+         node.TryGetProperty("ready", out _) && node.TryGetProperty("clockDomain", out _));
 
     private static void RejectDuplicateProperties(JsonElement element, CancellationToken cancellationToken)
     {

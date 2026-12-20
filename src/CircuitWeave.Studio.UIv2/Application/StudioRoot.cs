@@ -42,6 +42,8 @@ namespace CircuitWeave.Studio.UIv2.Application;
 internal sealed class StudioRoot : Component
 {
     private readonly List<StudioSavedRamVariant> _openedRamVariants = [];
+    private sealed record SharedWritebackObservation(string Record, string Format, string Certificate, string Hwir, string? Rtl);
+    private SharedWritebackObservation? _sharedWritebackObservation;
 
     private static readonly string? RepositorySamplePath =
         RepositorySampleLocator.Find(AppContext.BaseDirectory);
@@ -322,14 +324,37 @@ internal sealed class StudioRoot : Component
                     retained = await CSharpHlsProducerHost.ReadRamResumeInputsAsync(record, saved, checkpointPath, token);
                 }
                 var inputs = retained.Value;
-                var requested = await HardwareSourceExportDialog.SelectRamResumePolicyAsync(window, saved.Architecture.SharedOpcode, token);
+                (CSharpHlsStopStage? Stop, string? Certificate, string? Format) writeback = (null, null, null);
+                string? writebackHwir = null;
+                if (CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved))
+                {
+                    var previous = _sharedWritebackObservation is { } cached && cached.Record == saved.RecordSha256
+                        ? cached : null;
+                    var choice = await HardwareSourceExportDialog.SelectSharedWritebackAsync(window,
+                        previous?.Certificate, previous?.Hwir, previous?.Rtl, previous?.Format, token);
+                    if (!choice.Accepted || !CanUseCurrentPublication()) return;
+                    writeback = (choice.Stop, choice.Certificate, choice.Format);
+                    if (previous is not null && choice.Reused && choice.Format == previous.Format &&
+                        choice.Certificate == previous.Certificate)
+                        writebackHwir = previous.Hwir;
+                }
+                (bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact, StudioRamIntent? Intent) requested =
+                    writeback.Stop is null
+                        ? await HardwareSourceExportDialog.SelectRamResumePolicyAsync(window, saved.Architecture.SharedOpcode, token)
+                        : (true, saved.Architecture.SharedOpcode, null, null, true, null);
                 if (!requested.Accepted || !CanUseCurrentPublication()) return;
                 var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
                 var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
                 var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+                string structuralFormat = requested.Intent is not null && local.RamStructuralFormat != StudioRamPortLineage.Format
+                    ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat;
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
-                    RamStructuralFormat = requested.Intent is not null ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat };
-                var intent = requested.Exact
+                    RamStructuralFormat = structuralFormat };
+                var intent = writeback.Stop is { } fullStop && writeback.Format == "ram-writeback-v4"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFullBirWritebackAsync(record, saved, fullStop, writeback.Certificate, token, writebackHwir), token)
+                    : writeback.Stop is { } stop
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedSharedWritebackAsync(record, saved, stop, writeback.Certificate, token, writebackHwir), token)
+                    : requested.Exact
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedPhysicalAsync(record, saved, inputs.Checkpoint, token), token)
                     : new CSharpHlsMemoryBirInput(false, inputs.Checkpoint)
                         { SharedOpcode = requested.Policy, Search = requested.Search, Budget = requested.Budget, Intent = requested.Intent };
@@ -361,10 +386,11 @@ internal sealed class StudioRoot : Component
                                 $"Checkpoint {inputs.Checkpoint.Sha256}\nAllocation {intent.Intent?.Argument() ?? intent.Search?.Argument() ?? intent.SharedOpcode ?? "dedicated"}\n" +
                                 $"Request {preview.RequestSha256}\nProducer {preview.ProducerImageSha256}\n" +
                                 $"Runtime {preview.ProducerIdentitySha256}\nIsolation {preview.Boundary}\n" +
-                                (intent.Search is not null || intent.Intent is not null ? "" : saved.BridgePin is null ?
+                                (writeback.Stop is not null || intent.Search is not null || intent.Intent is not null ? "" : saved.BridgePin is null ?
                                     "New variant storage · local checkpoint cache only\n" :
                                     "New variant storage · retain exact roots in HardwareBridge\n") +
-                                (intent.Search is null && intent.Intent is null ? selectedRow is null ? requested.Exact ? "Exact saved HWIR · RTL candidate" : "Fresh allocation from BIR · RTL candidate" :
+                                (writeback.Stop is { } writebackStop ? $"Exact saved {writeback.Format} · certified {writebackStop} candidate · no publication" :
+                                intent.Search is null && intent.Intent is null ? selectedRow is null ? requested.Exact ? "Exact saved HWIR · RTL candidate" : "Fresh allocation from BIR · RTL candidate" :
                                     $"Resume exact HWIR {selectedRow.HwirSha256} · RTL candidate · verification NotRun" :
                                     $"Check Core capabilities and explore HWIR including base policies · budget {(intent.Intent?.Budget ?? intent.Budget)?.Argument() ?? "none"} · no publication")
                         } }
@@ -402,6 +428,31 @@ internal sealed class StudioRoot : Component
                     intent, ApproveRamAsync, token, mode);
                 await using var run = runResult.Run;
                 token.ThrowIfCancellationRequested();
+                if (writeback.Stop is not null)
+                {
+                    if (!CanUseCurrentPublication()) return;
+                    if (runResult.Stage is null && run is null) return;
+                    if (runResult.Stage?.RamWriteback is not { } observation || observation.Format != writeback.Format)
+                        throw new InvalidDataException("Certified shared writeback result is unavailable.");
+                    if (saved.RecordSha256 is not { Length: 64 } observedRecordSha)
+                        throw new InvalidDataException("Saved record identity is unavailable.");
+                    string? retainedRtl = observation.RtlSha256;
+                    if (_sharedWritebackObservation is { } previous && previous.Record == observedRecordSha &&
+                        previous.Format == writeback.Format &&
+                        writeback.Certificate == previous.Certificate)
+                    {
+                        if (observation.CertificateSha256 != previous.Certificate || observation.HwirSha256 != previous.Hwir ||
+                            previous.Rtl is not null && retainedRtl is not null && retainedRtl != previous.Rtl)
+                            throw new InvalidDataException("Shared writeback replay differs from the previously observed pins.");
+                        retainedRtl ??= previous.Rtl;
+                    }
+                    _sharedWritebackObservation = new(observedRecordSha, observation.Format, observation.CertificateSha256,
+                        observation.HwirSha256, retainedRtl);
+                    setMessage($"Shared writeback {writeback.Stop} · CandidateOnly · II {observation.Certificate.InitiationInterval}" +
+                        $" · certificate {observation.CertificateSha256} · HWIR {observation.HwirSha256}" +
+                        (observation.RtlSha256 is { } rtl ? $" · RTL {rtl}" : "") + " · publication NotRun");
+                    return;
+                }
                 if (run is null || !CanUseCurrentPublication()) return;
                 if (run.RamArchitecture is not { } rebuilt || run.RamLoop is null ||
                     run.TransitionResult?.PublicationStatus != StudioCSharpHlsTransitionPublicationStatus.CandidateOnly ||
@@ -457,10 +508,16 @@ internal sealed class StudioRoot : Component
             }
             catch (CSharpHlsHostException error)
             {
-                if (token.IsCancellationRequested || !CanUseCurrentPublication()) return;
+                if (token.IsCancellationRequested || !_gates.Load.IsCurrent(producerTicket) || !CanUseCurrentPublication()) return;
                 string reason = error.PolicyRefusal is { } refusal
                     ? RunPolicyPresentation.RefusalDetails(refusal)
                     : error.Message;
+                if (error.PartialRamWriteback is { Stage: "Hwir", IsPartialHwir: true } partial)
+                {
+                    await ReportPartialAsync($"RAM · RTL backend failed · Stage Hwir · certificate {partial.CertificateSha256}" +
+                        $" · HWIR {partial.HwirSha256} · {reason} · publication not established", error.RetainedStages);
+                    return;
+                }
                 await ReportPartialAsync($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established",
                     error.RetainedStages);
             }
@@ -1321,7 +1378,8 @@ internal sealed class StudioRoot : Component
         WorkspaceLoadCoordinator CreateLoadCoordinator() => new(
             _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
             readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync,
-            bindSavedRam: SavedRamVariants.BindAsync, bindPinnedRam: SavedRamVariants.BindPinnedAsync);
+            bindSavedRam: SavedRamVariants.BindAsync, bindPinnedRam: SavedRamVariants.BindPinnedAsync,
+            bindPinnedRamWithoutRetainedComparison: SavedRamVariants.BindPinnedWithoutRetainedComparisonAsync);
 
         async Task OpenComparisonAsync(string candidate)
         {

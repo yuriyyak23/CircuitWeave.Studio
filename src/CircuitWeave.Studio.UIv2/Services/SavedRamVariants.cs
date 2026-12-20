@@ -30,11 +30,13 @@ internal static class SavedRamVariants
             if (design.RamRecordSha256 is not { Length: 64 } pin || !pin.All(char.IsAsciiHexDigit) ||
                 design.RamArchitecture is null || design.PhysicalVariant is null)
                 throw new InvalidDataException("The selected RAM design has no valid package identity.");
-            var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, pin).ConfigureAwait(false);
+            var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, pin,
+                includeRetainedComparison: design.PinnedRamComparison is not null).ConfigureAwait(false);
             if (!string.Equals(saved.Receipt.ManifestSha256, design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                 RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
                 saved.PhysicalPins != design.RamPhysicalPins ||
                 saved.RankedReportSha256 != design.RankedReportSha256 ||
+                saved.PinnedComparison?.Rows[0].ConstraintsSha256 != design.PinnedRamComparison?.Rows[0].ConstraintsSha256 ||
                 !CSharpHlsVariantPin.SameLocator(saved.BridgePin, design.RamRetentionLocator) ||
                 saved.RootId != design.RootId || saved.Architecture.RamBirSha256 != design.RamArchitecture.RamBirSha256 ||
                 saved.Architecture.HwirSha256 != design.RamArchitecture.HwirSha256 ||
@@ -70,6 +72,14 @@ internal static class SavedRamVariants
         return Bind(session, ram);
     }
 
+    internal static async Task<StudioWorkspaceSession> BindPinnedWithoutRetainedComparisonAsync(
+        StudioWorkspaceSession session, string ramRecord, string expectedRecordSha256, CancellationToken token)
+    {
+        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256,
+            includeRetainedComparison: false).ConfigureAwait(false);
+        return Bind(session, ram);
+    }
+
     private static StudioWorkspaceSession Bind(StudioWorkspaceSession session, CSharpHlsSavedRamVariant ram)
     {
         var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
@@ -77,7 +87,8 @@ internal static class SavedRamVariants
         string runtimeIdentity = RuntimeIdentity(receipt);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
             ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256,
-            ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256, ram.RankedSummary) };
+            ram.BridgePin, ram.PhysicalPins, ram.RecordSha256, ram.RankedReportSha256, ram.RankedSummary,
+            ram.PinnedComparison, ram.RetainedComparisonConstraintsSha256, ram.PortMapping) };
     }
 
     public static async Task<(IReadOnlyList<StudioSavedRamVariant> Entries, string Status)> DiscoverAsync(

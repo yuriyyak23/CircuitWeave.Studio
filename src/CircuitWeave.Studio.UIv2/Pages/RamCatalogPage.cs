@@ -10,7 +10,8 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
-internal sealed record RamDetailsProps(IEnumerable<string> Rows, string? ComparisonLabel = null);
+internal sealed record RamDetailsProps(IEnumerable<string> Rows, string? ComparisonLabel = null,
+    StudioRamPortMapping? PortMapping = null);
 
 internal sealed class RamDetails : Component<RamDetailsProps>
 {
@@ -18,6 +19,7 @@ internal sealed class RamDetails : Component<RamDetailsProps>
     {
         const int size = 64;
         (int offset, Action<int> move) = UseState(0);
+        (int portOffset, Action<int> movePort) = UseState(0);
         (bool expanded, Action<bool> expand) = UseState(false);
         if (Props.ComparisonLabel is { } label && !expanded)
             return Button("Inspect allocation · " + label, () => expand(true));
@@ -28,7 +30,15 @@ internal sealed class RamDetails : Component<RamDetailsProps>
                 offset > 0 ? Button("Previous", () => move(offset - size)) : Empty(),
                 TextBlock($"{offset + 1}–{offset + Math.Min(size, rows.Length)}"),
                 rows.Length > size ? Button("Next", () => move(offset + size)) : Empty()) : Empty(),
-            TextBlock(string.Join("\n", rows.Take(size))).TextWrapping(TextWrapping.Wrap));
+            TextBlock(string.Join("\n", rows.Take(size))).TextWrapping(TextWrapping.Wrap),
+            Props.PortMapping is { } mapping ? VStack(4,
+                TextBlock(RamArchitecturePresentation.DescribePortLineage(mapping, portOffset, 8))
+                    .TextWrapping(TextWrapping.Wrap),
+                mapping.Rows.Length > 8 ? HStack(6,
+                    portOffset > 0 ? Button("Previous ports", () => movePort(portOffset - 8)) : Empty(),
+                    TextBlock($"{portOffset + 1}–{Math.Min(portOffset + 8, mapping.Rows.Length)} / {mapping.Rows.Length}"),
+                    portOffset + 8 < mapping.Rows.Length ? Button("Next ports", () => movePort(portOffset + 8)) : Empty())
+                    : Empty()) : Empty());
     }
 }
 
@@ -115,12 +125,17 @@ internal static class RamCatalogPage
             : Array.Empty<StudioSavedRamVariant>();
         string? package = Path.GetDirectoryName(Path.GetDirectoryName(session.ProjectPath));
         StudioSavedRamVariant currentEntry = new(package is null ? null : Path.Combine(package, "variant.cw-ram"), design);
-        var details = Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(new(lines))
+        var details = Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(
+            new(lines, PortMapping: stage == 4 ? design.PortMapping : null))
             .WithKey($"ram-details:{stage}:{design.Key.ManifestSha256}:{design.RamRecordSha256}");
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             ScrollView(VStack(4,
                 TextBlock($"RAM · {design.RootId} · {design.RamPhysicalPins?.Selection ?? ram.SharedOpcode ?? "dedicated"} · CandidateOnly · Verification NotRun")
                     .TextWrapping(TextWrapping.Wrap).Bold(),
+                design.PinnedRamComparison is { } comparison
+                    ? TextBlock($"RAM search constraints SHA-256 · {comparison.Rows[0].ConstraintsSha256} · Target {comparison.TargetMeasurements}")
+                        .TextWrapping(TextWrapping.Wrap)
+                    : TextBlock("RAM search constraints · EvidenceUnavailable"),
                 stage == 4 && discover is not null ? HStack(6,
                     Button("Find saved RAM variants", () => discover(false)),
                     Button("Search another folder…", () => discover(true))) : Empty(),
@@ -160,7 +175,7 @@ internal static class RamCatalogPage
                             variant.ArchitectureCheckpointSha256 is { } architecture
                                 ? TextBlock($"Architecture checkpoint pin · {architecture}").TextWrapping(TextWrapping.Wrap) : Empty(),
                             !current ? Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(
-                                new(CompiledDesignCatalog.DescribeRamPlan(entry.Design), selection))
+                                new(CompiledDesignCatalog.DescribeRamPlan(entry.Design), selection, entry.Design.PortMapping))
                                 .WithKey($"compare-plan:{entry.Design.Key.ManifestSha256}:{entry.Design.RamRecordSha256}") : Empty(),
                             current ? TextBlock("Current variant") :
                                 entry.RecordPath is not null && openVariant is not null

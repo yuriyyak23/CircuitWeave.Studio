@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,7 +16,8 @@ public sealed class StudioRankedPublication
     private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 32 };
     private readonly JsonElement envelope;
     private readonly JsonElement report;
-    private readonly string inventory;
+    private readonly (string Summary, string ParentIntentSha256, StudioRamStructuralReport.Variant Selected,
+        ImmutableArray<StudioRamVariantMetricV1> Metrics) inventory;
     public byte[] Compilation { get; }
 
     public static void ValidateCapability(ReadOnlyMemory<byte> bytes)
@@ -71,6 +73,30 @@ public sealed class StudioRankedPublication
         Compilation = Encoding.UTF8.GetBytes(inner.GetRawText());
     }
 
+    /// <summary>Project the selected candidate after its published lineage has been inspected.</summary>
+    public StudioRamVariantComparisonV1 ProjectPinnedSelection(StudioRamPhysicalPins expected,
+        string? scheduleSha256, string inspectedLineageSha256)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        Require(envelope.GetProperty("rankingLineageSha256").ValueEquals(inspectedLineageSha256.ToLowerInvariant()));
+        var physical = envelope.GetProperty("compilation").GetProperty("physical");
+        var selected = inventory.Selected;
+        Require(selected.Selection == expected.Selection && selected.BirSha256 == expected.BirSha256 &&
+            selected.BirCheckpointSha256 == expected.BirCheckpointSha256 &&
+            selected.ArchitectureCheckpointSha256 == expected.ArchitectureCheckpointSha256 &&
+            selected.HwirCheckpointSha256 == expected.HwirCheckpointSha256 && selected.HwirSha256 == expected.HwirSha256);
+        string constraints = inventory.ParentIntentSha256;
+        string? rtl = physical.GetProperty("rtlSha256").GetString();
+        var projected = new StudioRamVariantRowV1(selected.Selection, selected.ArchitectureCheckpointSha256,
+            selected.HwirCheckpointSha256, constraints, inventory.Metrics, null)
+            { HwirSha256 = selected.HwirSha256, ScheduleSha256 = scheduleSha256, RtlSha256 = rtl };
+        var result = new StudioRamVariantComparisonV1(StudioRamVariantComparisonReaderV1.Schema, "CandidateOnly",
+            report.GetProperty("requestSha256").GetString()!, report.GetProperty("snapshotSha256").GetString()!,
+            selected.BirSha256, [projected], "EvidenceUnavailable");
+        return StudioRamVariantComparisonReaderV1.Read(result, result.RequestSha256, result.SnapshotSha256,
+            result.BirSha256, constraints, 1);
+    }
+
     public string DescribeRanking()
     {
         static string List(JsonElement items)
@@ -90,7 +116,7 @@ public sealed class StudioRankedPublication
             .AppendLine($"Pareto {List(report.GetProperty("pareto").GetProperty("selections"))}");
         summary.AppendLine($"Search {envelope.GetProperty("searchInvocation")} · replay {envelope.GetProperty("replayInvocation")}")
             .AppendLine($"Winner HWIR {report.GetProperty("hwirSha256")} · RTL {report.GetProperty("rtlSha256")}")
-            .Append(inventory);
+            .Append(inventory.Summary);
         foreach (var group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
         {
             string reason = group.Key switch

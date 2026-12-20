@@ -110,7 +110,8 @@ internal sealed class WorkspaceLoadCoordinator(
     Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null,
     Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null,
     Func<StudioWorkspaceSession, string, CancellationToken, Task<StudioWorkspaceSession>>? bindSavedRam = null,
-    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRam = null)
+    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRam = null,
+    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRamWithoutRetainedComparison = null)
 {
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
@@ -231,7 +232,14 @@ internal sealed class WorkspaceLoadCoordinator(
                     "publication", "studio.project.json"), StringComparison.OrdinalIgnoreCase))
                     return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
                 if (expectedPin is { } recordSha)
-                    session = await bindPinnedRam!(session, ramRecord, recordSha, token).ConfigureAwait(false);
+                {
+                    var previouslyAdmittedRam = request.ExpectedRamVariant?.Design;
+                    if (pinnedReload && request.ReloadFrom?.DesignCatalog is { DefaultDesign: { } previousKey } previousCatalog)
+                        previouslyAdmittedRam = previousCatalog.Find(previousKey);
+                    var bind = previouslyAdmittedRam is { PinnedRamComparison: null } && bindPinnedRamWithoutRetainedComparison is not null
+                        ? bindPinnedRamWithoutRetainedComparison : bindPinnedRam!;
+                    session = await bind(session, ramRecord, recordSha, token).ConfigureAwait(false);
+                }
                 else if (bindSavedRam is null)
                     return WorkspaceLoadResult.Refused("Saved RAM publication admission is unavailable.", observedPublication: observed);
                 else session = await bindSavedRam(session, ramRecord, token).ConfigureAwait(false);
@@ -249,6 +257,7 @@ internal sealed class WorkspaceLoadCoordinator(
                  expectedDesign.RamPhysicalPins != reopened.RamPhysicalPins ||
                  expectedDesign.RankedReportSha256 != reopened.RankedReportSha256 ||
                  expectedDesign.RankingLineageSha256 != reopened.RankingLineageSha256 ||
+                 expectedDesign.PinnedRamComparison?.Rows[0].ConstraintsSha256 != reopened.PinnedRamComparison?.Rows[0].ConstraintsSha256 ||
                  !CSharpHlsVariantPin.SameLocator(expectedDesign.RamRetentionLocator, reopened.RamRetentionLocator) ||
                  expectedDesign.PhysicalVariant is not { } variant || reopened.PhysicalVariant != variant ||
                  !string.Equals(reopened.RamBirCheckpointSha256, expectedDesign.RamBirCheckpointSha256,

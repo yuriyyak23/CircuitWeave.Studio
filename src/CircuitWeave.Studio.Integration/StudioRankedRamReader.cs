@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
@@ -14,7 +15,8 @@ public static class StudioRankedRamReader
 
     // Reopen has no live v3 baseline. Check the producer inventory and selected
     // checkpoint against the closed structural types without computing a rank.
-    internal static string ValidatePublishedInventory(JsonElement root)
+    internal static (string Summary, string ParentIntentSha256, StudioRamStructuralReport.Variant Selected,
+        ImmutableArray<StudioRamVariantMetricV1> Metrics) ValidatePublishedInventory(JsonElement root)
     {
         static void Check([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool valid)
         {
@@ -88,7 +90,9 @@ public static class StudioRankedRamReader
             });
         }
         Check(pending.Count == 0);
-        return inventory.ToString();
+        return (inventory.ToString(), intent.IntentSha256(), selected,
+            StudioRamVariantComparisonReaderV1.ProjectMetrics(
+                rows.Single(row => row.Selection == selected.Selection), objectives));
     }
 
     private static readonly string[] Objectives = ["hwirNodes", "operations", "registers", "muxes",

@@ -157,9 +157,15 @@ public static class StudioJson
     private static void ValidateGraphShape(JsonElement root,
         CancellationToken cancellationToken)
     {
-        Fields(root, ["schemaVersion", "snapshotId", "topModuleId", "title", "nodes", "edges"],
+        string version = RequiredString(root, "schemaVersion", 64);
+        bool hierarchy = version == StudioContractVersions.GraphV2;
+        if (!hierarchy && version != StudioContractVersions.Graph)
+            throw new JsonException("Unsupported graph schema.");
+        Fields(root, hierarchy
+                ? ["schemaVersion", "snapshotId", "topModuleId", "title", "nodes", "edges", "hierarchy"]
+                : ["schemaVersion", "snapshotId", "topModuleId", "title", "nodes", "edges"],
             ["provenance", "trust", "notice"], "graph");
-        Version(root, StudioContractVersions.Graph);
+        if (hierarchy) ValidateHierarchyShape(root.GetProperty("hierarchy"), cancellationToken);
         RequiredString(root, "snapshotId", 256);
         RequiredString(root, "topModuleId", 256);
         RequiredString(root, "title", 4096);
@@ -225,6 +231,47 @@ public static class StudioJson
             RequiredString(edge, "kind", 64);
             CheckEnum<StudioGraphEdgeKind>(edge.GetProperty("kind"));
             NullableString(edge, "label", 4096);
+        }
+    }
+
+    private static void ValidateHierarchyShape(JsonElement hierarchy, CancellationToken token)
+    {
+        Fields(hierarchy, ["scope", "topInstancePathId", "instances", "portBindings", "channels"], [], "hierarchy");
+        RequiredString(hierarchy, "scope", 64);
+        RequiredString(hierarchy, "topInstancePathId", 256);
+        foreach (var item in Array(hierarchy, "instances", 4096).EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            Fields(item, ["instancePathId", "moduleId"], ["parentInstancePathId", "instanceId", "ipBindingId"], "hierarchy instance");
+            RequiredString(item, "instancePathId", 256);
+            RequiredString(item, "moduleId", 256);
+            foreach (string field in new[] { "parentInstancePathId", "instanceId", "ipBindingId" })
+                NullableString(item, field, 256);
+        }
+        foreach (var item in Array(hierarchy, "portBindings", 65536).EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            Fields(item, ["parentInstancePathId", "instancePathId", "portId", "parentSignalId", "disposition"],
+                ["direction", "width", "signedness", "fourState", "signalKind"], "hierarchy port");
+            foreach (string field in new[] { "parentInstancePathId", "instancePathId", "portId", "parentSignalId", "disposition" })
+                RequiredString(item, field, 256);
+            foreach (string field in new[] { "direction", "signedness", "signalKind" }) NullableString(item, field, 256);
+            NullableInteger(item, "width", 1, 1_000_000);
+            if (item.TryGetProperty("fourState", out var four) &&
+                four.ValueKind is not (JsonValueKind.Null or JsonValueKind.True or JsonValueKind.False))
+                throw new JsonException("Invalid hierarchy port state.");
+        }
+        foreach (var item in Array(hierarchy, "channels", 65536).EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            Fields(item, ["instancePathId", "logicalNodeId", "validSignalId", "readySignalId", "clockDomain",
+                "payloadWidth", "signedness", "fourState"], [], "hierarchy channel");
+            foreach (string field in new[] { "instancePathId", "logicalNodeId", "validSignalId", "readySignalId", "clockDomain", "signedness" })
+                RequiredString(item, field, 256);
+            NullableInteger(item, "payloadWidth", 1, 1_000_000);
+            if (item.GetProperty("payloadWidth").ValueKind != JsonValueKind.Number ||
+                item.GetProperty("fourState").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new JsonException("Invalid hierarchy channel type.");
         }
     }
 

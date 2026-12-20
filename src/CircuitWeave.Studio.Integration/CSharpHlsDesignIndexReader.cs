@@ -96,6 +96,15 @@ public static class CSharpHlsDesignIndexReader
             return preview ?? root.DesignArtifactId!;
         }
 
+        internal bool HasDefaultRootArtifactPin(string? digest)
+        {
+            RootDto root = _index.Roots.Single(row => row.RootId == _index.DefaultRootId);
+            if (root.DesignArtifactId is null || !EqualDigest(root.DesignArtifactSha256, digest)) return false;
+            StudioArtifactInspection item = Unique(_artifacts, root.DesignArtifactId, StudioArtifactKind.HardwareIr);
+            return item.HasDeclaredDigest && item.Artifact.ByteLength == item.ActualSize &&
+                EqualDigest(item.Artifact.Sha256, digest) && EqualDigest(item.ActualSha256, digest);
+        }
+
         internal StudioCSharpHlsDesignIndex Complete(ReadOnlySpan<byte> locationMapBytes,
             IReadOnlyDictionary<string, string>? sources, IReadOnlyList<StudioRtlPreview>? previews,
             StudioSourceInventory? inventory, IReadOnlyDictionary<string, string> pinnedFiles,

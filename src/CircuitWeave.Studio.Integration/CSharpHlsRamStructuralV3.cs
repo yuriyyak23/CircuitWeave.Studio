@@ -7,6 +7,22 @@ namespace CircuitWeave.Studio.Integration;
 public sealed record StudioRamIntent(ImmutableArray<string> Policies, StudioRamBudget? Budget = null,
     int? MaximumEnabledEdges = null, int? MaximumInitiationInterval = null)
 {
+    public string IntentSha256()
+    {
+        Validate();
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "circuitweave.ram-parent-intent/v1",
+            executionModel = "TransactionFsm",
+            timingUnit = "enabledEdges",
+            requestedSelections = Policies,
+            operatorBudget = Budget is null ? null : new { add = Budget.Add, mul = Budget.Mul },
+            maximumEnabledEdges = MaximumEnabledEdges,
+            maximumInitiationInterval = MaximumInitiationInterval
+        });
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
     public void Validate()
     {
         if (Policies.IsDefaultOrEmpty || Policies.Length is < 4 or > 259 || !Policies.Take(3).SequenceEqual(["dedicated", "add,mul", "mul3"]) || Policies.Distinct(StringComparer.Ordinal).Count() != Policies.Length ||
@@ -98,27 +114,34 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
             r.Variants.Length + r.Rejected.Length == intent.Policies.Length && exitCode == (r.Variants.IsEmpty ? 2 : 0));
         Require(r.Loop.BirSha256 == r.BirSha256 && r.Loop.MaximumIterations > 0 &&
             r.Variants.All(v => v is not null) && r.StructuralRows.All(row => row is not null &&
+                !row.ChannelPools.IsDefault && !row.UnitReservations.IsDefault &&
                 row.ChannelPools.All(p => p is not null) && row.UnitReservations.All(u => u is not null) &&
-                (row.MemoryReservations is null || row.MemoryReservations.Value.All(m => m is not null))) &&
+                (row.MemoryReservations is null || row.MemoryReservations is { IsDefault: false } memory &&
+                    memory.All(m => m is not null))) &&
             r.Rejected.All(item => item is not null));
         StudioRamStructuralReport.ValidateLayout(r.Loop, r.Banks, r.Fields);
-        var pending = intent.Policies.ToHashSet(StringComparer.Ordinal);
+        var pending = intent.Policies.Select((selection, ordinal) => (selection, ordinal))
+            .ToDictionary(item => item.selection, item => item.ordinal, StringComparer.Ordinal);
+        int previous = -1;
         foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
         {
+            previous = ConsumeInOrder(v.Selection, previous);
             ValidateRow(row, r.Loop, r.Banks);
             Require(StudioRamStructuralReport.ValidVariant(v, checkpoint, r.BirSha256) &&
                 v.LogicalMaximumEnabledEdges == r.Loop.MaximumEnabledEdges &&
                 row.Timing.MaximumEnabledEdges == v.PhysicalMaximumEnabledEdges &&
-                pending.Remove(v.Selection) && row.Selection == v.Selection &&
+                row.Selection == v.Selection &&
                 Pin(v.ArchitectureCheckpointSha256) && Pin(v.HwirCheckpointSha256) && Pin(v.HwirSha256) &&
                 v.Metrics == row.Metrics && row.PhysicalOperators is { Add: >= 0, Mul: >= 0 } &&
                 (intent.Budget is null || intent.Budget.Allows(row.PhysicalOperators)) &&
                 (intent.MaximumEnabledEdges is null || row.Timing.MaximumEnabledEdges <= intent.MaximumEnabledEdges) &&
                 (intent.MaximumInitiationInterval is null || row.DeclaredInitiationIntervalCeilingEnabledEdges <= intent.MaximumInitiationInterval));
         }
+        previous = -1;
         foreach (var rejection in r.Rejected)
         {
-            Require(pending.Remove(rejection.Selection) && !string.IsNullOrWhiteSpace(rejection.Reason));
+            previous = ConsumeInOrder(rejection.Selection, previous);
+            Require(!string.IsNullOrWhiteSpace(rejection.Reason));
             Require(rejection.ReasonCode switch
             {
                 "atomicWriteLanesExceeded" => rejection.AtomicWriteDemand is { Required: > 0, Available: > 0 } a && a.Required > a.Available && a.Bank >= 0 &&
@@ -166,6 +189,14 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
             r.Store is { ManifestOpens: >= 0, ManifestBytesRead: >= 0, LocalWrites: >= 0, LocalBytesWritten: >= 0,
                 IntegrityValidations: >= 0, IndexedQueries: >= 0, RetainedReads: >= 0, DiscoveredEntries: >= 0 });
         return r;
+
+        int ConsumeInOrder(string selection, int previousOrdinal)
+        {
+            if (string.IsNullOrEmpty(selection) || !pending.Remove(selection, out int ordinal) ||
+                ordinal <= previousOrdinal)
+                throw new InvalidDataException("RAM v3 selection inventory differs from the approved order.");
+            return ordinal;
+        }
     }
 }
 
@@ -173,6 +204,8 @@ public sealed class StudioRamStructuralCapabilitiesV3
 {
     private StudioRamStructuralCapabilitiesV3() { }
     public ImmutableArray<string> StagedPolicies => Policies;
+    public int MaximumSelections => Contract.GetProperty("maximumPairs").GetInt32() +
+        Contract.GetProperty("baseSelections").GetArrayLength();
     private static readonly ImmutableArray<string> Policies = (from ports in Enumerable.Range(0, 5)
                         from operation in new[] { "", "reg-add", "reg-sub", "reg-mul", "reg-add,mul" }
                         where ports != 0 || operation.Length != 0

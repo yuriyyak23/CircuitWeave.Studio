@@ -22,6 +22,28 @@ internal sealed record ObjectInspectorProps(
 
 internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
 {
+    private sealed record HierarchyProps(string Status, string[] Rows, int Total);
+    private sealed class HierarchyDetails : Component<HierarchyProps>
+    {
+        public override Element Render()
+        {
+            const int pageSize = 12;
+            (int offset, Action<int> move) = UseState(0);
+            int start = Math.Clamp(offset, 0, Math.Max(0, Props.Rows.Length - 1));
+            return VStack(4,
+                TextBlock("Published hierarchy · structural only").Bold(),
+                TextBlock(Props.Status).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                ForEach(Props.Rows.Skip(start).Take(pageSize), (row, index) =>
+                    TextBlock(row).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                        .IsTextSelectionEnabled().WithKey("hierarchy:" + (start + index))),
+                Props.Rows.Length > 0 ? TextBlock($"Showing {start + 1}–{Math.Min(start + pageSize, Props.Rows.Length)} of {Props.Total}" +
+                    (Props.Total > Props.Rows.Length ? " · bounded inventory" : "")) : Empty(),
+                Props.Rows.Length > pageSize ? HStack(6,
+                    start > 0 ? Button("Previous", () => move(Math.Max(0, start - pageSize))) : Empty(),
+                    start + pageSize < Props.Rows.Length ? Button("Next", () => move(start + pageSize)) : Empty()) : Empty());
+        }
+    }
+
     private sealed record GraphRequest(StudioWorkspaceSession Session, long Revision, string NodeId);
     private sealed record GraphResult(GraphRequest Request, ObjectInspectorProjection.Facts? Facts,
         ExactSourceTarget? Association, ExactSourceTarget? Definition, string? Error);
@@ -346,6 +368,11 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         TextBlock("HWIR domain digest: " +
                             UiSafetyPolicy.Preview(graphSnapshot?.Provenance?.HwirDigest, 90))
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                        facts.HierarchyStatus is { } hierarchyStatus
+                            ? Microsoft.UI.Reactor.Factories.Component<HierarchyDetails, HierarchyProps>(
+                                new(hierarchyStatus, facts.HierarchyRows, facts.HierarchyRowCount))
+                                .WithKey("hierarchy:" + revision + ":" + node.Id)
+                            : Empty(),
                         TextBlock("Source metadata").Bold(),
                         TextBlock(current?.Definition is { } definition
                             ? "F12 Exact available: " + UiSafetyPolicy.Preview(definition.RelativePath, 90) +

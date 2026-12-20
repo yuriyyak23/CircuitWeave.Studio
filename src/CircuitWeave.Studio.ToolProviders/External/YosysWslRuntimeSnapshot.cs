@@ -70,11 +70,14 @@ public sealed class YosysWslRuntimeSnapshot
     }
 
     public static string ComputeIdentity(IReadOnlyDictionary<string, string> files)
+        => Convert.ToHexString(SHA256.HashData(EncodeInventory(files)));
+
+    internal static byte[] EncodeInventory(IReadOnlyDictionary<string, string> files)
     {
         ArgumentNullException.ThrowIfNull(files);
         string canonical = string.Join('\n', files.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + ":" + x.Value.ToUpperInvariant())) + "\n";
-        return Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(canonical)));
+        return Encoding.ASCII.GetBytes(canonical);
     }
 
     public static async Task<YosysWslRuntimeSnapshot> CaptureAsync(

@@ -105,9 +105,13 @@ internal static class HardwareSourceExportDialog
     {
         token.ThrowIfCancellationRequested();
         var rows = run.Variants;
-        var baseline = new ComboBox { Header = "Compare structural estimates against",
-            PlaceholderText = "Optional reference allocation", Visibility = rows.Length > 1 ? Visibility.Visible : Visibility.Collapsed };
-        foreach (var row in rows) baseline.Items.Add(row.Selection);
+        var verifiedRows = run.VerifiedComparison?.Rows ?? [];
+        var baselineNames = run.ReportV3 is null
+            ? rows.Select(row => row.Selection).ToArray()
+            : verifiedRows.Select(row => row.Selection).ToArray();
+        var baseline = new ComboBox { Header = "Compare declared structural metrics against",
+            PlaceholderText = "Optional reference allocation", Visibility = baselineNames.Length > 1 || run.ReportV3 is not null && baselineNames.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+        foreach (var name in baselineNames) baseline.Items.Add(name);
         var choices = new ComboBox { Header = "Feasible selection for exact HWIR resume",
             PlaceholderText = "Select an allocation", Visibility = rows.IsEmpty ? Visibility.Collapsed : Visibility.Visible };
         foreach (var row in rows) choices.Items.Add(row.Selection + (run.Pareto.Selections.Contains(row.Selection) ? " · Pareto" : ""));
@@ -119,7 +123,7 @@ internal static class HardwareSourceExportDialog
             priority.SelectedIndex = 0;
         }
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run) };
+            Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3, run.VerifiedComparison, run.ComparisonIncompleteReason) : RamArchitecturePresentation.DescribeSearch(run) };
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -137,7 +141,28 @@ internal static class HardwareSourceExportDialog
             var selection = rows[choices.SelectedIndex].Selection;
             var metrics = run.StructuralRows.Single(row => row.Selection == selection);
             string comparison = "";
-            if ((uint)baseline.SelectedIndex < (uint)rows.Length && baseline.SelectedIndex != choices.SelectedIndex)
+            if (run.ReportV3 is not null)
+            {
+                var selected = verifiedRows.FirstOrDefault(row => row.Selection == selection);
+                if (selected is null)
+                    comparison = "Checkpoint comparison unavailable · selected allocation is outside the verified prefix. " +
+                        (run.ComparisonIncompleteReason ?? "No verified checkpoint comparison is available.") + "\n";
+                else if ((uint)baseline.SelectedIndex < (uint)verifiedRows.Length &&
+                    baselineNames[baseline.SelectedIndex] != selection)
+                {
+                    var reference = verifiedRows[baseline.SelectedIndex];
+                    var left = selected.StructuralMetrics;
+                    var right = reference.StructuralMetrics;
+                    if (left.Length != right.Length || left.Where((metric, i) =>
+                            metric.Name != right[i].Name || metric.Unit != right[i].Unit).Any())
+                        comparison = "Checkpoint comparison unavailable · metric names or units differ.\n";
+                    else
+                        comparison = $"Selected minus {reference.Selection} · checkpoint-pinned declared structural metrics · physical measurements EvidenceUnavailable\n" +
+                            string.Join(" · ", left.Select((metric, i) =>
+                                $"{metric.Name} {((decimal)metric.Value - right[i].Value).ToString("+0;-0;0", System.Globalization.CultureInfo.InvariantCulture)} {metric.Unit}")) + "\n";
+                }
+            }
+            else if ((uint)baseline.SelectedIndex < (uint)rows.Length && baseline.SelectedIndex != choices.SelectedIndex)
             {
                 var reference = run.StructuralRows.Single(row => row.Selection == rows[baseline.SelectedIndex].Selection);
                 static string Delta(int a, int b) => ((long)a - b).ToString("+0;-0;0", System.Globalization.CultureInfo.InvariantCulture);
@@ -153,6 +178,8 @@ internal static class HardwareSourceExportDialog
                 var intent = CompilerExplorationIntent.RankedRam.ForReview(admitted, first);
                 review = $"{intent.Describe(metrics)}\n{intent.UnavailableReason}\n";
             }
+            if (run.PortLineage?.Mappings.SingleOrDefault(mapping => mapping.SelectionId == selection) is { } mapping)
+                review += RamArchitecturePresentation.DescribePortLineage(mapping);
             details.Text = $"Selected {selection} · exact HWIR {rows[choices.SelectedIndex].HwirSha256}\n" + review + comparison +
                 $"Completion {metrics.Timing.MinimumEnabledEdges}–{metrics.Timing.MaximumEnabledEdges} enabled edges · II ceiling {metrics.DeclaredInitiationIntervalCeilingEnabledEdges}\n" +
                 report;
@@ -200,6 +227,79 @@ internal static class HardwareSourceExportDialog
         var search = new StudioRamSearch(Count(a), Count(b), Count(m), Count(n), true);
         search.Validate(budget);
         return (search, budget);
+    }
+
+    internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop, string? Certificate, string? Format, bool Reused)> SelectSharedWritebackAsync(
+        Window window, string? previousCertificate, string? previousHwir, string? previousRtl, string? previousFormat, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var routes = new RadioButtons { Header = "Saved shared RAM" };
+        routes.Items.Add("Standard RAM resume");
+        routes.Items.Add("Certified shared writeback v3 · HWIR candidate");
+        routes.Items.Add("Certified shared writeback v3 · RTL candidate");
+        routes.Items.Add("Certified full-BIR writeback v4 · HWIR candidate");
+        routes.Items.Add("Certified full-BIR writeback v4 · RTL candidate");
+        routes.SelectedIndex = 0;
+        var certificate = new TextBox
+        {
+            Header = "Optional replay certificate SHA-256",
+            PlaceholderText = "64 lowercase hexadecimal characters",
+            MaxLength = 64,
+            IsEnabled = false
+        };
+        var reuse = new CheckBox
+        {
+            Content = "Reuse the previously observed certificate for this saved record",
+            Visibility = previousCertificate is null ? Visibility.Collapsed : Visibility.Visible,
+            IsEnabled = false
+        };
+        var pins = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = previousCertificate is null ? Visibility.Collapsed : Visibility.Visible,
+            Text = $"Previous {previousFormat} certificate {previousCertificate}\nHWIR {previousHwir}\nRTL {previousRtl ?? "NotRun"}"
+        };
+        var validation = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+            Title = "Choose saved RAM route",
+            Content = new StackPanel { Spacing = 8, Children = { routes, reuse, pins, certificate, validation } },
+            PrimaryButtonText = "Continue",
+            CloseButtonText = "Cancel"
+        };
+        string? SelectedFormat() => routes.SelectedIndex switch
+        {
+            1 or 2 => "ram-writeback-v3",
+            3 or 4 => "ram-writeback-v4",
+            _ => null
+        };
+        void Validate()
+        {
+            reuse.IsEnabled = SelectedFormat() is { } format && format == previousFormat && previousCertificate is not null;
+            if (!reuse.IsEnabled) reuse.IsChecked = false;
+            certificate.IsEnabled = SelectedFormat() is not null && reuse.IsChecked != true;
+            bool valid = !certificate.IsEnabled || certificate.Text.Length == 0 ||
+                certificate.Text.Length == 64 && certificate.Text.All(char.IsAsciiHexDigitLower);
+            validation.Text = valid ? "" : "Enter a canonical lowercase SHA-256 or leave it empty.";
+            dialog.IsPrimaryButtonEnabled = valid;
+        }
+        routes.SelectionChanged += (_, _) => Validate();
+        reuse.Checked += (_, _) => Validate();
+        reuse.Unchecked += (_, _) => Validate();
+        certificate.TextChanged += (_, _) => Validate();
+        Validate();
+        using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
+            return (false, null, null, null, false);
+        CSharpHlsStopStage? stop = routes.SelectedIndex switch
+        {
+            1 or 3 => CSharpHlsStopStage.Hwir,
+            2 or 4 => CSharpHlsStopStage.Rtl,
+            _ => null
+        };
+        return (true, stop, stop is null ? null : reuse.IsChecked == true ? previousCertificate :
+            certificate.Text.Length == 0 ? null : certificate.Text, SelectedFormat(), reuse.IsChecked == true);
     }
 
     internal static async Task<(bool Accepted, string? Policy, StudioRamSearch? Search, StudioRamBudget? Budget, bool Exact, StudioRamIntent? Intent)> SelectRamResumePolicyAsync(
@@ -440,6 +540,7 @@ internal static class HardwareSourceExportDialog
         Button temporalRun = new() { Content = "Review temporal search…", IsEnabled = false };
         CheckBox compareForwarding = new() { Content = "Compare forwarding allocation" };
         CheckBox scalarV2 = new() { Content = "Scalar stage v2 · retain a checkpoint, including BIR" };
+        CheckBox scalarMappingV3 = new() { Content = "Scalar mapping v3 · retain exact source and resource mapping" };
         CheckBox scheduledFile = new() { Content = "Saved v2 file already includes a schedule · use constraints only" };
         CheckBox elastic = new() { Content = "Emit a GlobalStall wrapper · RTL stop only" };
         ComboBox elasticMode = new() { Header = "Elastic checkpoint", Items =
@@ -603,6 +704,15 @@ internal static class HardwareSourceExportDialog
             elasticMode.Visibility = elastic.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             elasticMode.IsEnabled = elastic.IsEnabled;
             scalarV2.IsEnabled = !busy && coreHlsProfileFilesPresent && stage is not null && elastic.IsChecked != true;
+            bool mappingAvailable = scalarV2.IsChecked == true && elastic.IsChecked != true &&
+                stage is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl;
+            if (!mappingAvailable && scalarMappingV3.IsChecked == true) scalarMappingV3.IsChecked = false;
+            scalarMappingV3.IsEnabled = !busy && coreHlsProfileFilesPresent && mappingAvailable;
+            if (scalarMappingV3.IsChecked == true)
+            {
+                compareForwarding.IsChecked = false;
+                compareForwarding.IsEnabled = false;
+            }
             wrapper.Visibility = outputStages.Visibility = elastic.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             wrapper.IsEnabled = outputStages.IsEnabled = elastic.IsEnabled;
             saveCoreCheckpoint.IsEnabled = !busy && lastCoreStage is { CheckpointBytes: not null, CheckpointSha256: not null };
@@ -885,7 +995,7 @@ internal static class HardwareSourceExportDialog
                 if (resumeCoreStage.IsChecked != true) return scheduled;
             }
             else if (stage is not null && scalarV2.IsChecked == true)
-                scheduled = scheduled with { ScalarV2 = true };
+                scheduled = scheduled with { ScalarV2 = true, ScalarMappingV3 = scalarMappingV3.IsChecked == true };
             bool retainInput = scheduled.ScalarV2 || scheduled.Elastic?.Persistent == true;
             if ((retainInput || stage is null or CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) &&
                 resumeCoreStage.IsChecked == true)
@@ -1025,6 +1135,7 @@ internal static class HardwareSourceExportDialog
                 summary += $"\nProbe elastic-v{(topology.Persistent ? 2 : 1)} · GlobalStall · {topology.WrapperModule} · {topology.OutputStages} output stages · CandidateOnly. No fallback." +
                     (topology.ReplaySha256 is { } address ? $"\nReplay {address}\nRTL parent {scheduled.ElasticParent?.Sha256}" : "");
             if (scheduled.ScalarV2) summary += "\nProbe scalar-stage-v2 · retain checkpoint · no fallback.";
+            if (scheduled.ScalarMappingV3) summary += "\nScalar mapping v3 · exact mapping required.";
             return summary;
         }
 
@@ -1071,6 +1182,14 @@ internal static class HardwareSourceExportDialog
             {
                 details.Add($"Fixed bindings {bindings.Sha256} · {bindings.EnabledEdges} enabled edges · II {bindings.InitiationInterval} enabled edges · {bindings.Registers} forwarding registers · dedicated forwarding {bindings.DedicatedForwarding}");
                 details.Add($"{bindings.Operations.Count} physical bindings · see schedule assignments and physical bindings.");
+            }
+            if (result.FixedMapping is { } mapping)
+            {
+                details.Add($"Fixed mapping {mapping.Sha256} · {mapping.Rows.Count} rows · certificate {mapping.CertificateSha256}");
+                details.Add($"Mapping request {mapping.RequestSha256} · snapshot {mapping.SnapshotSha256} · BIR {mapping.BirSha256}");
+                foreach (var row in mapping.Rows.Take(32))
+                    details.Add($"{row.InstancePathId} · {row.LogicalNodeId} · {row.FileId}[{row.SpanStart}+{row.SpanLength}] · {row.PhysicalResourceId} {row.PortId} · backing {row.BackingId} · version {row.MemoryVersionId} · selection {row.SelectionId} · {row.TimingUnit} {row.StartCycle} · latency {row.LatencyCycles} · occupancy {row.OccupancyCycles} · issue interval {row.IssueIntervalCycles}");
+                if (mapping.Rows.Count > 32) details.Add("Additional mapping rows omitted from this view.");
             }
             if (result.HwirSha256 is { } hwir) details.Add("HWIR SHA-256 " + hwir);
             if (result.RtlSha256 is { } rtl) details.Add("RTL SHA-256 " + rtl);
@@ -1590,6 +1709,8 @@ internal static class HardwareSourceExportDialog
         elastic.Checked += (_, _) => UpdateExportState();
         scalarV2.Checked += (_, _) => UpdateExportState();
         scalarV2.Unchecked += (_, _) => UpdateExportState();
+        scalarMappingV3.Checked += (_, _) => UpdateExportState();
+        scalarMappingV3.Unchecked += (_, _) => UpdateExportState();
         elastic.Unchecked += (_, _) => UpdateExportState();
         resumeCoreStage.Unchecked += (_, _) => UpdateExportState();
         useSchedule.Checked += (_, _) => UpdateExportState();
@@ -2139,7 +2260,7 @@ internal static class HardwareSourceExportDialog
                     actionToken.ThrowIfCancellationRequested();
                     if (Retired()) return;
                     if (run is null) { coreStageActivity.Text = "RAM · Cancelled before execution"; return; }
-                    structuralText.Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3) : RamArchitecturePresentation.DescribeSearch(run);
+                    structuralText.Text = run.ReportV3 is { } v3 ? RamArchitecturePresentation.DescribeSearchV3(v3, run.VerifiedComparison, run.ComparisonIncompleteReason) : RamArchitecturePresentation.DescribeSearch(run);
                     structuralPanel.Visibility = Visibility.Visible;
                     structuralPanel.IsExpanded = true;
                     coreStageActivity.Text = $"RAM · {run.SearchStatus} · HWIR search · Publication NotRun";
@@ -2162,9 +2283,17 @@ internal static class HardwareSourceExportDialog
                     }
                     else
                     {
-                        if (run.SelectedPlan?.Row is not { } selected) return;
+                        if (run.SelectedPlan is not { } selectedPlan) return;
+                        var selected = selectedPlan.Row;
                         intent = run.Resume(checkpoint!);
                         allocation = $"{selected.Selection} · exact selected HWIR · separate RTL publication approval\nArchitecture {selected.ArchitectureCheckpointSha256}\nHWIR checkpoint {selected.HwirCheckpointSha256}\nHWIR {selected.HwirSha256}";
+                        if (selectedPlan.PinnedComparison is { } comparison)
+                        {
+                            var comparisonRow = comparison.Rows.Single();
+                            string pins = $"Pinned candidate {comparisonRow.Selection} · {comparison.Status}\nRAM search constraints SHA-256 {comparisonRow.ConstraintsSha256}\nTarget measurements · {comparison.TargetMeasurements}";
+                            structuralText.Text += "\n\n" + pins;
+                            allocation += "\n" + pins;
+                        }
                     }
                 }
                 var outcome = await CSharpHlsBuildCoordinator.RunMemoryAsync(producer, host, request, intent, Approve, actionToken, requestedMode, captureReceipt);
@@ -3015,6 +3144,7 @@ internal static class HardwareSourceExportDialog
         controls.Children.Add(scalarResumeStatus);
         controls.Children.Add(compareForwarding);
         controls.Children.Add(scalarV2);
+        controls.Children.Add(scalarMappingV3);
         controls.Children.Add(scheduledFile);
         controls.Children.Add(elastic);
         controls.Children.Add(elasticMode);

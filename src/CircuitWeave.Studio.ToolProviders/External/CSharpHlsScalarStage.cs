@@ -86,13 +86,16 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         string checkpoint = Pin("checkpointSha256");
         Require(!row.GetProperty("partialHwir").GetBoolean(), "A partial stage cannot be a completed candidate.");
         var plan = parsed.ReadBindings(keys);
+        bool mappingV3 = preview.Schedule?.ScalarMappingV3 == true;
+        var mapping = parsed.ReadMapping(keys, mappingV3,
+            mappingV3 ? ReadApprovedRoots(preview) : []);
         return new(stage, parsed.Invocation, parsed.RequestSha256, parsed.SnapshotSha256, Pin("semanticId"),
             Pin("birId"), architecture, Optional("hwirSha256", stage is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl),
             Optional("rtlSha256", stage == CSharpHlsStopStage.Rtl),
             stdout, nonce)
         {
             CheckpointSha256 = checkpoint, StageKeys = keys, ScheduleInputSha256 = preview.ScheduleSha256,
-            FixedBindings = plan, ForwardingRegisters = plan?.Registers, DedicatedForwarding = plan?.DedicatedForwarding ?? false,
+            FixedBindings = plan, FixedMapping = mapping, ForwardingRegisters = plan?.Registers, DedicatedForwarding = plan?.DedicatedForwarding ?? false,
             ProducerRuntimeIdentitySha256 = preview.ProducerIdentitySha256,
             SystemRuntimeIdentitySha256 = preview.SystemIdentitySha256,
             FirtoolRuntimeIdentitySha256 = preview.FirtoolRuntimeIdentitySha256,
@@ -135,7 +138,8 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
             using var doc = JsonDocument.Parse(verified,
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var bindings = doc.RootElement.GetProperty("bindings");
-            Require(keys.Count >= 4 && doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v1") &&
+            Require(keys.Count >= 4 && (doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v1") ||
+                doc.RootElement.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v3")) &&
                 bindings.GetProperty("architectureStageSha256").ValueEquals(keys[2].Sha256) &&
                 bindings.GetProperty("scheduleStageSha256").ValueEquals(keys[3].Sha256) &&
                 Digest(bindings.GetProperty("problemDigest").GetString()), "Unbound fixed operation plan.");
@@ -168,6 +172,86 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         return plan;
     }
 
+    private static IReadOnlyList<FixedMappingSourcePin> ReadApprovedRoots(CSharpHlsProducerRunPreview preview)
+    {
+        var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
+        using var requestDoc = JsonDocument.Parse(preview.RequestBytes, options);
+        var request = requestDoc.RootElement;
+        var companion = request.GetProperty("companion");
+        byte[] payload = companion.GetProperty("base64").GetBytesFromBase64();
+        string? pin = companion.GetProperty("sha256").GetString();
+        Require(payload.Length is > 0 and <= 1024 * 1024 && Digest(pin) &&
+            Convert.ToHexStringLower(SHA256.HashData(payload)) == pin, "Unbound scalar companion.");
+        using var companionDoc = JsonDocument.Parse(payload, options);
+        var set = companionDoc.RootElement;
+        Require(set.GetProperty("schemaVersion").ValueEquals("circuitweave.csharp-hls-companions/v1") &&
+            set.GetProperty("profileId").ValueEquals("hwp-scalar-v1"), "Unsupported scalar companion.");
+        var root = request.GetProperty("root");
+        var intent = request.GetProperty("intent");
+        static bool Same(JsonElement a, JsonElement b, string field) =>
+            a.GetProperty(field).GetString() == b.GetProperty(field).GetString();
+        static bool SameNumber(JsonElement a, JsonElement b, string field) =>
+            a.GetProperty(field).GetInt32() == b.GetProperty(field).GetInt32();
+        var roots = set.GetProperty("roots").EnumerateArray().ToArray();
+        var primary = roots.Where(candidate =>
+            Same(candidate, root, "metadataType") && Same(candidate, root, "member") &&
+            Same(candidate, root, "returnType") && SameNumber(candidate, root, "genericArity") &&
+            candidate.GetProperty("parameterTypes").EnumerateArray().Select(p => p.GetString())
+                .SequenceEqual(root.GetProperty("parameterTypes").EnumerateArray().Select(p => p.GetString()), StringComparer.Ordinal) &&
+            Same(candidate, intent, "moduleName") && Same(candidate, intent, "semanticId") &&
+            SameNumber(candidate, intent, "resultWidth") && Same(candidate, intent, "signedness") &&
+            Same(candidate, intent, "overflow") && SameNumber(candidate, intent, "latencyCycles") &&
+            SameNumber(candidate, intent, "initiationInterval")).ToArray();
+        Require(primary.Length == 1, "Scalar companion does not uniquely match the approved request.");
+        var schedule = preview.Schedule ?? throw new InvalidDataException("Missing approved scalar schedule.");
+        Require(Digest(schedule.Sha256) && Convert.ToHexStringLower(SHA256.HashData(schedule.Bytes.Span)) == schedule.Sha256,
+            "Unbound scalar schedule.");
+        using var scheduleDoc = JsonDocument.Parse(schedule.Bytes, options);
+        var scheduleRoot = scheduleDoc.RootElement;
+        Require(scheduleRoot.GetProperty("requestSha256").ValueEquals(preview.RequestSha256), "Unbound schedule request.");
+        var selected = new List<JsonElement> { primary[0] };
+        if (scheduleRoot.TryGetProperty("additionalResults", out var extra) && extra.ValueKind != JsonValueKind.Null)
+        {
+            Require(extra.ValueKind == JsonValueKind.Array && extra.GetArrayLength() is > 0 and <= 15,
+                "Invalid additional scalar results.");
+            foreach (var output in extra.EnumerateArray())
+            {
+                string? id = output.GetProperty("rootId").GetString();
+                var match = roots.Where(candidate => candidate.GetProperty("rootId").GetString() == id).ToArray();
+                Require(!string.IsNullOrWhiteSpace(id) && match.Length == 1, "Unknown or ambiguous scheduled scalar root.");
+                selected.Add(match[0]);
+            }
+        }
+        var pins = selected.Select(candidate =>
+        {
+            string? id = candidate.GetProperty("rootId").GetString();
+            string? path = candidate.GetProperty("sourcePath").GetString();
+            string? sha = candidate.GetProperty("sourceSha256").GetString()?.ToLowerInvariant();
+            Require(!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(path) && Digest(sha),
+                "Invalid approved scalar source.");
+            return new FixedMappingSourcePin(id!, path!, sha!);
+        }).ToArray();
+        Require(pins.Select(p => p.RootId).Distinct(StringComparer.Ordinal).Count() == pins.Length,
+            "Duplicate scheduled scalar root.");
+        return pins;
+    }
+
+    internal FixedMappingObservation? ReadMapping(IReadOnlyList<CSharpHlsStageKey> keys, bool required,
+        IReadOnlyList<FixedMappingSourcePin> approvedRoots)
+    {
+        if (VerifiedBindings is not { } verified)
+        {
+            Require(!required, "Missing requested fixed mapping.");
+            return null;
+        }
+        using var doc = JsonDocument.Parse(verified,
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var root = doc.RootElement;
+        bool v3 = root.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v3");
+        Require(v3 == required, "Unexpected fixed mapping version.");
+        return v3 ? CSharpHlsScalarMappingV3.Read(root, Result.GetProperty("bindingsSha256").GetString()!,
+            RequestSha256, SnapshotSha256, Result.GetProperty("birId").GetString()!, keys, approvedRoots) : null;
+    }
     // The caller must independently bind producer, snapshot and schedule pins.
     // A stage result never constitutes a publication.
     internal static CSharpHlsScalarStage Read(ReadOnlyMemory<byte> bytes, string requestSha256,

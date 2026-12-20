@@ -141,8 +141,11 @@ internal static class PhysicalExperimentSummary
             Pin("source SHA-256", result.SourceSha256) + Pin("mapped netlist SHA-256", result.NetlistSha256) +
             Pin("Yosys SHA-256", result.YosysSha256) + Pin("Yosys runtime SHA-256", result.YosysRuntimeIdentitySha256) +
             Pin("OpenROAD SHA-256", result.OpenRoadSha256) + Pin("OpenROAD runtime SHA-256", result.OpenRoadRuntimeIdentitySha256) +
+            Pin("Guest distribution selector", result.GuestDistribution) + Pin("OpenROAD runtime lock SHA-256", result.OpenRoadLockSha256) +
             Pin("Liberty SHA-256", result.LibertySha256) + Pin("technology LEF SHA-256", result.TechnologyLefSha256) +
-            Pin("cell LEF SHA-256", result.CellLefSha256) + Pin("metrics SHA-256", result.MetricsSha256) +
+            Pin("cell LEF SHA-256", result.CellLefSha256) + Pin("OpenROAD metrics SHA-256", result.MetricsSha256) +
+            Pin("Yosys statistics SHA-256", result.YosysStatisticsSha256) +
+            Pin("run provenance SHA-256", result.RunProvenanceSha256) +
             " · inserted tapcells=" + (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
             " master=" + (result.TapCellMaster ?? "unavailable") +
             " spacing=" + (result.TapCellDistanceMicrons?.ToString("0.##", CultureInfo.InvariantCulture) ?? "unavailable") +
@@ -210,6 +213,7 @@ internal static class PhysicalExperimentSummary
         Pin("activity VCD SHA-256", result.ActivityVcdSha256) + Pin("activity receipt SHA-256", result.ActivityReceiptSha256) +
         Pin("mapped netlist SHA-256", result.NetlistSha256) + Pin("Liberty SHA-256", result.LibertySha256) +
         Pin("OpenROAD SHA-256", result.OpenRoadSha256) + Pin("runtime identity SHA-256", result.OpenRoadRuntimeIdentitySha256) +
+        Pin("Guest distribution selector", result.GuestDistribution) + Pin("OpenROAD runtime lock SHA-256", result.OpenRoadLockSha256) +
         Pin("OpenROAD script SHA-256", result.PhysicalRecipeSha256) +
         " · inserted tapcells=" + (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
         " master=" + (result.TapCellMaster ?? "unavailable") +
