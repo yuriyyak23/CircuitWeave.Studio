@@ -12,7 +12,8 @@ public sealed record FixedMappingRow(string InstancePathId, string LogicalNodeId
 public sealed record FixedMappingObservation(string Sha256, string RequestSha256, string SnapshotSha256,
     string BirSha256, string CertificateSha256, IReadOnlyList<FixedMappingRow> Rows);
 
-internal sealed record FixedMappingSourcePin(string RootId, string FileId, string SourceSha256);
+internal sealed record FixedMappingSourcePin(string RootId, string FileId, string SourceSha256,
+    int DeclarationStart, int DeclarationEnd);
 
 internal static class CSharpHlsScalarMappingV3
 {
@@ -134,8 +135,10 @@ internal static class CSharpHlsScalarMappingV3
                 int lane = unit.GetProperty("instance").GetInt32(), start = issue.GetProperty("startCycle").GetInt32(),
                     latency = unit.GetProperty("resultLatency").GetInt32(), occupancy = unit.GetProperty("occupancy").GetInt32(),
                     interval = unit.GetProperty("issueInterval").GetInt32();
-                Require((expected is null || file == expected.FileId && sourcePin == expected.SourceSha256) &&
-                    span >= 0 && length > 0 && (long)span + length <= int.MaxValue &&
+                long end = (long)span + length;
+                Require((expected is null || file == expected.FileId && sourcePin == expected.SourceSha256 &&
+                    span >= expected.DeclarationStart && end <= expected.DeclarationEnd) &&
+                    span >= 0 && length > 0 && end <= int.MaxValue &&
                     lane >= 0 && lane < unit.GetProperty("capacity").GetInt32() && start >= 0 && latency >= 0 &&
                     occupancy > 0 && interval > 0 && unit.GetProperty("feasible").GetBoolean() &&
                     bound.GetProperty("readyCycle").GetInt64() == (long)start + latency &&

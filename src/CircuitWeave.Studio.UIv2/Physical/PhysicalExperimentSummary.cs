@@ -146,6 +146,7 @@ internal static class PhysicalExperimentSummary
             Pin("cell LEF SHA-256", result.CellLefSha256) + Pin("OpenROAD metrics SHA-256", result.MetricsSha256) +
             Pin("Yosys statistics SHA-256", result.YosysStatisticsSha256) +
             Pin("run provenance SHA-256", result.RunProvenanceSha256) +
+            Pin("execution recipe SHA-256", result.ExecutionRecipeSha256) +
             " · inserted tapcells=" + (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
             " master=" + (result.TapCellMaster ?? "unavailable") +
             " spacing=" + (result.TapCellDistanceMicrons?.ToString("0.##", CultureInfo.InvariantCulture) ?? "unavailable") +

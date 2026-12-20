@@ -107,7 +107,9 @@ internal sealed class AcceptedWorkspaceState
             outcome.Status is not (WorkspaceLoadStatus.Refused or WorkspaceLoadStatus.Cancelled) ||
             (!gate.IsCurrent(ticket) && outcome.Status != WorkspaceLoadStatus.Cancelled))
             return null;
-        bool revalidationRefused = outcome.Status == WorkspaceLoadStatus.Refused &&
+        // Cancellation can arrive after a completed revalidation refusal.
+        // Remember that observation while retaining the accepted bytes.
+        bool revalidationRefused =
             Path is { } current && outcome.RevalidationPath is { } attempted && SamePath(current, attempted);
         bool observedChange = Session is { } accepted && outcome.ObservedPublication is { } observed &&
             SamePath(accepted.ProjectPath, observed.ProjectPath) && WorkspaceLoadResult.PublicationBytesDiffer(accepted, observed);

@@ -19,6 +19,7 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
     public string? ObservedManifestSha256 { get; internal init; }
     public CSharpHlsStageCheckpoint? PartialScalarHwir { get; internal init; }
     public StudioRamWritebackStage? PartialRamWriteback { get; internal init; }
+    public StudioRamSearchPrefixV1? PartialRamSearch { get; internal init; }
     public IReadOnlyList<CSharpHlsPartialRamStage> RetainedStages { get; internal init; } = [];
 }
 
@@ -79,13 +80,17 @@ internal sealed record CSharpHlsRamWritebackInput(CSharpHlsStopStage Stop, strin
 {
     internal string? HwirSha256 { get; init; }
     internal StudioRamAllocation? SharedAllocation { get; init; }
+    internal StudioRamAllocation? DedicatedAllocation { get; init; }
+    internal System.Collections.Immutable.ImmutableDictionary<string, string>? ParentLatchImages { get; init; }
     internal (int Header, int Latch)? SharedPhases { get; init; }
     internal System.Collections.Immutable.ImmutableArray<string> SharedRegisters { get; init; }
     internal System.Collections.Immutable.ImmutableHashSet<(int Bank, int Phase)>? SharedBankImages { get; init; }
     internal bool FullBirSchedule { get; init; }
     internal System.Collections.Immutable.ImmutableHashSet<(int Phase, int Order)>? BirOperations { get; init; }
-    internal string Format => FullBirSchedule ? "ram-writeback-v4" : SharedAllocation is not null ? "ram-writeback-v3" :
+    internal string Format => DedicatedAllocation is not null ? "ram-writeback-v5" :
+        FullBirSchedule ? "ram-writeback-v4" : SharedAllocation is not null ? "ram-writeback-v3" :
         BirBoundSchedule ? "ram-writeback-v2" : "ram-writeback-v1";
+    internal string ReplayHwirVersion => DedicatedAllocation is not null ? "v3" : FullBirSchedule ? "v2" : "v1";
 }
 public sealed record CSharpHlsProducerRunPreviewRamIntent(bool StopAfterBir, bool RetainBir, string? SharedOpcode,
     StudioRamSearch? Search, StudioRamBudget? Budget)
@@ -142,6 +147,7 @@ public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string
     public bool EnableStageCheckpoints { get; init; }
     public string? SourceSnapshotSha256 { get; init; }
     public string RamStructuralFormat { get; init; } = StudioRamStructuralCapabilities.V2;
+    public bool UseInterruptedRamPrefix { get; init; }
     public string? StudioGraphFormat { get; init; }
     public string? CaptureRuntimeDirectory { get; init; }
     public string? CaptureRuntimeLockFilePath { get; init; }
@@ -173,6 +179,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
     public string? GeneratorAttestationPublicKeySha256 { get; init; }
     public string? GeneratorAttestationKeyId { get; init; }
     public string RamStructuralFormat { get; init; } = StudioRamStructuralCapabilities.V2;
+    public bool UseInterruptedRamPrefix { get; init; }
     public string? StudioGraphFormat { get; init; }
     public string? CaptureRuntimeDirectory { get; init; }
     public string? CaptureRuntimeLockFilePath { get; init; }
@@ -201,7 +208,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         string[] generatorRouteNames = ["generatorRouteProfilePath", "generatorRouteProfileSha256"];
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
-            if (property.Name is not ("ramStructuralFormat" or "studioGraphFormat") && !names.Contains(property.Name, StringComparer.Ordinal) &&
+            if (property.Name is not ("ramStructuralFormat" or "studioGraphFormat" or "useInterruptedRamPrefix") && !names.Contains(property.Name, StringComparer.Ordinal) &&
                 !optionalTrustNames.Contains(property.Name, StringComparer.Ordinal) &&
                 !captureRuntimeNames.Contains(property.Name, StringComparer.Ordinal) &&
                 !generatorRouteNames.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
@@ -227,6 +234,13 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
             string requestedFormat = Value("studioGraphFormat");
             _ = StudioStructuralGraphCapability.FormatForSchema(requestedFormat);
             profile = profile with { StudioGraphFormat = requestedFormat };
+        }
+        if (seen.Contains("useInterruptedRamPrefix"))
+        {
+            var value = root.GetProperty("useInterruptedRamPrefix");
+            if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidDataException("Local C# HLS interrupted RAM prefix option must be boolean.");
+            profile = profile with { UseInterruptedRamPrefix = value.GetBoolean() };
         }
         // Validate the schema's field groups before opening any referenced profile.
         bool hasCapture = captureRuntimeNames.All(seen.Contains);
@@ -330,6 +344,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
     {
         SourceSnapshotSha256 = SourceSnapshotSha256,
         RamStructuralFormat = RamStructuralFormat,
+        UseInterruptedRamPrefix = UseInterruptedRamPrefix,
         StudioGraphFormat = StudioGraphFormat,
         FirtoolRuntimeDirectory = FirtoolRuntimeDirectory,
         FirtoolRuntimeLockPath = FirtoolRuntimeLockPath,
@@ -719,17 +734,24 @@ public static partial class CSharpHlsProducerHost
             if (memoryBir.Writeback is { } writebackInput &&
                 (memoryBir is not { SavedPlan: { } writebackParent, SelectedPlan: null,
                     Search: null, Intent: null, RankedPriorities: null, PublishRanking: false } ||
-                 writebackInput.FullBirSchedule &&
-                    (writebackInput.SharedAllocation is null || writebackInput.BirOperations is not { IsEmpty: false }) ||
+                 writebackInput.FullBirSchedule && writebackInput.BirOperations is not { IsEmpty: false } ||
+                 writebackInput.FullBirSchedule && writebackInput.SharedAllocation is null && writebackInput.DedicatedAllocation is null ||
+                 writebackInput.DedicatedAllocation is { } dedicated &&
+                    (!writebackInput.FullBirSchedule || writebackInput.SharedAllocation is not null ||
+                     dedicated.Opcode is not null || dedicated.Units.Count != 0 ||
+                     writebackInput.ParentLatchImages is not { IsEmpty: false } ||
+                     dedicated.BirSha256 != writebackParent.Metrics.BirSha256) ||
+                 (writebackInput.SharedAllocation is not null || writebackInput.DedicatedAllocation is not null) &&
+                    (writebackInput.SharedPhases is null || writebackInput.SharedRegisters.IsDefaultOrEmpty ||
+                     writebackInput.SharedBankImages is not { IsEmpty: false }) ||
                  writebackInput.HwirSha256 is { } hwirPin &&
-                    (writebackInput.SharedAllocation is null || writebackInput.CertificateSha256 is null ||
+                    (writebackInput.SharedAllocation is null && writebackInput.DedicatedAllocation is null ||
+                     writebackInput.CertificateSha256 is null ||
                      hwirPin.Length != 64 || !hwirPin.All(char.IsAsciiHexDigitLower)) ||
                  (writebackInput.SharedAllocation is { } shared
                     ? !IsSharedWritebackSelection(memoryBir.SharedOpcode) || memoryBir.SharedOpcode != shared.Opcode ||
                       shared.BirSha256 != writebackParent.Metrics.BirSha256 ||
-                      writebackParent.Metrics.SharedOpcode != shared.Opcode ||
-                      writebackInput.SharedPhases is null || writebackInput.SharedRegisters.IsDefaultOrEmpty ||
-                      writebackInput.SharedBankImages is not { IsEmpty: false }
+                      writebackParent.Metrics.SharedOpcode != shared.Opcode
                     : memoryBir.SharedOpcode is not null || writebackParent.Selection is not (null or "dedicated") ||
                       writebackParent.Metrics.SharedOpcode is not null)))
                 throw new InvalidDataException("Certified writeback requires one exact saved RAM plan matching its mode.");
@@ -750,6 +772,10 @@ public static partial class CSharpHlsProducerHost
                 if (profile.RamStructuralFormat is not ("ram-structural-v3" or "ram-structural-v4") || memoryBir.Search is not null || memoryBir.Budget is not null ||
                     memoryBir.StopAfterBir || memoryBir.RetainBir || memoryBir.SharedOpcode is not null || memoryBir.ResumeCheckpoint is null)
                     throw new InvalidDataException("Explicit RAM intent requires v3 and a pinned BIR.");
+                if (profile.UseInterruptedRamPrefix &&
+                    (profile.RamStructuralFormat is not ("ram-structural-v3" or "ram-structural-v4") ||
+                     GetInterruptedRamPrefixBudgetMs(memoryBir.SearchTimeBudget ?? TimeSpan.FromSeconds(300)) <= 0))
+                    throw new InvalidDataException("Interrupted RAM prefixes require a bounded v3/v4 intent with time reserved for verification.");
             }
             if (memoryBir.Search is { } search)
             {
@@ -782,14 +808,14 @@ public static partial class CSharpHlsProducerHost
                 if (!EqualDigest(actual, memoryResume.Sha256))
                     throw new InvalidDataException("Memory BIR checkpoint bytes differ from the selected SHA-256.");
                 string? expectedSnapshot = memoryBir.PhysicalPlan?.SnapshotSha256 ?? memoryBir.RankedBaseline?.SnapshotSha256;
-                bool portLineage = profile.RamStructuralFormat == StudioRamPortLineage.Format &&
+                bool portLineage = (profile.RamStructuralFormat == StudioRamPortLineage.Format || profile.UseInterruptedRamPrefix) &&
                     memoryBir is { Intent: not null, RankedBaseline: null };
                 if (portLineage && expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
                     EqualDigest(origin.RequestSha256, requestSha))
                     expectedSnapshot = origin.SnapshotSha256;
                 var inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot)!;
                 if (portLineage && !inspectedBir.HasBoundSemanticSnapshot)
-                    throw new InvalidDataException("RAM port lineage requires a BIR bound to the saved semantic snapshot.");
+                    throw new InvalidDataException("RAM port lineage or interrupted prefix requires a BIR bound to the saved semantic snapshot.");
                 if (inspectedBir.SemanticSnapshotSha256 is not null)
                 {
                     if (!inspectedBir.HasBoundSemanticSnapshot)
@@ -958,6 +984,8 @@ public static partial class CSharpHlsProducerHost
                 if (profile.RamStructuralFormat == "ram-structural-v4")
                     previewDigest = HashText($"{previewDigest}\nram-structural-v4\ncircuitweave.ram-structural-capabilities/v4");
                 previewDigest = HashText($"{previewDigest}\n{contract.ResultFormat}\n{contract.ContractSha256()}\n{explicitIntent.Argument()}\n{explicitIntent.Budget?.Argument() ?? "unbounded"}\n{explicitIntent.MaximumEnabledEdges}\n{explicitIntent.MaximumInitiationInterval}\n{memoryBir.SearchTimeBudget?.Ticks}");
+                if (profile.UseInterruptedRamPrefix)
+                    previewDigest = HashText($"{previewDigest}\nram-interrupted-prefix-v1\n{GetInterruptedRamPrefixBudgetMs(memoryBir.SearchTimeBudget ?? TimeSpan.FromSeconds(300))}");
                 previewDigest = HashText($"{previewDigest}\nram-parent-intent/v1\n{explicitIntent.IntentSha256()}");
             }
             if (memoryBir.Search is { } ranges)
@@ -1016,7 +1044,7 @@ public static partial class CSharpHlsProducerHost
             {
                 previewDigest = HashText($"{previewDigest}\n{writeback.Format}\n{writeback.Stop}\n{writeback.CertificateSha256}");
                 if (writeback.HwirSha256 is { } hwir)
-                    previewDigest = HashText($"{previewDigest}\n{(writeback.FullBirSchedule ? "ram-writeback-replay-hwir-v2" : "ram-writeback-replay-hwir-v1")}\n{hwir}");
+                    previewDigest = HashText($"{previewDigest}\nram-writeback-replay-hwir-{writeback.ReplayHwirVersion}\n{hwir}");
             }
         }
         if (scheduled?.ElasticParent is { } parentEntry)
@@ -1841,12 +1869,12 @@ public static partial class CSharpHlsProducerHost
             if (useStageStore) writableOutputs.Add(stageStoreWsl);
             if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
             var runner = processRunner ?? new BoundedProcessRunner();
-            Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery) =>
+            Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery, TimeSpan? timeoutOverride = null) =>
                 WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
                 systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, arguments, stageRoot,
                 environment, discovery ? 16384 : preview.ArchitectureSearch || preview.MemoryBir?.Writeback is not null
                     ? 8 * 1024 * 1024 : (preview.StructuralContract?.MaximumBytes ?? MaximumOutputBytesPerStream),
-                discovery ? TimeSpan.FromSeconds(15) : preview.MemoryBir?.SearchTimeBudget ??
+                discovery ? TimeSpan.FromSeconds(15) : timeoutOverride ?? preview.MemoryBir?.SearchTimeBudget ??
                     TimeSpan.FromSeconds(preview.Schedule?.TemporalTimeoutSeconds ?? (preview.MemoryBir?.Intent is null ? 120 : 300)), cancellationToken,
                 memoryLimitBytes: 4L * 1024 * 1024 * 1024,
                 shellLoaderWsl: "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
@@ -1863,6 +1891,7 @@ public static partial class CSharpHlsProducerHost
             StudioRamStructuralCapabilities? negotiated = null;
             StudioRamStructuralCapabilitiesV3? negotiatedV3 = null;
             StudioArchitectureCapabilities.Limits? architectureLimits = null;
+            bool prefixEnabled = preview.Profile.UseInterruptedRamPrefix && preview.MemoryBir?.Intent is not null;
             if (preview.UsesProducerStructuralGraph)
             {
                 string graphSchema = preview.Profile.StudioGraphFormat!;
@@ -1890,14 +1919,16 @@ public static partial class CSharpHlsProducerHost
                 if (response.ExitCode != 0 || response.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "The pinned producer did not advertise certified RAM writeback.");
-                if (writebackCapability.SharedAllocation is not null)
+                if (writebackCapability.DedicatedAllocation is not null)
+                    CSharpHlsRamWritebackReader.ReadDedicatedFullBirCapabilities(response.StandardOutput);
+                else if (writebackCapability.SharedAllocation is not null)
                     CSharpHlsRamWritebackReader.ReadSharedCapabilities(response.StandardOutput, writebackCapability.FullBirSchedule);
                 else CSharpHlsRamWritebackReader.ReadCapabilities(response.StandardOutput, writebackCapability.BirBoundSchedule);
                 if (writebackCapability.HwirSha256 is not null)
                 {
                     var hwirProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                     hwirProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format",
-                        writebackCapability.FullBirSchedule ? "ram-writeback-replay-hwir-v2" : "ram-writeback-replay-hwir-v1"]);
+                        "ram-writeback-replay-hwir-" + writebackCapability.ReplayHwirVersion]);
                     var hwirResponse = await InvokeCoreAsync(hwirProbe, true).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (hwirResponse.ExitCode != 0 || hwirResponse.OutputTruncated)
@@ -1909,8 +1940,8 @@ public static partial class CSharpHlsProducerHost
                             new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
                         var root = json.RootElement;
                         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
-                            root.GetProperty("schema").GetString() != (writebackCapability.FullBirSchedule
-                                ? "circuitweave.ram-writeback-replay-hwir-capabilities/v2" : "circuitweave.ram-writeback-replay-hwir-capabilities/v1") ||
+                            root.GetProperty("schema").GetString() !=
+                                "circuitweave.ram-writeback-replay-hwir-capabilities/" + writebackCapability.ReplayHwirVersion ||
                             root.GetProperty("resultFormat").GetString() != writebackCapability.Format ||
                             root.GetProperty("hwirPin").GetString() != "--writeback-hwir-sha256" ||
                             root.GetProperty("replayPin").GetString() != "--writeback-certificate-sha256" ||
@@ -1980,6 +2011,24 @@ public static partial class CSharpHlsProducerHost
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "Incompatible ranked publication capability. No fallback was attempted.");
                 }
+                probe[^1] = StudioRankedPublication.PointerCasCapabilityFormat;
+                var pointerCas = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (pointerCas.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Pinned Core returned an oversized ranked publication pointer capability.");
+                try
+                {
+                    if (StudioRankedPublication.ReadPointerCasCapability(pointerCas.StandardOutput, pointerCas.ExitCode))
+                        guestArgs.AddRange([StudioRankedPublication.RequireMissingManifestFlag, "true"]);
+                }
+                catch (Exception error) when (error is JsonException or InvalidDataException)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Pinned Core returned an incompatible ranked publication pointer capability.");
+                }
+                if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
+                    throw new InvalidDataException("Ranked publication requires a private empty destination.");
             }
             if (preview.ArchitectureSearch)
             {
@@ -2050,11 +2099,45 @@ public static partial class CSharpHlsProducerHost
                     StudioRamPortLineage.ValidateCapability(lineageCapability.StandardOutput);
                 }
             }
+            if (prefixEnabled)
+            {
+                if (preview.Profile.RamStructuralFormat is not ("ram-structural-v3" or "ram-structural-v4") ||
+                    preview.MemoryBir is not { Intent: { } prefixIntent, ResumeCheckpoint: { } prefixBir } ||
+                    preview.BoundMemorySnapshotSha256 is not { } expectedSnapshot ||
+                    !EqualDigest(InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: expectedSnapshot)!.SemanticSnapshotSha256 ?? "", expectedSnapshot))
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Interrupted RAM prefixes require the original BIR pinned to the approved semantic snapshot.");
+                var prefixProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                prefixProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "ram-structural-prefix-v1"]);
+                var prefixResponse = await InvokeCoreAsync(prefixProbe, true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (prefixResponse.ExitCode != 0 || prefixResponse.OutputTruncated)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Pinned Core did not advertise interrupted RAM prefix support.");
+                try { StudioRamSearchPrefixV1.ValidateCapability(prefixResponse.StandardOutput); }
+                catch (Exception error) when (error is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "Pinned Core advertised an incompatible interrupted RAM prefix contract.", error);
+                }
+            }
             guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
                 ["--ro-bind", inputWsl, "/input", "--bind", outputWsl, "/output"]);
             var searchElapsed = System.Diagnostics.Stopwatch.StartNew();
             ToolProcessResult process;
-            try { process = await InvokeCoreAsync(guestArgs, false).ConfigureAwait(false); }
+            TimeSpan? prefixProcessTimeout = null;
+            if (prefixEnabled)
+            {
+                TimeSpan approvedBudget = preview.MemoryBir!.SearchTimeBudget ?? TimeSpan.FromSeconds(300);
+                int deterministicBudgetMs = GetInterruptedRamPrefixBudgetMs(approvedBudget);
+                int reserveMs = checked((int)Math.Floor(approvedBudget.TotalMilliseconds) - deterministicBudgetMs);
+                if (deterministicBudgetMs <= 0)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
+                        "Approved RAM search time expired during capability negotiation, before candidate search.");
+                guestArgs.AddRange(["--ram-prefix-budget-ms", deterministicBudgetMs.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                prefixProcessTimeout = TimeSpan.FromMilliseconds((long)deterministicBudgetMs + reserveMs);
+            }
+            try { process = await InvokeCoreAsync(guestArgs, false, prefixProcessTimeout).ConfigureAwait(false); }
             catch (TimeoutException ex) when ((preview.ArchitectureSearch || preview.MemoryBir?.Intent is not null) && !cancellationToken.IsCancellationRequested)
             {
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut, "Structural search exceeded the approved host time budget; no candidate was accepted.", ex);
@@ -2065,13 +2148,61 @@ public static partial class CSharpHlsProducerHost
                 ThrowIfCoreRefusal(process.StandardOutput, commitUnknownOnly: true);
                 ThrowIfCoreRefusal(process.StandardError, commitUnknownOnly: true);
             }
-            cancellationToken.ThrowIfCancellationRequested();
+            bool interruptedPrefixResponse = prefixEnabled && (process.ExitCode is 2 or 130) &&
+                process.StandardOutput.Length > 0 && HasRamPrefixSchema(process.StandardOutput);
+            if (!interruptedPrefixResponse) cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
                 throw new InvalidDataException("Core producer exceeded the bounded stdout/stderr capture limit.");
             // CapturedStdoutSha256 hashes the mutable byte array on each access.
             // Freeze the runner's response once before parsing and recording the same bytes.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
             string stdoutSha256 = process.CapturedStdoutSha256;
+            if (interruptedPrefixResponse)
+            {
+                if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
+                    throw new InvalidDataException("Interrupted RAM search wrote a publication.");
+                var prefixInput = preview.MemoryBir!;
+                var prefixBir = prefixInput.ResumeCheckpoint!;
+                string snapshot = preview.BoundMemorySnapshotSha256!;
+                var inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot)!;
+                var prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
+                    snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
+                    prefixInput.Intent!, process.ExitCode);
+                if (prefix.Rows.Length > 0)
+                {
+                    TimeSpan remaining = (preview.MemoryBir.SearchTimeBudget ?? TimeSpan.FromSeconds(300)) - searchElapsed.Elapsed;
+                    if (remaining <= TimeSpan.Zero)
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
+                            "Approved RAM search time expired before interrupted prefix checkpoint verification.");
+                    using var verificationBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    verificationBudget.CancelAfter(remaining);
+                    try
+                    {
+                        foreach (var row in prefix.Rows)
+                        {
+                            verificationBudget.Token.ThrowIfCancellationRequested();
+                            var lineage = await ReadRamLineageAsync(stageStoreRoot, prefix.BirCheckpointSha256,
+                                row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256,
+                                row.Selection == "dedicated" ? null : row.Selection, 64 * 1024 * 1024,
+                                verificationBudget.Token, expectedBir: prefix.BirSha256,
+                                expectedSemanticSnapshot: snapshot).ConfigureAwait(false);
+                            var checkedBir = InspectRamBir(lineage.BirManifest,
+                                expectedSemanticSnapshotSha256: snapshot)!;
+                            if (!EqualDigest(checkedBir.BoundarySha256, prefix.BirSha256))
+                                throw new InvalidDataException("Interrupted RAM prefix checkpoint differs from the pinned BIR.");
+                        }
+                        verificationBudget.Token.ThrowIfCancellationRequested();
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && verificationBudget.IsCancellationRequested)
+                    { throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
+                        "Approved RAM search time expired during interrupted prefix checkpoint verification."); }
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new CSharpHlsHostException(prefix.Status == "Cancelled"
+                        ? CSharpHlsHostFailure.Cancelled : CSharpHlsHostFailure.SearchTimedOut,
+                    $"Interrupted RAM search · {prefix.Status} · {prefix.CompletedSelectionCount} selections completed · {prefix.Rows.Length} checkpoint sets verified · Publication NotRun · Verification NotRun")
+                { PartialRamSearch = prefix };
+            }
             if (process.ExitCode == 2)
             {
                 // Admission can fail before a search report exists. Schema-bearing
@@ -2233,14 +2364,13 @@ public static partial class CSharpHlsProducerHost
             if (process.ExitCode != 0)
             {
                 if (process.ExitCode == 2 &&
-                    preview.MemoryBir is { Writeback: { Stop: CSharpHlsStopStage.Rtl, SharedAllocation: { } allocation } failedWriteback,
+                    preview.MemoryBir is { Writeback: { Stop: CSharpHlsStopStage.Rtl } failedWriteback,
                         PhysicalPlan: { } writebackParent } &&
-                    CSharpHlsRamWritebackReader.TryReadSharedBackendFailure(process.StandardError,
-                        WritebackPins(failedWriteback, writebackParent), allocation, failedWriteback.FullBirSchedule) is { } writebackPartial)
+                    ReadWritebackBackendFailure(failedWriteback, writebackParent) is { } writebackPartial)
                 {
                     if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
                         throw new InvalidDataException("Failed writeback stage wrote a publication.");
-                    RequireSharedWritebackParent(failedWriteback, writebackPartial);
+                    RequireWritebackParent(failedWriteback, writebackPartial);
                     cancellationToken.ThrowIfCancellationRequested();
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.ProcessFailed,
                         "Core RTL backend failed after producing verified writeback stage bytes.")
@@ -2286,15 +2416,26 @@ public static partial class CSharpHlsProducerHost
                     preview.ProducerSourceSnapshotSha256.ToLowerInvariant(), parent.Metrics.BirSha256.ToLowerInvariant(),
                     parent.ArchitectureCheckpointSha256.ToLowerInvariant(), parent.HwirCheckpointSha256.ToLowerInvariant(),
                     parent.HwirSha256.ToLowerInvariant(), input.CertificateSha256, input.Stop.ToString())
-                { BankImages = input.SharedBankImages, BirOperations = input.BirOperations };
-            static void RequireSharedWritebackParent(CSharpHlsRamWritebackInput input, StudioRamWritebackStage observed)
+                { BankImages = input.SharedBankImages, BirOperations = input.BirOperations,
+                    ParentLatchImages = input.ParentLatchImages };
+            StudioRamWritebackStage? ReadWritebackBackendFailure(CSharpHlsRamWritebackInput input, PhysicalRamSelection parent)
+            {
+                var pins = WritebackPins(input, parent);
+                return input.DedicatedAllocation is { } dedicated
+                    ? CSharpHlsRamWritebackReader.TryReadDedicatedFullBirBackendFailure(process.StandardError, pins, dedicated)
+                    : input.SharedAllocation is { } shared
+                        ? CSharpHlsRamWritebackReader.TryReadSharedBackendFailure(process.StandardError, pins, shared, input.FullBirSchedule)
+                        : null;
+            }
+
+            static void RequireWritebackParent(CSharpHlsRamWritebackInput input, StudioRamWritebackStage observed)
             {
                 if (input.HwirSha256 is { } hwir && !string.Equals(hwir, observed.HwirSha256, StringComparison.Ordinal))
-                    throw new InvalidDataException("Shared writeback differs from the approved HWIR replay pin.");
-                if (input.SharedAllocation is not null &&
+                    throw new InvalidDataException("Writeback differs from the approved HWIR replay pin.");
+                if ((input.SharedAllocation is not null || input.DedicatedAllocation is not null) &&
                     (input.SharedPhases != (observed.Plan.HeaderPhase, observed.Plan.LatchPhase) ||
                      !input.SharedRegisters.SequenceEqual(observed.Plan.Registers, StringComparer.Ordinal)))
-                    throw new InvalidDataException("Shared writeback differs from the saved loop or written bank registers.");
+                    throw new InvalidDataException("Writeback differs from the saved loop or written bank registers.");
             }
 
             if (preview.StopAfter is { } requested)
@@ -2305,10 +2446,12 @@ public static partial class CSharpHlsProducerHost
                     ResumeCheckpoint: { } parentBir })
                 {
                     var pins = WritebackPins(writebackStop, parent);
-                    var observed = writebackStop.SharedAllocation is { } shared
+                    var observed = writebackStop.DedicatedAllocation is { } dedicatedWriteback
+                        ? CSharpHlsRamWritebackReader.ReadDedicatedFullBirStage(process.StandardOutput, pins, dedicatedWriteback)
+                        : writebackStop.SharedAllocation is { } shared
                         ? CSharpHlsRamWritebackReader.ReadSharedStage(process.StandardOutput, pins, shared, writebackStop.FullBirSchedule)
                         : CSharpHlsRamWritebackReader.ReadStage(process.StandardOutput, pins, writebackStop.BirBoundSchedule);
-                    RequireSharedWritebackParent(writebackStop, observed);
+                    RequireWritebackParent(writebackStop, observed);
                     var keys = InspectRamBir(parentBir.Bytes, expectedSemanticSnapshotSha256: parent.SnapshotSha256)!.Keys;
                     cancellationToken.ThrowIfCancellationRequested();
                     return (null, new CSharpHlsStageObservation(requested, observed.Invocation, observed.RequestSha256,
@@ -4124,6 +4267,26 @@ public static partial class CSharpHlsProducerHost
         relative.Split('/').All(part => part is not ("." or ".."));
 
     private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private static bool HasRamPrefixSchema(ReadOnlyMemory<byte> bytes)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("schema", out var schema) &&
+                schema.ValueKind == JsonValueKind.String && schema.ValueEquals(StudioRamSearchPrefixV1.ResultSchema);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static int GetInterruptedRamPrefixBudgetMs(TimeSpan approvedBudget)
+    {
+        long total = (long)Math.Floor(approvedBudget.TotalMilliseconds);
+        long reserve = Math.Min(5000, Math.Max(1000, total / 10));
+        long core = total - reserve;
+        return core is > 0 and <= 300000 ? checked((int)core) : 0;
+    }
     private static bool EqualDigest(string left, string right) => left.Length == 64 && right.Length == 64 &&
         CryptographicOperations.FixedTimeEquals(Convert.FromHexString(left), Convert.FromHexString(right));
 

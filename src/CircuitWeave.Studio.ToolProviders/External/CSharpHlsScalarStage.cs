@@ -177,6 +177,10 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
         var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
         using var requestDoc = JsonDocument.Parse(preview.RequestBytes, options);
         var request = requestDoc.RootElement;
+        var sourceRows = request.GetProperty("snapshot").GetProperty("sources");
+        Require(sourceRows.ValueKind == JsonValueKind.Array && sourceRows.GetArrayLength() is >= 1 and <= 2048,
+            "Invalid frozen scalar source inventory.");
+        var decodedSources = new Dictionary<string, (string Sha256, int Utf16Length)>(StringComparer.Ordinal);
         var companion = request.GetProperty("companion");
         byte[] payload = companion.GetProperty("base64").GetBytesFromBase64();
         string? pin = companion.GetProperty("sha256").GetString();
@@ -227,13 +231,41 @@ internal sealed record CSharpHlsScalarStage(string Status, string Stage, Guid In
             string? id = candidate.GetProperty("rootId").GetString();
             string? path = candidate.GetProperty("sourcePath").GetString();
             string? sha = candidate.GetProperty("sourceSha256").GetString()?.ToLowerInvariant();
+            int start = candidate.GetProperty("declarationStart").GetInt32();
+            int length = candidate.GetProperty("declarationLength").GetInt32();
             Require(!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(path) && Digest(sha),
                 "Invalid approved scalar source.");
-            return new FixedMappingSourcePin(id!, path!, sha!);
+            if (!decodedSources.TryGetValue(path!, out var source))
+            {
+                source = DecodePinnedSource(path!, sourceRows);
+                decodedSources.Add(path!, source);
+            }
+            Require(source.Sha256 == sha && start >= 0 && length > 0 && (long)start + length <= source.Utf16Length,
+                "Approved scalar declaration is outside its pinned source.");
+            return new FixedMappingSourcePin(id!, path!, sha!, start, checked(start + length));
         }).ToArray();
         Require(pins.Select(p => p.RootId).Distinct(StringComparer.Ordinal).Count() == pins.Length,
             "Duplicate scheduled scalar root.");
         return pins;
+
+        static (string Sha256, int Utf16Length) DecodePinnedSource(string path, JsonElement rows)
+        {
+            var matches = rows.EnumerateArray().Where(row => row.GetProperty("path").GetString() == path).ToArray();
+            Require(matches.Length == 1, "Approved scalar source is missing or ambiguous in the frozen snapshot.");
+            var row = matches[0];
+            const int maximumBytes = 4 * 1024 * 1024;
+            string? encoded = row.GetProperty("base64").GetString();
+            Require(encoded is { Length: > 0 and <= 4 * ((maximumBytes + 2) / 3) }, "Oversized frozen scalar source.");
+            byte[] bytes = Convert.FromBase64String(encoded!);
+            string? rawPin = row.GetProperty("sha256").GetString()?.ToLowerInvariant();
+            Require(bytes.Length is >= 1 and <= maximumBytes && Digest(rawPin) &&
+                Convert.ToHexStringLower(SHA256.HashData(bytes)) == rawPin, "Frozen scalar source digest mismatch.");
+            // Core strips the UTF-8 signature before giving text to Roslyn.
+            ReadOnlySpan<byte> text = bytes;
+            if (text.Length >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf) text = text[3..];
+            int utf16Length = new UTF8Encoding(false, true).GetCharCount(text);
+            return (Convert.ToHexStringLower(SHA256.HashData(text)), utf16Length);
+        }
     }
 
     internal FixedMappingObservation? ReadMapping(IReadOnlyList<CSharpHlsStageKey> keys, bool required,

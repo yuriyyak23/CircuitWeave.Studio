@@ -47,9 +47,19 @@ internal static class StudioHierarchyValidator
             if (!modules.TryAdd(Text(module, "id"), module)) throw Invalid();
         if (!modules.ContainsKey(top) || graph.TopModuleId != "module:" + top) throw Invalid();
         var graphNodes = graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+        var graphEdges = graph.Edges.ToDictionary(edge => edge.Id, StringComparer.Ordinal);
+        var instanceNodes = new HashSet<string>(StringComparer.Ordinal);
+        var channelNodes = new HashSet<string>(StringComparer.Ordinal);
+        var verifiedEdges = new HashSet<string>(StringComparer.Ordinal);
         void RequireNode(string id, StudioGraphNodeKind? kind = null)
         {
             if (!graphNodes.TryGetValue(id, out var node) || kind is not null && node.Kind != kind) throw Invalid();
+        }
+        void RequireEdge(string id, string from, string to, StudioGraphEdgeKind kind, string? label = null)
+        {
+            if (!graphEdges.TryGetValue(id, out var edge) || edge.FromId != from || edge.ToId != to ||
+                edge.Kind != kind || edge.Label != label) throw Invalid();
+            verifiedEdges.Add(id);
         }
         string topPath = PathId([top]);
         if (hierarchy.TopInstancePathId != topPath) throw Invalid();
@@ -157,11 +167,17 @@ internal static class StudioHierarchyValidator
                     validContract.Direction is not null && readyContract.Direction is not null &&
                     (validContract.Direction, readyContract.Direction) is not (("Input", "Output") or ("Output", "Input")))
                     throw Invalid();
-                RequireNode(Signal(Text(node, "id")), StudioGraphNodeKind.Channel);
-                var channelNode = graphNodes[Signal(Text(node, "id"))];
+                string channelSignal = Signal(channelId), validSignal = Signal(valid), readySignal = Signal(ready);
+                RequireNode(channelSignal, StudioGraphNodeKind.Channel);
+                var channelNode = graphNodes[channelSignal];
                 if (channelNode.Width != type.Width.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
                     channelNode.Properties?.GetValueOrDefault("clockDomain") != Text(node, "clockDomain")) throw Invalid();
-                channels.Add(new(path, Signal(channelId), Signal(valid), Signal(ready),
+                channelNodes.Add(channelSignal);
+                RequireEdge($"ref:{occurrence.Module}:{channelId}:valid", validSignal, channelSignal,
+                    StudioGraphEdgeKind.Protocol, "valid");
+                RequireEdge($"ref:{occurrence.Module}:{channelId}:ready", readySignal, channelSignal,
+                    StudioGraphEdgeKind.Protocol, "ready");
+                channels.Add(new(path, channelSignal, validSignal, readySignal,
                     Text(node, "clockDomain"), type.Width, type.Signedness, type.FourState));
                 CheckRows();
             }
@@ -175,6 +191,9 @@ internal static class StudioHierarchyValidator
                 if ((ip is not null) == exists) throw Invalid();
                 string instanceNodeId = $"instance:{occurrence.Module}:{id}";
                 RequireNode(instanceNodeId, ip is null ? StudioGraphNodeKind.Instance : StudioGraphNodeKind.IpBlock);
+                instanceNodes.Add(instanceNodeId);
+                RequireEdge("owns:" + instanceNodeId, "module:" + occurrence.Module, instanceNodeId,
+                    StudioGraphEdgeKind.Instantiates);
                 var instanceProperties = graphNodes[instanceNodeId].Properties;
                 if (instanceProperties is null || instanceProperties.GetValueOrDefault("targetModule") != target ||
                     instanceProperties.GetValueOrDefault("targetStatus") != (ip is null ? "present" : "external") ||
@@ -187,15 +206,21 @@ internal static class StudioHierarchyValidator
                         !connections.TryAdd(pin.Name, pin.Value.GetString()!)) throw Invalid();
                 if (ip is not null)
                 {
+                    if (instanceProperties.Keys.Count(key => key.StartsWith("externalPort:", StringComparison.Ordinal)) != connections.Count)
+                        throw Invalid();
                     foreach (var (pin, local) in connections)
                     {
-                        bindings.Add(new(path, childPath, pin, Signal(local), "ExternalContractUnavailable",
+                        string signal = Signal(local);
+                        if (instanceProperties.GetValueOrDefault("externalPort:" + pin) != signal) throw Invalid();
+                        bindings.Add(new(path, childPath, pin, signal, "ExternalContractUnavailable",
                             null, null, null, null, null));
                         CheckRows();
                     }
                 }
                 else
                 {
+                    RequireEdge("target:" + instanceNodeId, instanceNodeId, "module:" + target,
+                        StudioGraphEdgeKind.Instantiates);
                     var ports = childModule.GetProperty("ports").EnumerateArray().ToArray();
                     if (ports.Length != connections.Count) throw Invalid();
                     var portNames = new HashSet<string>(StringComparer.Ordinal);
@@ -210,13 +235,27 @@ internal static class StudioHierarchyValidator
                         if (direction == "InOut" || parent.Type != type ||
                             kind is "Clock" or "Reset" && (direction != "Input" || parent.Direction != "Input" || parent.Kind != kind) ||
                             direction == "Output" && parent.Kind is ("Clock" or "Reset")) throw Invalid();
-                        bindings.Add(new(path, childPath, name, Signal(local), "Bound", direction, type.Width,
+                        string signal = Signal(local);
+                        string edgeId = $"pin:{occurrence.Module}:{id}:{name}";
+                        if (direction == "Input")
+                            RequireEdge(edgeId, signal, instanceNodeId, StudioGraphEdgeKind.Data, name);
+                        else
+                            RequireEdge(edgeId, instanceNodeId, signal, StudioGraphEdgeKind.Drives, name);
+                        bindings.Add(new(path, childPath, name, signal, "Bound", direction, type.Width,
                             type.Signedness, type.FourState, kind));
                         CheckRows();
                     }
                 }
                 pending.Push((segments, target, path, id, ip));
             }
+        }
+        foreach (var edge in graph.Edges)
+        {
+            token.ThrowIfCancellationRequested();
+            if ((instanceNodes.Contains(edge.FromId) || instanceNodes.Contains(edge.ToId) ||
+                 edge.Kind == StudioGraphEdgeKind.Protocol &&
+                    (channelNodes.Contains(edge.FromId) || channelNodes.Contains(edge.ToId))) &&
+                !verifiedEdges.Contains(edge.Id)) throw Invalid();
         }
         if (!hierarchy.Instances.SequenceEqual(instances.OrderBy(row => row.InstancePathId, StringComparer.Ordinal)) ||
             !hierarchy.PortBindings.SequenceEqual(bindings.OrderBy(row => row.InstancePathId, StringComparer.Ordinal)

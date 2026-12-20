@@ -12,6 +12,7 @@ public sealed record StudioRamWritebackPins(string RequestSha256, string Snapsho
 {
     public IReadOnlySet<(int Bank, int Phase)>? BankImages { get; init; }
     public IReadOnlySet<(int Phase, int Order)>? BirOperations { get; init; }
+    public IReadOnlyDictionary<string, string>? ParentLatchImages { get; init; }
 }
 
 public sealed record StudioRamWritebackPlan(string BirSha256, string ParentArchitectureSha256,
@@ -54,13 +55,18 @@ public static class CSharpHlsRamWritebackReader
 
     public static void ReadSharedCapabilities(ReadOnlyMemory<byte> bytes) => ReadSharedCapabilities(bytes, false);
 
-    public static void ReadSharedCapabilities(ReadOnlyMemory<byte> bytes, bool fullBir)
+    public static void ReadSharedCapabilities(ReadOnlyMemory<byte> bytes, bool fullBir) =>
+        ReadCapabilitiesCore(bytes, fullBir ? "v4" : "v3", "combinationalShared");
+
+    public static void ReadDedicatedFullBirCapabilities(ReadOnlyMemory<byte> bytes) =>
+        ReadCapabilitiesCore(bytes, "v5", "dedicated");
+
+    private static void ReadCapabilitiesCore(ReadOnlyMemory<byte> bytes, string version, string allocation)
     {
         if (bytes.Length is < 1 or > 4096) throw Invalid();
         var c = JsonSerializer.Deserialize<Capabilities>(bytes.Span, Wire) ?? throw Invalid();
-        string version = fullBir ? "v4" : "v3";
         if (c.Schema != "circuitweave.ram-writeback-capabilities/" + version ||
-            c.ResultSchema != "circuitweave.ram-writeback-stage-result/" + version || c.Allocation != "combinationalShared" ||
+            c.ResultSchema != "circuitweave.ram-writeback-stage-result/" + version || c.Allocation != allocation ||
             c.TimeDomain != "EnabledCycles" || !c.ExactHwirParent ||
             c.Loop != "single-deterministic-body-unconditional-latch" ||
             c.ReplayPin != "--writeback-certificate-sha256" ||
@@ -78,6 +84,13 @@ public static class CSharpHlsRamWritebackReader
         return ReadStageCore(bytes, pins, true, allocation, fullBir: fullBir);
     }
 
+    public static StudioRamWritebackStage ReadDedicatedFullBirStage(ReadOnlyMemory<byte> bytes,
+        StudioRamWritebackPins pins, StudioRamAllocation allocation)
+    {
+        ArgumentNullException.ThrowIfNull(allocation);
+        return ReadStageCore(bytes, pins, true, allocation, fullBir: true, dedicatedFullBir: true);
+    }
+
     // A failed RTL request may retain a certified HWIR candidate. It cannot
     // satisfy the normal stage reader or authorize publication.
     public static StudioRamWritebackStage? TryReadSharedBackendFailure(ReadOnlyMemory<byte> bytes,
@@ -85,7 +98,15 @@ public static class CSharpHlsRamWritebackReader
         TryReadSharedBackendFailure(bytes, pins, allocation, false);
 
     public static StudioRamWritebackStage? TryReadSharedBackendFailure(ReadOnlyMemory<byte> bytes,
-        StudioRamWritebackPins pins, StudioRamAllocation allocation, bool fullBir)
+        StudioRamWritebackPins pins, StudioRamAllocation allocation, bool fullBir) =>
+        TryReadAllocationBackendFailure(bytes, pins, allocation, fullBir, dedicatedFullBir: false);
+
+    public static StudioRamWritebackStage? TryReadDedicatedFullBirBackendFailure(ReadOnlyMemory<byte> bytes,
+        StudioRamWritebackPins pins, StudioRamAllocation allocation) =>
+        TryReadAllocationBackendFailure(bytes, pins, allocation, fullBir: true, dedicatedFullBir: true);
+
+    private static StudioRamWritebackStage? TryReadAllocationBackendFailure(ReadOnlyMemory<byte> bytes,
+        StudioRamWritebackPins pins, StudioRamAllocation allocation, bool fullBir, bool dedicatedFullBir)
     {
         ArgumentNullException.ThrowIfNull(pins);
         ArgumentNullException.ThrowIfNull(allocation);
@@ -97,28 +118,18 @@ public static class CSharpHlsRamWritebackReader
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.String ||
-            schema.GetString() != "circuitweave.ram-writeback-stage-result/" + (fullBir ? "v4" : "v3") ||
+            schema.GetString() != "circuitweave.ram-writeback-stage-result/" + (dedicatedFullBir ? "v5" : fullBir ? "v4" : "v3") ||
             !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String ||
             status.GetString() != "BackendFailed") return null;
         if (pins.Stage != "Rtl") throw Invalid();
-        return ReadStageCore(bytes, pins, true, allocation, backendFailure: true, fullBir: fullBir);
+        return ReadStageCore(bytes, pins, true, allocation, backendFailure: true, fullBir: fullBir,
+            dedicatedFullBir: dedicatedFullBir);
     }
 
     public static void ReadCapabilities(ReadOnlyMemory<byte> bytes) => ReadCapabilities(bytes, false);
 
-    public static void ReadCapabilities(ReadOnlyMemory<byte> bytes, bool birBound)
-    {
-        if (bytes.Length is < 1 or > 4096) throw Invalid();
-        var c = JsonSerializer.Deserialize<Capabilities>(bytes.Span, Wire) ?? throw Invalid();
-        string version = birBound ? "v2" : "v1";
-        if (c.Schema != "circuitweave.ram-writeback-capabilities/" + version ||
-            c.ResultSchema != "circuitweave.ram-writeback-stage-result/" + version || c.Allocation != "dedicated" ||
-            c.TimeDomain != "EnabledCycles" || !c.ExactHwirParent ||
-            c.Loop != "single-deterministic-body-unconditional-latch" ||
-            c.ReplayPin != "--writeback-certificate-sha256" ||
-            c.StopAfter is null || !c.StopAfter.SequenceEqual(["hwir", "rtl"], StringComparer.Ordinal) ||
-            c.Publication != "NotRun" || c.Verification != "NotRun") throw Invalid();
-    }
+    public static void ReadCapabilities(ReadOnlyMemory<byte> bytes, bool birBound) =>
+        ReadCapabilitiesCore(bytes, birBound ? "v2" : "v1", "dedicated");
 
     // Pins must come from the frozen request, retained parent and independently approved replay certificate.
     public static StudioRamWritebackStage ReadStage(ReadOnlyMemory<byte> bytes, StudioRamWritebackPins pins) =>
@@ -128,7 +139,8 @@ public static class CSharpHlsRamWritebackReader
         ReadStageCore(bytes, pins, birBound, null);
 
     private static StudioRamWritebackStage ReadStageCore(ReadOnlyMemory<byte> bytes, StudioRamWritebackPins pins,
-        bool birBound, StudioRamAllocation? allocation, bool backendFailure = false, bool fullBir = false)
+        bool birBound, StudioRamAllocation? allocation, bool backendFailure = false, bool fullBir = false,
+        bool dedicatedFullBir = false)
     {
         ArgumentNullException.ThrowIfNull(pins);
         if (bytes.Length is < 1 or > 8 * 1024 * 1024 ||
@@ -141,21 +153,21 @@ public static class CSharpHlsRamWritebackReader
         StageWire s;
         if (allocation is not null)
         {
-            // Validate duplicate names before removing the v3-only member. Legacy
-            // deserialization remains strict and therefore rejects this member.
+            // Validate duplicate names before removing the allocation selection member.
             using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 20, AllowDuplicateProperties = false });
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
                 !doc.RootElement.TryGetProperty("selection", out var selected) ||
                 selected.ValueKind != JsonValueKind.String)
                 throw Invalid();
             string? selectedPolicy = selected.GetString();
-            if (string.IsNullOrEmpty(selectedPolicy) ||
-                selectedPolicy != allocation.Opcode || !CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(selectedPolicy) ||
-                StudioRamStagedPolicy.Parse(selectedPolicy) is not null || selectedPolicy == "mul3" ||
-                allocation.BirSha256 != pins.BirSha256 || allocation.Units.Count == 0 ||
-                allocation.Units.Any(u => u is null || u.Timing is not null || u.Uses.Count == 0))
+            if (allocation.BirSha256 != pins.BirSha256 || (dedicatedFullBir
+                ? selectedPolicy != "dedicated" || allocation.Opcode is not null || allocation.Units.Count != 0
+                : string.IsNullOrEmpty(selectedPolicy) || selectedPolicy != allocation.Opcode ||
+                  !CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(selectedPolicy) ||
+                  StudioRamStagedPolicy.Parse(selectedPolicy) is not null || selectedPolicy == "mul3" ||
+                  allocation.Units.Count == 0 || allocation.Units.Any(u => u is null || u.Timing is not null || u.Uses.Count == 0)))
                 throw Invalid();
-            selection = selectedPolicy;
+            selection = selectedPolicy!;
             var node = System.Text.Json.Nodes.JsonNode.Parse(bytes.Span)!.AsObject();
             node.Remove("selection");
             s = node.Deserialize<StageWire>(Wire) ?? throw Invalid();
@@ -163,7 +175,7 @@ public static class CSharpHlsRamWritebackReader
         else s = JsonSerializer.Deserialize<StageWire>(bytes.Span, Wire) ?? throw Invalid();
         var p = s.Plan;
         var c = s.Certificate;
-        string version = fullBir ? "v4" : allocation is not null ? "v3" : birBound ? "v2" : "v1";
+        string version = dedicatedFullBir ? "v5" : fullBir ? "v4" : allocation is not null ? "v3" : birBound ? "v2" : "v1";
         if (s.Schema != "circuitweave.ram-writeback-stage-result/" + version ||
             s.Status != (backendFailure ? "BackendFailed" : "CandidateOnly") ||
             s.Stage != (backendFailure ? "Hwir" : pins.Stage) || s.Invocation == Guid.Empty || s.PartialHwir != backendFailure ||
@@ -197,7 +209,10 @@ public static class CSharpHlsRamWritebackReader
             (!backendFailure && pins.Stage == "Rtl" ? s.Rtl is not { Length: > 0 } || !Digest(s.RtlSha256) || Sha(s.Rtl!) != s.RtlSha256
                 : s.Rtl is not null || s.RtlSha256 is not null) ||
             (long)s.Hwir.Length + (s.Rtl?.Length ?? 0) > 5 * 1024 * 1024) throw Invalid();
-        if (birBound && !MatchesBirBoundLowering(s.Hwir, p))
+        if (dedicatedFullBir && (pins.ParentLatchImages is not { } expectedImages ||
+            expectedImages.Count != p.Registers.Length || p.Registers.Any(id => !expectedImages.ContainsKey(id))))
+            throw Invalid();
+        if (birBound && !MatchesBirBoundLowering(s.Hwir, p, dedicatedFullBir ? pins.ParentLatchImages : null))
             throw new InvalidDataException("Writeback HWIR differs from the certified capture and commit wiring.");
         return new(s.Invocation, s.Stage, s.RequestSha256, s.SnapshotSha256, p, s.PlanSha256,
             c, s.CertificateSha256, s.HwirSha256, s.Hwir, s.RtlSha256, s.Rtl)
@@ -294,35 +309,26 @@ public static class CSharpHlsRamWritebackReader
             !blocks.TryGetValue(header.FalseTarget, out var exit) || offsets.ContainsKey(exit.Phase) ||
             operations.Any(op => op.Order < 0 || !offsets.ContainsKey(op.Phase))) return false;
 
-        var expected = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (phase, offset) in offsets)
-            expected.Add(FormattableString.Invariant($"phase:{phase}"), offset);
-        foreach (var (phase, order) in operations)
-            expected.Add(FormattableString.Invariant($"bir:{phase}:{order}"), offsets[phase]);
-        var shared = new List<StudioRamWritebackAssignment>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var assignment in certificate.Schedule.Assignments)
-        {
-            if (assignment is null || string.IsNullOrEmpty(assignment.OperationId) || !seen.Add(assignment.OperationId))
-                return false;
-            if (expected.Remove(assignment.OperationId, out int offset))
-            {
-                if (assignment.StartCycle != offset || assignment.ResourceId is not null ||
-                    assignment.ResourceInstance is not null) return false;
-            }
-            else shared.Add(assignment);
-        }
-        if (expected.Count != 0) return false;
+        var expected = offsets.OrderBy(pair => pair.Value)
+            .Select(pair => new StudioRamWritebackAssignment(FormattableString.Invariant($"phase:{pair.Key}"),
+                pair.Value, null, null))
+            .Concat(operations.OrderBy(operation => offsets[operation.Phase]).ThenBy(operation => operation.Order)
+                .Select(operation => new StudioRamWritebackAssignment(
+                    FormattableString.Invariant($"bir:{operation.Phase}:{operation.Order}"),
+                    offsets[operation.Phase], null, null))).ToArray();
+        var assignments = certificate.Schedule.Assignments;
+        int sharedCount = assignments.Length - expected.Length;
+        if (sharedCount <= 0 || !assignments.AsSpan(sharedCount).SequenceEqual(expected)) return false;
         var sharedCertificate = certificate with
         {
-            Schedule = certificate.Schedule with { Assignments = shared.ToArray() }
+            Schedule = certificate.Schedule with { Assignments = assignments[..sharedCount] }
         };
-        return MatchesSharedPlacement(plan, sharedCertificate, allocation, pins.BankImages);
+        return MatchesSharedPlacement(plan, sharedCertificate, allocation, pins.BankImages, requireCanonicalOrder: true);
     }
 
     private static bool MatchesSharedPlacement(StudioRamWritebackPlan plan,
         StudioRamWritebackCertificate certificate, StudioRamAllocation allocation,
-        IReadOnlySet<(int Bank, int Phase)>? expectedImages)
+        IReadOnlySet<(int Bank, int Phase)>? expectedImages, bool requireCanonicalOrder = false)
     {
         var phases = new Dictionary<int, StudioRamControlPhase>();
         var blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
@@ -377,6 +383,7 @@ public static class CSharpHlsRamWritebackReader
                 if (string.IsNullOrEmpty(unit.Id) || !lanes.TryAdd(unit.Id, (resource, lane++))) return false;
         }
         int issue = 0, periodic = 0;
+        var periodicIssues = requireCanonicalOrder ? new List<string>() : null;
         foreach (var unit in allocation.Units)
             foreach (var use in unit.Uses)
             {
@@ -385,9 +392,10 @@ public static class CSharpHlsRamWritebackReader
                 if (!offsets.TryGetValue(use.Phase, out int offset)) continue;
                 var lane = lanes[unit.Id];
                 if (!Take(id, offset, lane.Resource, lane.Lane)) return false;
+                periodicIssues?.Add(id);
                 periodic++;
             }
-        if (periodic == 0) return false;
+        if (periodic == 0 && allocation.Units.Count != 0) return false;
         var occupied = new HashSet<(string Resource, int Lane, int Cycle)>();
         var demand = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var a in certificate.Schedule.Assignments)
@@ -417,6 +425,20 @@ public static class CSharpHlsRamWritebackReader
                      !phases.ContainsKey(image.Phase)) ||
                  !reads.SetEquals(expectedImages.Where(image => offsets.ContainsKey(image.Phase)))))
             return false;
+        if (periodicIssues is not null)
+        {
+            var bankOperations = new List<string>();
+            for (int bank = 0; bank < allocation.Banks.Count; bank++)
+            {
+                foreach (var (_, phase) in reads.Where(row => row.Bank == bank).OrderBy(row => offsets[row.Phase]))
+                    bankOperations.Add(FormattableString.Invariant($"read:{bank}:{phase}"));
+                if (!banks.Contains(bank)) continue;
+                bankOperations.Add(FormattableString.Invariant($"capture:{bank}"));
+                bankOperations.Add(FormattableString.Invariant($"commit:{bank}"));
+            }
+            if (!certificate.Schedule.Assignments.Select(assignment => assignment.OperationId)
+                .SequenceEqual(bankOperations.Concat(periodicIssues), StringComparer.Ordinal)) return false;
+        }
         int minimum = 1;
         var capacities = allocation.Units.GroupBy(u => (Opcode: u.Opcode ?? allocation.Opcode, u.Width, u.Signed))
             .ToDictionary(g => FormattableString.Invariant($"{g.Key.Opcode}/{g.Key.Width}/{(g.Key.Signed ? "s" : "u")}"),
@@ -435,7 +457,8 @@ public static class CSharpHlsRamWritebackReader
         }
     }
 
-    private static bool MatchesBirBoundLowering(byte[] hwir, StudioRamWritebackPlan plan)
+    private static bool MatchesBirBoundLowering(byte[] hwir, StudioRamWritebackPlan plan,
+        IReadOnlyDictionary<string, string>? parentLatchImages)
     {
         using var document = JsonDocument.Parse(hwir, new JsonDocumentOptions
             { MaxDepth = 32, AllowDuplicateProperties = false });
@@ -474,6 +497,7 @@ public static class CSharpHlsRamWritebackReader
                 !SameField(bank, latch, "enablePolicy") ||
                 Text(data, "nextValue") != captureId || Text(bank, "nextValue") != commitId ||
                 Text(capture, "whenTrue") is not { } latchImage ||
+                parentLatchImages is not null && latchImage != parentLatchImages[bankRegister] ||
                 !IsMux(capture, latchId, latchImage, dataId) ||
                 !IsMux(nodes.GetValueOrDefault(latchImage), latchId, null, visibleId) ||
                 !IsMux(visible, pendingId, dataId, bankRegister) || !IsMux(commit, pendingId, dataId, bankRegister) ||

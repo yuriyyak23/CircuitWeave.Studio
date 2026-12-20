@@ -269,6 +269,12 @@ public static partial class CSharpHlsProducerHost
         public string CompilerGraphSha256 { get; }
         public string? LedgerSha256 { get; internal init; }
         public long? Generation { get; internal init; }
+
+        public static bool SameRevision(ObservedPin? left, ObservedPin? right) =>
+            left is null ? right is null :
+            right is not null && left.ProjectId == right.ProjectId && left.SnapshotSha256 == right.SnapshotSha256 &&
+            left.CaptureSha256 == right.CaptureSha256 && left.CompilerGraphSha256 == right.CompilerGraphSha256 &&
+            left.LedgerSha256 == right.LedgerSha256 && left.Generation == right.Generation;
     }
 
     public sealed class ObservedLease : IDisposable
@@ -560,7 +566,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                         "HB no longer holds the committed project. Reopen with independently approved pins.");
                 confirmed = new(sourceId, current.SnapshotSha256, current.CaptureSha256, current.CompilerGraphSha256)
                     { LedgerSha256 = revision.LedgerSha256, Generation = revision.Generation };
-                requiresReopen = false;
+                // This head was observed after Studio refused delivery.
+                // Only an explicit approved reopen can clear the gate.
                 return true;
             }, token);
 
@@ -695,9 +702,19 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     }
                     catch (CoreHlsPinConflictException conflict)
                     {
+                        var observed = conflict.Current;
+                        var cause = new AggregateException(ex, conflict);
+                        if (!ValidRevision(observed, sourceId, workspace.bridge.WorkspaceTrust))
+                            throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                                "HB could not confirm the project revision after the interrupted advance. Reopen before updating.",
+                                cause);
+                        if (observed == revision)
+                            throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                                "HB still reports the revision used for the update. The proposed advance is unconfirmed. Reopen before updating.",
+                                cause);
                         throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
-                            "HB ledger differs from the proposed advance. Review the current revision.",
-                            new AggregateException(ex, conflict));
+                            "HB reports a different revision after the interrupted advance. Reopen and review the current revision.",
+                            cause);
                     }
                     catch (Exception recoveryError) when (recoveryError is not OutOfMemoryException)
                     {
@@ -755,7 +772,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             CheckRequest(project, saved, token);
             var available = workspace.FindCheckpoints(project, [], token);
             var roots = Keys(saved).Select(key => available.Single(x => x.StageKeySha256 == key)).ToArray();
-            foreach (var root in roots) _ = workspace.OpenCheckpoint(project, root, token);
+            _ = OpenBir(saved, project, roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
+            foreach (var root in roots.Where(x => x.StageKeySha256 != saved.BirCheckpointSha256))
+                _ = workspace.OpenCheckpoint(project, root, token);
             var identity = workspace.Retain(project, Project(saved) + "-" + Guid.NewGuid().ToString("N"), roots, token);
             return new(sourceId, identity.VariantProjectId, identity.RetentionId, project.CaptureSha256,
                 project.SnapshotSha256, project.CompilerGraphSha256,
@@ -782,15 +801,21 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             var receipt = workspace.Rebind(identity, token);
             using var bound = workspace.ReopenVariant(receipt, context(receipt.Source.CaptureSha256, saved.Result.RequestSha256), token);
             CheckVariantRequest(bound, saved, receipt.Source);
-            return OpenBir(saved, identity, receipt.Variant, token);
+            return OpenBir(saved, receipt.Variant,
+                identity.Roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
         }
 
-        private CSharpHlsStageCheckpoint OpenBir(CSharpHlsSavedRamVariant saved, VariantIdentity identity,
-            CoreHlsProjectRetentionV1 project, CancellationToken token)
+        private CSharpHlsStageCheckpoint OpenBir(CSharpHlsSavedRamVariant saved,
+            CoreHlsProjectRetentionV1 project, CoreHlsCompilerStageRootV1 root, CancellationToken token)
         {
-            var bir = workspace.OpenCheckpoint(project, identity.Roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
-            if (CSharpHlsProducerHost.InspectRamBir(bir.Bytes,
-                    expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256)!.BoundarySha256 != saved.Architecture.RamBirSha256)
+            if (!string.Equals(saved.Architecture.SnapshotSha256, saved.Result.CoreSnapshotSha256,
+                    StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Saved RAM architecture differs from the publication snapshot.");
+            var bir = workspace.OpenCheckpoint(project, root, token);
+            var inspected = CSharpHlsProducerHost.InspectRamBir(bir.Bytes,
+                expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256)!;
+            if (!string.Equals(inspected.BoundarySha256, saved.Architecture.RamBirSha256,
+                    StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Authoritative checkpoint differs from the published BIR.");
             return bir;
         }
@@ -804,7 +829,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             var project = receipt.Variant;
             byte[] Open(string? pin) => workspace.OpenCheckpoint(project,
                 identity.Roots.Single(x => x.StageKeySha256 == pin), token).Bytes.ToArray();
-            return (OpenBir(saved, identity, project, token), Open(saved.Architecture.ArchitectureCheckpointSha256),
+            return (OpenBir(saved, project,
+                    identity.Roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token),
+                Open(saved.Architecture.ArchitectureCheckpointSha256),
                 Open(saved.Architecture.HwirCheckpointSha256));
         }
 

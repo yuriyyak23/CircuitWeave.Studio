@@ -167,6 +167,43 @@ internal static class OpenRoadRouteBundleExporter
         int payloadBytes = entries.Sum(entry => entry.Bytes.Length);
         if (payloadBytes > MaximumBundlePayloadBytes)
             throw new InvalidDataException("OpenROAD export bundle exceeds its bounded payload limit.");
+        if (!result.ExecutionRecipeBytes.IsEmpty || result.ExecutionRecipeSha256 is not null ||
+            !result.YosysScriptBytes.IsEmpty || !result.AbcWrapperBytes.IsEmpty)
+        {
+            if (result.ExecutionRecipeSha256 is null || result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is null)
+                throw new InvalidDataException("The mapping recipe requires the completed run provenance.");
+            if (result.ExecutionRecipeBytes.Length is < 1 or > OpenRoadExecutionRecipeV1.MaximumBytes)
+                throw new InvalidDataException("The mapping recipe exceeds its byte limit or is missing.");
+            var recipeBytes = result.ExecutionRecipeBytes.ToArray();
+            var recipe = OpenRoadExecutionRecipeV1.Read(recipeBytes, result.ExecutionRecipeSha256);
+            if (recipe.RunProvenanceSha256 != result.RunProvenanceSha256)
+                throw new InvalidDataException("The mapping recipe belongs to a different OpenROAD run record.");
+            AddCapturedInput(entries, "inputs/yosys-script.ys", result.YosysScriptBytes,
+                recipe.YosysScriptSha256, OpenRoadWslPhysicalRun.MaximumExecutionRecipeInputBytes);
+            AddCapturedInput(entries, "inputs/yosys-abc-wrapper", result.AbcWrapperBytes,
+                recipe.AbcWrapperSha256, OpenRoadWslPhysicalRun.MaximumExecutionRecipeInputBytes);
+            entries.Add(new("reports/openroad-execution-recipe.json", recipeBytes));
+        }
+        if (!result.SourceRtlBytes.IsEmpty || !result.OpenRoadRecipeBytes.IsEmpty)
+        {
+            if (result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is null)
+                throw new InvalidDataException("Captured RTL and Tcl require the completed run provenance.");
+            AddCapturedInput(entries, "inputs/candidate.sv", result.SourceRtlBytes,
+                result.SourceSha256, OpenRoadWslPhysicalRun.MaximumInputBytes);
+            AddCapturedInput(entries, "inputs/place-probe.tcl", result.OpenRoadRecipeBytes,
+                result.PhysicalRecipeSha256, OpenRoadWslPhysicalRun.MaximumOutputArtifactBytes);
+        }
+        if (!result.LibertyBytes.IsEmpty || !result.TechnologyLefBytes.IsEmpty || !result.CellLefBytes.IsEmpty)
+        {
+            if (result.RunProvenanceBytes.IsEmpty || result.RunProvenanceSha256 is null)
+                throw new InvalidDataException("Captured technology files require the completed run provenance.");
+            AddCapturedInput(entries, "inputs/sky130.lib", result.LibertyBytes,
+                result.LibertySha256, OpenRoadWslPhysicalRun.MaximumCollateralBytes);
+            AddCapturedInput(entries, "inputs/technology.lef", result.TechnologyLefBytes,
+                result.TechnologyLefSha256, OpenRoadWslPhysicalRun.MaximumCollateralBytes);
+            AddCapturedInput(entries, "inputs/cells.lef", result.CellLefBytes,
+                result.CellLefSha256, OpenRoadWslPhysicalRun.MaximumCollateralBytes);
+        }
         var receipt = new
         {
             schema = "circuitweave.studio.ui-physical-route-bundle/v1",

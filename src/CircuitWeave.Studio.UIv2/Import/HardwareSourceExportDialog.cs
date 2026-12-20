@@ -229,16 +229,25 @@ internal static class HardwareSourceExportDialog
         return (search, budget);
     }
 
-    internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop, string? Certificate, string? Format, bool Reused)> SelectSharedWritebackAsync(
-        Window window, string? previousCertificate, string? previousHwir, string? previousRtl, string? previousFormat, CancellationToken token)
+    internal static async Task<(bool Accepted, CSharpHlsStopStage? Stop, string? Certificate, string? Format, bool Reused)> SelectSavedWritebackAsync(
+        Window window, bool dedicated, string? previousCertificate, string? previousHwir, string? previousRtl,
+        string? previousFormat, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var routes = new RadioButtons { Header = "Saved shared RAM" };
+        var routes = new RadioButtons { Header = dedicated ? "Saved dedicated RAM" : "Saved shared RAM" };
         routes.Items.Add("Standard RAM resume");
-        routes.Items.Add("Certified shared writeback v3 · HWIR candidate");
-        routes.Items.Add("Certified shared writeback v3 · RTL candidate");
-        routes.Items.Add("Certified full-BIR writeback v4 · HWIR candidate");
-        routes.Items.Add("Certified full-BIR writeback v4 · RTL candidate");
+        if (dedicated)
+        {
+            routes.Items.Add("Certified full-BIR writeback v5 · HWIR candidate");
+            routes.Items.Add("Certified full-BIR writeback v5 · RTL candidate");
+        }
+        else
+        {
+            routes.Items.Add("Certified shared writeback v3 · HWIR candidate");
+            routes.Items.Add("Certified shared writeback v3 · RTL candidate");
+            routes.Items.Add("Certified full-BIR writeback v4 · HWIR candidate");
+            routes.Items.Add("Certified full-BIR writeback v4 · RTL candidate");
+        }
         routes.SelectedIndex = 0;
         var certificate = new TextBox
         {
@@ -270,7 +279,7 @@ internal static class HardwareSourceExportDialog
         };
         string? SelectedFormat() => routes.SelectedIndex switch
         {
-            1 or 2 => "ram-writeback-v3",
+            1 or 2 => dedicated ? "ram-writeback-v5" : "ram-writeback-v3",
             3 or 4 => "ram-writeback-v4",
             _ => null
         };
@@ -406,7 +415,8 @@ internal static class HardwareSourceExportDialog
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
         Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled = null,
-        Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked = null)
+        Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked = null,
+        Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -415,7 +425,8 @@ internal static class HardwareSourceExportDialog
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language, openScheduled, openPacked);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language,
+                openScheduled, openPacked, observeRejectedDelivery);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -454,7 +465,8 @@ internal static class HardwareSourceExportDialog
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
         Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled,
-        Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked)
+        Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked,
+        Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         var dispatcher = window.DispatcherQueue;
@@ -1286,7 +1298,8 @@ internal static class HardwareSourceExportDialog
                 catch (Exception failure) { ReportCleanup(failure); }
                 var current = CSharpHlsProducerHost.LastConfirmedPin ?? projectSnapshot.PreviousPin;
                 string? revisionFailure = null;
-                if (!accepted && current is not null && !ReferenceEquals(prior, current))
+                bool refreshedAfterRejection = false;
+                if (!accepted && current is not null && !CSharpHlsProducerHost.ObservedPin.SameRevision(prior, current))
                 {
                     // The action token can be cancelled after CAS. Read only, with
                     // a separate deadline, after releasing the undelivered lease.
@@ -1295,6 +1308,8 @@ internal static class HardwareSourceExportDialog
                     {
                         await CSharpHlsProducerHost.RefreshAfterRejectedDeliveryAsync(current, recovery.Token);
                         current = CSharpHlsProducerHost.LastConfirmedPin ?? current;
+                        refreshedAfterRejection = true;
+                        observeRejectedDelivery?.Invoke(current);
                     }
                     catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
@@ -1302,15 +1317,15 @@ internal static class HardwareSourceExportDialog
                     }
                 }
                 if (!closed && (revisionFailure is not null || CSharpHlsProducerHost.RequiresProjectReopen ||
-                    current is not null && !ReferenceEquals(prior, current)))
+                    current is not null && !CSharpHlsProducerHost.ObservedPin.SameRevision(prior, current)))
                 {
                     retentionNotice.Visibility = Visibility.Visible;
-                    retentionNotice.Text = revisionFailure ?? (CSharpHlsProducerHost.RequiresProjectReopen
+                    retentionNotice.Text = revisionFailure ?? (CSharpHlsProducerHost.RequiresProjectReopen && !refreshedAfterRejection
                         ? "HB revision unconfirmed. Reopen with independently approved project pins before replay."
                         : $"HB confirmed project {current!.ProjectId} · snapshot {current.SnapshotSha256} · capture {current.CaptureSha256}\n" +
                           $"Ledger {current.LedgerSha256 ?? "EvidenceUnavailable"} · generation {current.Generation?.ToString() ?? "unavailable"}\n" +
                           (accepted ? "Studio accepted the publication." :
-                              "Studio kept the previous workspace. The durable HB pin changed independently."));
+                              "Studio kept the previous workspace. Reopen with independently approved HB project pins before replay."));
                     operationHistory.Add(retentionNotice.Text);
                 }
             }

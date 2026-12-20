@@ -41,6 +41,15 @@ public sealed record OpenRoadWslPhysicalResult(ToolRunStatus Status, string Mess
     public string? OpenRoadLockSha256 { get; init; }
     public ReadOnlyMemory<byte> MappedNetlistBytes { get; internal init; }
     public ReadOnlyMemory<byte> TimingConstraintsBytes { get; internal init; }
+    public ReadOnlyMemory<byte> LibertyBytes { get; internal init; }
+    public ReadOnlyMemory<byte> TechnologyLefBytes { get; internal init; }
+    public ReadOnlyMemory<byte> CellLefBytes { get; internal init; }
+    public ReadOnlyMemory<byte> SourceRtlBytes { get; internal init; }
+    public ReadOnlyMemory<byte> OpenRoadRecipeBytes { get; internal init; }
+    public ReadOnlyMemory<byte> YosysScriptBytes { get; internal init; }
+    public ReadOnlyMemory<byte> AbcWrapperBytes { get; internal init; }
+    public ReadOnlyMemory<byte> ExecutionRecipeBytes { get; internal init; }
+    public string? ExecutionRecipeSha256 { get; internal init; }
     public string? YosysStatisticsJson { get; init; }
     public string? YosysStatisticsSha256 { get; init; }
     public ReadOnlyMemory<byte> RunProvenanceBytes { get; internal init; }
@@ -52,9 +61,11 @@ public sealed record OpenRoadWslPhysicalResult(ToolRunStatus Status, string Mess
 /// <summary>One explicit Yosys-to-OpenROAD experimental placement/routing run from exact accepted RTL bytes.</summary>
 public sealed class OpenRoadWslPhysicalRun
 {
-    private const int MaximumInputBytes = 1024 * 1024;
+    public const int MaximumCollateralBytes = 32 * 1024 * 1024;
+    public const int MaximumInputBytes = 1024 * 1024;
+    public const int MaximumExecutionRecipeInputBytes = 16 * 1024;
     private const int MaximumCapturedBytes = 1024 * 1024;
-    private const int MaximumOutputArtifactBytes = 256 * 1024;
+    public const int MaximumOutputArtifactBytes = 256 * 1024;
     private const int MaximumRoutingDefBytes = 512 * 1024;
     private const long MaximumGuestTmpfsBytes = 64L * 1024 * 1024;
     private const string TapCellMaster = "sky130_fd_sc_hd__tapvpwrvgnd_1";
@@ -62,9 +73,10 @@ public sealed class OpenRoadWslPhysicalRun
     private const string WellContinuityFillerMasters =
         "sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8";
     private const string Loader = "/lib64/ld-linux-x86-64.so.2";
-    private const string StatsMarker = "\nCW_YOSYS_STATS_BEGIN\n";
-    private const string MetricsMarker = "CW_OPENROAD_METRICS_BEGIN\n";
-    private const string TimingMarker = "CW_OPENROAD_TIMING_BEGIN\n";
+    private const string NetlistFrame = "CW_MAPPED_NETLIST_BASE64";
+    private const string StatisticsFrame = "CW_YOSYS_STATS_BASE64";
+    private const string TimingFrame = "CW_OPENROAD_TIMING_BASE64";
+    private const string MetricsFrame = "CW_OPENROAD_METRICS_BASE64";
     private const string ActivityMarker = "CW_OPENROAD_ACTIVITY_BEGIN\n";
     private const string PowerMarker = "CW_OPENROAD_POWER_BEGIN\n";
     private const string RoutingMarker = "CW_OPENROAD_ROUTING_BEGIN\n";
@@ -264,23 +276,21 @@ public sealed class OpenRoadWslPhysicalRun
                 "; synth -top " + topName + " -noabc; dfflibmap -liberty /input/sky130.lib; abc -liberty /input/sky130.lib; clean; " +
                 "tee -q -o /output/statistics.json stat -top " + topName + " -liberty /input/sky130.lib -json; " +
                 "write_verilog -noattr -noexpr /output/mapped.v";
+            string openRoadCommand = yosysLoaderSandbox + " --library-path " + yosysLib +
+                " /runtime/yosys/usr/bin/prlimit --nproc=64 -- " + openRoadLoaderSandbox + " --library-path " +
+                openRoadLib + " /runtime/openroad/usr/bin/openroad -no_init -no_splash -exit -threads 1 ";
             string command = "test -w /tmp && test -w /output || { printf 'CW_TMPFS_WRITE_REFUSED\\n'; exit 125; }; " +
                 "printf 'x' > /tmp/cw-openroad-write-probe || { printf 'CW_TMPFS_CREATE_REFUSED\\n'; exit 125; }; " +
                 "printf 'CW_TMPFS_WRITABLE\\n'; ulimit -v 3670016; ulimit -t 170; ulimit -f 524288; " +
                 yosysLoaderSandbox + " --library-path " + yosysLib + " /runtime/yosys/usr/bin/prlimit --nproc=64 -- " + yosysLoaderSandbox + " --library-path " + yosysLib +
                 " /runtime/yosys/usr/bin/yosys -Q -T -p '" + yosysScript + "' && " +
-                yosysLoaderSandbox + " --library-path " + yosysLib + " /runtime/yosys/usr/bin/prlimit --nproc=64 -- " + openRoadLoaderSandbox + " --library-path " + openRoadLib +
-                " /runtime/openroad/usr/bin/openroad -no_init -no_splash -exit -threads 1 " +
-                "-metrics /output/metrics.json /input/place-probe.tcl && " +
-                "printf 'CW_MAPPED_NETLIST_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/mapped.v; printf 'CW_MAPPED_NETLIST_END\\n'; " +
-                "printf 'CW_YOSYS_STATS_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/statistics.json; printf '\\nCW_YOSYS_STATS_END\\n'; " +
-                "printf 'CW_OPENROAD_METRICS_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/metrics.json; " +
+                "CW_READ_METRICS_ONLY=0 " + openRoadCommand + "-metrics /output/metrics.json /input/place-probe.tcl && " +
+                "CW_READ_METRICS_ONLY=1 " + openRoadCommand + "/input/place-probe.tcl || exit $?; " +
                 "printf '\\nCW_OPENROAD_ROUTING_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/congestion.rpt; " +
                 "printf '\\nCW_OPENROAD_ROUTING_DRC_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/drc.rpt; " +
                 "printf '\\nCW_OPENROAD_ROUTING_COVERAGE_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/coverage.csv; " +
                 "printf '\\nCW_OPENROAD_ROUTING_WIRELENGTH_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/wirelength.rpt; " +
-                "printf '\\nCW_OPENROAD_ROUTED_DEF_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/placed.def; printf '\\nCW_OPENROAD_ROUTED_DEF_END\\n'; " +
-                "printf '\\nCW_OPENROAD_TIMING_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/timing.rpt" +
+                "printf '\\nCW_OPENROAD_ROUTED_DEF_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/placed.def; printf '\\nCW_OPENROAD_ROUTED_DEF_END\\n'" +
                 (activityPath is null ? "" :
                     "; printf '\\nCW_OPENROAD_ACTIVITY_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/activity.rpt" +
                     "; printf '\\nCW_OPENROAD_POWER_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/power.rpt");
@@ -307,45 +317,35 @@ public sealed class OpenRoadWslPhysicalRun
                     Convert.ToHexString(sourceHash));
             }
             string output = process.StdoutText.Replace("\r\n", "\n", StringComparison.Ordinal);
-            const string netlistStart = "CW_MAPPED_NETLIST_BEGIN\n";
-            const string netlistEnd = "CW_MAPPED_NETLIST_END\n";
-            int start = output.IndexOf(netlistStart, StringComparison.Ordinal);
-            int end = start < 0 ? -1 : output.IndexOf(netlistEnd, start + netlistStart.Length, StringComparison.Ordinal);
-            const string statsStart = "CW_YOSYS_STATS_BEGIN\n";
-            const string statsEnd = "\nCW_YOSYS_STATS_END\n";
-            int statsBegin = end < 0 ? -1 : output.IndexOf(statsStart, end + netlistEnd.Length, StringComparison.Ordinal);
-            int statsFinish = statsBegin < 0 ? -1 : output.IndexOf(statsEnd, statsBegin + statsStart.Length, StringComparison.Ordinal);
-            int metricsStart = statsFinish < 0 ? -1 : output.IndexOf(MetricsMarker, statsFinish + statsEnd.Length, StringComparison.Ordinal);
-            int routingStart = metricsStart < 0 ? -1 : output.IndexOf(RoutingMarker, metricsStart + MetricsMarker.Length, StringComparison.Ordinal);
+            int frameEnd = 0;
+            byte[] netlistBytes = ReadGuestArtifact(output, NetlistFrame, ref frameEnd, out int placementLogEnd);
+            byte[] statisticsBytes = ReadGuestArtifact(output, StatisticsFrame, ref frameEnd, out _);
+            byte[] timingReportBytes = ReadGuestArtifact(output, TimingFrame, ref frameEnd, out _);
+            byte[] metricsBytes = ReadGuestArtifact(output, MetricsFrame, ref frameEnd, out _);
+            int routingStart = output.IndexOf(RoutingMarker, frameEnd, StringComparison.Ordinal);
             int routingDrcStart = routingStart < 0 ? -1 : output.IndexOf(RoutingDrcMarker, routingStart + RoutingMarker.Length, StringComparison.Ordinal);
             int routingCoverageStart = routingDrcStart < 0 ? -1 : output.IndexOf(RoutingCoverageMarker, routingDrcStart + RoutingDrcMarker.Length, StringComparison.Ordinal);
             int routingWireLengthStart = routingCoverageStart < 0 ? -1 : output.IndexOf(RoutingWireLengthMarker, routingCoverageStart + RoutingCoverageMarker.Length, StringComparison.Ordinal);
             int routingDefStart = routingWireLengthStart < 0 ? -1 : output.IndexOf(RoutingDefMarker, routingWireLengthStart + RoutingWireLengthMarker.Length, StringComparison.Ordinal);
             int routingDefEnd = routingDefStart < 0 ? -1 : output.IndexOf(RoutingDefEndMarker, routingDefStart + RoutingDefMarker.Length, StringComparison.Ordinal);
-            int timingStart = routingDefEnd < 0 ? -1 : output.IndexOf(TimingMarker, routingDefEnd + RoutingDefEndMarker.Length, StringComparison.Ordinal);
-            int activityStart = activityPath is null ? -1 : output.IndexOf(ActivityMarker, timingStart + TimingMarker.Length, StringComparison.Ordinal);
-            int powerStart = activityPath is null ? -1 : output.IndexOf(PowerMarker, activityStart + ActivityMarker.Length, StringComparison.Ordinal);
-            if (start < 0 || end <= start || statsBegin < 0 || statsFinish <= statsBegin || metricsStart < 0 || routingStart < 0 || routingDrcStart < 0 || routingCoverageStart < 0 || routingWireLengthStart < 0 || routingDefStart < 0 || routingDefEnd <= routingDefStart || timingStart < 0 ||
+            int activityStart = activityPath is null || routingDefEnd < 0 ? -1 :
+                output.IndexOf(ActivityMarker, routingDefEnd + RoutingDefEndMarker.Length, StringComparison.Ordinal);
+            int powerStart = activityStart < 0 ? -1 : output.IndexOf(PowerMarker, activityStart + ActivityMarker.Length, StringComparison.Ordinal);
+            if (routingStart < 0 || routingDrcStart < 0 || routingCoverageStart < 0 || routingWireLengthStart < 0 || routingDefStart < 0 || routingDefEnd <= routingDefStart ||
                 (activityPath is not null && (activityStart < 0 || powerStart < 0)))
-                throw new InvalidDataException($"Isolated Yosys/OpenROAD output markers are missing (netlist={start}/{end}, stats={statsBegin}/{statsFinish}, metrics={metricsStart}, timing={timingStart}, activity={activityStart}, power={powerStart}).");
-            string mapped = output[(start + netlistStart.Length)..end];
-            string stats = output[(statsBegin + statsStart.Length)..statsFinish];
-            string metrics = output[(metricsStart + MetricsMarker.Length)..routingStart].Trim();
+                throw new InvalidDataException("Isolated Yosys/OpenROAD report markers are missing.");
+            var strictUtf8 = new UTF8Encoding(false, true);
+            string mapped = strictUtf8.GetString(netlistBytes);
+            string stats = strictUtf8.GetString(statisticsBytes);
+            string timingReport = strictUtf8.GetString(timingReportBytes);
+            string metrics = strictUtf8.GetString(metricsBytes);
             string routingReport = output[(routingStart + RoutingMarker.Length)..routingDrcStart].Trim();
             string routingDrcReport = output[(routingDrcStart + RoutingDrcMarker.Length)..routingCoverageStart].Trim();
             string routingCoverage = output[(routingCoverageStart + RoutingCoverageMarker.Length)..routingWireLengthStart].Trim();
-            _ = output[(routingWireLengthStart + RoutingWireLengthMarker.Length)..timingStart].Trim();
             string routingDef = output[(routingDefStart + RoutingDefMarker.Length)..routingDefEnd].Trim();
-            string timingReport = output[(timingStart + TimingMarker.Length)..(activityStart >= 0 ? activityStart : output.Length)].Trim();
             string? activityReport = activityStart < 0 ? null : output[(activityStart + ActivityMarker.Length)..powerStart].Trim();
             string? powerReport = powerStart < 0 ? null : output[(powerStart + PowerMarker.Length)..].Trim();
-            byte[] netlistBytes = Encoding.UTF8.GetBytes(mapped);
-            byte[] metricsBytes = Encoding.UTF8.GetBytes(metrics);
-            byte[] statisticsBytes = Encoding.UTF8.GetBytes(stats);
-            if (netlistBytes.Length is < 1 or > MaximumOutputArtifactBytes || metricsBytes.Length is < 1 or > MaximumOutputArtifactBytes ||
-                statisticsBytes.Length is < 1 or > MaximumOutputArtifactBytes ||
-                Encoding.UTF8.GetByteCount(timingReport) is < 1 or > MaximumOutputArtifactBytes ||
-                Encoding.UTF8.GetByteCount(routingDef) is < 1 or > MaximumRoutingDefBytes ||
+            if (Encoding.UTF8.GetByteCount(routingDef) is < 1 or > MaximumRoutingDefBytes ||
                 !routingDef.StartsWith("VERSION", StringComparison.Ordinal) || !routingDef.Contains("END DESIGN", StringComparison.Ordinal))
                 throw new InvalidDataException("OpenROAD experiment outputs are missing or exceed their limit.");
             ValidateMappedNetlist(mapped, topName);
@@ -358,7 +358,7 @@ public sealed class OpenRoadWslPhysicalRun
             foreach (string routeOutput in new[] { routingReport, routingDrcReport, routingCoverage, routingWireLength })
                 if (Encoding.UTF8.GetByteCount(routeOutput) > MaximumOutputArtifactBytes)
                     throw new InvalidDataException("OpenROAD routing report exceeds its per-artifact limit.");
-            (double worstPathSlackNs, string startpoint, string endpoint) = ValidateTimingReport(timingReport);
+            (double worstPathSlackNs, string startpoint, string endpoint) = ValidateTimingReport(timingReport.Trim());
             int? directVcdAnnotatedPinCount = null;
             int? unannotatedCellPinCount = null;
             if (activityPath is not null)
@@ -380,7 +380,7 @@ public sealed class OpenRoadWslPhysicalRun
                 directVcdAnnotatedPinCount = op1Bits + op2Bits + resultBits;
                 unannotatedCellPinCount = unannotatedPins;
             }
-            (int placedCells, int placementFailures, double reportedCoreArea) = ValidatePlacementLog(output[..start] + process.StderrText);
+            (int placedCells, int placementFailures, double reportedCoreArea) = ValidatePlacementLog(output[..placementLogEnd] + process.StderrText);
             if (placedCells != cellCount || placementFailures != 0)
                 throw new InvalidDataException("OpenROAD placement counts/core area do not match the mapped netlist and metrics.");
             double coreArea = reportedCoreArea;
@@ -446,7 +446,7 @@ public sealed class OpenRoadWslPhysicalRun
                 openRoadProfile.TechnologyLefSha256, openRoadProfile.CellLefSha256,
                 metricsSha, metrics, cellArea, coreArea, utilization, cellCount, placedCells, placementFailures,
                 Convert.ToHexString(SHA256.HashData(timingConstraintsBytes)),
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(timingReport))), timingReport,
+                Convert.ToHexString(SHA256.HashData(timingReportBytes)), timingReport,
                 worstPathSlackNs, startpoint, endpoint, expectedActivityVcdSha256, activityReport, powerReport,
                 directVcdAnnotatedPinCount, unannotatedCellPinCount,
                 RoutingReport: routingReport, RoutingReportSha256: Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(routingReport))),
@@ -470,13 +470,36 @@ public sealed class OpenRoadWslPhysicalRun
                 YosysStatisticsJson = stats,
                 YosysStatisticsSha256 = Convert.ToHexString(SHA256.HashData(statisticsBytes))
             };
+            byte[] libertyBytes = await ReadPinnedLeaseAsync(libLease, openRoadProfile.LibertySha256, cancellationToken).ConfigureAwait(false);
+            byte[] technologyLefBytes = await ReadPinnedLeaseAsync(techLease, openRoadProfile.TechnologyLefSha256, cancellationToken).ConfigureAwait(false);
+            byte[] cellLefBytes = await ReadPinnedLeaseAsync(cellLease, openRoadProfile.CellLefSha256, cancellationToken).ConfigureAwait(false);
+            byte[] sourceRtlBytes = await ReadPinnedLeaseAsync(rtlLease, Convert.ToHexString(sourceHash), cancellationToken,
+                MaximumInputBytes).ConfigureAwait(false);
+            byte[] openRoadRecipeBytes = await ReadPinnedLeaseAsync(scriptLease,
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(openRoadScript))), cancellationToken,
+                MaximumOutputArtifactBytes).ConfigureAwait(false);
+            byte[] yosysScriptBytes = Encoding.UTF8.GetBytes(yosysScript);
+            byte[] abcWrapperBytes = await ReadPinnedLeaseAsync(abcWrapperLease,
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(abcWrapper))), cancellationToken,
+                MaximumExecutionRecipeInputBytes).ConfigureAwait(false);
+            if (yosysScriptBytes.Length is < 1 or > MaximumExecutionRecipeInputBytes)
+                throw new InvalidDataException("Yosys mapping recipe exceeds its byte limit.");
             byte[] provenance = EncodeRunProvenance(result);
+            string provenanceSha256 = Convert.ToHexStringLower(SHA256.HashData(provenance));
+            string yosysScriptSha256 = Convert.ToHexStringLower(SHA256.HashData(yosysScriptBytes));
+            string abcWrapperSha256 = Convert.ToHexStringLower(SHA256.HashData(abcWrapperBytes));
+            byte[] executionRecipe = new OpenRoadExecutionRecipeV1(provenanceSha256,
+                yosysScriptSha256, abcWrapperSha256).Encode();
             cancellationToken.ThrowIfCancellationRequested();
             return result with { MappedNetlistBytes = netlistBytes, TimingConstraintsBytes = timingConstraintsBytes,
+                LibertyBytes = libertyBytes, TechnologyLefBytes = technologyLefBytes, CellLefBytes = cellLefBytes,
+                SourceRtlBytes = sourceRtlBytes, OpenRoadRecipeBytes = openRoadRecipeBytes,
+                YosysScriptBytes = yosysScriptBytes, AbcWrapperBytes = abcWrapperBytes,
+                ExecutionRecipeBytes = executionRecipe, ExecutionRecipeSha256 = Convert.ToHexStringLower(SHA256.HashData(executionRecipe)),
                 OpenRoadRuntimeLockBytes = openRoad.LockBytes,
                 YosysRuntimeInventoryBytes = YosysWslRuntimeSnapshot.EncodeInventory(yosys.FileSha256),
                 RunProvenanceBytes = provenance,
-                RunProvenanceSha256 = Convert.ToHexStringLower(SHA256.HashData(provenance)) };
+                RunProvenanceSha256 = provenanceSha256 };
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
@@ -537,7 +560,24 @@ public sealed class OpenRoadWslPhysicalRun
     }
 
     private static string CreateOpenRoadScript(string top, bool includeActivity) =>
+        "proc cw_read_artifact {path} {\n" +
+        "  set file [open $path rb]\n" +
+        "  set bytes [read $file " + (MaximumOutputArtifactBytes + 1).ToString(CultureInfo.InvariantCulture) + "]\n" +
+        "  close $file\n" +
+        "  if {[string length $bytes] < 1 || [string length $bytes] > " +
+        MaximumOutputArtifactBytes.ToString(CultureInfo.InvariantCulture) + "} { error {Guest artifact exceeds its byte limit} }\n" +
+        "  return $bytes\n}\n" +
+        "proc cw_emit_artifact {frame bytes} {\n" +
+        "  puts -nonewline \"\\n${frame}_BEGIN\\n\"\n" +
+        "  puts -nonewline [binary encode base64 $bytes]\n" +
+        "  puts -nonewline \"\\n${frame}_END\\n\"\n}\n" +
+        // The first process closes the metrics file at exit. The second runs
+        // only this byte transfer inside the same guest and pinned runtime.
+        "if {[info exists ::env(CW_READ_METRICS_ONLY)] && $::env(CW_READ_METRICS_ONLY) eq \"1\"} {\n" +
+        "  cw_emit_artifact " + MetricsFrame + " [cw_read_artifact /output/metrics.json]\n" +
+        "  flush stdout\n  return\n}\n" +
         "read_lef /input/technology.lef\nread_lef /input/cells.lef\nread_liberty /input/sky130.lib\n" +
+        "set cw_netlist_bytes [cw_read_artifact /output/mapped.v]\n" +
         "read_verilog /output/mapped.v\nlink_design " + top + "\n" +
         // SKY130HD global power/ground pin aliases from the pinned ORFS platform recipe.
         "add_global_connection -net {VDD} -inst_pattern {.*} -pin_pattern {^VDD$} -power\n" +
@@ -598,7 +638,30 @@ public sealed class OpenRoadWslPhysicalRun
         "estimate_parasitics -global_routing\n" +
         "tee -file /output/timing.rpt { report_checks -path_delay max -group_path_count 1 -format full_clock_expanded -fields {slew cap input_pin net fanout} -digits 6 }\n" +
         "report_design_area\n" +
-        "write_def /output/placed.def\nwrite_db /output/placed.odb\n";
+        "write_def /output/placed.def\nwrite_db /output/placed.odb\n" +
+        "cw_emit_artifact " + NetlistFrame + " $cw_netlist_bytes\n" +
+        "cw_emit_artifact " + StatisticsFrame + " [cw_read_artifact /output/statistics.json]\n" +
+        "cw_emit_artifact " + TimingFrame + " [cw_read_artifact /output/timing.rpt]\nflush stdout\n";
+
+    private static byte[] ReadGuestArtifact(string output, string frame, ref int cursor, out int start)
+    {
+        string begin = "\n" + frame + "_BEGIN\n";
+        string finish = "\n" + frame + "_END\n";
+        start = output.IndexOf(begin, cursor, StringComparison.Ordinal);
+        int end = start < 0 ? -1 : output.IndexOf(finish, start + begin.Length, StringComparison.Ordinal);
+        if (start < 0 || output.IndexOf(begin, StringComparison.Ordinal) != start ||
+            start != output.LastIndexOf(begin, StringComparison.Ordinal) || end < 0 ||
+            output.IndexOf(finish, StringComparison.Ordinal) != end || end != output.LastIndexOf(finish, StringComparison.Ordinal))
+            throw new InvalidDataException($"Isolated guest returned missing or ambiguous {frame} framing.");
+        var encoded = output.AsSpan(start + begin.Length, end - start - begin.Length);
+        if (encoded.Length is < 4 or > 4 * ((MaximumOutputArtifactBytes + 2) / 3))
+            throw new InvalidDataException($"Encoded guest artifact exceeds its byte limit: {frame}.");
+        byte[] bytes = Convert.FromBase64String(encoded.ToString());
+        if (bytes.Length is < 1 or > MaximumOutputArtifactBytes || !encoded.SequenceEqual(Convert.ToBase64String(bytes)))
+            throw new InvalidDataException($"Invalid guest artifact encoding: {frame}.");
+        cursor = end + finish.Length;
+        return bytes;
+    }
 
     private static (double SlackNs, string Startpoint, string Endpoint) ValidateTimingReport(string report)
     {
@@ -628,6 +691,20 @@ public sealed class OpenRoadWslPhysicalRun
     private static FileStream OpenReadLease(string path) => new(path, FileMode.Open, FileAccess.Read,
         FileShare.Read, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
+    private static async Task<byte[]> ReadPinnedLeaseAsync(FileStream input, string expectedSha256,
+        CancellationToken token, int maximumBytes = MaximumCollateralBytes)
+    {
+        if (input.Length is < 1 || input.Length > maximumBytes)
+            throw new InvalidDataException("OpenROAD collateral exceeds its copy limit.");
+        input.Position = 0;
+        byte[] bytes = new byte[checked((int)input.Length)];
+        await input.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (input.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(bytes), Convert.FromHexString(expectedSha256)))
+            throw new InvalidDataException("STALE: staged OpenROAD collateral changed before result handoff.");
+        return bytes;
+    }
+
     private static async Task CopyCollateralAsync(string source, string destination, string expected, CancellationToken token)
     {
         SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
@@ -639,7 +716,7 @@ public sealed class OpenRoadWslPhysicalRun
         while (true)
         {
             int read = await input.ReadAsync(buffer, token).ConfigureAwait(false); if (read == 0) break;
-            total = checked(total + read); if (total > 32L * 1024 * 1024) throw new InvalidDataException("OpenROAD collateral exceeds its copy limit.");
+            total = checked(total + read); if (total > MaximumCollateralBytes) throw new InvalidDataException("OpenROAD collateral exceeds its copy limit.");
             hash.AppendData(buffer, 0, read); await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
         }
         await output.FlushAsync(token).ConfigureAwait(false);

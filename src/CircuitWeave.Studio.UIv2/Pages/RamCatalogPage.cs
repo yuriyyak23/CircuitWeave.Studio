@@ -44,6 +44,15 @@ internal sealed class RamDetails : Component<RamDetailsProps>
 
 internal static class RamCatalogPage
 {
+    private static string? PinnedRtl(StudioCompiledDesign design)
+    {
+        if (design.RamPhysicalPins is not { } pins || design.PinnedRamComparison is not { } comparison)
+            return null;
+        return comparison.Rows.FirstOrDefault(row => row.Selection == pins.Selection &&
+            row.ArchitectureCheckpointSha256 == pins.ArchitectureCheckpointSha256 &&
+            row.HwirCheckpointSha256 == pins.HwirCheckpointSha256 && row.HwirSha256 == pins.HwirSha256)?.RtlSha256;
+    }
+
     internal static Element Wrap(StudioWorkspaceSession? session, bool stale, int stage, Element page,
         IReadOnlyList<StudioSavedRamVariant>? openedVariants = null, string? discoveryStatus = null,
         Action<bool>? discover = null, Action<StudioSavedRamVariant>? openVariant = null,
@@ -152,6 +161,8 @@ internal static class RamCatalogPage
                             entry.Design.RamRecordSha256 == design.RamRecordSha256;
                         string selection = entry.Design.RamPhysicalPins?.Selection ?? variant.SharedOpcode ?? "dedicated";
                         return VStack(2,
+                              TextBlock($"RTL · {PinnedRtl(entry.Design) ?? "EvidenceUnavailable"}")
+                                  .TextWrapping(TextWrapping.Wrap),
                             TextBlock($"{selection} · HWIR {variant.HwirSha256[..12]} · " +
                                 $"≤ {entry.Design.RamCompletion?.MaximumCompletionEnabledEdges} enabled edges · " +
                                 $"{variant.Metrics.SharedUnits} allocated FU · {variant.Metrics.OperandMuxes} muxes · " +

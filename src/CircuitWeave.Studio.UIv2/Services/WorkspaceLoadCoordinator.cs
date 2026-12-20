@@ -49,8 +49,9 @@ internal sealed record WorkspaceLoadResult
     internal static WorkspaceLoadResult Refused(string error, string? revalidationPath = null,
         StudioWorkspaceSession? observedPublication = null) =>
         new(WorkspaceLoadStatus.Refused, null, error, revalidationPath, observedPublication);
-    internal static WorkspaceLoadResult Cancelled(StudioWorkspaceSession? observedPublication = null) =>
-        new(WorkspaceLoadStatus.Cancelled, null, null, observedPublication: observedPublication);
+    internal static WorkspaceLoadResult Cancelled(StudioWorkspaceSession? observedPublication = null,
+        string? revalidationPath = null) =>
+        new(WorkspaceLoadStatus.Cancelled, null, null, revalidationPath, observedPublication);
 
     internal static bool PublicationBytesDiffer(StudioWorkspaceSession accepted, StudioWorkspaceSession observed)
     {
@@ -78,7 +79,7 @@ internal sealed record WorkspaceLoadResult
     // Supersession wins over cancellation; obsolete completions cannot update UI.
     public WorkspaceLoadResult AtDelivery(bool ownsOperation, CancellationToken token) =>
         !ownsOperation ? new(WorkspaceLoadStatus.Superseded, null, null) :
-        token.IsCancellationRequested ? Cancelled(ObservedPublication) : this;
+        token.IsCancellationRequested ? Cancelled(ObservedPublication, RevalidationPath) : this;
 }
 
 internal sealed record PreparedWorkspaceLoad(
@@ -191,9 +192,9 @@ internal sealed class WorkspaceLoadCoordinator(
             }
 
             if (response.Success) observed = response.Value;
-            token.ThrowIfCancellationRequested();
             if (!response.Success || response.Value is null)
                 return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
+            token.ThrowIfCancellationRequested();
             if (!string.Equals(Path.GetFullPath(publication), Path.GetFullPath(response.Value.ProjectPath),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 return WorkspaceLoadResult.Refused("The loader returned a different publication path.", ordinaryValidation, observed);

@@ -11,6 +11,8 @@ public sealed class StudioRankedPublication
 {
     public const string Format = "ram-ranked-publication-v1";
     public const string Schema = "circuitweave.ram-ranked-publication/v1";
+    public const string PointerCasCapabilityFormat = "ram-ranked-publication-cas-v1";
+    public const string RequireMissingManifestFlag = "--require-missing-manifest";
     private const string Lineage = "circuitweave.ram-ranking-lineage/v1";
     private const int ReportLimit = 8 * 1024 * 1024;
     private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 32 };
@@ -34,6 +36,36 @@ public sealed class StudioRankedPublication
             lineage = Lineage, verification = "NotRun", policy = "NotEstablished"
         };
         Require(JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(expected)));
+    }
+
+    public static bool ReadPointerCasCapability(ReadOnlyMemory<byte> bytes, int exitCode)
+    {
+        Require(bytes.Length is > 0 and <= 16384);
+        using var document = JsonDocument.Parse(bytes, Options);
+        var root = document.RootElement;
+        if (exitCode == 0)
+        {
+            var expected = new
+            {
+                schema = "circuitweave.ram-ranked-publication-cas-capabilities/v1",
+                resultFormat = Format, expectedManifestPin = "--expected-manifest-sha256",
+                missingManifestFlag = RequireMissingManifestFlag, missingManifestValue = "true",
+                mismatch = "RefusedBeforePointerMove"
+            };
+            Require(JsonElement.DeepEquals(root, JsonSerializer.SerializeToElement(expected)));
+            return true;
+        }
+
+        static bool Match(JsonElement value, string name, string expected) =>
+            value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) &&
+            field.ValueKind == JsonValueKind.String && field.ValueEquals(expected);
+        Require(Match(root, "command", "csharp-hls architecture-capabilities") &&
+            root.TryGetProperty("diagnostic", out var diagnostic) &&
+            (exitCode == 3 && Match(root, "schema", "cwcli.stage-report/v1") && Match(root, "status", "Blocked") &&
+                Match(diagnostic, "code", "CWINT0201") ||
+             exitCode == 2 && Match(root, "schemaVersion", "cwcli.stage-report/v1") && Match(root, "status", "refused") &&
+                Match(diagnostic, "code", "HWC1400")));
+        return false;
     }
 
     public StudioRankedPublication(JsonElement response, ReadOnlyMemory<byte> approvedReport)

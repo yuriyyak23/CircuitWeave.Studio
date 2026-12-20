@@ -42,8 +42,9 @@ namespace CircuitWeave.Studio.UIv2.Application;
 internal sealed class StudioRoot : Component
 {
     private readonly List<StudioSavedRamVariant> _openedRamVariants = [];
-    private sealed record SharedWritebackObservation(string Record, string Format, string Certificate, string Hwir, string? Rtl);
-    private SharedWritebackObservation? _sharedWritebackObservation;
+    private sealed record SavedWritebackObservation(string Record, string Format, string Certificate, string Hwir, string? Rtl);
+    private SavedWritebackObservation? _savedWritebackObservation;
+    private (StudioProjectManifest Project, string Manifest, CSharpHlsProducerHost.ObservedPin Pin)? _acceptedBridgeRevision;
 
     private static readonly string? RepositorySamplePath =
         RepositorySampleLocator.Find(AppContext.BaseDirectory);
@@ -172,6 +173,9 @@ internal sealed class StudioRoot : Component
         void PublishAccepted(AcceptedWorkspaceState next)
         {
             if (ReferenceEquals(next, _acceptedWorkspace)) return;
+            if (_acceptedBridgeRevision is { } bridge &&
+                (!ReferenceEquals(next.Session?.Project, bridge.Project) || next.Session?.ProjectManifestSha256 != bridge.Manifest))
+                _acceptedBridgeRevision = null;
             bool navigated = ReferenceEquals(_acceptedWorkspace.Session, next.Session) &&
                 _acceptedWorkspace.Documents.Revision != next.Documents.Revision;
             _acceptedWorkspace = next;
@@ -326,11 +330,13 @@ internal sealed class StudioRoot : Component
                 var inputs = retained.Value;
                 (CSharpHlsStopStage? Stop, string? Certificate, string? Format) writeback = (null, null, null);
                 string? writebackHwir = null;
-                if (CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved))
+                bool dedicatedFullBir = CSharpHlsProducerHost.CanResumeSavedDedicatedFullBirWriteback(saved);
+                bool sharedWriteback = CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved);
+                if (dedicatedFullBir || sharedWriteback)
                 {
-                    var previous = _sharedWritebackObservation is { } cached && cached.Record == saved.RecordSha256
+                    var previous = _savedWritebackObservation is { } cached && cached.Record == saved.RecordSha256
                         ? cached : null;
-                    var choice = await HardwareSourceExportDialog.SelectSharedWritebackAsync(window,
+                    var choice = await HardwareSourceExportDialog.SelectSavedWritebackAsync(window, dedicatedFullBir,
                         previous?.Certificate, previous?.Hwir, previous?.Rtl, previous?.Format, token);
                     if (!choice.Accepted || !CanUseCurrentPublication()) return;
                     writeback = (choice.Stop, choice.Certificate, choice.Format);
@@ -350,8 +356,10 @@ internal sealed class StudioRoot : Component
                     ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat;
                 var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
                     RamStructuralFormat = structuralFormat };
-                var intent = writeback.Stop is { } fullStop && writeback.Format == "ram-writeback-v4"
-                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFullBirWritebackAsync(record, saved, fullStop, writeback.Certificate, token, writebackHwir), token)
+                var intent = writeback.Stop is { } fullStop && writeback.Format == "ram-writeback-v5"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedDedicatedFullBirWritebackAsync(record, saved, fullStop, writeback.Certificate, token, writebackHwir), token)
+                    : writeback.Stop is { } sharedFullStop && writeback.Format == "ram-writeback-v4"
+                    ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFullBirWritebackAsync(record, saved, sharedFullStop, writeback.Certificate, token, writebackHwir), token)
                     : writeback.Stop is { } stop
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedSharedWritebackAsync(record, saved, stop, writeback.Certificate, token, writebackHwir), token)
                     : requested.Exact
@@ -433,22 +441,22 @@ internal sealed class StudioRoot : Component
                     if (!CanUseCurrentPublication()) return;
                     if (runResult.Stage is null && run is null) return;
                     if (runResult.Stage?.RamWriteback is not { } observation || observation.Format != writeback.Format)
-                        throw new InvalidDataException("Certified shared writeback result is unavailable.");
+                        throw new InvalidDataException("Certified writeback result is unavailable.");
                     if (saved.RecordSha256 is not { Length: 64 } observedRecordSha)
                         throw new InvalidDataException("Saved record identity is unavailable.");
                     string? retainedRtl = observation.RtlSha256;
-                    if (_sharedWritebackObservation is { } previous && previous.Record == observedRecordSha &&
+                    if (_savedWritebackObservation is { } previous && previous.Record == observedRecordSha &&
                         previous.Format == writeback.Format &&
                         writeback.Certificate == previous.Certificate)
                     {
                         if (observation.CertificateSha256 != previous.Certificate || observation.HwirSha256 != previous.Hwir ||
                             previous.Rtl is not null && retainedRtl is not null && retainedRtl != previous.Rtl)
-                            throw new InvalidDataException("Shared writeback replay differs from the previously observed pins.");
+                            throw new InvalidDataException("Writeback replay differs from the previously observed pins.");
                         retainedRtl ??= previous.Rtl;
                     }
-                    _sharedWritebackObservation = new(observedRecordSha, observation.Format, observation.CertificateSha256,
+                    _savedWritebackObservation = new(observedRecordSha, observation.Format, observation.CertificateSha256,
                         observation.HwirSha256, retainedRtl);
-                    setMessage($"Shared writeback {writeback.Stop} · CandidateOnly · II {observation.Certificate.InitiationInterval}" +
+                    setMessage($"{observation.Format} · {writeback.Stop} · CandidateOnly · II {observation.Certificate.InitiationInterval}" +
                         $" · certificate {observation.CertificateSha256} · HWIR {observation.HwirSha256}" +
                         (observation.RtlSha256 is { } rtl ? $" · RTL {rtl}" : "") + " · publication NotRun");
                     return;
@@ -509,6 +517,15 @@ internal sealed class StudioRoot : Component
             catch (CSharpHlsHostException error)
             {
                 if (token.IsCancellationRequested || !_gates.Load.IsCurrent(producerTicket) || !CanUseCurrentPublication()) return;
+                if (error.PartialRamSearch is { } prefix)
+                {
+                    string rows = string.Join("\n", prefix.Rows.Take(6)
+                        .Select(row => $"{row.Selection} · HWIR {row.HwirSha256}"));
+                    string detail = $"RAM · {prefix.Status} · {prefix.CompletedSelectionCount}/{prefix.RequestedSelections.Length} selections completed" +
+                        $" · {prefix.Rows.Length} checkpoint candidates verified · publication NotRun";
+                    setMessage(rows.Length == 0 ? detail : $"{detail}\n{rows}");
+                    return;
+                }
                 string reason = error.PolicyRefusal is { } refusal
                     ? RunPolicyPresentation.RefusalDetails(refusal)
                     : error.Message;
@@ -1211,11 +1228,36 @@ internal sealed class StudioRoot : Component
             {
                 if (_suspendSelection || lifetime.IsCancellationRequested ||
                     !ReferenceEquals(_hardwareImportLifetime, lifetime)) return false;
+                CSharpHlsProducerHost.ObservedPin? deliveredPin = null;
+                async Task RetainForDeliveryAsync(CancellationToken ct)
+                {
+                    await retain!(ct);
+                    deliveredPin = CSharpHlsProducerHost.LastConfirmedPin;
+                }
                 bool accepted = await OpenAsync(request, token, producer: producerTicket,
-                    retain: retain, dialogOwner: dialogIdentity);
+                    retain: retain is null ? null : RetainForDeliveryAsync, dialogOwner: dialogIdentity);
                 if (accepted && _gates.Load.IsCurrent(producerTicket))
+                {
                     dialogIdentity = _acceptedWorkspace.Identity;
+                    if (deliveredPin is { } pin && dialogIdentity.Session is { ProjectManifestSha256: { } manifest } delivered)
+                        _acceptedBridgeRevision = (delivered.Project, manifest, pin);
+                }
                 return accepted;
+            }
+            void ObserveRejectedDelivery(CSharpHlsProducerHost.ObservedPin observed)
+            {
+                if (_closing || !_gates.Load.Owns(producerTicket) || !ReferenceEquals(_hardwareImportLifetime, lifetime) ||
+                    !dialogIdentity.Matches(_acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Revision) ||
+                    _acceptedBridgeRevision is not { } bridge || dialogIdentity.Session is not { } session ||
+                    !ReferenceEquals(session.Project, bridge.Project) || session.ProjectManifestSha256 != bridge.Manifest ||
+                    bridge.Pin.ProjectId != observed.ProjectId ||
+                    CSharpHlsProducerHost.ObservedPin.SameRevision(bridge.Pin, observed)) return;
+                if (_acceptedWorkspace.TryMarkStale(dialogIdentity) is { } stale && !ReferenceEquals(stale, _acceptedWorkspace))
+                {
+                    PublishAccepted(stale);
+                    RetirePublicationContext(replaced: false);
+                    setMessage("HardwareBridge revision changed · previous workspace retained · reopen required.");
+                }
             }
             try
             {
@@ -1232,7 +1274,8 @@ internal sealed class StudioRoot : Component
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
                     }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
                     (path, scheduled, retain, token) => DeliverAsync(new(path, OpenSources: true, Scheduled: scheduled), token, retain),
-                    (path, packed, retain, token) => DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain));
+                    (path, packed, retain, token) => DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain),
+                    observeRejectedDelivery: ObserveRejectedDelivery);
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -1567,7 +1610,8 @@ internal sealed class StudioRoot : Component
                 {
                     commitLease = await PublicationCommitLease.AcquireAsync(accepted, loadToken);
                 }
-                catch (Exception ex) when (!loadToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (loadToken.IsCancellationRequested) { throw; }
+                catch (Exception ex)
                 {
                     return ReportUnprepared(WorkspaceLoadResult.Refused(
                         "Publication revalidation failed · " + ex.Message, accepted.ProjectPath, accepted)

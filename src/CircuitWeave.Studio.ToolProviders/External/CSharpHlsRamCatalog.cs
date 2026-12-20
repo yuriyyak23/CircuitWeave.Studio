@@ -150,8 +150,25 @@ public static partial class CSharpHlsProducerHost
             if (publicationFormat == "ram-compilation-v2" && physical is null)
                 throw new InvalidDataException("Staged publication requires the selected physical plan.");
             var retainedComparison = run.RetainedComparison;
-            if (retainedComparison is not null && (physical is null || run.RankedReport is not null))
-                throw new InvalidDataException("A retained non-ranked comparison requires an exclusive staged publication.");
+            if (retainedComparison is { } comparison)
+            {
+                if (physical is null || run.RankedReport is not null ||
+                    run.TransitionResult is not { RtlSha256: { } emittedRtl } observation)
+                    throw new InvalidDataException("A retained non-ranked comparison requires an exclusive staged RTL candidate.");
+                var row = StudioRamVariantComparisonReaderV1.ReadPinnedSelection(comparison.Comparison,
+                    run.HostReceipt.RequestSha256.ToLowerInvariant(), architecture.SnapshotSha256.ToLowerInvariant(),
+                    physical.BirSha256, comparison.ApprovedConstraintsSha256);
+                if (row.RtlSha256 is { } expectedRtl && !EqualDigest(expectedRtl, emittedRtl) ||
+                    row.ScheduleSha256 is { } expectedSchedule && !EqualDigest(expectedSchedule, observation.ScheduleSha256 ?? ""))
+                    throw new InvalidDataException("The staged candidate differs from the retained comparison pins.");
+                retainedComparison = comparison with
+                {
+                    Comparison = comparison.Comparison with
+                    {
+                        Rows = [row with { RtlSha256 = emittedRtl, ScheduleSha256 = observation.ScheduleSha256 }]
+                    }
+                };
+            }
             var portMapping = run.RetainedPortMapping;
             if (portMapping is not null)
             {
@@ -322,11 +339,20 @@ public static partial class CSharpHlsProducerHost
     }
 
     public static bool CanResumeSavedSharedWriteback(CSharpHlsSavedRamVariant saved) =>
+        HasSavedRegisterBankWritebackLoop(saved) &&
+        IsSharedWritebackSelection(saved.Architecture.SharedOpcode) &&
+        saved.Architecture.Allocation.Units.Count > 0 &&
+        saved.Architecture.Allocation.Units.All(unit => unit.Timing is null);
+
+    public static bool CanResumeSavedDedicatedFullBirWriteback(CSharpHlsSavedRamVariant saved) =>
+        HasSavedRegisterBankWritebackLoop(saved) && saved.PublishedAllocation is not null &&
+        saved.Architecture.SharedOpcode is null && saved.Architecture.Allocation.Opcode is null &&
+        saved.Architecture.Allocation.Units.Count == 0;
+
+    private static bool HasSavedRegisterBankWritebackLoop(CSharpHlsSavedRamVariant saved) =>
         saved is { RecordSha256: not null, BirCheckpointSha256: not null, RankedReportSha256: null,
             Architecture.ArchitectureCheckpointSha256: not null, Architecture.HwirCheckpointSha256: not null } &&
-        IsSharedWritebackSelection(saved.Architecture.SharedOpcode) &&
-        saved.Architecture.MemorySchedule is null && saved.Architecture.Allocation.Units.Count > 0 &&
-        saved.Architecture.Allocation.Units.All(unit => unit.Timing is null) &&
+        saved.Architecture.MemorySchedule is null &&
         saved.Loop.Headers is [var loop] && loop.NestedLoops.IsDefaultOrEmpty &&
         (loop.LatchBindings.IsDefaultOrEmpty || loop.LatchBindings.Length == 1) &&
         loop.Phases.Any(phase => phase.Block == loop.Latch && phase.TrueTarget == loop.Header &&
@@ -344,35 +370,45 @@ public static partial class CSharpHlsProducerHost
     public static async Task<CSharpHlsMemoryBirInput> ResumeSavedSharedWritebackAsync(string recordPath,
         CSharpHlsSavedRamVariant saved, CSharpHlsStopStage stop, string? approvedCertificateSha256,
         CancellationToken token, string? approvedHwirSha256) =>
-        await ResumeSharedWritebackCoreAsync(recordPath, saved, stop, approvedCertificateSha256, token,
+        await ResumeAllocationWritebackCoreAsync(recordPath, saved, stop, approvedCertificateSha256, token,
             approvedHwirSha256, false).ConfigureAwait(false);
 
     public static Task<CSharpHlsMemoryBirInput> ResumeSavedFullBirWritebackAsync(string recordPath,
         CSharpHlsSavedRamVariant saved, CSharpHlsStopStage stop, string? approvedCertificateSha256,
         CancellationToken token, string? approvedHwirSha256 = null) =>
-        ResumeSharedWritebackCoreAsync(recordPath, saved, stop, approvedCertificateSha256, token, approvedHwirSha256, true);
+        ResumeAllocationWritebackCoreAsync(recordPath, saved, stop, approvedCertificateSha256, token, approvedHwirSha256, true);
 
-    private static async Task<CSharpHlsMemoryBirInput> ResumeSharedWritebackCoreAsync(string recordPath,
+    public static Task<CSharpHlsMemoryBirInput> ResumeSavedDedicatedFullBirWritebackAsync(string recordPath,
         CSharpHlsSavedRamVariant saved, CSharpHlsStopStage stop, string? approvedCertificateSha256,
-        CancellationToken token, string? approvedHwirSha256, bool fullBir)
+        CancellationToken token, string? approvedHwirSha256 = null) =>
+        ResumeAllocationWritebackCoreAsync(recordPath, saved, stop, approvedCertificateSha256, token,
+            approvedHwirSha256, fullBir: true, dedicated: true);
+
+    private static async Task<CSharpHlsMemoryBirInput> ResumeAllocationWritebackCoreAsync(string recordPath,
+        CSharpHlsSavedRamVariant saved, CSharpHlsStopStage stop, string? approvedCertificateSha256,
+        CancellationToken token, string? approvedHwirSha256, bool fullBir, bool dedicated = false)
     {
-        if (!CanResumeSavedSharedWriteback(saved) || stop is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
+        bool CanResume(CSharpHlsSavedRamVariant variant) => dedicated
+            ? CanResumeSavedDedicatedFullBirWriteback(variant) : CanResumeSavedSharedWriteback(variant);
+        if (!CanResume(saved) || stop is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
             approvedCertificateSha256 is not null &&
                 (approvedCertificateSha256.Length != 64 || !approvedCertificateSha256.All(char.IsAsciiHexDigitLower)) ||
             approvedHwirSha256 is not null && (approvedCertificateSha256 is null ||
                 approvedHwirSha256.Length != 64 || !approvedHwirSha256.All(char.IsAsciiHexDigitLower)))
-            throw new InvalidDataException("Shared writeback requires a pinned saved combinational plan and a HWIR or RTL stop.");
+            throw new InvalidDataException("Writeback requires a pinned saved register-bank plan and a HWIR or RTL stop.");
         var current = await ReadRamRecordAsync(recordPath, token, saved.RecordSha256).ConfigureAwait(false);
-        if (!CanResumeSavedSharedWriteback(current))
-            throw new InvalidDataException("The saved plan does not support shared writeback.");
+        if (!CanResume(current))
+            throw new InvalidDataException("The saved plan does not support this writeback format.");
         RamLineage? lineage = null;
         var input = await ReadSavedPhysicalAsync(recordPath, current, null, token, value => lineage = value).ConfigureAwait(false);
         ValidateCheckpointAllocation(input.PhysicalPlan!.ArchitectureManifest, current.PublishedAllocation);
-        if (lineage is null) throw new InvalidDataException("Missing verified shared writeback lineage.");
+        if (lineage is null) throw new InvalidDataException("Missing verified writeback lineage.");
         var loop = current.Loop.Headers.Single();
         int header = loop.Phases.Single(phase => phase.Block == loop.Header).Phase;
         int latch = loop.Phases.Single(phase => phase.Block == loop.Latch).Phase;
-        var registers = ReadSharedWritebackRegisters(lineage.Artifact, current.Architecture.Allocation, header, latch, token);
+        var latchImages = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        var registers = ReadSharedWritebackRegisters(lineage.Artifact, current.Architecture.Allocation, header, latch,
+            token, dedicated ? latchImages : null);
         var bankImages = ReadSharedWritebackBankImages(lineage.BirPayload, current.Architecture.Allocation, token);
         var operations = fullBir
             ? ReadFullBirOperations(lineage.BirPayload, current.Architecture.Allocation, header, latch, token)
@@ -380,7 +416,9 @@ public static partial class CSharpHlsProducerHost
         await CheckRamRecordAsync(recordPath, current.RecordSha256, token).ConfigureAwait(false);
         return input with { Writeback = new(stop, approvedCertificateSha256, true)
             {
-                SharedAllocation = current.Architecture.Allocation,
+                SharedAllocation = dedicated ? null : current.Architecture.Allocation,
+                DedicatedAllocation = dedicated ? current.Architecture.Allocation : null,
+                ParentLatchImages = dedicated ? latchImages.ToImmutable() : null,
                 HwirSha256 = approvedHwirSha256,
                 SharedPhases = (header, latch),
                 SharedRegisters = registers,
@@ -391,7 +429,8 @@ public static partial class CSharpHlsProducerHost
 
     // Project the exact canonical parent graph using the same ordered bank walk as Core.
     private static ImmutableArray<string> ReadSharedWritebackRegisters(ReadOnlyMemory<byte> artifact,
-        StudioRamAllocation allocation, int header, int latch, CancellationToken token)
+        StudioRamAllocation allocation, int header, int latch, CancellationToken token,
+        ImmutableDictionary<string, string>.Builder? latchImages = null)
     {
         using var document = JsonDocument.Parse(artifact, PartialStageJson);
         var root = document.RootElement;
@@ -437,6 +476,7 @@ public static partial class CSharpHlsProducerHost
                 gate.GetProperty("whenFalse").GetString() != id)
                 throw new InvalidDataException("Shared writeback requires latch-gated bank writes with common control.");
             result.Add(id);
+            latchImages?.Add(id, next);
         }
         if (result.Count == 0) throw new InvalidDataException("No shared latch writes to pipeline.");
         return result.ToImmutable();
