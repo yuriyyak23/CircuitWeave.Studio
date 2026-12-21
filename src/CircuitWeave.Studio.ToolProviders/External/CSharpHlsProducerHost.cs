@@ -2812,7 +2812,7 @@ public static partial class CSharpHlsProducerHost
                 ReadCoreRefusal(process.StandardError, null, true, deliveryKey is null ? null : deliveryChallenge,
                     process.PublicationClaimAttemptId);
             }
-            bool interruptedPrefixResponse = prefixEnabled && (process.ExitCode is 2 or 130) &&
+            bool interruptedPrefixResponse = prefixEnabled && !process.OutputTruncated && (process.ExitCode is 2 or 130) &&
                 process.StandardOutput.Length > 0 && HasRamPrefixSchema(process.StandardOutput);
             if (!interruptedPrefixResponse) cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
@@ -2829,13 +2829,14 @@ public static partial class CSharpHlsProducerHost
                 RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot)!;
                 StudioRamSearchPrefixV1 prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
                     snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
-                    prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule);
+                    prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule, cancellationToken);
+                TimeSpan approvedBudget = prefixInput.SearchTimeBudget ?? TimeSpan.FromSeconds(300);
+                TimeSpan remaining = approvedBudget - searchElapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
+                        "Approved RAM search time expired before interrupted prefix verification.");
                 if (prefix.Rows.Length > 0)
                 {
-                    TimeSpan remaining = (prefixInput.SearchTimeBudget ?? TimeSpan.FromSeconds(300)) - searchElapsed.Elapsed;
-                    if (remaining <= TimeSpan.Zero)
-                        throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
-                            "Approved RAM search time expired before interrupted prefix checkpoint verification.");
                     using CancellationTokenSource verificationBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     verificationBudget.CancelAfter(remaining);
                     try
@@ -2864,6 +2865,9 @@ public static partial class CSharpHlsProducerHost
                         "Approved RAM search time expired during interrupted prefix checkpoint verification."); }
                 }
                 cancellationToken.ThrowIfCancellationRequested();
+                if (searchElapsed.Elapsed >= approvedBudget)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
+                        "Approved RAM search time expired before interrupted prefix delivery.");
                 throw new CSharpHlsHostException(prefix.Status == "Cancelled"
                         ? CSharpHlsHostFailure.Cancelled : CSharpHlsHostFailure.SearchTimedOut,
                     $"Interrupted RAM search · {prefix.Status} · {prefix.CompletedSelectionCount} selections completed · {prefix.Rows.Length} checkpoint sets verified · Publication NotRun · Verification NotRun")

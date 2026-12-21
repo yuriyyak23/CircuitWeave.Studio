@@ -30,7 +30,13 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
 
     public static StudioRamSearchPrefixV1 Read(ReadOnlyMemory<byte> bytes, string request,
         string snapshot, string birCheckpoint, string bir, StudioRamIntent intent, int exitCode, bool includeSchedule)
+        => Read(bytes, request, snapshot, birCheckpoint, bir, intent, exitCode, includeSchedule, CancellationToken.None);
+
+    public static StudioRamSearchPrefixV1 Read(ReadOnlyMemory<byte> bytes, string request,
+        string snapshot, string birCheckpoint, string bir, StudioRamIntent intent, int exitCode,
+        bool includeSchedule, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(intent);
         intent.Validate();
         if (bytes.Length is < 1 or > MaximumBytes)
@@ -40,6 +46,7 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
             MaxDepth = 16,
             AllowDuplicateProperties = false
         });
+        token.ThrowIfCancellationRequested();
         JsonElement root = document.RootElement;
         Fields(root, "schema", "status", "reasonCode", "requestSha256", "snapshotSha256",
             "birCheckpointSha256", "birSha256", "parentIntentSha256", "requestedSelections",
@@ -66,6 +73,7 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
         ImmutableArray<string>.Builder selections = ImmutableArray.CreateBuilder<string>(selectionsElement.GetArrayLength());
         foreach (JsonElement element in selectionsElement.EnumerateArray())
         {
+            token.ThrowIfCancellationRequested();
             if (element.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("Invalid RAM prefix selection.");
             selections.Add(element.GetString()!);
@@ -88,6 +96,7 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
         int previousOrdinal = -1;
         foreach (JsonElement rowElement in rowsElement.EnumerateArray())
         {
+            token.ThrowIfCancellationRequested();
             Fields(rowElement, "selection", "architectureCheckpointSha256", "hwirCheckpointSha256",
                 "hwirSha256", "scheduleSha256", "rtlSha256");
             string selection = Text(rowElement, "selection");
@@ -112,6 +121,7 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
                 throw new InvalidDataException("RAM prefix contains invalid stage identities.");
             rows.Add(new(selection, architecture, hwirCheckpoint, hwir, schedule, null));
         }
+        token.ThrowIfCancellationRequested();
         return new(includeSchedule ? ResultSchemaV2 : ResultSchema, status, reason, request, snapshot, birCheckpoint, bir,
             intent.IntentSha256(), requested, completed, rows.MoveToImmutable(), "NotRun", "NotRun");
     }
