@@ -192,11 +192,26 @@ public static partial class CSharpHlsProducerHost
     }
 
     /// <summary>Inspect independently pinned target observations for a folded publication already rechecked by the host.</summary>
-    public static async Task<RamTargetReviewV1> ReadFoldedTargetReviewAsync(CSharpHlsFoldedPublicationReceipt receipt,
+    public static Task<RamTargetReviewV1> ReadFoldedTargetReviewAsync(CSharpHlsFoldedPublicationReceipt receipt,
         string reviewPath, string reviewSha256, string constraintsSha256, string contextSha256,
         string bindingPath, string manifestPath, IReadOnlyList<string> artifactPaths, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(receipt);
+        return ReadContextTargetReviewAsync(reviewPath, contextSha256, bindingPath, manifestPath, artifactPaths,
+            bytes => RamTargetReviewV1.ReadForFoldedDiagnostic(bytes, reviewSha256, constraintsSha256, receipt.ReviewIdentity, token), token);
+    }
+
+    /// <summary>Inspect a catalog-admitted ordinary candidate using the same measurement context as a folded review.</summary>
+    public static Task<RamTargetReviewV1> ReadRamTargetReviewAsync(StudioRamTargetSubject subject, StudioRamCandidateReviewPin candidate,
+        string reviewPath, string reviewSha256, string constraintsSha256, string contextSha256,
+        string bindingPath, string manifestPath, IReadOnlyList<string> artifactPaths, CancellationToken token) =>
+        ReadContextTargetReviewAsync(reviewPath, contextSha256, bindingPath, manifestPath, artifactPaths,
+            bytes => RamTargetReviewV1.ReadForAdmittedCandidate(bytes, reviewSha256, subject, constraintsSha256, candidate), token);
+
+    private static async Task<RamTargetReviewV1> ReadContextTargetReviewAsync(string reviewPath, string contextSha256,
+        string bindingPath, string manifestPath, IReadOnlyList<string> artifactPaths,
+        Func<ReadOnlyMemory<byte>, RamTargetReviewV1> read, CancellationToken token)
+    {
         ArgumentNullException.ThrowIfNull(artifactPaths);
         token.ThrowIfCancellationRequested();
         if (contextSha256 is not { Length: 64 } || !contextSha256.All(char.IsAsciiHexDigitLower) ||
@@ -204,9 +219,9 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("A pinned measurement context and complete target artifact inventory are required.");
         byte[] reviewBytes = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(reviewPath),
             RamTargetReviewV1.MaximumBytes, token).ConfigureAwait(false);
-        var review = RamTargetReviewV1.ReadForFoldedDiagnostic(reviewBytes, reviewSha256, constraintsSha256, receipt.ReviewIdentity, token);
+        var review = read(reviewBytes);
         if (review.MeasurementContextSha256 != contextSha256)
-            throw new InvalidDataException("Folded target review differs from the independent measurement context pin.");
+            throw new InvalidDataException("Target review differs from the independent measurement context pin.");
         byte[] binding = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(bindingPath),
             RamTargetReviewV1.MaximumMeasurementBindingBytes, token).ConfigureAwait(false);
         review.VerifyMeasurementBinding(binding);
@@ -214,8 +229,6 @@ public static partial class CSharpHlsProducerHost
             RamTargetReviewV1.MaximumBytes, token).ConfigureAwait(false);
         review.VerifyMeasurementManifest(manifest);
         var paths = artifactPaths.Select(SafeToolPaths.RequireCanonicalAbsolute).ToArray();
-        foreach (string path in paths)
-            SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await review.VerifyMeasurementArtifactsAsync(paths, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return review;

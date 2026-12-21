@@ -454,20 +454,6 @@ internal sealed class StudioRoot : Component
                         picker.FileTypeFilter.Add(".json");
                         return (await picker.PickSingleFileAsync())?.Path;
                     }
-                    string? reviewPath = await PickReviewJsonAsync();
-                    if (reviewPath is null || !CanUseCurrentPublication()) return;
-                    var reviewSha = new TextBox { Header = "Original review SHA-256", MaxLength = 64 };
-                    var constraintsSha = new TextBox { Header = "Target constraints SHA-256", MaxLength = 64 };
-                    var contextSha = new TextBox { Header = "Common measurement context SHA-256", MaxLength = 64 };
-                    var pinDialog = new ContentDialog
-                    {
-                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                        Title = "Pin original target review",
-                        Content = new StackPanel { Spacing = 6, Children = { reviewSha, constraintsSha, contextSha } },
-                        PrimaryButtonText = "Select binding", CloseButtonText = "Cancel"
-                    };
-                    using (var pinCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => pinDialog.Hide())))
-                        if (await pinDialog.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
                     static string ReadReviewPin(string value)
                     {
                         string pin = value.Trim().ToLowerInvariant();
@@ -475,28 +461,56 @@ internal sealed class StudioRoot : Component
                             throw new InvalidDataException("A separate lowercase SHA-256 pin is required for every review input.");
                         return pin;
                     }
-                    string reviewPin = ReadReviewPin(reviewSha.Text);
-                    string targetPin = ReadReviewPin(constraintsSha.Text);
-                    string contextPin = ReadReviewPin(contextSha.Text);
-                    string? bindingPath = await PickReviewJsonAsync();
-                    if (bindingPath is null || !CanUseCurrentPublication()) return;
-                    var manifestPrompt = new ContentDialog
+                    async Task<(string Review, string ReviewPin, string Constraints, string Context,
+                        string Binding, string Manifest, string[] Artifacts)?> PickReviewInputsAsync(string label, string? commonContext)
                     {
-                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                        Title = "Select original EDA manifest", PrimaryButtonText = "Select file", CloseButtonText = "Cancel"
-                    };
-                    using (var manifestCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => manifestPrompt.Hide())))
-                        if (await manifestPrompt.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
-                    string? manifestPath = await PickReviewJsonAsync();
-                    if (manifestPath is null || !CanUseCurrentPublication()) return;
-                    var artifactsPicker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
-                    artifactsPicker.FileTypeFilter.Add("*");
-                    var artifactFiles = await artifactsPicker.PickMultipleFilesAsync();
-                    if (artifactFiles is null || artifactFiles.Count == 0 || !CanUseCurrentPublication()) return;
-                    var targetReview = await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(
-                        foldedReceipt, reviewPath, reviewPin, targetPin, contextPin, bindingPath, manifestPath,
-                        artifactFiles.Select(file => file.Path).ToArray(), token);
+                        string? reviewPath = await PickReviewJsonAsync();
+                        if (reviewPath is null || !CanUseCurrentPublication()) return null;
+                        var reviewSha = new TextBox { Header = "Original review SHA-256", MaxLength = 64 };
+                        var constraintsSha = new TextBox { Header = "Target constraints SHA-256", MaxLength = 64 };
+                        var contextSha = new TextBox { Header = "Common measurement context SHA-256", MaxLength = 64,
+                                Text = commonContext ?? "", IsReadOnly = commonContext is not null };
+                        var pinDialog = new ContentDialog
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = label,
+                            Content = new StackPanel { Spacing = 6, Children = { reviewSha, constraintsSha, contextSha } },
+                            PrimaryButtonText = "Select binding", CloseButtonText = "Cancel"
+                        };
+                        using (var pinCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => pinDialog.Hide())))
+                            if (await pinDialog.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return null;
+                        string reviewPin = ReadReviewPin(reviewSha.Text);
+                        string targetPin = ReadReviewPin(constraintsSha.Text);
+                        string contextPin = commonContext ?? ReadReviewPin(contextSha.Text);
+                        string? bindingPath = await PickReviewJsonAsync();
+                        if (bindingPath is null || !CanUseCurrentPublication()) return null;
+                        var manifestPrompt = new ContentDialog
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Select original EDA manifest", PrimaryButtonText = "Select file", CloseButtonText = "Cancel"
+                        };
+                        using (var manifestCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => manifestPrompt.Hide())))
+                            if (await manifestPrompt.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return null;
+                        string? manifestPath = await PickReviewJsonAsync();
+                        if (manifestPath is null || !CanUseCurrentPublication()) return null;
+                        var artifactsPicker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                        artifactsPicker.FileTypeFilter.Add("*");
+                        var artifactFiles = await artifactsPicker.PickMultipleFilesAsync();
+                        if (artifactFiles is null || artifactFiles.Count == 0 || !CanUseCurrentPublication()) return null;
+                        return (reviewPath, reviewPin, targetPin, contextPin, bindingPath, manifestPath, artifactFiles.Select(file => file.Path).ToArray());
+                    }
+                    var firstInputs = await PickReviewInputsAsync("Pin original target review", null);
+                    if (firstInputs is not { } first || !CanUseCurrentPublication()) return;
+                    string contextPin = first.Context;
+                    var targetReview = await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(foldedReceipt,
+                        first.Review, first.ReviewPin, first.Constraints, contextPin, first.Binding, first.Manifest, first.Artifacts, token);
                     if (!CanUseCurrentPublication()) return;
+                    var compareChoices = CurrentRamChoices().Append(variant).Where(choice => choice.RecordPath is not null &&
+                        choice.Design.RamRecordSha256 is not null && CompiledDesignCatalog.CanCompareRam(variant.Design, choice.Design) &&
+                        (choice.Design.RamFoldedParentReportSha256 is not null ||
+                         RamCatalogPage.PinnedTargetSubject(choice.Design) is { } ordinary &&
+                         (ordinary.Physical.HwirSha256, ordinary.RtlSha256) != (foldedReceipt.HwirSha256, foldedReceipt.RtlSha256)))
+                        .DistinctBy(choice => choice.Design.RamRecordSha256, StringComparer.Ordinal).ToArray();
                     string reviewText = $"Diagnostic target review · {targetReview.Status} · {targetReview.Verification}\n" +
                         $"Compiler invocation {foldedReceipt.CompilerInvocation:D}\nReview {targetReview.ReviewSha256}\n" +
                         string.Join("\n", targetReview.Measurements.Select(metric => $"{metric.Name} · {metric.Value} {metric.Unit}"));
@@ -506,10 +520,91 @@ internal sealed class StudioRoot : Component
                         Title = "Target measurements · diagnostic only",
                         Content = new TextBox { Text = reviewText, IsReadOnly = true, AcceptsReturn = true,
                             TextWrapping = TextWrapping.Wrap, MaxHeight = 360 },
+                        PrimaryButtonText = compareChoices.Length > 0 ? "Compare with saved candidate…" : "",
                         CloseButtonText = "Close"
                     };
-                    using var measurementsCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => measurementsDialog.Hide()));
-                    await measurementsDialog.ShowAsync();
+                    using (var measurementsCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => measurementsDialog.Hide())))
+                        if (await measurementsDialog.ShowAsync() != ContentDialogResult.Primary ||
+                            !CanUseCurrentPublication() || compareChoices.Length == 0) return;
+                    var candidateChoices = new Microsoft.UI.Xaml.Controls.ComboBox();
+                    foreach (var choice in compareChoices)
+                        candidateChoices.Items.Add($"{choice.Design.RamPhysicalPins?.Selection ?? choice.Design.RootId} · {choice.Design.Key.ManifestSha256}");
+                    candidateChoices.SelectedIndex = 0;
+                    var chooseCandidate = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Select second saved RAM candidate", Content = candidateChoices,
+                        PrimaryButtonText = "Continue", CloseButtonText = "Cancel"
+                    };
+                    using (var candidateCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => chooseCandidate.Hide())))
+                        if (await chooseCandidate.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                    int selectedIndex = candidateChoices.SelectedIndex;
+                    if (selectedIndex < 0 || selectedIndex >= compareChoices.Length) return;
+                    var secondVariant = compareChoices[selectedIndex];
+                    string secondRecord = secondVariant.RecordPath!;
+                    var secondSaved = await Task.Run(() => SavedRamVariants.RevalidateAsync(secondRecord, secondVariant.Design, token), token);
+                    if (!CanUseCurrentPublication() || secondSaved.RecordSha256 is not { Length: 64 } secondRecordPin) return;
+                    CSharpHlsFoldedPublicationReceipt? secondFolded = null;
+                    StudioRamTargetSubject? secondSubject = null;
+                    StudioRamCandidateReviewPin? secondCandidatePin = secondSaved.CandidateReviewPin;
+                    if (secondSaved.FoldedParentReportSha256 is not null)
+                    {
+                        var secondExportPicker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
+                        var secondExportFolder = await secondExportPicker.PickSingleFolderAsync();
+                        if (secondExportFolder is null || !CanUseCurrentPublication()) return;
+                        var secondExportPinInput = new TextBox { Header = "Second folded export SHA-256", MaxLength = 64 };
+                        var secondExportDialog = new ContentDialog
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Pin second folded export", Content = secondExportPinInput,
+                            PrimaryButtonText = "Recheck", CloseButtonText = "Cancel"
+                        };
+                        using (var secondExportCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => secondExportDialog.Hide())))
+                            if (await secondExportDialog.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                        string secondExportPin = ReadReviewPin(secondExportPinInput.Text);
+                        secondFolded = await CSharpHlsProducerHost.ReopenFoldedPublicationAsync(
+                            secondExportFolder.Path, secondExportPin, secondRecord, secondRecordPin, token);
+                    }
+                    else
+                    {
+                        if (secondSaved.CandidateReviewPin is null || secondSaved.PhysicalPins is not { } physical ||
+                            secondSaved.PinnedComparison is not { } comparison)
+                            throw new InvalidDataException("The second saved candidate has no admitted review identity.");
+                        secondSubject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+                        if (secondSubject != RamCatalogPage.PinnedTargetSubject(secondVariant.Design))
+                            throw new InvalidDataException("The second saved candidate differs from the accepted target subject.");
+                        secondCandidatePin = secondSaved.CandidateReviewPin;
+                    }
+                    if (!CanUseCurrentPublication()) return;
+                    if ((secondFolded?.HwirSha256 ?? secondSubject!.Physical.HwirSha256,
+                        secondFolded?.RtlSha256 ?? secondSubject!.RtlSha256) == (foldedReceipt.HwirSha256, foldedReceipt.RtlSha256))
+                        throw new InvalidDataException("Choose a different HWIR or RTL implementation for comparison.");
+                    var secondInputs = await PickReviewInputsAsync("Pin second target review", contextPin);
+                    if (secondInputs is not { } second || !CanUseCurrentPublication()) return;
+                    var secondReview = secondFolded is { } foldedSecond
+                        ? await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(foldedSecond,
+                            second.Review, second.ReviewPin, second.Constraints, contextPin,
+                            second.Binding, second.Manifest, second.Artifacts, token)
+                        : await CSharpHlsProducerHost.ReadRamTargetReviewAsync(secondSubject!, secondCandidatePin!,
+                            second.Review, second.ReviewPin, second.Constraints, contextPin,
+                            second.Binding, second.Manifest, second.Artifacts, token);
+                    if (!CanUseCurrentPublication()) return;
+                    var differences = targetReview.Compare(secondReview, contextPin);
+                    var comparisonDialog = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "RAM observations · diagnostic only",
+                        Content = new TextBox
+                        {
+                            Text = $"{foldedReceipt.RtlSha256} → {secondFolded?.RtlSha256 ?? secondSubject!.RtlSha256}\n" +
+                                $"Target {targetReview.Target} · Context {contextPin}\n" +
+                                string.Join("\n", differences.Select(metric => $"{metric.Name} · {metric.Left} / {metric.Right} {metric.Unit}")),
+                            IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360
+                        },
+                        CloseButtonText = "Close"
+                    };
+                    using var comparisonCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => comparisonDialog.Hide()));
+                    await comparisonDialog.ShowAsync();
                 }
                 var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
                 if (!CanUseCurrentPublication()) return;

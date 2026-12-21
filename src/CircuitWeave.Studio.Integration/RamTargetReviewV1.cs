@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -209,8 +210,9 @@ public sealed class RamTargetReviewV1
             if (!Path.IsPathFullyQualified(path))
                 throw new InvalidDataException("A selected RAM measurement artifact requires a full path.");
 
-            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            string fullPath = Path.GetFullPath(path);
+            using var tree = StudioSecureFileTree.Open(Path.GetDirectoryName(fullPath)!);
+            await using var file = tree.OpenRegularRead(Path.GetFileName(fullPath));
             long length = file.Length;
             if (length is < 1 or > MaximumArtifactBytes || (total += length) > MaximumArtifactSetBytes)
                 throw new InvalidDataException("RAM measurement artifacts exceed the byte budget or contain an empty report.");
