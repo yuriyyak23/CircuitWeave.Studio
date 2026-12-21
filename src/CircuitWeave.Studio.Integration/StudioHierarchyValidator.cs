@@ -88,6 +88,29 @@ public static class StudioHierarchyValidator
             if (facts.Count != 0) declaredFacts.Add(nodeId,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(facts));
         }
+        void AddPortFacts(string nodeId, JsonElement port, IReadOnlyDictionary<string, JsonElement> domains)
+        {
+            string kind = EnumName(port, "kind", "Data", "Clock", "Reset", "Channel", "Memory");
+            string? domainName = Optional(port, "clockDomain");
+            if (domainName is null && kind is not ("Clock" or "Reset" or "Channel")) return;
+            var facts = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Port kind"] = kind
+            };
+            if (domainName is not null)
+            {
+                AddFact(facts, "Port clock domain", port.GetProperty("clockDomain"));
+                if (domains.TryGetValue(domainName, out var domain))
+                {
+                    AddFact(facts, "Declared clock edge", domain.GetProperty("edge"));
+                    if (domain.TryGetProperty("resetName", out var reset))
+                        AddFact(facts, "Declared domain reset", reset);
+                }
+                else facts.Add("Clock domain declaration", "Unavailable in pinned HWIR");
+            }
+            else facts.Add("Port clock domain", "Unavailable in pinned HWIR");
+            declaredFacts.Add(nodeId, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(facts));
+        }
         void AddRegisterFacts(string nodeId, JsonElement node)
         {
             var facts = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -144,6 +167,9 @@ public static class StudioHierarchyValidator
             string name = Text(node, "clockDomain");
             var facts = new Dictionary<string, string>(StringComparer.Ordinal);
             AddFact(facts, "Channel clock domain", node.GetProperty("clockDomain"));
+            AddFact(facts, "Valid signal", node.GetProperty("valid"));
+            AddFact(facts, "Ready signal", node.GetProperty("ready"));
+            facts.Add("Channel protocol", "Not declared by this HWIR channel schema");
             if (clockDomains.TryGetValue(name, out var domain))
             {
                 AddFact(facts, "Declared clock edge", domain.GetProperty("edge"));
@@ -420,6 +446,7 @@ public static class StudioHierarchyValidator
                     RequireName(id, name);
                     if (graphNodes[id].ModuleId != moduleId) throw Invalid();
                     RequireOrigin(id, default);
+                    AddPortFacts(id, port, clockDomains);
                     if (!signals.TryAdd(name, id)) throw Invalid();
                     RequireEdge("owns:" + id, "module:" + moduleId, id, StudioGraphEdgeKind.Data);
                 }
@@ -517,15 +544,25 @@ public static class StudioHierarchyValidator
                     var connections = instance.GetProperty("portConnections");
                     if (ip is not null)
                     {
-                        if (properties.Keys.Count(key => key.StartsWith("externalPort:", StringComparison.Ordinal)) !=
-                            connections.EnumerateObject().Count()) throw Invalid();
+                        // Match the producer's per-instance limit before occurrence expansion.
+                        int pinCount = 0;
+                        var pins = new HashSet<string>(StringComparer.Ordinal);
                         foreach (var pin in connections.EnumerateObject())
                         {
                             token.ThrowIfCancellationRequested();
-                            if (string.IsNullOrWhiteSpace(pin.Name) || pin.Value.ValueKind != JsonValueKind.String ||
+                            if (++pinCount > 1024 || !pins.Add(pin.Name) ||
+                                string.IsNullOrWhiteSpace(pin.Name) || pin.Value.ValueKind != JsonValueKind.String ||
                                 !signals.TryGetValue(pin.Value.GetString()!, out string? signal) ||
                                 properties.GetValueOrDefault("externalPort:" + pin.Name) != signal) throw Invalid();
                         }
+                        if (properties.Keys.Count(key => key.StartsWith("externalPort:", StringComparison.Ordinal)) != pinCount)
+                            throw Invalid();
+                        var facts = new Dictionary<string, string>(StringComparer.Ordinal);
+                        AddFact(facts, "External IP binding", instance.GetProperty("ipBindingId"));
+                        AddFact(facts, "External module", instance.GetProperty("moduleReference"));
+                        facts.Add("Mapped pins", pinCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        facts.Add("IP implementation provenance", "Unavailable in this binding");
+                        declaredFacts.Add(nodeId, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(facts));
                         continue;
                     }
                     RequireEdge("target:" + nodeId, nodeId, "module:" + target, StudioGraphEdgeKind.Instantiates);

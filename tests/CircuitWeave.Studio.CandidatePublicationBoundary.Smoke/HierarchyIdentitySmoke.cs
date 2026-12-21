@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 
@@ -58,6 +59,36 @@ internal static class HierarchyIdentitySmoke
 
         var facts = StudioHierarchyValidator.Validate(graph, hwir.RootElement, CancellationToken.None);
         check(facts.Count == 0, "matching HWIR hierarchy does not add undeclared clock and reset facts");
+        foreach (string matchedKind in new[] { "Clock", "Reset" })
+        {
+            using var matched = JsonDocument.Parse(Kinded(matchedKind, matchedKind));
+            var matchedGraph = graph with { Hierarchy = hierarchy with
+            {
+                PortBindings = hierarchy.PortBindings.Select(p => p with { SignalKind = matchedKind }).ToArray()
+            } };
+            check(StudioHierarchyValidator.Validate(matchedGraph, matched.RootElement, CancellationToken.None).Count > 0,
+                "matching " + matchedKind + " parent and child ports are accepted");
+        }
+        foreach (string parentKind in new[] { "Clock", "Reset" })
+        foreach (string childKind in new[] { "Data", "Channel", "Memory" })
+        {
+            using var mismatch = JsonDocument.Parse(Kinded(parentKind, childKind));
+            var mismatchGraph = graph with { Hierarchy = hierarchy with
+            {
+                PortBindings = hierarchy.PortBindings.Select(p => p with { SignalKind = childKind }).ToArray()
+            } };
+            bool refused = false;
+            try { _ = StudioHierarchyValidator.Validate(mismatchGraph, mismatch.RootElement, CancellationToken.None); }
+            catch (InvalidDataException) { refused = true; }
+            check(refused, parentKind + " parent cannot connect to same-width " + childKind + " child");
+        }
+        using (var inout = JsonDocument.Parse(Kinded("Data", "Data", "InOut")))
+        {
+            bool refused = false;
+            try { _ = StudioHierarchyValidator.Validate(graph, inout.RootElement, CancellationToken.None); }
+            catch (InvalidDataException) { refused = true; }
+            check(refused, "GraphV2 refuses root InOut port");
+        }
         Refuse(graph with { TopModuleId = "module:leaf" }, "hierarchy must name the HWIR top module");
         Refuse(graph with { Hierarchy = hierarchy with { TopInstancePathId = leftPath } }, "child occurrence cannot replace root occurrence");
         RefusePort(ports[0] with { ParentSignalId = "port:top:b" }, "same-type port from another occurrence connection is refused");
@@ -74,6 +105,27 @@ internal static class HierarchyIdentitySmoke
             try { _ = StudioHierarchyValidator.Validate(candidate, hwir.RootElement, CancellationToken.None); }
             catch (InvalidDataException) { refused = true; }
             check(refused, message);
+        }
+
+        static byte[] Kinded(string parentKind, string childKind, string? direction = null)
+        {
+            JsonNode root = JsonNode.Parse("""
+                {"topModule":"top","modules":[
+                  {"id":"top","name":"Top","nodes":[],"ports":[
+                    {"name":"a","direction":"Input","kind":"Data","type":{"width":8,"signedness":"Unsigned","fourState":false}},
+                    {"name":"b","direction":"Input","kind":"Data","type":{"width":8,"signedness":"Unsigned","fourState":false}}],
+                   "instances":[{"id":"u0","moduleReference":"leaf","portConnections":{"x":"a"}},
+                                {"id":"u1","moduleReference":"leaf","portConnections":{"x":"b"}}]},
+                  {"id":"leaf","name":"Leaf","nodes":[],"instances":[],"ports":[
+                    {"name":"x","direction":"Input","kind":"Data","type":{"width":8,"signedness":"Unsigned","fourState":false}}]}]}
+                """)!;
+            var topPorts = root["modules"]![0]!["ports"]!.AsArray();
+            var leafPort = root["modules"]![1]!["ports"]![0]!;
+            topPorts[0]!["kind"] = parentKind;
+            topPorts[1]!["kind"] = parentKind;
+            leafPort["kind"] = childKind;
+            if (direction is not null) topPorts[0]!["direction"] = direction;
+            return JsonSerializer.SerializeToUtf8Bytes(root);
         }
     }
 }

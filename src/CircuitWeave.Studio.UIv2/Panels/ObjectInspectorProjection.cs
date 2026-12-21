@@ -11,6 +11,9 @@ internal static class ObjectInspectorProjection
     internal readonly record struct HierarchyRow(StudioHierarchyInstance? Instance,
         StudioHierarchyPortBinding? Port, StudioHierarchyChannel? Channel)
     {
+        internal StudioHierarchyPortBinding? ValidBinding { get; init; }
+        internal StudioHierarchyPortBinding? ReadyBinding { get; init; }
+
         internal string Describe() => (Instance, Port, Channel) switch
         {
             ({ } instance, _, _) =>
@@ -22,7 +25,9 @@ internal static class ObjectInspectorProjection
                 $"{binding.Signedness ?? "unavailable"} · four-state {binding.FourState?.ToString() ?? "unavailable"} · {binding.SignalKind ?? "unavailable"}",
             (_, _, { } channel) =>
                 $"Channel {channel.InstancePathId} / {channel.LogicalNodeId} · valid {channel.ValidSignalId} · ready {channel.ReadySignalId} · " +
-                $"clock {channel.ClockDomain} · payload {channel.PayloadWidth} · {channel.Signedness} · four-state {channel.FourState}",
+                $"clock {channel.ClockDomain} · payload {channel.PayloadWidth} · {channel.Signedness} · four-state {channel.FourState}" +
+                (ValidBinding is { } valid ? $"\nValid binding · {PortConnection(valid)}" : "") +
+                (ReadyBinding is { } ready ? $"\nReady binding · {PortConnection(ready)}" : ""),
             _ => "Hierarchy row unavailable"
         };
 
@@ -44,6 +49,7 @@ internal static class ObjectInspectorProjection
     {
         internal string? HierarchyStatus { get; init; }
         internal IReadOnlyList<HierarchyRow> HierarchyRows { get; init; } = [];
+        internal IReadOnlyDictionary<string, IReadOnlyList<int>>? OccurrenceRows { get; init; }
         internal IReadOnlyList<FixedMappingRow> FixedMappings { get; init; } = [];
     }
 
@@ -153,9 +159,15 @@ internal static class ObjectInspectorProjection
             if (!paths.Contains(instance.InstancePathId)) continue;
             rows.Add(new(instance, null, null));
         }
+        // Only a published child port can cross this boundary. A reused module
+        // has the same logical signal IDs but different parent signals per path.
+        var boundPorts = new Dictionary<(string Path, string Port), StudioHierarchyPortBinding>();
         foreach (var binding in hierarchy.PortBindings)
         {
             token.ThrowIfCancellationRequested();
+            if (hierarchy.Channels.Count != 0 && binding.Disposition == "Bound" &&
+                !boundPorts.TryAdd((binding.InstancePathId, binding.PortId), binding))
+                return facts with { HierarchyStatus = "Hierarchy unavailable · duplicate instance port." };
             bool parentSignal = byPath.TryGetValue(binding.ParentInstancePathId, out var parent) &&
                 parent.ModuleId == selected.ModuleId && binding.ParentSignalId == selected.Id &&
                 selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or StudioGraphNodeKind.IpBlock);
@@ -175,13 +187,46 @@ internal static class ObjectInspectorProjection
                 (selected.Id == channel.LogicalNodeId || selected.Id == channel.ValidSignalId ||
                     selected.Id == channel.ReadySignalId);
             if (!signal && !paths.Contains(channel.InstancePathId)) continue;
-            rows.Add(new(null, null, channel));
+            StudioHierarchyPortBinding? ControlBinding(string signalId)
+            {
+                if (owner is null || owner.IpBindingId is not null || owner.ParentInstancePathId is null) return null;
+                string prefix = $"port:{owner.ModuleId}:";
+                if (!signalId.StartsWith(prefix, StringComparison.Ordinal) ||
+                    !boundPorts.TryGetValue((channel.InstancePathId, signalId[prefix.Length..]), out var binding) ||
+                    binding.ParentInstancePathId != owner.ParentInstancePathId) return null;
+                return binding;
+            }
+            rows.Add(new(null, null, channel)
+            {
+                ValidBinding = ControlBinding(channel.ValidSignalId),
+                ReadyBinding = ControlBinding(channel.ReadySignalId)
+            });
         }
         if (rows.Count == 0 && selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or
             StudioGraphNodeKind.IpBlock or StudioGraphNodeKind.Channel)) return facts;
+        var index = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        void Include(string path, int ordinal)
+        {
+            if (!index.TryGetValue(path, out var positions)) index.Add(path, positions = []);
+            positions.Add(ordinal);
+        }
+        for (int ordinal = 0; ordinal < rows.Count; ++ordinal)
+        {
+            token.ThrowIfCancellationRequested();
+            var row = rows[ordinal];
+            if (row.Instance is { } occurrence) Include(occurrence.InstancePathId, ordinal);
+            if (row.Channel is { } channel) Include(channel.InstancePathId, ordinal);
+            if (row.Port is { } port)
+            {
+                Include(port.InstancePathId, ordinal);
+                Include(port.ParentInstancePathId, ordinal);
+            }
+        }
         return facts with { HierarchyStatus = $"Scope {hierarchy.Scope} · top {hierarchy.TopInstancePathId}" +
             (selected.Kind == StudioGraphNodeKind.IpBlock ? " · external implementation contract unavailable" : "") +
             (rows.Count == 0 ? " · no published occurrence for this selection" : ""),
-            HierarchyRows = rows.AsReadOnly() };
+            HierarchyRows = rows.AsReadOnly(),
+            OccurrenceRows = index.ToDictionary(pair => pair.Key,
+                pair => (IReadOnlyList<int>)pair.Value.AsReadOnly(), StringComparer.Ordinal) };
     }
 }

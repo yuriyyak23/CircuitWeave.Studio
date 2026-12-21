@@ -22,24 +22,40 @@ internal sealed record ObjectInspectorProps(
 
 internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
 {
-    private sealed record HierarchyProps(string Status, IReadOnlyList<ObjectInspectorProjection.HierarchyRow> Rows);
+    private sealed record HierarchyProps(string Status, IReadOnlyList<ObjectInspectorProjection.HierarchyRow> Rows,
+        IReadOnlyDictionary<string, IReadOnlyList<int>>? Occurrences);
     private sealed class HierarchyDetails : Component<HierarchyProps>
     {
         public override Element Render()
         {
             const int pageSize = 12;
             (int offset, Action<int> move) = UseState(0);
-            int start = Math.Clamp(offset, 0, Math.Max(0, (Props.Rows.Count - 1) / pageSize * pageSize));
+            (string? focus, Action<string?> select) = UseState<string?>(null);
+            var positions = focus is null ? null : Props.Occurrences?.GetValueOrDefault(focus);
+            int count = positions?.Count ?? Props.Rows.Count;
+            int start = Math.Clamp(offset, 0, Math.Max(0, (count - 1) / pageSize * pageSize));
+            void Show(string? path) { move(0); select(path); }
             return VStack(4,
                 TextBlock("Published hierarchy · structural only").Bold(),
                 TextBlock(Props.Status).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                ForEach(Enumerable.Range(start, Math.Min(pageSize, Props.Rows.Count - start)), (index, _) =>
-                    TextBlock(Props.Rows[index].Describe()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
-                        .IsTextSelectionEnabled().WithKey("hierarchy:" + index)),
-                Props.Rows.Count > 0 ? TextBlock($"Showing {start + 1}–{Math.Min(start + pageSize, Props.Rows.Count)} of {Props.Rows.Count}") : Empty(),
-                Props.Rows.Count > pageSize ? HStack(6,
+                positions is not null ? VStack(3,
+                    TextBlock($"Selected occurrence · {focus}").TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    Button("Show all occurrences", () => Show(null))) : Empty(),
+                ForEach(Enumerable.Range(start, Math.Min(pageSize, count - start)), (index, _) =>
+                {
+                    int ordinal = positions?[index] ?? index;
+                    var row = Props.Rows[ordinal];
+                    string? path = row.Instance?.InstancePathId ?? row.Channel?.InstancePathId ?? row.Port?.InstancePathId;
+                    return VStack(3, TextBlock(row.Describe()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                            .IsTextSelectionEnabled(),
+                        positions is null && path is not null && Props.Occurrences?.Count > 1
+                            ? Button("Focus occurrence", () => Show(path)) : Empty())
+                        .WithKey("hierarchy:" + ordinal);
+                }),
+                count > 0 ? TextBlock($"Showing {start + 1}–{Math.Min(start + pageSize, count)} of {count}") : Empty(),
+                count > pageSize ? HStack(6,
                     start > 0 ? Button("Previous", () => move(Math.Max(0, start - pageSize))) : Empty(),
-                    start + pageSize < Props.Rows.Count ? Button("Next", () => move(start + pageSize)) : Empty()) : Empty());
+                    start + pageSize < count ? Button("Next", () => move(start + pageSize)) : Empty()) : Empty());
         }
     }
 
@@ -371,7 +387,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         facts.HierarchyStatus is { } hierarchyStatus
                             ? Microsoft.UI.Reactor.Factories.Component<HierarchyDetails, HierarchyProps>(
-                                new(hierarchyStatus, facts.HierarchyRows))
+                                new(hierarchyStatus, facts.HierarchyRows, facts.OccurrenceRows))
                                 .WithKey("hierarchy:" + revision + ":" + node.Id)
                             : Empty(),
                         facts.FixedMappings.Count > 0
