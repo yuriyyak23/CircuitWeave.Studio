@@ -146,16 +146,38 @@ public static partial class CSharpHlsProducerHost
         Directory.CreateDirectory(staging);
         PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
         using var stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
-        void Publish()
+        async Task PublishAsync(string expectedRecordSha)
         {
             token.ThrowIfCancellationRequested();
             PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
+            using var witness = PinnedRuntimeLease.ObserveCatalogMove(staging);
+            token.ThrowIfCancellationRequested();
             stageLease.Dispose();
+            // From here the stage may already be visible. Never delete a replacement
+            // directory or roll back a retention that the installed record may own.
+            preserveRecovery = true;
             try { Directory.Move(staging, destination); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException)
             {
-                preserveRecovery = true;
-                throw new IOException($"RAM package move failed. Inspect retained staging at {staging}.", ex);
+                try
+                {
+                    // Resolve only the original attempt, even if delivery was cancelled.
+                    // A matching record in a competing directory is insufficient.
+                    using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var installed = PinnedRuntimeLease.HoldStageRoot(destination);
+                    PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
+                    PrivateWindowsToolStage.VerifyCatalogDirectory(destination);
+                    _ = await OpenRamVariantAsync(Path.Combine(destination, "variant.cw-ram"),
+                        recovery.Token, expectedRecordSha).ConfigureAwait(false);
+                    recovery.Token.ThrowIfCancellationRequested();
+                }
+                catch (Exception readError) when (readError is not OutOfMemoryException)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                        $"RAM package move unconfirmed. Record SHA-256 {expectedRecordSha}. " +
+                        $"Inspect {staging} and {destination}. No package admitted.",
+                        new AggregateException(moveError, readError));
+                }
             }
             published = true;
         }
@@ -321,9 +343,9 @@ public static partial class CSharpHlsProducerHost
                     _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
 
                     token.ThrowIfCancellationRequested();
-                    Publish();
+                    await PublishAsync(recordSha).ConfigureAwait(false);
                 }
-                catch (Exception error)
+                catch (Exception error) when (!preserveRecovery)
                 {
                     // Roll back only the unique project created by this save, never a discovered pin.
                     try { await ReleaseRamVariantAsync(saved with { BridgePin = pin }, CancellationToken.None).ConfigureAwait(false); }
@@ -347,7 +369,7 @@ public static partial class CSharpHlsProducerHost
                     retainBir.Sha256, token, saved.Architecture.RamBirSha256, saved.Result.CoreSnapshotSha256).ConfigureAwait(false);
             await CheckRamRecordAsync(recordPath, recordSha, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            Publish();
+            await PublishAsync(recordSha).ConfigureAwait(false);
             return recordSha;
         }
         finally

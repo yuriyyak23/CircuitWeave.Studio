@@ -705,6 +705,15 @@ try
 
     // Adversarial noncooperative loaders: cancellation and generation are checked
     // even when an outdated operation completes successfully OUT OF ORDER.
+    await Publish(first.Manifest);
+    var raceBaseImport = await loader.OpenAsync(manifestPath);
+    var raceAlternativeImport = await loader.OpenAsync(manifestPath);
+    Check(raceBaseImport.Success && raceBaseImport.Value is not null &&
+          raceAlternativeImport.Success && raceAlternativeImport.Value is not null &&
+          !ReferenceEquals(raceBaseImport.Value, raceAlternativeImport.Value),
+        "out-of-order race sessions are independently admitted from the same restored manifest");
+    var raceBaseSession = raceBaseImport.Value!;
+    var raceAlternativeSession = raceAlternativeImport.Value!;
     var slow = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
         TaskCreationOptions.RunContinuationsAsynchronously);
     var fast = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
@@ -719,14 +728,16 @@ try
         concurrent.StateChanged += (_, e) => observed.Enqueue(e);
         var pendingOld = concurrent.ReloadAsync();
         var pendingNew = concurrent.ReloadAsync();
-        fast.SetResult(new(firstSession with { Project = firstSession.Project with
-            { ProjectId = "last" } }, null));
+        var independentlyAdmittedSession = raceAlternativeSession;
+        Check(independentlyAdmittedSession.Project.ProjectId == raceBaseSession.Project.ProjectId,
+            "out-of-order race uses a second independently admitted session for the same project");
+        fast.SetResult(new(independentlyAdmittedSession, null));
         await pendingNew;
-        slow.SetResult(new(firstSession, null));
+        slow.SetResult(new(raceBaseSession, null));
         await pendingOld;
-        Check(concurrent.CurrentSession?.Project.ProjectId == "last" &&
+        Check(ReferenceEquals(concurrent.CurrentSession, independentlyAdmittedSession) &&
               observed.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published) == 1,
-            $"old and canceled result cannot overwrite last generation (current={concurrent.CurrentSession?.Project.ProjectId}, published={observed.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published)}, calls={call})");
+            $"old and canceled result cannot overwrite last generation (current={concurrent.CurrentSession?.Project.ProjectId}, published={observed.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published)}, calls={call}, events={string.Join("|", observed.Select(e => e.Phase + ":" + e.Diagnostic))})");
     }
 
     // A newer failed generation must retain the last accepted session and must
@@ -740,7 +751,7 @@ try
                manifestPath,
                (_, _) => Interlocked.Increment(ref generationCall) switch
                {
-                   1 => Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(firstSession, null)),
+                   1 => Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(raceBaseSession, null)),
                    2 => supersededSuccess.Task,
                    _ => newestFailure.Task
                },
@@ -756,10 +767,7 @@ try
         var newOperation = failedNewest.ReloadAsync();
         newestFailure.SetResult(new(null, "newest publication is incomplete"));
         await newOperation;
-        supersededSuccess.SetResult(new(firstSession with
-        {
-            Project = firstSession.Project with { ProjectId = "obsolete-success" }
-        }, null));
+        supersededSuccess.SetResult(new(raceAlternativeSession, null));
         await oldOperation;
 
         Check(ReferenceEquals(failedNewest.CurrentSession, acceptedBeforeRace) &&
@@ -775,7 +783,7 @@ try
     using (var canceled = new StudioWorkspaceReloadCoordinator(
                manifestPath,
                (_, _) => Interlocked.Increment(ref cancellationCall) == 1
-                   ? Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(firstSession, null))
+                   ? Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(raceBaseSession, null))
                    : delayed.Task,
                TimeSpan.FromSeconds(1)))
     {
@@ -786,7 +794,7 @@ try
         using var cancellation = new CancellationTokenSource();
         var task = canceled.ReloadAsync(cancellation.Token);
         cancellation.Cancel();
-        delayed.SetResult(new(firstSession, null));
+        delayed.SetResult(new(raceBaseSession, null));
         await task;
         Check(ReferenceEquals(canceled.CurrentSession, acceptedBeforeCancel) &&
               canceled.CurrentSession?.Project.ProjectId == "first",
@@ -799,7 +807,7 @@ try
     var seen = new List<long>();
     using (var reentrant = new StudioWorkspaceReloadCoordinator(
                manifestPath, (_, _) => Task.FromResult(
-                   new StudioLoadResult<StudioWorkspaceSession>(firstSession, null)),
+                   new StudioLoadResult<StudioWorkspaceSession>(raceBaseSession, null)),
                TimeSpan.FromSeconds(5)))
     {
         reentrant.StateChanged += (_, e) =>
@@ -813,6 +821,8 @@ try
             seen.Add(e.Generation);
         };
         await reentrant.ReloadAsync();
+        await Eventually(() => reentrant.CurrentSession is not null,
+            "reentrant latest generation completes independently");
         Check(seen.SequenceEqual(seen.Order()) &&
               seen.All(g => g == reentrant.Generation) &&
               reentrant.CurrentSession is not null,

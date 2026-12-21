@@ -101,11 +101,41 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
     internal static SafeFileHandle HoldStageRoot(string path) =>
         OpenNoFollow(path, directory: true, allowChildMutation: true);
 
-    private static SafeFileHandle OpenNoFollow(string path, bool directory, bool allowChildMutation)
+    // Keep the original directory object alive across a same-volume rename.
+    // This handle is only a witness. It never grants cleanup ownership.
+    internal static SafeFileHandle ObserveCatalogMove(string staging) =>
+        OpenNoFollow(staging, directory: true, allowChildMutation: true, shareDelete: true);
+
+    internal static void RequireCatalogDestination(SafeFileHandle witness, SafeFileHandle installed)
+    {
+        // A path may be reused after a rename. Compare both live handles while
+        // the destination is protected against another rename or deletion.
+        static FileIdInfo Identity(SafeFileHandle directory)
+        {
+            const int fileIdInfoClass = 18;
+            if (!GetFileInformationByHandleEx(directory, fileIdInfoClass, out FileIdInfo id,
+                    (uint)Marshal.SizeOf<FileIdInfo>()))
+                throw new IOException("Cannot verify RAM package directory identity.",
+                    new Win32Exception(Marshal.GetLastWin32Error()));
+            if (id.Low == 0 && id.High == 0)
+                throw new InvalidDataException("RAM package directory identity unavailable.");
+            return id;
+        }
+
+        var source = Identity(witness);
+        var target = Identity(installed);
+        if (source.Volume != target.Volume || source.Low != target.Low || source.High != target.High ||
+            !SafeToolPaths.Equal(GetResolvedPath(witness), GetResolvedPath(installed)))
+            throw new InvalidDataException("The original RAM package directory is not at the destination.");
+    }
+
+    private static SafeFileHandle OpenNoFollow(string path, bool directory, bool allowChildMutation,
+        bool shareDelete = false)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Pinned runtime no-follow handles require Windows.");
         uint share = allowChildMutation ? FileShareRead | FileShareWrite : FileShareRead;
+        if (shareDelete) share |= (uint)FileShare.Delete;
         uint flags = OpenReparsePoint | (directory ? BackupSemantics : SequentialScan | Overlapped);
         SafeFileHandle handle = CreateFileW(ToExtendedPath(path), directory ? FileReadAttributes : GenericRead, share,
             IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
@@ -184,6 +214,14 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileAttributeTagInfo { public uint FileAttributes; public uint ReparseTag; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdInfo { public ulong Volume; public ulong Low; public ulong High; }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass,
+        out FileIdInfo information, uint bufferSize);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")]
     private static extern SafeFileHandle CreateFileW(string fileName, uint desiredAccess, uint shareMode,

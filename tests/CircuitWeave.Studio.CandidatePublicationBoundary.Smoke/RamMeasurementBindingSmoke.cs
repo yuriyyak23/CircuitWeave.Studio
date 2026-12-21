@@ -11,6 +11,7 @@ internal static class RamMeasurementBindingSmoke
 {
     public static void Run(Action<bool, string> check)
     {
+        // Synthetic pins exercise the review consumer without granting catalog admission.
         static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
         static string Pin(char digit) => new(digit, 64);
         var physical = new StudioRamPhysicalPins("selection", Pin('1'), Pin('2'), Pin('3'), Pin('4'), Pin('5'));
@@ -52,7 +53,7 @@ internal static class RamMeasurementBindingSmoke
             measurementContextSha256 = Pin('d'),
             constraintsSha256 = subject.ConstraintsSha256
         };
-        RamTargetReviewV1 Read(byte[] bindingBytes, byte[]? manifestBytes = null)
+        RamTargetReviewV1 Read(byte[] bindingBytes, byte[]? manifestBytes = null, bool requireAdmission = false)
         {
             var review = new
             {
@@ -70,7 +71,9 @@ internal static class RamMeasurementBindingSmoke
                 verification = "NotRun"
             };
             byte[] bytes = Encode(review);
-            return RamTargetReviewV1.Read(bytes, Hash(bytes), subject, subject.ConstraintsSha256, candidate);
+            return requireAdmission
+                ? RamTargetReviewV1.ReadForAdmittedCandidate(bytes, Hash(bytes), subject, subject.ConstraintsSha256, candidate)
+                : RamTargetReviewV1.Read(bytes, Hash(bytes), subject, subject.ConstraintsSha256, candidate);
         }
         void Refuses(Action action, string message)
         {
@@ -83,7 +86,9 @@ internal static class RamMeasurementBindingSmoke
         byte[] valid = Encode(binding);
         var accepted = Read(valid);
         accepted.VerifyMeasurementBinding(valid);
-        check(accepted.Verification == "NotRun", "valid v3 binding preserves unverified status");
+        check(accepted.Verification == "NotRun" && accepted.Status == "EvidenceUnavailable" &&
+            comparison.Status == "CandidateOnly", "valid synthetic review preserves candidate and evidence statuses");
+        Refuses(() => Read(valid, requireAdmission: true), "matching synthetic pins do not provide catalog admission");
         byte[] wrongBytes = Encode(binding with { measurementContextSha256 = Pin('0') });
         Refuses(() => accepted.VerifyMeasurementBinding(wrongBytes), "changed binding bytes rejected");
         var repinned = Read(wrongBytes);

@@ -2492,7 +2492,7 @@ public static partial class CSharpHlsProducerHost
                     prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule);
                 if (prefix.Rows.Length > 0)
                 {
-                    TimeSpan remaining = (preview.MemoryBir.SearchTimeBudget ?? TimeSpan.FromSeconds(300)) - searchElapsed.Elapsed;
+                    TimeSpan remaining = (prefixInput.SearchTimeBudget ?? TimeSpan.FromSeconds(300)) - searchElapsed.Elapsed;
                     if (remaining <= TimeSpan.Zero)
                         throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
                             "Approved RAM search time expired before interrupted prefix checkpoint verification.");

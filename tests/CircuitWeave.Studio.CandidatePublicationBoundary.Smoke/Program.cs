@@ -352,6 +352,25 @@ internal static class Program
                 prepared.Session.ProjectManifestSha256 == acceptedSession.ProjectManifestSha256 &&
                 prepared.Session.CSharpHlsProducerReceipt is null && bindingReads == 1,
                 "explicit ordinary route prepares unchanged sample without producer authority");
+            var preparedWorkspace = ordinary.Prepared!;
+            DocumentWorkspace nextDocuments = preparedWorkspace.CreateDocuments(accepted.Documents);
+            var committed = accepted.TryAccept(accepted.Identity, gate, ordinaryTicket,
+                CancellationToken.None, preparedWorkspace.Session, preparedWorkspace.Bindings, nextDocuments);
+            Check(committed is not null && committed.Session?.Project.ProjectId == acceptedSession.Project.ProjectId &&
+                committed.Documents.ProjectId == acceptedSession.Project.ProjectId,
+                "accepted publication, binding projection and next document snapshot share one project identity");
+            var foreignBindings = BindingMatrixSnapshot.Empty("different-project", "NoArtifact", "Test boundary state");
+            Check(accepted.TryAccept(accepted.Identity, gate, ordinaryTicket, CancellationToken.None,
+                    preparedWorkspace.Session, foreignBindings, nextDocuments) is null,
+                "binding projection from a different ProjectId cannot be accepted");
+            var supersededTicket = gate.Begin();
+            var replacementTicket = gate.Begin();
+            WorkspaceLoadResult superseded = ordinary.AtDelivery(gate.IsCurrent(supersededTicket),
+                supersededTicket.Token);
+            Check(superseded.Status == WorkspaceLoadStatus.Superseded && superseded.Prepared is null &&
+                accepted.TryRetainAfterUnprepared(accepted.Identity, gate, supersededTicket, superseded) is null,
+                "superseded one-shot load cannot prepare or change accepted state");
+            Check(gate.IsCurrent(replacementTicket), "only the newest load ticket remains current");
             Check(ReferenceEquals(accepted.Session, acceptedSession) &&
                 ReferenceEquals(accepted.Documents, acceptedDocuments) &&
                 ReferenceEquals(accepted.Bindings, acceptedBindings),
