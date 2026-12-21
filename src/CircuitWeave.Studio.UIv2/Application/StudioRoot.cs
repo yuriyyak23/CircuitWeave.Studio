@@ -965,8 +965,28 @@ internal sealed class StudioRoot : Component
                     !ReferenceEquals(_ramPublicationLifetime, operationLifetime)) return;
                 if (error.Kind == CSharpHlsHostFailure.CommitUnknown)
                 {
-                    setMessage(error.Message + (publicationSession.HoldsAttempt(error.UnconfirmedApprovalNonce)
-                        ? " Original staging held for this session." : ""));
+                    string message = error.Message;
+                    if (error.UnconfirmedApprovalNonce is { } nonce && publicationSession.HoldsAttempt(nonce))
+                    {
+                        message += " Original staging held for review.";
+                        if (error.CurrentPointerState == CSharpHlsPublicationPointerState.Unavailable && !token.IsCancellationRequested)
+                        {
+                            CSharpHlsPublicationSession.Observation? observation;
+                            try { observation = await publicationSession.ObserveOnceAsync(nonce, token); }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                            catch (ToolCleanupUnconfirmedException)
+                            {
+                                _rootOperations.ReportCleanupUnconfirmed();
+                                return;
+                            }
+                            if (!_gates.Load.IsCurrent(producerTicket) || !CanUseCurrentPublication() ||
+                                !ReferenceEquals(_ramPublicationLifetime, operationLifetime) ||
+                                !publicationSession.HoldsAttempt(nonce)) return;
+                            if (observation is not null)
+                                message += $" Pointer recheck: {observation.CurrentSha256 ?? observation.State.ToString()}. Commit unconfirmed.";
+                        }
+                    }
+                    setMessage(message);
                     return;
                 }
                 if (token.IsCancellationRequested) return;
@@ -1143,9 +1163,10 @@ internal sealed class StudioRoot : Component
         {
             using var retiredRam = _ramPublicationLifetime;
             _ramPublicationLifetime = new();
-            _corePublicationSession.Dispose();
+            var retiredSession = _corePublicationSession;
             _corePublicationSession = new();
             TransitionCleanup(retiredRam.Cancel);
+            TransitionCleanup(retiredSession.Dispose);
         }
 
         // Called only after a real accepted replacement or newly unavailable

@@ -3541,14 +3541,20 @@ public static partial class CSharpHlsProducerHost
                 catch (Exception ex) { leaseReleaseFailure ??= ex; }
             }
             if (leaseReleaseFailure is not null) PrivateWindowsToolStage.AbandonOwned(stageRoot);
-            if (pendingAttempt is not null)
+            if (pendingAttempt is not null && retainUncertainStage &&
+                leaseReleaseFailure is null && processCleanupFailure is null)
             {
-                if (retainUncertainStage && leaseReleaseFailure is null && processCleanupFailure is null)
-                    preview.PublicationSession!.Retain(pendingAttempt);
-                else
-                    pendingAttempt.Dispose();
+                // Transfer the original private-stage registration, not just its path.
+                // A retired session releases it immediately or after its last read.
+                try { preview.PublicationSession!.Retain(pendingAttempt); }
+                catch (ToolCleanupUnconfirmedException failure) { leaseReleaseFailure = failure; }
+                preview.CompleteRun(publicationTransferred: true, leaseReleaseFailure);
             }
-            preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure, retainUncertainStage);
+            else
+            {
+                pendingAttempt?.Dispose();
+                preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure, retainUncertainStage);
+            }
         }
     }
 
@@ -3604,9 +3610,11 @@ public static partial class CSharpHlsProducerHost
         return (response.ToArray(), manifest);
     }
 
-    private static async Task<(CSharpHlsPublicationPointerState State, string? Sha256)> ObserveUnconfirmedManifestAsync(string stageRoot)
+    internal static async Task<(CSharpHlsPublicationPointerState State, string? Sha256)> ObserveUnconfirmedManifestAsync(
+        string stageRoot, CancellationToken token = default)
     {
-        using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var recovery = CancellationTokenSource.CreateLinkedTokenSource(token);
+        recovery.CancelAfter(TimeSpan.FromSeconds(10));
         string workspace = Path.Combine(stageRoot, "publication", "workspace");
         try
         {

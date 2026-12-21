@@ -863,7 +863,7 @@ internal static class HardwareSourceExportDialog
         var actions = new OwnedOperationGroup();
         ContentDialog? activeApproval = null;
         bool Retired() => closed || closing || ownerToken.IsCancellationRequested;
-        using var publicationSession = new CSharpHlsPublicationSession();
+        var publicationSession = new CSharpHlsPublicationSession();
         CancellationTokenSource? bridgeCancellation = null;
         CancellationTokenSource? producerCancellation = null;
         int page = 0;
@@ -1264,8 +1264,22 @@ internal static class HardwareSourceExportDialog
                     results.Items.Add(new TextBlock { Text = hostError.Message,
                         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                     status.Text = "Core publication needs review. The previous workspace remains open.";
-                    if (publicationSession.HoldsAttempt(hostError.UnconfirmedApprovalNonce))
-                        status.Text += " Original staging held while this dialog remains open.";
+                    if (hostError.UnconfirmedApprovalNonce is { } nonce && publicationSession.HoldsAttempt(nonce))
+                    {
+                        status.Text += " Original staging held for review.";
+                        var inspect = new Button { Content = "Read original publication pointer once" };
+                        inspect.Click += (_, _) => _ = RunActionAsync(async () =>
+                        {
+                            inspect.IsEnabled = false;
+                            var observed = await publicationSession.ObserveOnceAsync(nonce, token);
+                            if (Retired() || observed is null || !publicationSession.HoldsAttempt(nonce)) return;
+                            string detail = $"Request {observed.RequestSha256}\nProposed {observed.ProposalSha256 ?? "unavailable"}" +
+                                $"\nCurrent {observed.CurrentSha256 ?? observed.State.ToString()}\nCommit unconfirmed. No publication admitted.";
+                            diagnosticLines.Add(detail);
+                            results.Items.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                        });
+                        results.Items.Add(inspect);
+                    }
                     return;
                 }
                 if (hostError.PartialScalarHwir is { } partial)
@@ -3853,6 +3867,8 @@ internal static class HardwareSourceExportDialog
             owner.Closed -= OnOwnerClosed;
             appWindow.Closing -= OnClosing;
             window.Closed -= OnClosed;
+            try { await Task.Run(publicationSession.Dispose); }
+            catch (ToolCleanupUnconfirmedException ex) { ReportCleanup(ex); }
             try { await Task.Run(projectSnapshot.Dispose); }
             catch (Exception ex) { ReportCleanup(ex); }
         }
