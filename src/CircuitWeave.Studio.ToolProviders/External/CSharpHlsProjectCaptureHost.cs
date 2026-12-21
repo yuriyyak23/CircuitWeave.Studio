@@ -174,16 +174,18 @@ public static partial class CSharpHlsProducerHost
                 cancellationToken).ConfigureAwait(false));
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot, runtimePins,
                 cancellationToken).ConfigureAwait(false));
-            List<FileStream> projectLeases = new(projectPins.Count);
-            try
+            var projectInventory = projectPins.ToDictionary(file => "project/" + file.RelativePath,
+                file => file.Sha256, StringComparer.Ordinal);
+            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, inputRoot, projectInventory,
+                cancellationToken).ConfigureAwait(false));
+            void CheckGuestInputs()
             {
-                foreach (ProjectInputFile file in projectPins)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string path = Path.Combine(projectInputRoot, file.RelativePath.Replace('/', Path.DirectorySeparatorChar));
-                    projectLeases.Add(OpenPinnedProjectFile(path, file));
-                }
-
+                PinnedRuntimeLease.RequireExactTree(runtimeRoot,
+                    runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+                PinnedRuntimeLease.RequireExactTree(inputRoot, projectInventory.Keys,
+                    MaximumProjectFiles + MaximumProjectDirectories, cancellationToken);
+            }
+            {
                 string previewDigest = HashText(string.Join('\n', projectTreeSha, projectBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     projectPins.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), relativeProject, targetFramework,
                     configuration, captureRuntime.IdentitySha256, producer.ImageIdentitySha256,
@@ -269,6 +271,7 @@ public static partial class CSharpHlsProducerHost
                     "--output", "/output/capture.json", "--dotnet-root", "/runtime/capture/dotnet",
                     "--graph-root", projectGraphRoot
                 ];
+                CheckGuestInputs();
                 ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                     runner, wslExe, producerProfile.Distribution,
                     systemWsl, cgroupLoader, cgroupLibrary, systemWsl + "/usr/bin/dash", guestArgs,
@@ -296,6 +299,7 @@ public static partial class CSharpHlsProducerHost
                         process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
                 }
 
+                CheckGuestInputs();
                 byte[] captureBytes = await privateOutput.ReadFileAsync("capture.json",
                     checked((int)MaximumRequestBytes), cancellationToken).ConfigureAwait(false);
                 string captureSha = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
@@ -324,10 +328,6 @@ public static partial class CSharpHlsProducerHost
                     process.CapturedStdoutSha256, process.CapturedStderrSha256,
                     captureBytes.LongLength, sourceCount, metadataCount);
                 return new(captureBytes, captureSha, receipt);
-            }
-            finally
-            {
-                foreach (FileStream lease in projectLeases) await lease.DisposeAsync().ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
@@ -444,20 +444,6 @@ public static partial class CSharpHlsProducerHost
         if (copied != expectedBytes || input.Length != expectedBytes)
             throw new InvalidDataException("Project file changed while it was staged.");
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
-    }
-
-    private static FileStream OpenPinnedProjectFile(string path, ProjectInputFile expected)
-    {
-        SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (stream.Length != expected.Bytes)
-        { stream.Dispose(); throw new InvalidDataException("STALE: staged project input changed before capture."); }
-        string sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-        stream.Position = 0;
-        if (!EqualDigest(sha, expected.Sha256))
-        { stream.Dispose(); throw new InvalidDataException("STALE: staged project input SHA changed before capture."); }
-        return stream;
     }
 
     private static async Task VerifyProjectFileAsync(string root, ProjectInputFile expected, CancellationToken token)

@@ -357,6 +357,14 @@ public static class CSharpHlsGeneratorRouteHost
                 row => row.Value.Sha256, StringComparer.Ordinal);
             await using PinnedRuntimeLease runtimeLease = await PinnedRuntimeLease.OpenAsync(stageRoot,
                 runtimeRoot, runtimePins, cancellationToken).ConfigureAwait(false);
+            using var inputOwner = PinnedRuntimeLease.HoldStageRoot(inputRoot);
+            void CheckGuestInputs()
+            {
+                PinnedRuntimeLease.RequireExactTree(runtimeRoot, runtimePins.Keys, MaximumFileCount * 4, cancellationToken);
+                PinnedRuntimeLease.RequireExactTree(inputRoot,
+                    ["capture.json", "semantic-context-v1.json", "host-pins.json", "trusted-public-key.pem"],
+                    4, cancellationToken);
+            }
             await using FileStream captureLease = OpenReadLease(capturePath, MaximumCaptureBytes);
             await using FileStream contextLease = OpenReadLease(contextPath, MaximumContextBytes);
             await using FileStream pinsLease = OpenReadLease(pinsPath, MaximumHostPinsBytes);
@@ -397,6 +405,7 @@ public static class CSharpHlsGeneratorRouteHost
                 "--receipt-output", outputWsl + "/route-receipt.json",
                 "--observation-bundle-output", outputWsl + "/observation-bundle.zip"
             ];
+            CheckGuestInputs();
             ToolProcessResult process = await WslCgroupProcessRunner.RunRootGeneratorRouteAsync(
                 runner, wslExe, profile.WslDistributionName ?? profile.Distribution, runtimeWsl, guestPath(profile.LoaderRelativePath),
                 guestPath(profile.LibraryRelativePath), guestPath(profile.DashRelativePath),
@@ -420,6 +429,7 @@ public static class CSharpHlsGeneratorRouteHost
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " +
                     TrimDiagnostic(process.StderrText + " " + process.StdoutText));
 
+            CheckGuestInputs();
             byte[] attached = await privateOutput.ReadFileAsync("attached-capture.json", MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
             byte[] request = await privateOutput.ReadFileAsync("request.json", MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
             byte[] receiptBytes = await privateOutput.ReadFileAsync("route-receipt.json", MaximumReceiptBytes, cancellationToken).ConfigureAwait(false);
@@ -1019,8 +1029,7 @@ public static class CSharpHlsGeneratorRouteHost
     private static FileStream OpenReadLease(string path, int maxBytes)
     {
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        FileStream stream = PinnedRuntimeLease.OpenPinnedInput(path);
         if (stream.Length is < 1 || stream.Length > maxBytes)
         { stream.Dispose(); throw new InvalidDataException("Staged generator route input exceeds its byte bound."); }
         return stream;

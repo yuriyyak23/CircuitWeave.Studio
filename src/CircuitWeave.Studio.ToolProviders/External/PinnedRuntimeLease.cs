@@ -106,6 +106,50 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
         leases.Add(handle);
     }
 
+    // The guest sees entire read-only directories, including unlisted files.
+    // The caller holds leases on every pinned file and its parents across both checks.
+    internal static void RequireExactTree(string root, IEnumerable<string> pins, int maximumEntries,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        HashSet<string> files = new(StringComparer.Ordinal);
+        HashSet<string> directories = new(StringComparer.Ordinal);
+        foreach (string pin in pins)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!files.Add(pin) || files.Count + directories.Count > maximumEntries)
+                throw new InvalidDataException("Invalid staged inventory or entry limit exceeded.");
+            string current = pin;
+            int index;
+            while ((index = current.LastIndexOf('/')) >= 0)
+            {
+                current = current[..index];
+                if (!directories.Add(current)) break;
+                if (files.Count + directories.Count > maximumEntries)
+                    throw new InvalidDataException("Staged directory inventory exceeds its limit.");
+            }
+        }
+        Stack<string> pending = new();
+        pending.Push(root);
+        while (pending.TryPop(out string? directory))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                token.ThrowIfCancellationRequested();
+                FileAttributes attributes = File.GetAttributes(entry);
+                string relative = Path.GetRelativePath(root, entry).Replace(Path.DirectorySeparatorChar, '/');
+                bool child = (attributes & FileAttributes.Directory) != 0;
+                if ((attributes & FileAttributes.ReparsePoint) != 0 ||
+                    !(child ? directories : files).Remove(relative))
+                    throw new InvalidDataException("STALE: unexpected entry in the staged input tree.");
+                if (child) pending.Push(entry);
+            }
+        }
+        if (files.Count != 0 || directories.Count != 0)
+            throw new InvalidDataException("STALE: staged input tree is incomplete.");
+    }
+
     internal static IEnumerable<string> EnumerateRegularFiles(string root, int maximumFiles, CancellationToken token)
     {
         Stack<string> pending = new();
