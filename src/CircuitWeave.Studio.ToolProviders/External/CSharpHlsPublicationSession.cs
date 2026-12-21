@@ -4,7 +4,10 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 
 /// <summary>A committed response authenticated by the original live delivery secret.</summary>
 public sealed record CSharpHlsAuthenticatedCommitEvidence(string RequestSha256, string ManifestSha256,
-    string ResponseSha256, int ProcessExitCode, bool OutputTruncated);
+    string ResponseSha256, int ProcessExitCode, bool OutputTruncated)
+{
+    public Guid? PublicationClaimAttemptId { get; internal init; }
+}
 
 /// <summary>One unresolved Core publication per live UI context. No paths or write authority escape.</summary>
 public sealed class CSharpHlsPublicationSession : IDisposable
@@ -32,6 +35,12 @@ public sealed class CSharpHlsPublicationSession : IDisposable
             if (!IsCurrent(approvalOrder))
                 throw new InvalidOperationException("STALE: this publication approval has been superseded.");
         }
+    }
+
+    internal bool CanAuthorizeClaim(long approvalOrder)
+    {
+        lock (_gate)
+            return !_closed && IsCurrent(approvalOrder);
     }
 
     // Called under _gate. Approval alone never supersedes a running publication.
@@ -66,14 +75,14 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         private CSharpHlsAuthenticatedCommitEvidence? _authenticatedCommit;
 
         internal void HoldAuthenticatedResponse(byte[] response, string request, string manifest,
-            int exitCode, bool truncated)
+            int exitCode, bool truncated, Guid? claimedAttempt)
         {
             if (_authenticatedResponse is not null)
                 throw new InvalidOperationException("The original Core response is already retained.");
             _authenticatedResponse = response.ToArray();
             _authenticatedCommit = new(request, manifest,
                 Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_authenticatedResponse)),
-                exitCode, truncated);
+                exitCode, truncated) { PublicationClaimAttemptId = claimedAttempt };
             ProposalSha256 = manifest;
         }
 

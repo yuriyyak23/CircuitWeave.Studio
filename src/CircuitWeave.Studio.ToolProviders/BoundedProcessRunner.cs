@@ -18,6 +18,8 @@ public sealed class ToolLaunchSpec
     public byte[]? StandardInput => _standardInput?.ToArray();
     public string ExecutableSha256 { get; }
     internal External.AppContainerInputTreeManifest? AppContainerInputTree { get; }
+    internal string? PublicationClaimChallenge { get; init; }
+    internal Func<bool>? AuthorizePublicationClaim { get; init; }
 
     internal ToolLaunchSpec(string executablePath, string workingDirectory, IEnumerable<string> arguments,
         IReadOnlyDictionary<string, string> environment, int maximumOutputBytesPerStream,
@@ -44,6 +46,7 @@ public sealed class ToolLaunchSpec
 public sealed record ToolProcessResult(int ExitCode, byte[] StandardOutput, byte[] StandardError,
     bool OutputTruncated, bool StartedAndRunning = false)
 {
+    internal Guid? PublicationClaimAttemptId { get; init; }
     public string CapturedStdoutSha256 => Convert.ToHexString(SHA256.HashData(StandardOutput));
     public string CapturedStderrSha256 => Convert.ToHexString(SHA256.HashData(StandardError));
     public string StdoutText => Encoding.UTF8.GetString(StandardOutput);
@@ -94,6 +97,8 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quotaExceeded.Token);
         PipeCapture stdout = new PipeCapture(launch.MaximumOutputBytesPerStream, quotaExceeded);
         PipeCapture stderr = new PipeCapture(launch.MaximumOutputBytesPerStream, quotaExceeded);
+        var claim = launch.PublicationClaimChallenge is null ? null :
+            new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using Process process = new Process { StartInfo = start };
         List<Task> tasks = new(4);
         int killFailed = 0;
@@ -128,8 +133,10 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                 return t;
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
             tasks.Add(Guard(stdout.DrainAsync(process.StandardOutput.BaseStream, linked.Token)));
-            tasks.Add(Guard(stderr.DrainAsync(process.StandardError.BaseStream, linked.Token)));
-            tasks.Add(Guard(PumpInputAsync(process, launch.StandardInput, linked.Token)));
+            tasks.Add(Guard(claim is null
+                ? stderr.DrainAsync(process.StandardError.BaseStream, linked.Token)
+                : stderr.DrainClaimAsync(process.StandardError.BaseStream, launch.PublicationClaimChallenge!, claim, linked.Token)));
+            tasks.Add(Guard(PumpInputAsync(process, launch.StandardInput, claim?.Task, launch.AuthorizePublicationClaim, linked.Token)));
             tasks.Add(process.WaitForExitAsync(linked.Token));
             // A pump may remain blocked after cancellation. Enter bounded cleanup even then.
             Task completion = Task.WhenAll(tasks);
@@ -174,10 +181,13 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new ToolProcessResult(process.HasExited ? process.ExitCode : -1,
-            stdout.Bytes, stderr.Bytes, stdout.Truncated || stderr.Truncated || quotaExceeded.IsCancellationRequested);
+            stdout.Bytes, stderr.Bytes, stdout.Truncated || stderr.Truncated || quotaExceeded.IsCancellationRequested)
+        {
+            PublicationClaimAttemptId = stderr.PublicationClaimAttemptId
+        };
     }
 
-    private static async Task PumpInputAsync(Process process, byte[]? input, CancellationToken token)
+    private static async Task PumpInputAsync(Process process, byte[]? input, Task<byte[]?>? claim, Func<bool>? authorizeClaim, CancellationToken token)
     {
         try
         {
@@ -185,6 +195,23 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             {
                 await process.StandardInput.BaseStream.WriteAsync(input, token).ConfigureAwait(false);
                 await process.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
+                Array.Clear(input);
+            }
+            if (claim is not null && await claim.WaitAsync(token).ConfigureAwait(false) is { } decision)
+            {
+                token.ThrowIfCancellationRequested();
+                if (authorizeClaim?.Invoke() != true) return;
+                try
+                {
+                    await process.StandardInput.BaseStream.WriteAsync(decision, token).ConfigureAwait(false);
+                    await process.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    // Core may close input when its claim deadline expires. Drain
+                    // the original result or refusal under the existing process budget.
+                    token.ThrowIfCancellationRequested();
+                }
             }
         }
         finally { if (input is not null) Array.Clear(input); process.StandardInput.Close(); }
@@ -193,8 +220,42 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
     private sealed class PipeCapture(int limit, CancellationTokenSource quotaExceeded)
     {
         private readonly MemoryStream _captured = new();
+        private int _controlBytes;
+        internal Guid? PublicationClaimAttemptId { get; private set; }
         public bool Truncated { get; private set; }
         public byte[] Bytes => _captured.ToArray();
+
+        public async Task DrainClaimAsync(Stream stream, string challenge, TaskCompletionSource<byte[]?> claim,
+            CancellationToken token)
+        {
+            byte[] prefix = Encoding.ASCII.GetBytes("CW-CLAIM-READY/1 " + challenge + " ");
+            byte[] line = new byte[prefix.Length + 33];
+            int length = 0;
+            try
+            {
+                while (length < line.Length && length < limit)
+                {
+                    if (await stream.ReadAsync(line.AsMemory(length, 1), token).ConfigureAwait(false) == 0) break;
+                    if (line[length++] == (byte)'\n' || length <= prefix.Length && line[length - 1] != prefix[length - 1])
+                        break;
+                }
+                string idText = length == line.Length ? Encoding.ASCII.GetString(line, prefix.Length, 32) : "";
+                if (length == line.Length && line[^1] == (byte)'\n' &&
+                    idText.All(char.IsAsciiHexDigitLower) && Guid.TryParseExact(idText, "N", out Guid id) && id != Guid.Empty)
+                {
+                    _controlBytes = length;
+                    PublicationClaimAttemptId = id;
+                    claim.TrySetResult(Encoding.ASCII.GetBytes($"CW-CLAIM/1 {challenge} {id:N}\n"));
+                }
+                else
+                {
+                    _captured.Write(line, 0, length);
+                    claim.TrySetResult(null);
+                }
+                await DrainAsync(stream, token).ConfigureAwait(false);
+            }
+            finally { claim.TrySetResult(null); }
+        }
 
         public async Task DrainAsync(Stream stream, CancellationToken cancellationToken)
         {
@@ -203,7 +264,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             {
                 int read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
                 if (read == 0) return;
-                int allowed = Math.Min(read, limit - (int)_captured.Length);
+                int allowed = Math.Min(read, limit - _controlBytes - (int)_captured.Length);
                 if (allowed > 0)
                     _captured.Write(buffer, 0, allowed);
                 if (read > allowed)

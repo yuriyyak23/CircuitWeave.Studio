@@ -129,8 +129,9 @@ static const char *file_mode(const char *path)
 int main(int argc, char **argv)
 {
     int delivery = argc >= 3 && strcmp(argv[2], "--bind-data-stdin-delivery-v1") == 0;
+    int live_claim = argc >= 3 && strcmp(argv[2], "--bind-data-stdin-delivery-v2") == 0;
     if (argc < 10 || getuid() != 0 || strcmp(argv[1], "exec-openroad-loader-bind-data") != 0 ||
-        (!delivery && strcmp(argv[2], "--bind-data-stdin") != 0)) {
+        (!delivery && !live_claim && strcmp(argv[2], "--bind-data-stdin") != 0)) {
         fputs("invalid bind-data launcher request\n", stderr);
         return 125;
     }
@@ -147,6 +148,12 @@ int main(int argc, char **argv)
         fputs("invalid bind-data launcher argument boundary\n", stderr);
         return 125;
     }
+    // Avoid reading ahead into the live protocol before the sandbox exec.
+    if (live_claim) {
+        struct stat channel;
+        if (fstat(STDIN_FILENO, &channel) != 0 || !S_ISFIFO(channel.st_mode) ||
+            setvbuf(stdin, NULL, _IONBF, 0) != 0) return 125;
+    }
     char paths[256][PATH_MAX], hashes[256][65], line[PATH_MAX + 66];
     for (int i = 0; i < (int)count; ++i) {
         if (fgets(line, sizeof(line), stdin) == NULL) return 125;
@@ -157,7 +164,7 @@ int main(int argc, char **argv)
         *space = '\0'; *newline = '\0';
         strcpy(paths[i], line); strcpy(hashes[i], space + 1);
     }
-    if (!delivery && (fgetc(stdin) != EOF || ferror(stdin))) return 125;
+    if (!delivery && !live_claim && (fgetc(stdin) != EOF || ferror(stdin))) return 125;
 
     struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0 };
     struct __user_cap_data_struct capabilities[2] = {{0}};

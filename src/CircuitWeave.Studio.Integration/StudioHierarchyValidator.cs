@@ -8,6 +8,9 @@ namespace CircuitWeave.Studio.Integration;
 /// <summary>Checks an occurrence projection against the captured HWIR declarations.</summary>
 public static class StudioHierarchyValidator
 {
+    private const int MaximumOccurrences = 4096;
+    private const int MaximumRows = 65536;
+
     private readonly record struct SignalType(int Width, string Signedness, bool FourState);
     private sealed record SignalContract(SignalType Type, string? Direction = null, string? Kind = null);
 
@@ -42,7 +45,10 @@ public static class StudioHierarchyValidator
             return new(width, sign, obj.GetProperty("fourState").GetBoolean());
         }
         if (graph.SchemaVersion != StudioContractVersions.GraphV2 ||
-            graph.Hierarchy is not { Scope: "StructuralOnly" } hierarchy) throw Invalid();
+            graph.Hierarchy is not { Scope: "StructuralOnly", Instances: { } declaredInstances,
+                PortBindings: { } declaredBindings, Channels: { } declaredChannels } hierarchy ||
+            declaredInstances.Count is < 1 or > MaximumOccurrences ||
+            (long)declaredBindings.Count + declaredChannels.Count > MaximumRows) throw Invalid();
         string top = Text(hwir, "topModule");
         Dictionary<string, JsonElement> modules = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (JsonElement module in hwir.GetProperty("modules").EnumerateArray())
@@ -227,13 +233,13 @@ public static class StudioHierarchyValidator
         pending.Push(([top], top, null, null, null));
         void CheckRows()
         {
-            if ((long)bindings.Count + channels.Count > 65536) throw Invalid();
+            if ((long)bindings.Count + channels.Count > MaximumRows) throw Invalid();
         }
         while (pending.TryPop(out (string[] Segments, string Module, string? Parent, string? Instance, string? Ip) occurrence))
         {
             token.ThrowIfCancellationRequested();
             string path = PathId(occurrence.Segments);
-            if (!seen.Add(path) || seen.Count > 4096) throw Invalid();
+            if (!seen.Add(path) || seen.Count > MaximumOccurrences) throw Invalid();
             instances.Add(new(path, occurrence.Parent, occurrence.Module, occurrence.Instance, occurrence.Ip));
             if (occurrence.Ip is not null) continue;
             if (!modules.TryGetValue(occurrence.Module, out JsonElement module)) throw Invalid();
@@ -345,7 +351,7 @@ public static class StudioHierarchyValidator
             foreach (JsonElement child in module.GetProperty("instances").EnumerateArray())
             {
                 token.ThrowIfCancellationRequested();
-                if (occurrence.Segments.Length >= 128 || instances.Count + pending.Count >= 4096) throw Invalid();
+                if (occurrence.Segments.Length >= 128 || instances.Count + pending.Count >= MaximumOccurrences) throw Invalid();
                 string id = Text(child, "id"), target = Text(child, "moduleReference");
                 string? ip = Optional(child, "ipBindingId");
                 bool exists = modules.TryGetValue(target, out JsonElement childModule);
@@ -372,10 +378,10 @@ public static class StudioHierarchyValidator
                 else
                 {
                     if (!exists) throw Invalid();
-                    JsonElement[] ports = childModule.GetProperty("ports").EnumerateArray().ToArray();
-                    if (ports.Length != connections.Count) throw Invalid();
+                    JsonElement ports = childModule.GetProperty("ports");
+                    if (ports.GetArrayLength() != connections.Count) throw Invalid();
                     HashSet<string> portNames = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (JsonElement port in ports)
+                    foreach (JsonElement port in ports.EnumerateArray())
                     {
                         token.ThrowIfCancellationRequested();
                         string name = Text(port, "name");

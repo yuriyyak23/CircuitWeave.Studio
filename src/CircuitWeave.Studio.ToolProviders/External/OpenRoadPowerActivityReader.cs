@@ -25,6 +25,7 @@ public static class OpenRoadPowerActivityReader
         OpenRoadPowerActivityProfile profile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        cancellationToken.ThrowIfCancellationRequested();
         if (profile.ArtifactId != CorePowerActivityExperimentPins.ArtifactId ||
             profile.Top != CorePowerActivityExperimentPins.Top ||
             profile.SourceSha256 != CorePowerActivityExperimentPins.SourceSha256 ||
@@ -43,7 +44,8 @@ public static class OpenRoadPowerActivityReader
             receiptSha != CorePowerActivityExperimentPins.ActivityReceiptSha256)
             throw new InvalidDataException("Activity VCD or sidecar receipt changed from the exact sample pins.");
 
-        using JsonDocument receipt = JsonDocument.Parse(receiptBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        using JsonDocument receipt = JsonDocument.Parse(receiptBytes,
+            new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
         JsonElement root = receipt.RootElement;
         if (root.GetProperty("schema").GetString() != "circuitweave.studio.icarus-core-candidate-activity/v1" ||
             root.GetProperty("status").GetString() != "CompletedUnqualified" ||
@@ -57,6 +59,7 @@ public static class OpenRoadPowerActivityReader
             root.GetProperty("activityVectors").GetInt32() != 263 || root.GetProperty("checks").GetInt32() != 263)
             throw new InvalidDataException("Icarus activity receipt is not bound to the exact Core source and VCD experiment.");
 
+        cancellationToken.ThrowIfCancellationRequested();
         return new OpenRoadPowerActivitySnapshot(vcdBytes, vcdSha, receiptSha,
             CorePowerActivityExperimentPins.IcarusTestbenchSha256) { VerifiedReceipt = receiptBytes };
     }
@@ -69,9 +72,10 @@ public static class OpenRoadPowerActivityReader
             ? PinnedRuntimeLease.OpenPinnedInput(path)
             : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 32 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (stream.Length is < 1 || stream.Length > maximumBytes)
+        long length = stream.Length;
+        if (length < 1 || length > maximumBytes)
             throw new InvalidDataException("Power activity input exceeds its fixed byte bound.");
-        byte[] bytes = new byte[(int)stream.Length];
+        byte[] bytes = new byte[(int)length];
         await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
         if (stream.ReadByte() != -1 || stream.Length != bytes.Length)
             throw new InvalidDataException("Power activity input changed while read.");

@@ -990,6 +990,8 @@ internal sealed class StudioRoot : Component
                                 message += $" Pointer recheck: {observation.CurrentSha256 ?? observation.State.ToString()}.";
                                 if (observation.AuthenticatedCommit is { } committed)
                                     message += $" Core committed response {committed.ResponseSha256} for manifest {committed.ManifestSha256}.";
+                                if (observation.AuthenticatedCommit?.PublicationClaimAttemptId is { } claim)
+                                    message += $" Authenticated claim {claim:N}.";
                                 message += " No publication admitted.";
                             }
                         }

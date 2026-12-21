@@ -239,7 +239,12 @@ public static class StudioJson
         Fields(hierarchy, ["scope", "topInstancePathId", "instances", "portBindings", "channels"], [], "hierarchy");
         RequiredString(hierarchy, "scope", 64);
         RequiredString(hierarchy, "topInstancePathId", 256);
-        foreach (JsonElement item in Array(hierarchy, "instances", 4096).EnumerateArray())
+        JsonElement instances = Array(hierarchy, "instances", 4096);
+        JsonElement bindings = Array(hierarchy, "portBindings", 65536);
+        JsonElement channels = Array(hierarchy, "channels", 65536);
+        if (instances.GetArrayLength() == 0 || (long)bindings.GetArrayLength() + channels.GetArrayLength() > 65536)
+            throw new JsonException("Graph hierarchy exceeds its occurrence or combined row limit.");
+        foreach (JsonElement item in instances.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             Fields(item, ["instancePathId", "moduleId"], ["parentInstancePathId", "instanceId", "ipBindingId"], "hierarchy instance");
@@ -248,7 +253,7 @@ public static class StudioJson
             foreach (string field in new[] { "parentInstancePathId", "instanceId", "ipBindingId" })
                 NullableString(item, field, 256);
         }
-        foreach (JsonElement item in Array(hierarchy, "portBindings", 65536).EnumerateArray())
+        foreach (JsonElement item in bindings.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             Fields(item, ["parentInstancePathId", "instancePathId", "portId", "parentSignalId", "disposition"],
@@ -261,7 +266,7 @@ public static class StudioJson
                 four.ValueKind is not (JsonValueKind.Null or JsonValueKind.True or JsonValueKind.False))
                 throw new JsonException("Invalid hierarchy port state.");
         }
-        foreach (JsonElement item in Array(hierarchy, "channels", 65536).EnumerateArray())
+        foreach (JsonElement item in channels.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             Fields(item, ["instancePathId", "logicalNodeId", "validSignalId", "readySignalId", "clockDomain",

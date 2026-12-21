@@ -1276,13 +1276,16 @@ internal static class HardwareSourceExportDialog
                             inspect.IsEnabled = false;
                             CSharpHlsPublicationSession.Observation? observed = await publicationSession.ObserveOnceAsync(nonce, token);
                             if (Retired() || observed is null || !publicationSession.HoldsAttempt(nonce)) return;
-                            string attempt = observed.PublicationAttemptId is { } id
-                                ? $"Attempt {id:N}\nExpected predecessor {observed.PredecessorManifestSha256 ?? "absent"}\n"
-                                : string.Empty;
+                            string attempt = observed.PublicationAttemptId is { } id ? $"Attempt {id:N}\n" : string.Empty;
+                            if (observed.PublicationAttemptId is not null && observed.ProposalSha256 is not null &&
+                                observed.AuthenticatedCommit is null)
+                                attempt += $"Expected predecessor {observed.PredecessorManifestSha256 ?? "absent"}\n";
                             string authenticated = observed.AuthenticatedCommit is { } committed
                                 ? $"\nAuthenticated Core committed response {committed.ResponseSha256}\nManifest {committed.ManifestSha256}" +
                                   $"\nProcess exit {committed.ProcessExitCode}, truncated={committed.OutputTruncated}"
                                 : "\nCommit unconfirmed.";
+                            if (observed.AuthenticatedCommit?.PublicationClaimAttemptId is { } claim)
+                                authenticated += $"\nAuthenticated claim {claim:N}";
                             string detail = attempt + $"Request {observed.RequestSha256}\nProposed {observed.ProposalSha256 ?? "unavailable"}" +
                                 $"\nCurrent {observed.CurrentSha256 ?? observed.State.ToString()}" + authenticated + "\nNo publication admitted.";
                             diagnosticLines.Add(detail);
@@ -3284,7 +3287,7 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(
                     Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 if (local.Schema is not (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe) ||
+                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe or CSharpHlsProducerLocalProfile.LocalSchemaWithLiveClaim) ||
                     local.CaptureRuntimeDirectory is not { Length: > 0 } ||
                     local.CaptureRuntimeLockFilePath is not { Length: > 0 } ||
                     local.CaptureRuntimeLockFileSha256 is not { Length: 64 })
@@ -3809,7 +3812,7 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerLocalProfile localProfile = await CSharpHlsProducerLocalProfile.ReadAsync(
                     Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), token);
                 if (localProfile.Schema is (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe) &&
+                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe or CSharpHlsProducerLocalProfile.LocalSchemaWithLiveClaim) &&
                     localProfile.CaptureRuntimeDirectory is { Length: > 0 } captureRuntimeDirectory &&
                     localProfile.CaptureRuntimeLockFilePath is { Length: > 0 } captureRuntimeLockPath &&
                     localProfile.CaptureRuntimeLockFileSha256 is { Length: 64 } &&

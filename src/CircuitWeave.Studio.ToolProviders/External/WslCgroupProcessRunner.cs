@@ -19,13 +19,15 @@ internal static class WslCgroupProcessRunner
         string? unprivilegedLauncherWsl = null,
         IReadOnlyList<string>? runtimeExecutablePaths = null,
         string? shellDashWsl = null,
-        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null)
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null, string? publicationClaimChallenge = null, Func<bool>? authorizePublicationClaim = null)
         => await RunCoreAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
             dashWsl, guestArguments, workingDirectory, environment, maximumOutputBytes, wallBudget,
             token, memoryLimitBytes, shellLoaderWsl, shellLibraryWsl, cleanupOutputObserver,
             readOnlyBindDataSources, unprivilegedLauncherWsl, rootRoute: false,
             normalRuntimeExecutablePaths: runtimeExecutablePaths, shellDashWsl: shellDashWsl,
-            writableOutputDirectoriesWsl: writableOutputDirectoriesWsl, deliveryKey: deliveryKey).ConfigureAwait(false);
+            writableOutputDirectoriesWsl: writableOutputDirectoriesWsl, deliveryKey: deliveryKey,
+            publicationClaimChallenge: publicationClaimChallenge,
+            authorizePublicationClaim: authorizePublicationClaim).ConfigureAwait(false);
 
     /// <summary>
     /// Runs only Core's pinned generator-route entrypoint as root. The route itself requires root to
@@ -94,7 +96,7 @@ internal static class WslCgroupProcessRunner
         IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources,
         string? unprivilegedLauncherWsl, bool rootRoute, byte[]? rootRuntimeModePlan = null,
         IReadOnlyList<string>? normalRuntimeExecutablePaths = null, string? shellDashWsl = null,
-        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null)
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null, string? publicationClaimChallenge = null, Func<bool>? authorizePublicationClaim = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
         token.ThrowIfCancellationRequested();
@@ -109,6 +111,11 @@ internal static class WslCgroupProcessRunner
         string cgroupShellLibrary = shellLibraryWsl ?? libraryWsl;
         string guestCommand = string.Join(" ", guestArguments.Select(Quote));
         byte[]? bindDataSourcesInput = null;
+        if ((publicationClaimChallenge is null) != (authorizePublicationClaim is null))
+            throw new InvalidDataException("A live claim requires an approval check.");
+        if (publicationClaimChallenge is not null &&
+            (deliveryKey is null || publicationClaimChallenge.Length != 64 || !publicationClaimChallenge.All(char.IsAsciiHexDigitLower)))
+            throw new InvalidDataException("A live claim requires a pinned delivery challenge and key.");
         if (deliveryKey is not null && (deliveryKey.Length != 32 || rootRoute ||
             readOnlyBindDataSources is not { Count: > 0 } || string.IsNullOrEmpty(unprivilegedLauncherWsl)))
             throw new InvalidDataException("Core delivery requires the pinned bind-data launcher.");
@@ -151,7 +158,8 @@ internal static class WslCgroupProcessRunner
         string guestExecutionCommand = rootRoute ? guestCommand : readOnlyBindDataSources is { Count: > 0 }
             ? unprivilegedLauncherWsl is { Length: > 0 }
                 ? Quote(unprivilegedLauncherWsl) + " exec-openroad-loader-bind-data " +
-                    (deliveryKey is null ? "--bind-data-stdin " : "--bind-data-stdin-delivery-v1 ") +
+                    (publicationClaimChallenge is not null ? "--bind-data-stdin-delivery-v2 " :
+                        deliveryKey is null ? "--bind-data-stdin " : "--bind-data-stdin-delivery-v1 ") +
                     readOnlyBindDataSources.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                     " -- " + guestCommand
                 : throw new InvalidDataException("A pinned WSL launcher is required for bubblewrap bind-data files.")
@@ -201,7 +209,11 @@ internal static class WslCgroupProcessRunner
         {
             launch = new(wslExe, workingDirectory, launchArguments, environment,
                 maximumOutputBytes, "", (rootRuntimeModePlan ?? bindDataSourcesInput)?.Length ?? 0,
-                standardInput: rootRuntimeModePlan ?? bindDataSourcesInput);
+                standardInput: rootRuntimeModePlan ?? bindDataSourcesInput)
+            {
+                PublicationClaimChallenge = publicationClaimChallenge,
+                AuthorizePublicationClaim = authorizePublicationClaim
+            };
         }
         finally
         {
