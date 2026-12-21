@@ -2716,8 +2716,20 @@ public static partial class CSharpHlsProducerHost
             }
             // Freeze the runner's response before classification or hashing.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
+            Guid? authorizedAttemptId = pendingAttempt?.PublicationAttemptId;
+            void RequireAuthorizedClaimReceipt()
+            {
+                if (process.PublicationClaimAttemptId is { } reportedAttempt && authorizedAttemptId != reportedAttempt)
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                        "Core returned a receipt for a claim that the publication session did not authorize.")
+                    {
+                        PublicationAttemptId = reportedAttempt
+                    };
+            }
+
             async Task<(byte[] Response, string Manifest)> ReadPrivateReceiptAsync(string entry)
             {
+                RequireAuthorizedClaimReceipt();
                 try
                 {
                     return await deliveryKey!.ClaimAsync(recoveryRoot, entry, deliveryChallenge!, requestSha,
@@ -2748,7 +2760,7 @@ public static partial class CSharpHlsProducerHost
                 }
             }
 
-            if (pendingAttempt?.PublicationAttemptId is { } authorizedAttempt &&
+            if (authorizedAttemptId is { } authorizedAttempt &&
                 process.PublicationClaimAttemptId != authorizedAttempt)
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
                     "The launcher result does not match the authorized Core claim.")
@@ -2767,6 +2779,7 @@ public static partial class CSharpHlsProducerHost
                 process.StandardError.AsSpan().StartsWith("CW-STREAM-RECEIPT/1\n"u8))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                RequireAuthorizedClaimReceipt();
                 if (ReadRecoveryEntries().Length != 0)
                     throw new InvalidDataException("Stream receipt conflicts with a private recovery entry.");
                 (byte[] response, string streamManifest) = deliveryKey!.ClaimStream(process.StandardError,
