@@ -1769,7 +1769,7 @@ internal static class HardwareSourceExportDialog
                 host.ProducerImageSha256, host.ProducerSourceSnapshotSha256)
             {
                 HostResponse = response,
-                HostResponseSha256 = host.StandardOutputSha256,
+                HostResponseSha256 = host.ResponseSha256,
                 HostExitCode = host.ExitCode,
                 CaptureSha256 = capture,
             };
@@ -1788,7 +1788,7 @@ internal static class HardwareSourceExportDialog
             var binding = new CSharpHlsScheduledPublication(approvedRequest, host.RequestSha256,
                 captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
                 scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
-                run.ProducerResponse, host.StandardOutputSha256, host.ManifestSha256);
+                run.ProducerResponse, host.ResponseSha256, host.ManifestSha256);
             string directory = Directory.GetParent(Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
             await WriteReceiptAsync(Path.Combine(directory, "scheduled-host-receipt.json"),
                 JsonSerializer.SerializeToUtf8Bytes(new
@@ -1815,7 +1815,7 @@ internal static class HardwareSourceExportDialog
                     CSharpHlsScheduledReopen.WriteAsync(stream, approvedRequest, host.RequestSha256,
                         captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
                         scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
-                        run.ProducerResponse, host.StandardOutputSha256, host.ManifestSha256, token),
+                        run.ProducerResponse, host.ResponseSha256, host.ManifestSha256, token),
                     CancellationToken.None);
                 status.Text = "Scheduled candidate opened in the design catalog and saved for reopening.";
             }
@@ -3252,11 +3252,11 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(
                     Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 if (local.Schema is not (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute) ||
+                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe) ||
                     local.CaptureRuntimeDirectory is not { Length: > 0 } ||
                     local.CaptureRuntimeLockFilePath is not { Length: > 0 } ||
                     local.CaptureRuntimeLockFileSha256 is not { Length: 64 })
-                    throw new InvalidDataException("Project capture requires host profile v3 with a separate pinned Linux SDK/MSBuild/reference-pack runtime.");
+                    throw new InvalidDataException("Project capture requires a v3, v4 or v5 host profile with a separately pinned Linux SDK/MSBuild/reference-pack runtime.");
                 ExternalToolProfile external = await ExternalToolProfileReader.ReadAsync(
                     Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
                 YosysWslRuntimeProfile hostProfile = external.YosysWslRuntime ??
@@ -3776,7 +3776,7 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerLocalProfile localProfile = await CSharpHlsProducerLocalProfile.ReadAsync(
                     Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), token);
                 if (localProfile.Schema is (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute) &&
+                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe) &&
                     localProfile.CaptureRuntimeDirectory is { Length: > 0 } captureRuntimeDirectory &&
                     localProfile.CaptureRuntimeLockFilePath is { Length: > 0 } captureRuntimeLockPath &&
                     localProfile.CaptureRuntimeLockFileSha256 is { Length: 64 } &&
@@ -3785,9 +3785,8 @@ internal static class HardwareSourceExportDialog
                     coreProjectCaptureAvailable = true;
                     coreProjectCaptureUnavailableReason = string.Empty;
                 }
-                else if (localProfile.Schema is (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                             CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute))
-                    coreProjectCaptureUnavailableReason = "Project capture unavailable: the v3/v4 profile's pinned capture SDK runtime or lock file is missing.";
+                else if (localProfile.CaptureRuntimeDirectory is not null)
+                    coreProjectCaptureUnavailableReason = "Project capture unavailable: the pinned capture SDK runtime or lock file is missing.";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)

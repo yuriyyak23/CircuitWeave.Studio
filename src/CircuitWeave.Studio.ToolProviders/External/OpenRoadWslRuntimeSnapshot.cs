@@ -110,12 +110,18 @@ public sealed class OpenRoadWslRuntimeSnapshot
             if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(expectedSha)))
                 throw new InvalidDataException("STALE: OpenROAD runtime file differs from lock: " + relative);
         }
-        foreach (string path in EnumerateRegularFiles(profile.RuntimeDirectory))
+        int observedFiles = 0;
+        foreach (string path in EnumerateRegularFiles(profile.RuntimeDirectory, cancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++observedFiles > MaximumFileCount)
+                throw new InvalidDataException("OpenROAD runtime exceeds its file count limit.");
             string relative = Path.GetRelativePath(profile.RuntimeDirectory, path).Replace(Path.DirectorySeparatorChar, '/');
             if (!expected.ContainsKey(relative))
                 throw new InvalidDataException("STALE: unpinned OpenROAD runtime file was added.");
         }
+        if (observedFiles != expected.Count)
+            throw new InvalidDataException("OpenROAD runtime inventory differs from the lock.");
         await VerifyCollateralAsync(profile.LibertyPath, profile.LibertySha256, cancellationToken).ConfigureAwait(false);
         await VerifyCollateralAsync(profile.TechnologyLefPath, profile.TechnologyLefSha256, cancellationToken).ConfigureAwait(false);
         await VerifyCollateralAsync(profile.CellLefPath, profile.CellLefSha256, cancellationToken).ConfigureAwait(false);
@@ -155,16 +161,21 @@ public sealed class OpenRoadWslRuntimeSnapshot
             throw new InvalidDataException("STALE: pinned OpenROAD technology collateral changed.");
     }
 
-    private static IEnumerable<string> EnumerateRegularFiles(string root)
+    private static IEnumerable<string> EnumerateRegularFiles(string root, CancellationToken token)
     {
         Stack<string> pending = new();
         pending.Push(root);
+        int entries = 0;
         while (pending.Count != 0)
         {
+            token.ThrowIfCancellationRequested();
             string directory = pending.Pop();
             SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
             foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
             {
+                token.ThrowIfCancellationRequested();
+                if (++entries > MaximumFileCount * 8)
+                    throw new InvalidDataException("OpenROAD runtime directory inventory exceeds its limit.");
                 FileAttributes attributes = File.GetAttributes(entry);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("OpenROAD runtime may not contain reparse points.");

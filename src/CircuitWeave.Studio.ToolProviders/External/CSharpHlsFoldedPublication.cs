@@ -54,7 +54,7 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Export requires a verified folded publication.");
         byte[] response = run.ProducerResponse.ToArray();
         if (response.Length is < 1 or > MaximumOutputBytesPerStream ||
-            !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(response)), run.HostReceipt.StandardOutputSha256))
+            !run.HostReceipt.MatchesResponse(response))
             throw new InvalidDataException("Folded publication response changed before export.");
 
         string destination = SafeToolPaths.RequireCanonicalAbsolute(destinationDirectory);
@@ -71,7 +71,7 @@ public static partial class CSharpHlsProducerHost
         {
             schema = "circuitweave.studio.ram-folded-export/v1", status = "CandidateOnly", verification = "NotRun",
             folded.CompilerInvocation, folded.ManifestSha256, folded.LineageSha256, folded.ReportSha256,
-            producerResponseSha256 = run.HostReceipt.StandardOutputSha256.ToLowerInvariant()
+            producerResponseSha256 = run.HostReceipt.ResponseSha256.ToLowerInvariant()
         }, JsonSerializerOptions.Web);
         try
         {

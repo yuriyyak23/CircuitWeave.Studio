@@ -126,8 +126,8 @@ public static class CSharpHlsRunPolicyCompatibility
                 "requestSha256", "snapshotSha256", "sessionSha256", "policySha256", "isolationReceiptSha256",
                 "resultSha256", "compilationSha256", "inventorySha256", "designSetSha256", "sessionLockSha256",
                 "independentDecisionSha256"];
-            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length ||
-                fields.Any(field => !root.TryGetProperty(field, out _)) ||
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.EnumerateObject().Select(property => property.Name).SequenceEqual(fields) ||
                 root.GetProperty("schema").GetString() != "circuitweave.csharp-hls-applied-run/v1")
                 return false;
             string mode = pins.Mode.ToString();
@@ -579,6 +579,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         var canonicalChecks = d.GetProperty("checks");
         var wireChecks = e.GetProperty("checks");
         if (canonicalChecks.ValueKind != JsonValueKind.Array || wireChecks.ValueKind != JsonValueKind.Array ||
+            canonicalChecks.GetArrayLength() > 128 || wireChecks.GetArrayLength() > 128 ||
             canonicalChecks.GetArrayLength() != wireChecks.GetArrayLength())
             throw new InvalidDataException("Policy check arrays differ.");
         for (int i = 0; i < wireChecks.GetArrayLength(); i++)
@@ -625,13 +626,16 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             if (Text(stage, "id") != stageIds[n++] || Text(stage, "outcome") != "NotRun")
                 throw new InvalidDataException("Unexpected policy stage evidence.");
         }
-        string[] missing = e.GetProperty("missingAuthorities").EnumerateArray().Select(x => x.GetString()!).ToArray();
         string[] expectedMissing = mode switch
         {
             StudioCSharpHlsValidationMode.Prototype => ["ExecutionIsolationReceiptUnavailable"],
             StudioCSharpHlsValidationMode.Engineering => ["ExecutionIsolationReceiptUnavailable", "SessionLockUnavailable"],
             _ => ["ExecutionIsolationReceiptUnavailable", "SessionLockUnavailable", "IndependentQualificationEvidenceUnavailable"]
         };
+        var missingElement = e.GetProperty("missingAuthorities");
+        if (missingElement.ValueKind != JsonValueKind.Array || missingElement.GetArrayLength() != expectedMissing.Length)
+            throw new InvalidDataException("Unexpected missing authority count.");
+        string[] missing = missingElement.EnumerateArray().Select(x => x.GetString()!).ToArray();
         if (!missing.SequenceEqual(expectedMissing)) throw new InvalidDataException("Unexpected missing authorities.");
         return new(mode, reason, request, snapshot, attempt, session, attemptPin)
         { PolicySha256 = policy, ResultSha256 = resultPin, SemanticProfile = profile,

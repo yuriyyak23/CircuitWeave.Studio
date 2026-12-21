@@ -20,9 +20,19 @@ internal static class Program
         }
         static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
+        if (args is ["--openroad-inventory"])
+        {
+            HostReceiptV6Smoke.RunInventory(Check);
+            Console.WriteLine($"OpenROAD inventory: {checks} checks passed.");
+            return 0;
+        }
+        HostReceiptV6Smoke.Run(Check);
         RamMeasurementBindingSmoke.Run(Check);
         ReopenedStageCapabilitiesSmoke.Run(Check);
         HierarchyIdentitySmoke.Run(Check);
+        await PendingRamSaveSmoke.Run(Check);
+        CommittedResponseSmoke.Run(Check);
+        PolicyV3SyntheticSmoke.Run(Check);
 
         void Refuses(byte[] manifest, byte[] request, byte[] sourceInventory, byte[] result,
             byte[] handoff, StudioCSharpHlsCandidatePublicationExpectationV1 identity, string name)

@@ -1007,6 +1007,10 @@ public static partial class CSharpHlsProducerHost
         var record = DecodeRamRecord(metadata);
         using (var catalogDocument = JsonDocument.Parse(metadata, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false }))
         {
+            var host = catalogDocument.RootElement.GetProperty("Receipt");
+            if (host.TryGetProperty("Delivery", out _) != (record.Receipt.Schema == RecoveredReceiptSchema) ||
+                host.TryGetProperty("ResponseSha256", out _))
+                throw new InvalidDataException("RAM host receipt has inconsistent delivery fields.");
             if (record.Schema == RamCatalogSchema && catalogDocument.RootElement.TryGetProperty("NonRankedComparisonV1", out _))
                 throw new InvalidDataException("Legacy RAM catalog contains a new comparison field.");
             if (record.Schema is not (RamCatalogSchemaV3 or RamCatalogSchemaV4 or RamCatalogSchemaV5) &&
@@ -1022,14 +1026,13 @@ public static partial class CSharpHlsProducerHost
             record.Schema == RamCatalogSchemaV3 && record.PortMappingV1 is null ||
             (record.Schema is RamCatalogSchemaV4 or RamCatalogSchemaV5) != (record.StructuralReportV1 is not null) ||
             record.StructuralReportV1 is not null && record.NonRankedComparisonV1 is null ||
-            receipt.Schema != HostReceiptSchema || receipt.ExitCode != 0 ||
+            !receipt.MatchesResponse(record.Response) ||
             receipt.OutputFiles.Count is < 2 or > MaximumOutputFiles || receipt.OutputFiles.Any(file => file is null) ||
             new[] { receipt.RequestSha256, receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
                 receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256,
                 receipt.FirtoolRuntimeIdentitySha256, receipt.FirtoolSha256, receipt.ManifestSha256,
                 receipt.StandardErrorSha256, receipt.StandardOutputSha256 }
-                .Any(pin => pin is not { Length: 64 } || !pin.All(Uri.IsHexDigit)) ||
-            !EqualDigest(Convert.ToHexString(SHA256.HashData(record.Response)), receipt.StandardOutputSha256))
+                .Any(pin => pin is not { Length: 64 } || !pin.All(Uri.IsHexDigit)))
             throw new InvalidDataException("RAM catalog response pins differ.");
         byte[] request = await ReadRamCatalogFileAsync(Path.Combine(directory, "request.json"), MaximumRequestBytes, token)
             .ConfigureAwait(false);

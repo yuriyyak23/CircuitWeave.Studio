@@ -14,6 +14,7 @@ public sealed class ToolLaunchSpec
     public int MaximumOutputBytesPerStream { get; }
     public int MaximumInputBytes { get; }
     private readonly byte[]? _standardInput;
+    internal void ClearStandardInput() { if (_standardInput is not null) Array.Clear(_standardInput); }
     public byte[]? StandardInput => _standardInput?.ToArray();
     public string ExecutableSha256 { get; }
     internal External.AppContainerInputTreeManifest? AppContainerInputTree { get; }
@@ -186,7 +187,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                 await process.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
             }
         }
-        finally { process.StandardInput.Close(); }
+        finally { if (input is not null) Array.Clear(input); process.StandardInput.Close(); }
     }
 
     private sealed class PipeCapture(int limit, CancellationTokenSource quotaExceeded)

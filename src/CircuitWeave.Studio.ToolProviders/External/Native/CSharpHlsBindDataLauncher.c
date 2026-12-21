@@ -128,8 +128,9 @@ static const char *file_mode(const char *path)
 
 int main(int argc, char **argv)
 {
+    int delivery = argc >= 3 && strcmp(argv[2], "--bind-data-stdin-delivery-v1") == 0;
     if (argc < 10 || getuid() != 0 || strcmp(argv[1], "exec-openroad-loader-bind-data") != 0 ||
-        strcmp(argv[2], "--bind-data-stdin") != 0) {
+        (!delivery && strcmp(argv[2], "--bind-data-stdin") != 0)) {
         fputs("invalid bind-data launcher request\n", stderr);
         return 125;
     }
@@ -156,7 +157,7 @@ int main(int argc, char **argv)
         *space = '\0'; *newline = '\0';
         strcpy(paths[i], line); strcpy(hashes[i], space + 1);
     }
-    if (fgetc(stdin) != EOF) return 125;
+    if (!delivery && (fgetc(stdin) != EOF || ferror(stdin))) return 125;
 
     struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0 };
     struct __user_cap_data_struct capabilities[2] = {{0}};
@@ -255,6 +256,22 @@ int main(int argc, char **argv)
     }
     for (int i = first_bind; i < argc; ++i) exec_args[output++] = argv[i];
     exec_args[output] = NULL;
+    if (delivery) {
+        int channel[2];
+        if (pipe2(channel, O_CLOEXEC) != 0) return 126;
+        // Consume the secret only after all descriptor and privilege checks.
+        unsigned char key[32] = {0};
+        if (fread(key, 1, sizeof(key), stdin) != sizeof(key) ||
+            fgetc(stdin) != EOF || ferror(stdin)) {
+            explicit_bzero(key, sizeof(key));
+            return 125;
+        }
+        ssize_t written = write(channel[1], key, sizeof(key));
+        explicit_bzero(key, sizeof(key));
+        if (close(channel[1]) != 0 || written != (ssize_t)sizeof(key) ||
+            dup2(channel[0], STDIN_FILENO) < 0) return 126;
+        close(channel[0]);
+    }
     execv(exec_args[0], exec_args);
     fprintf(stderr, "cannot exec the pinned bubblewrap loader: %s\n", strerror(errno));
     free(exec_args);

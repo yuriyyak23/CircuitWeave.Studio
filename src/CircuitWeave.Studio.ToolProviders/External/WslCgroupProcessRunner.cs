@@ -19,13 +19,13 @@ internal static class WslCgroupProcessRunner
         string? unprivilegedLauncherWsl = null,
         IReadOnlyList<string>? runtimeExecutablePaths = null,
         string? shellDashWsl = null,
-        IReadOnlyList<string>? writableOutputDirectoriesWsl = null)
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null)
         => await RunCoreAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
             dashWsl, guestArguments, workingDirectory, environment, maximumOutputBytes, wallBudget,
             token, memoryLimitBytes, shellLoaderWsl, shellLibraryWsl, cleanupOutputObserver,
             readOnlyBindDataSources, unprivilegedLauncherWsl, rootRoute: false,
             normalRuntimeExecutablePaths: runtimeExecutablePaths, shellDashWsl: shellDashWsl,
-            writableOutputDirectoriesWsl: writableOutputDirectoriesWsl).ConfigureAwait(false);
+            writableOutputDirectoriesWsl: writableOutputDirectoriesWsl, deliveryKey: deliveryKey).ConfigureAwait(false);
 
     /// <summary>
     /// Runs only Core's pinned generator-route entrypoint as root. The route itself requires root to
@@ -94,7 +94,7 @@ internal static class WslCgroupProcessRunner
         IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources,
         string? unprivilegedLauncherWsl, bool rootRoute, byte[]? rootRuntimeModePlan = null,
         IReadOnlyList<string>? normalRuntimeExecutablePaths = null, string? shellDashWsl = null,
-        IReadOnlyList<string>? writableOutputDirectoriesWsl = null)
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
         token.ThrowIfCancellationRequested();
@@ -109,6 +109,9 @@ internal static class WslCgroupProcessRunner
         string cgroupShellLibrary = shellLibraryWsl ?? libraryWsl;
         string guestCommand = string.Join(" ", guestArguments.Select(Quote));
         byte[]? bindDataSourcesInput = null;
+        if (deliveryKey is not null && (deliveryKey.Length != 32 || rootRoute ||
+            readOnlyBindDataSources is not { Count: > 0 } || string.IsNullOrEmpty(unprivilegedLauncherWsl)))
+            throw new InvalidDataException("Core delivery requires the pinned bind-data launcher.");
         if (readOnlyBindDataSources is { Count: > 0 })
         {
             if (readOnlyBindDataSources.Count > MaximumReadOnlyBindDataSources)
@@ -147,7 +150,8 @@ internal static class WslCgroupProcessRunner
             throw new InvalidDataException("WSL writable output directory plan is malformed or unsupported for a root route.");
         string guestExecutionCommand = rootRoute ? guestCommand : readOnlyBindDataSources is { Count: > 0 }
             ? unprivilegedLauncherWsl is { Length: > 0 }
-                ? Quote(unprivilegedLauncherWsl) + " exec-openroad-loader-bind-data --bind-data-stdin " +
+                ? Quote(unprivilegedLauncherWsl) + " exec-openroad-loader-bind-data " +
+                    (deliveryKey is null ? "--bind-data-stdin " : "--bind-data-stdin-delivery-v1 ") +
                     readOnlyBindDataSources.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                     " -- " + guestCommand
                 : throw new InvalidDataException("A pinned WSL launcher is required for bubblewrap bind-data files.")
@@ -190,12 +194,12 @@ internal static class WslCgroupProcessRunner
         string outerDash = shellDashWsl ?? dashWsl;
         List<string> launchArguments = ["-d", distribution, "--user", "root", "--exec",
             cgroupShellLoader, "--library-path", cgroupShellLibrary, outerDash, "-c", setup];
+        token.ThrowIfCancellationRequested();
+        if (deliveryKey is not null) bindDataSourcesInput = [.. bindDataSourcesInput!, .. deliveryKey];
         ToolLaunchSpec launch = new(wslExe, workingDirectory, launchArguments, environment,
             maximumOutputBytes, "", (rootRuntimeModePlan ?? bindDataSourcesInput)?.Length ?? 0,
             standardInput: rootRuntimeModePlan ?? bindDataSourcesInput);
-        // Before launch there is no guest group to clean up. A cancelled
-        // preparation must not start a separate privileged cleanup process.
-        token.ThrowIfCancellationRequested();
+        if (deliveryKey is not null) Array.Clear(bindDataSourcesInput!);
         Exception? runFailure = null;
         ToolProcessResult? result = null;
         try
@@ -220,6 +224,7 @@ internal static class WslCgroupProcessRunner
         }
         finally
         {
+            if (deliveryKey is not null) launch.ClearStandardInput();
             await CleanupAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
                 cgroupShellLoader, cgroupShellLibrary, outerDash, groupPath, workingDirectory, environment,
                 cleanupOutputObserver).ConfigureAwait(false);

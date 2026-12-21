@@ -231,7 +231,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         StudioRamArchitecture? plan, StudioRamLoopWitness? loop, CSharpHlsHostReceipt receipt)
     {
         string? policy = plan is null ? null : plan.SharedOpcode ?? "dedicated";
-        return new($"{policy ?? "RAM"} · HWIR {result.HwirSha256[..12]} · {receipt.StandardOutputSha256[..10]}",
+        string delivery = receipt.Delivery is { } transport ? $" · recovered via {transport.Channel}" : "";
+        return new($"{policy ?? "RAM"} · HWIR {result.HwirSha256[..12]} · {receipt.ResponseSha256[..10]}{delivery}",
             Describe(result, plan, loop), result.RequestSha256, result.CoreSnapshotSha256, plan?.RamBirSha256,
             receipt.ProducerImageSha256, Services.SavedRamVariants.RuntimeIdentity(receipt), policy,
             result.TransactionCompletion?.MaximumCompletionEnabledEdges, plan?.Metrics.SharedUnits,
