@@ -49,7 +49,9 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     return VStack(3, TextBlock(row.Describe()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                             .IsTextSelectionEnabled(),
                         positions is null && path is not null && Props.Occurrences?.Count > 1
-                            ? Button("Focus occurrence", () => Show(path)) : Empty())
+                            ? Button("Focus occurrence", () => Show(path)) : Empty(),
+                        row.SelectedParentPath is { } parent && parent != focus
+                            ? Button("Focus parent occurrence", () => Show(parent)) : Empty())
                         .WithKey("hierarchy:" + ordinal);
                 }),
                 count > 0 ? TextBlock($"Showing {start + 1}–{Math.Min(start + pageSize, count)} of {count}") : Empty(),

@@ -113,12 +113,17 @@ public sealed class YosysWslStructuralRun
             string inputRoot = Path.Combine(stageRoot, "stage");
             Directory.CreateDirectory(runtimeRoot);
             Directory.CreateDirectory(inputRoot);
-            await CopyRuntimeAsync(snapshot, runtimeRoot, cancellationToken).ConfigureAwait(false);
+            using var inputDirectory = PinnedRuntimeLease.HoldStageRoot(inputRoot);
+            await PinnedRuntimeLease.CopyYosysRuntimeAsync(snapshot, runtimeRoot, cancellationToken).ConfigureAwait(false);
             runtimeLease = await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot, snapshot.FileSha256,
                 cancellationToken).ConfigureAwait(false);
 
             string inputPath = Path.Combine(inputRoot, "input.sv");
-            await File.WriteAllBytesAsync(inputPath, inputBytes, cancellationToken).ConfigureAwait(false);
+            await using (FileStream output = new(inputPath, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await output.WriteAsync(inputBytes, cancellationToken).ConfigureAwait(false);
+            }
             string processProbePath = Path.Combine(inputRoot, "process-count-probe.sh");
             string processChildProbePath = Path.Combine(inputRoot, "process-count-child.sh");
             if (_testProbe == YosysWslTestProbe.ProcessCountLimit)
@@ -130,8 +135,9 @@ public sealed class YosysWslStructuralRun
                     new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
             }
             SafeToolPaths.CheckComponentsNoLinks(inputPath, directory: false);
-            await using FileStream copiedInput = new(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using FileStream copiedInput = PinnedRuntimeLease.OpenPinnedInput(inputPath);
+            if (copiedInput.Length != inputBytes.Length)
+                throw new InvalidDataException("STALE: staged RTL length differs from the accepted input.");
             string copiedInputHash = Convert.ToHexString(await SHA256.HashDataAsync(copiedInput, cancellationToken)
                 .ConfigureAwait(false));
             if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(copiedInputHash), inputHash))
@@ -382,47 +388,6 @@ public sealed class YosysWslStructuralRun
         done
         printf 'spawned=%s\n' "$count"
         """;
-
-    private static async Task CopyRuntimeAsync(YosysWslRuntimeSnapshot snapshot,
-        string destinationRoot, CancellationToken token)
-    {
-        long copiedTotal = 0;
-        foreach (string relative in snapshot.FileSha256.Keys.OrderBy(key => key, StringComparer.Ordinal))
-        {
-            token.ThrowIfCancellationRequested();
-            string sourcePath = Path.Combine(snapshot.RuntimeDirectory,
-                relative.Replace('/', Path.DirectorySeparatorChar));
-            string destinationPath = Path.Combine(destinationRoot,
-                relative.Replace('/', Path.DirectorySeparatorChar));
-            SafeToolPaths.CheckComponentsNoLinks(sourcePath, directory: false);
-            string? parent = Path.GetDirectoryName(destinationPath);
-            if (parent is null) throw new InvalidDataException("Invalid private runtime path.");
-            Directory.CreateDirectory(parent);
-            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using FileStream input = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await using FileStream output = new(destinationPath, FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            byte[] buffer = new byte[65536];
-            long copied = 0;
-            while (true)
-            {
-                int read = await input.ReadAsync(buffer, token).ConfigureAwait(false);
-                if (read == 0) break;
-                copied = checked(copied + read);
-                copiedTotal = checked(copiedTotal + read);
-                if (copied > YosysWslRuntimeSnapshot.MaximumFileBytes ||
-                    copiedTotal > YosysWslRuntimeSnapshot.MaximumTotalBytes)
-                    throw new InvalidDataException("Private WSL runtime copy exceeded its size limit.");
-                hash.AppendData(buffer, 0, read);
-                await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-            }
-            await output.FlushAsync(token).ConfigureAwait(false);
-            byte[] expected = Convert.FromHexString(snapshot.FileSha256[relative]);
-            if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), expected))
-                throw new InvalidDataException("STALE: copied WSL runtime differs from its pinned identity.");
-        }
-    }
 
     private async Task<ToolProcessResult> InvokeAsync(string distribution,
         string hostLoaderWsl, string hostLibraryWsl, string runtimeRootWsl, string bwrapWsl,

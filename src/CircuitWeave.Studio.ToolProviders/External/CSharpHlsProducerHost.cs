@@ -24,6 +24,8 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
     public CSharpHlsVariantPin? ConfirmedVariantPin { get; internal init; }
     public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
     public string? ProposedManifestSha256 { get; internal init; }
+    public Guid? PublicationAttemptId { get; internal init; }
+    public string? PredecessorManifestSha256 { get; internal init; }
     public string? UnconfirmedApprovalNonce { get; internal init; }
     public string? ObservedManifestSha256 { get; internal init; }
     public string? CurrentManifestSha256 { get; internal init; }
@@ -369,7 +371,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         if (profile.GeneratorAttestationPublicKeyPath is { } publicKeyPath)
         {
             SafeToolPaths.CheckComponentsNoLinks(publicKeyPath, directory: false);
-            byte[] publicKey = await File.ReadAllBytesAsync(publicKeyPath, cancellationToken).ConfigureAwait(false);
+            byte[] publicKey = await CSharpHlsProducerHost.ReadBoundedFileAsync(publicKeyPath, 16 * 1024, cancellationToken).ConfigureAwait(false);
             if (publicKey.Length is < 1 or > 16 * 1024 || !CryptographicOperations.FixedTimeEquals(
                     SHA256.HashData(publicKey), Convert.FromHexString(profile.GeneratorAttestationPublicKeySha256!)))
                 throw new InvalidDataException("Local C# HLS generator attestation public key differs from its SHA-256 pin.");
@@ -379,8 +381,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
             FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
         {
             if (launcher.Length is < 1 or > 1024 * 1024 || !CryptographicOperations.FixedTimeEquals(
-                    SHA256.HashData(await File.ReadAllBytesAsync(profile.BindDataLauncherPath, cancellationToken)
-                        .ConfigureAwait(false)), Convert.FromHexString(profile.BindDataLauncherSha256)))
+                    await SHA256.HashDataAsync(launcher, cancellationToken).ConfigureAwait(false), Convert.FromHexString(profile.BindDataLauncherSha256)))
                 throw new InvalidDataException("Local C# HLS bind-data launcher differs from its SHA-256 pin.");
         }
         return profile;
@@ -521,6 +522,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
 
     internal string StageRoot { get; }
     internal CSharpHlsPublicationSession? PublicationSession { get; private set; }
+    internal long PublicationApprovalOrder { get; private set; }
 
     public void BindPublicationSession(CSharpHlsPublicationSession session)
     {
@@ -600,6 +602,8 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public CSharpHlsGeneratorRouteReceipt? GeneratorRouteReceipt { get; }
     public string? GeneratorRouteReceiptSha256 { get; }
     public byte[]? GeneratorRouteReceiptBytes { get; }
+    internal byte[]? GeneratorRequestInventory { get; init; }
+    internal string? GeneratorRequestInventorySha256 { get; init; }
     public string OutputDirectory => Path.Combine(StageRoot, "publication");
     public string Boundary => WslCgroupProcessRunner.BoundaryDescription +
         " · bubblewrap unshare-all · closed root filesystem · network namespace unshared";
@@ -611,6 +615,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
         {
             if (_state != PreviewState.Pending)
                 throw new InvalidOperationException("This C# HLS run preview is already approved, running, or closed.");
+            PublicationApprovalOrder = PublicationSession?.RegisterApproval() ?? 0;
             CSharpHlsRunApproval approval = new(PreviewDigest, Guid.NewGuid().ToString("N"));
             _issuedApproval = approval;
             _state = PreviewState.Approved;
@@ -838,7 +843,7 @@ public static partial class CSharpHlsProducerHost
         if (expectedRequestSha256 is not null && !EqualDigest(requestSha, expectedRequestSha256))
             throw new InvalidDataException("HardwareBridge returned a different scalar request.");
         cancellationToken.ThrowIfCancellationRequested();
-        (byte[] Semantic, string? Profile, bool RequiresAttestation) inspected = InspectRequest(frozenRequest, profile, expectedCaptureSha256);
+        (byte[] Semantic, string? Profile, bool RequiresAttestation) inspected = InspectRequest(frozenRequest, profile, cancellationToken, expectedCaptureSha256);
         if (memoryBir?.RankedPriorities is not null || memoryBir?.RankedBaseline is not null)
         {
             if (memoryBir is not { RankedBaseline.ReportV3: { } prior, RankedPriorities: { Length: > 0 and <= 512 } order,
@@ -1122,6 +1127,11 @@ public static partial class CSharpHlsProducerHost
             system.IdentitySha256, generatorRouteRun);
         string? generatorRouteReceiptSha = ValidateGeneratorRouteRun(semanticRequest, profile, producer,
             projectCaptureReceipt, generatorRouteRun);
+        byte[]? inventory = generatorRouteRun?.RequestInventory;
+        if (inspected.RequiresAttestation != (inventory is not null) ||
+            inventory is { Length: < 2 or > 32 * 1024 * 1024 })
+            throw new InvalidDataException("Generator admission requires the trusted route's frozen request inventory.");
+        string? inventorySha = inventory is null ? null : Convert.ToHexStringLower(SHA256.HashData(inventory));
         await VerifyWslFirtoolRuntimeAsync(new BoundedProcessRunner(), profile, firtoolRuntime,
             cancellationToken).ConfigureAwait(false);
         string previewDigest = HashText(string.Join('\n', requestSha, producer.IdentitySha256,
@@ -1134,6 +1144,7 @@ public static partial class CSharpHlsProducerHost
             "closed-fs-v1", "output-v1", "LegacyStrict"));
         previewDigest = HashText($"{previewDigest}\nsnapshot-addressed-transport-v1\n{profile.UseSnapshotAddressedTransport}");
         previewDigest = HashText($"{previewDigest}\nstage-checkpoints-v1\n{profile.EnableStageCheckpoints}");
+        if (inventorySha is not null) previewDigest = HashText($"{previewDigest}\ngenerator-request-pins-v1\n{inventorySha}");
         if (profile.UseDeliveryPipe) previewDigest = HashText($"{previewDigest}\ncommitted-response-pipe-v1");
         if (useProducerStructuralGraph)
         {
@@ -1287,6 +1298,7 @@ public static partial class CSharpHlsProducerHost
             firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
             projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
             generatorRouteRun?.ReceiptBytes.ToArray()) { Schedule = scheduled, MemoryBir = memoryBir,
+                GeneratorRequestInventory = inventory, GeneratorRequestInventorySha256 = inventorySha,
                 ResumeCheckpoint = memoryBir?.ResumeCheckpoint ?? scheduled?.ResumeCheckpoint,
                 BoundMemorySnapshotSha256 = boundMemorySnapshot,
                 IsDirectPacked = directPacked, ClockedProfile = clockedProfile,
@@ -1820,6 +1832,8 @@ public static partial class CSharpHlsProducerHost
             cancellationToken.ThrowIfCancellationRequested();
             if (!EqualDigest(Convert.ToHexString(SHA256.HashData(preview.RequestBytes)), preview.RequestSha256))
                 throw new InvalidDataException("STALE: approved request bytes changed.");
+            bool requiresGeneratorAttestation = InspectRequest(preview.RequestBytes, preview.Profile, cancellationToken).RequiresAttestation;
+            ValidateGeneratorAttestationTrust(preview.Profile, requiresGeneratorAttestation);
             CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
                 preview.Profile, cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(
@@ -1931,29 +1945,39 @@ public static partial class CSharpHlsProducerHost
                 await CopyPinnedFilesAsync(firtoolRuntime.RuntimeDirectory, runtimeRoot, additionalFirtoolFiles,
                     cancellationToken).ConfigureAwait(false);
             string requestPath = Path.Combine(inputRoot, "request.json");
-            bool segmentedSnapshot = false;
+            string snapshotPath = Path.Combine(inputRoot, "snapshot.json");
+            // The approved digest covers prefix + graph + suffix. Each file
+            // staged for Core has its own identity when the transport splits it.
+            string wireSha = preview.RequestSha256;
+            string? snapshotSha = null;
+            int wireLength = preview.RequestBytes.Length, snapshotLength = 0;
             if (preview.Profile.UseSnapshotAddressedTransport &&
                 CSharpHlsSnapshotAddressing.TrySplit(preview.RequestBytes, preview.RequestSha256,
-                    out byte[] addressedRequest, out byte[] snapshotBytes))
+                    out byte[] addressedRequest, out byte[] snapshotBytes, out snapshotSha))
             {
+                wireSha = Convert.ToHexString(SHA256.HashData(addressedRequest));
+                wireLength = addressedRequest.Length;
+                snapshotLength = snapshotBytes.Length;
                 await File.WriteAllBytesAsync(requestPath, addressedRequest, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllBytesAsync(Path.Combine(inputRoot, "snapshot.json"), snapshotBytes, cancellationToken)
-                    .ConfigureAwait(false);
-                segmentedSnapshot = true;
+                await File.WriteAllBytesAsync(snapshotPath, snapshotBytes, cancellationToken).ConfigureAwait(false);
             }
             else
                 await File.WriteAllBytesAsync(requestPath, preview.RequestBytes, cancellationToken).ConfigureAwait(false);
-            bool requiresGeneratorAttestation = InspectRequest(preview.RequestBytes, preview.Profile).RequiresAttestation;
-            ValidateGeneratorAttestationTrust(preview.Profile, requiresGeneratorAttestation);
+            string keyPath = Path.Combine(inputRoot, "attestation-public.pem");
+            string inventoryPath = Path.Combine(inputRoot, "generator-request-pins.json");
             if (requiresGeneratorAttestation)
             {
+                if (preview.GeneratorRequestInventory is not { Length: >= 2 and <= 32 * 1024 * 1024 } approvedInventory ||
+                    preview.GeneratorRequestInventorySha256 is null)
+                    throw new InvalidDataException("Missing approved generator request inventory.");
+                await File.WriteAllBytesAsync(inventoryPath, approvedInventory, cancellationToken).ConfigureAwait(false);
                 SafeToolPaths.CheckComponentsNoLinks(preview.Profile.GeneratorAttestationPublicKeyPath!, directory: false);
                 byte[] publicKey = await ReadBoundedFileAsync(preview.Profile.GeneratorAttestationPublicKeyPath!, 16 * 1024, cancellationToken)
                     .ConfigureAwait(false);
                 if (publicKey.Length is < 1 or > 16 * 1024 || !CryptographicOperations.FixedTimeEquals(
                         SHA256.HashData(publicKey), Convert.FromHexString(preview.Profile.GeneratorAttestationPublicKeySha256!)))
                     throw new InvalidDataException("STALE: generator attestation public key changed after host profile validation.");
-                await File.WriteAllBytesAsync(Path.Combine(inputRoot, "attestation-public.pem"), publicKey, cancellationToken)
+                await File.WriteAllBytesAsync(keyPath, publicKey, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -1963,7 +1987,23 @@ public static partial class CSharpHlsProducerHost
                 cancellationToken).ConfigureAwait(false));
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot,
                 runtimePins, cancellationToken).ConfigureAwait(false));
+            await using FileStream? keyLease = requiresGeneratorAttestation ? OpenReadLease(keyPath) : null;
+            await using FileStream? inventoryLease = requiresGeneratorAttestation ? OpenReadLease(inventoryPath) : null;
+            if (keyLease is not null && (keyLease.Length > 16 * 1024 || !EqualDigest(Convert.ToHexString(
+                    await SHA256.HashDataAsync(keyLease, cancellationToken).ConfigureAwait(false)), preview.Profile.GeneratorAttestationPublicKeySha256!)))
+                throw new InvalidDataException("STALE: staged generator key differs from the approved pin.");
+            if (inventoryLease is not null && (inventoryLease.Length != preview.GeneratorRequestInventory!.Length ||
+                !EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(inventoryLease, cancellationToken).ConfigureAwait(false)),
+                    preview.GeneratorRequestInventorySha256!)))
+                throw new InvalidDataException("STALE: staged generator request inventory differs from the approved pin.");
             await using FileStream requestLease = OpenReadLease(requestPath);
+            await using FileStream? snapshotLease = snapshotSha is null ? null : OpenReadLease(snapshotPath);
+            if (requestLease.Length != wireLength || !EqualDigest(Convert.ToHexString(
+                    await SHA256.HashDataAsync(requestLease, cancellationToken).ConfigureAwait(false)), wireSha))
+                throw new InvalidDataException("STALE: staged Core request differs from the approved transport bytes.");
+            if (snapshotLease is not null && (snapshotLease.Length != snapshotLength || !EqualDigest(Convert.ToHexString(
+                    await SHA256.HashDataAsync(snapshotLease, cancellationToken).ConfigureAwait(false)), snapshotSha!)))
+                throw new InvalidDataException("STALE: staged Core snapshot differs from the approved graph.");
             CSharpHlsMemoryBirInput? ranking = preview.MemoryBir is { PublishRanking: true } publicationIntent
                 ? publicationIntent : null;
             string reportPath = Path.Combine(inputRoot, "ranked-report.json");
@@ -1980,9 +2020,6 @@ public static partial class CSharpHlsProducerHost
             if (scheduleLease is not null && !EqualDigest(Convert.ToHexString(
                     await SHA256.HashDataAsync(scheduleLease, cancellationToken).ConfigureAwait(false)), preview.ScheduleSha256!))
                 throw new InvalidDataException("Staged schedule differs from the approved bytes.");
-            if (!EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(requestLease, cancellationToken)
-                    .ConfigureAwait(false)), preview.RequestSha256))
-                throw new InvalidDataException("STALE: staged Core request differs from the approved request digest.");
 
             string wslStage = ToWslPath(stageRoot);
             string systemWsl = wslStage + "/runtime";
@@ -2029,7 +2066,7 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
-            if (segmentedSnapshot) guestArgs.AddRange(["--snapshot-input", "/input/snapshot.json"]);
+            if (snapshotLease is not null) guestArgs.AddRange(["--snapshot-input", "/input/snapshot.json"]);
             if (useStageStore) guestArgs.AddRange(["--stage-store", "/output/stages"]);
             if (preview.ResumeCheckpoint is { } resume)
                 guestArgs.AddRange(["--resume-stage", (preview.MemoryBir?.PhysicalPlan?.HwirCheckpointSha256 ??
@@ -2111,7 +2148,9 @@ public static partial class CSharpHlsProducerHost
             if (requiresGeneratorAttestation)
                 guestArgs.AddRange(["--generator-attestation-public-key", "/input/attestation-public.pem",
                     "--generator-attestation-public-key-sha256", preview.Profile.GeneratorAttestationPublicKeySha256!,
-                    "--generator-attestation-key-id", preview.Profile.GeneratorAttestationKeyId!]);
+                    "--generator-attestation-key-id", preview.Profile.GeneratorAttestationKeyId!,
+                    "--generator-request-pins", "/input/generator-request-pins.json",
+                    "--generator-request-pins-sha256", preview.GeneratorRequestInventorySha256!]);
             string[] runtimeDirectories = firtoolRuntime.Files.Keys
                 .SelectMany(path => ParentDirectories("/" + path))
                 .Append("/usr/local/lib")
@@ -2541,7 +2580,8 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Core recovery directory is not empty.");
                 writableOutputs.Add(outputWsl + "/recovery");
                 guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
-                    ["--setenv", "CW_COMMITTED_RESPONSE_V2", "pipe-v1"]);
+                    ["--setenv", "CW_COMMITTED_RESPONSE_V2", "pipe-v1",
+                        "--setenv", "CW_PUBLICATION_ATTEMPT_V1", "1"]);
             }
             using SafeFileHandle? recoveryLease = deliveryKey is null ? null : PinnedRuntimeLease.HoldStageRoot(recoveryRoot);
             if (willPublish && preview.PublicationSession is not null)
@@ -2549,6 +2589,7 @@ public static partial class CSharpHlsProducerHost
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (willPublish) preview.PublicationSession?.RequireCurrent(preview.PublicationApprovalOrder);
                 publicationInvoked = willPublish;
                 if (!foldedStopFile)
                     process = await InvokeCoreAsync(guestArgs, false, prefixProcessTimeout, deliveryKey?.Bytes).ConfigureAwait(false);
@@ -2609,7 +2650,7 @@ public static partial class CSharpHlsProducerHost
                 {
                     (byte[] Response, string Manifest) recovered = legacy
                         ? ReadCommittedResponse(process.StandardError, deliveryChallenge, requestSha)
-                        : await ReadCommittedFileAsync(recoveryRoot, deliveryKey!.Bytes, deliveryChallenge, requestSha,
+                        : await deliveryKey!.ClaimAsync(recoveryRoot, deliveryChallenge, requestSha,
                             cancellationToken).ConfigureAwait(false);
                     confirmedManifest = recovered.Manifest;
                     if (!incomplete)
@@ -2629,12 +2670,13 @@ public static partial class CSharpHlsProducerHost
                     }
                 }
             }
+            deliveryKey?.Dispose(); // No later admission or refusal handling needs the pipe secret.
             // An uncertain commit takes precedence over cancellation and ordinary refusals
             // in either stream. Preserve the private handoff even if delivery was canceled.
             if (publicationInvoked && process.ExitCode == 2 && !process.OutputTruncated)
             {
-                ThrowIfCoreRefusal(process.StandardOutput, commitUnknownOnly: true);
-                ThrowIfCoreRefusal(process.StandardError, commitUnknownOnly: true);
+                ReadCoreRefusal(process.StandardOutput, null, true, deliveryKey is null ? null : deliveryChallenge);
+                ReadCoreRefusal(process.StandardError, null, true, deliveryKey is null ? null : deliveryChallenge);
             }
             bool interruptedPrefixResponse = prefixEnabled && (process.ExitCode is 2 or 130) &&
                 process.StandardOutput.Length > 0 && HasRamPrefixSchema(process.StandardOutput);
@@ -3462,6 +3504,9 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Core response transport differs from the publication receipt.");
 
             await requestLease.DisposeAsync().ConfigureAwait(false);
+            if (keyLease is not null) await keyLease.DisposeAsync().ConfigureAwait(false);
+            if (inventoryLease is not null) await inventoryLease.DisposeAsync().ConfigureAwait(false);
+            if (snapshotLease is not null) await snapshotLease.DisposeAsync().ConfigureAwait(false);
             if (reportLease is not null) await reportLease.DisposeAsync().ConfigureAwait(false);
             if (scheduleLease is not null) await scheduleLease.DisposeAsync().ConfigureAwait(false);
             foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false);
@@ -3474,6 +3519,7 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(runtimeRoot, recursive: true);
             Directory.Delete(inputRoot, recursive: true);
             cancellationToken.ThrowIfCancellationRequested();
+            preview.PublicationSession?.RequireCurrent(preview.PublicationApprovalOrder);
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
                 RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
@@ -3494,18 +3540,28 @@ public static partial class CSharpHlsProducerHost
         catch (CSharpHlsHostException error) when (error.Kind == CSharpHlsHostFailure.CommitUnknown)
         {
             retainUncertainStage = true;
-            if (pendingAttempt is not null) pendingAttempt.ProposalSha256 = error.ProposedManifestSha256;
+            if (pendingAttempt is not null)
+            {
+                pendingAttempt.ProposalSha256 = error.ProposedManifestSha256;
+                pendingAttempt.PublicationAttemptId = error.PublicationAttemptId;
+                pendingAttempt.PredecessorManifestSha256 = error.PredecessorManifestSha256;
+            }
             // Read only the original private workspace. A matching pointer is
             // an observation, since the admitted result envelope is unavailable.
             (CSharpHlsPublicationPointerState pointerState, string? observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
             string status = pointerState == CSharpHlsPublicationPointerState.Absent ? "pointer absent" :
                 observed is null ? "pointer unavailable" : observed == error.ProposedManifestSha256
                 ? $"pointer matches proposal {observed}" : $"pointer differs from proposal · {observed}";
+            string correlation = error.PublicationAttemptId is { } id
+                ? $"attempt {id:N} · expected predecessor {error.PredecessorManifestSha256 ?? "absent"} · "
+                : string.Empty;
             throw new CSharpHlsHostException(error.Kind,
-                $"CWHLS2003 · proposed {error.ProposedManifestSha256} · Core observed {error.ObservedManifestSha256 ?? "unavailable"}" +
+                $"CWHLS2003 · {correlation}proposed {error.ProposedManifestSha256} · Core observed {error.ObservedManifestSha256 ?? "unavailable"}" +
                 $" · host {status} · no publication admitted.", error)
             {
                 ProposedManifestSha256 = error.ProposedManifestSha256,
+                PublicationAttemptId = error.PublicationAttemptId,
+                PredecessorManifestSha256 = error.PredecessorManifestSha256,
                 UnconfirmedApprovalNonce = pendingAttempt?.ApprovalNonce,
                 ObservedManifestSha256 = error.ObservedManifestSha256,
                 CurrentManifestSha256 = observed, CurrentPointerState = pointerState
@@ -3577,8 +3633,28 @@ public static partial class CSharpHlsProducerHost
 
     private sealed class DeliveryKey : IDisposable
     {
-        internal byte[] Bytes { get; } = RandomNumberGenerator.GetBytes(32);
-        public void Dispose() => CryptographicOperations.ZeroMemory(Bytes);
+        private byte[]? _bytes = RandomNumberGenerator.GetBytes(32);
+        internal byte[] Bytes => Volatile.Read(ref _bytes) ?? throw new ObjectDisposedException(nameof(DeliveryKey));
+
+        // The only consumer of the live transport secret after process cleanup.
+        // Disposal cannot erase the selected reader's key while it is in flight.
+        internal async Task<(byte[] Response, string Manifest)> ClaimAsync(
+            string directory, string challenge, string request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            byte[] key = Interlocked.Exchange(ref _bytes, null) ??
+                throw new InvalidOperationException("The Core delivery was already claimed or retired.");
+            try
+            {
+                return await ReadCommittedFileAsync(directory, key, challenge, request, token).ConfigureAwait(false);
+            }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _bytes, null) is { } key) CryptographicOperations.ZeroMemory(key);
+        }
     }
 
     // The one-use key binds this frame to the live pinned process. It is not a
@@ -3610,10 +3686,28 @@ public static partial class CSharpHlsProducerHost
         if (length is <= macBytes or > MaximumOutputBytesPerStream + macBytes)
             throw new InvalidDataException("Invalid Core recovery file size.");
         byte[] file = new byte[(int)length];
-        await stream.ReadExactlyAsync(file, token).ConfigureAwait(false);
-        if (await stream.ReadAsync(file.AsMemory(0, 1), token).ConfigureAwait(false) != 0 ||
-            stream.Length != length)
-            throw new InvalidDataException("Core recovery file changed during admission.");
+        // A byte-range lock can also interrupt an already open handle. Restart
+        // only on that handle, never by resolving a replacement at the same path.
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (stream.Length != length)
+                    throw new InvalidDataException("Core recovery file changed before reading.");
+                if (attempt != 0) stream.Position = 0;
+                await stream.ReadExactlyAsync(file, token).ConfigureAwait(false);
+                if (await stream.ReadAsync(file.AsMemory(0, 1), token).ConfigureAwait(false) != 0 ||
+                    stream.Length != length)
+                    throw new InvalidDataException("Core recovery file changed during admission.");
+                break;
+            }
+            catch (IOException error) when (attempt < 3 && OperatingSystem.IsWindows() &&
+                error.HResult == unchecked((int)0x80070021)) // ERROR_LOCK_VIOLATION
+            {
+                await Task.Delay(attempt switch { 0 => 50, 1 => 150, _ => 450 }, token).ConfigureAwait(false);
+            }
+        }
         token.ThrowIfCancellationRequested();
         byte[] expected = HMACSHA256.HashData(key, file.AsSpan(macBytes));
         if (!CryptographicOperations.FixedTimeEquals(expected, file.AsSpan(0, macBytes)))
@@ -3903,7 +3997,10 @@ public static partial class CSharpHlsProducerHost
     }
 
     internal static void ThrowIfCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview = null,
-        bool commitUnknownOnly = false)
+        bool commitUnknownOnly = false) => ReadCoreRefusal(bytes, preview, commitUnknownOnly, null);
+
+    private static void ReadCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview,
+        bool commitUnknownOnly, string? deliveryChallenge)
     {
         if (bytes.Length is < 1 or > CSharpHlsBackendFailureReader.MaximumBytes) return;
         try
@@ -3911,7 +4008,6 @@ public static partial class CSharpHlsProducerHost
             using JsonDocument document = JsonDocument.Parse(bytes, PartialStageJson);
             JsonElement root = document.RootElement;
             if (commitUnknownOnly && root.ValueKind == JsonValueKind.Object &&
-                root.EnumerateObject().Count() == 6 &&
                 root.TryGetProperty("status", out JsonElement unknownStatus) && unknownStatus.ValueKind == JsonValueKind.String &&
                 unknownStatus.ValueEquals("Refused") && root.TryGetProperty("code", out JsonElement unknownCode) &&
                 unknownCode.ValueKind == JsonValueKind.String && unknownCode.ValueEquals("CWHLS2003") &&
@@ -3929,11 +4025,30 @@ public static partial class CSharpHlsProducerHost
                 if (!root.TryGetProperty("proposedManifestSha256", out JsonElement proposed) ||
                     !root.TryGetProperty("observedManifestSha256", out JsonElement observed))
                     throw new InvalidDataException("Missing CommitUnknown manifest pins.");
+                Guid? attemptId = null;
+                string? predecessor = null;
+                int fields = root.EnumerateObject().Count();
+                if (fields != 6)
+                {
+                    if (fields != 9 || deliveryChallenge is null ||
+                        !root.TryGetProperty("deliveryChallenge", out var challenge) ||
+                        ReadManifestPin(challenge) != deliveryChallenge ||
+                        !root.TryGetProperty("attemptId", out var id) || id.ValueKind != JsonValueKind.String ||
+                        !Guid.TryParseExact(id.GetString(), "N", out var parsed) || parsed == Guid.Empty ||
+                        parsed.ToString("N") != id.GetString() ||
+                        !root.TryGetProperty("predecessorManifestSha256", out var prior))
+                        throw new InvalidDataException("Invalid Core publication attempt binding.");
+                    attemptId = parsed;
+                    predecessor = prior.ValueKind == JsonValueKind.Null ? null : ReadManifestPin(prior);
+                }
                 string proposal = ReadManifestPin(proposed);
                 string? observation = observed.ValueKind == JsonValueKind.Null ? null : ReadManifestPin(observed);
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
                     $"CWHLS2003 · publication CommitUnknown · proposed {proposal} · observed {observation ?? "unavailable"} · no publication admitted.")
-                    { ProposedManifestSha256 = proposal, ObservedManifestSha256 = observation };
+                    {
+                        ProposedManifestSha256 = proposal, ObservedManifestSha256 = observation,
+                        PublicationAttemptId = attemptId, PredecessorManifestSha256 = predecessor
+                    };
             }
             if (commitUnknownOnly) return;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out JsonElement reuseSchema) &&
@@ -4893,8 +5008,9 @@ public static partial class CSharpHlsProducerHost
     // Keep the exact legacy support range aligned with Studio's capture-scope reader.
     // A single document per trust boundary. No parsed graph survives the approval wait.
     private static (byte[] Semantic, string? Profile, bool RequiresAttestation) InspectRequest(
-        byte[] request, CSharpHlsProducerRuntimeProfile profile, string? expectedCaptureSha256 = null)
+        byte[] request, CSharpHlsProducerRuntimeProfile profile, CancellationToken token, string? expectedCaptureSha256 = null)
     {
+        token.ThrowIfCancellationRequested();
         using JsonDocument document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         byte[] semantic = UnwrapTransition(request, document.RootElement);
         JsonElement root = ReferenceEquals(request, semantic) ? document.RootElement : document.RootElement.GetProperty("request");
@@ -4904,7 +5020,7 @@ public static partial class CSharpHlsProducerHost
              !EqualDigest(capture.GetString()!, expectedCaptureSha256)))
             throw new InvalidDataException("Core returned a request for a different capture.");
         ValidateRequestToolchain(root, profile);
-        return (semantic, root.GetProperty("profileId").GetString(), RequestUsesGeneratorAttestation(root));
+        return (semantic, root.GetProperty("profileId").GetString(), RequestUsesGeneratorAttestation(root, token));
     }
 
     internal static string DescribeTransition(byte[] request)
@@ -5070,25 +5186,69 @@ public static partial class CSharpHlsProducerHost
         return schema.GetString()!;
     }
 
-    private static bool RequestUsesGeneratorAttestation(JsonElement root)
+    private static bool RequestUsesGeneratorAttestation(JsonElement root, CancellationToken token)
     {
         int version = ReadSupportedVersion(root, "circuitweave.csharp-hls-request/v", 2, 17);
         if (version < 9) return false;
         if (version == 9) return true;
         if (!root.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Generator trust preflight requires the project snapshot.");
-        static bool HasNodeAttestation(JsonElement node)
+        // Mirror Core HasExactReceiptCoverage for capture-bound v10–v17.
+        // Count every project, including siblings after the first signed node.
+        // Signature, freshness and the binding to source bytes remain Core checks.
+        HashSet<string> receipts = new(StringComparer.OrdinalIgnoreCase);
+        int remaining = 64;
+        Visit(snapshot, 0);
+        return receipts.Count != 0;
+
+        void Visit(JsonElement node, int depth)
         {
-            if (node.ValueKind != JsonValueKind.Object) return false;
-            if (node.TryGetProperty("generatorAttestation", out JsonElement attestation) &&
-                attestation.ValueKind == JsonValueKind.Object) return true;
-            if (!node.TryGetProperty("projectReferences", out JsonElement references) ||
-                references.ValueKind != JsonValueKind.Array) return false;
-            foreach (JsonElement reference in references.EnumerateArray())
-                if (HasNodeAttestation(reference)) return true;
-            return false;
+            token.ThrowIfCancellationRequested();
+            if (node.ValueKind != JsonValueKind.Object || depth > 6)
+                throw new InvalidDataException("Invalid generator project node or depth.");
+            bool analyzers = false;
+            if (Present(node, "generatorInputs", out var inputs))
+            {
+                if (inputs.ValueKind != JsonValueKind.Object ||
+                    !inputs.TryGetProperty("analyzers", out var list) || list.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Invalid captured analyzer inventory.");
+                analyzers = list.GetArrayLength() > 0;
+            }
+            int outputs = 0;
+            if (Present(node, "generatedSources", out var sources))
+            {
+                if (sources.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Invalid generated source inventory.");
+                outputs = sources.GetArrayLength();
+            }
+            bool observed = Present(node, "generatorObservation", out var observation);
+            bool signed = Present(node, "generatorAttestation", out var attestation);
+            if (signed != analyzers || !analyzers && (outputs != 0 || observed))
+                throw new InvalidDataException("Generator evidence does not cover the captured analyzer nodes.");
+            if (signed && (!MatchesCount(attestation, outputs) ||
+                !attestation.TryGetProperty("isolationReceiptSha256", out var digest) ||
+                digest.ValueKind != JsonValueKind.String || digest.GetString() is not { Length: 64 } receipt ||
+                !receipt.All(char.IsAsciiHexDigit) || !receipts.Add(receipt) ||
+                (outputs == 0 ? !MatchesCount(observation, 0) : observed)))
+                throw new InvalidDataException("Missing, inconsistent or duplicate generator execution receipt.");
+
+            if (!Present(node, "projectReferences", out var children))
+            {
+                if (depth != 0) throw new InvalidDataException("Missing captured project child list.");
+                return;
+            }
+            if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > remaining)
+                throw new InvalidDataException("Invalid or oversized generator project graph.");
+            remaining -= children.GetArrayLength();
+            foreach (var child in children.EnumerateArray()) Visit(child, depth + 1);
         }
-        return HasNodeAttestation(snapshot);
+
+        static bool Present(JsonElement node, string name, out JsonElement value) =>
+            node.TryGetProperty(name, out value) && value.ValueKind != JsonValueKind.Null;
+
+        static bool MatchesCount(JsonElement row, int expected) =>
+            row.ValueKind == JsonValueKind.Object && row.TryGetProperty("generatedSourceCount", out var count) &&
+            count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out int actual) && actual == expected;
     }
 
     private static void ValidateGeneratorAttestationTrust(CSharpHlsProducerRuntimeProfile profile, bool required)
@@ -5338,7 +5498,7 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
                 launcherSha))
             throw new InvalidDataException("STALE: bubblewrap bind-data launcher differs from its SHA-256 pin.");
         CSharpHlsProducerHost.ValidateWslPath(profile.FirtoolWslPath);
-        byte[] lockBytes = await File.ReadAllBytesAsync(lockPath, cancellationToken).ConfigureAwait(false);
+        byte[] lockBytes = await CSharpHlsProducerHost.ReadBoundedFileAsync(lockPath, MaximumLockBytes, cancellationToken).ConfigureAwait(false);
         if (lockBytes.Length is < 1 or > MaximumLockBytes || !EqualDigest(
                 Convert.ToHexString(SHA256.HashData(lockBytes)), profile.LockFileSha256!))
             throw new InvalidDataException("Core producer runtime lock changed or exceeds its 2 MiB bound.");
@@ -5458,7 +5618,7 @@ public sealed class CSharpHlsFirtoolRuntimeSnapshot
         string lockPath = SafeToolPaths.RequireCanonicalAbsolute(configuredLock);
         SafeToolPaths.CheckComponentsNoLinks(runtimeRoot, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(lockPath, directory: false);
-        byte[] lockBytes = await File.ReadAllBytesAsync(lockPath, cancellationToken).ConfigureAwait(false);
+        byte[] lockBytes = await CSharpHlsProducerHost.ReadBoundedFileAsync(lockPath, MaximumLockBytes, cancellationToken).ConfigureAwait(false);
         string lockSha = Convert.ToHexString(SHA256.HashData(lockBytes));
         if (lockBytes.Length is < 1 or > MaximumLockBytes || !EqualDigest(lockSha, expectedLockSha))
             throw new InvalidDataException("Pinned firtool runtime lock changed or exceeds its 1 MiB bound.");

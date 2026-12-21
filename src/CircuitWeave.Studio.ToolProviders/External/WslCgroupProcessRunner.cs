@@ -196,10 +196,17 @@ internal static class WslCgroupProcessRunner
             cgroupShellLoader, "--library-path", cgroupShellLibrary, outerDash, "-c", setup];
         token.ThrowIfCancellationRequested();
         if (deliveryKey is not null) bindDataSourcesInput = [.. bindDataSourcesInput!, .. deliveryKey];
-        ToolLaunchSpec launch = new(wslExe, workingDirectory, launchArguments, environment,
-            maximumOutputBytes, "", (rootRuntimeModePlan ?? bindDataSourcesInput)?.Length ?? 0,
-            standardInput: rootRuntimeModePlan ?? bindDataSourcesInput);
-        if (deliveryKey is not null) Array.Clear(bindDataSourcesInput!);
+        ToolLaunchSpec launch;
+        try
+        {
+            launch = new(wslExe, workingDirectory, launchArguments, environment,
+                maximumOutputBytes, "", (rootRuntimeModePlan ?? bindDataSourcesInput)?.Length ?? 0,
+                standardInput: rootRuntimeModePlan ?? bindDataSourcesInput);
+        }
+        finally
+        {
+            if (deliveryKey is not null) Array.Clear(bindDataSourcesInput!);
+        }
         Exception? runFailure = null;
         ToolProcessResult? result = null;
         try

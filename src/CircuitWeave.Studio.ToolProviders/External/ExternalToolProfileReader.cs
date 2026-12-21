@@ -55,7 +55,10 @@ public sealed record OpenRoadPowerActivityProfile(string ArtifactId, string Top,
     string ActivityReceiptSha256, string IcarusTestbenchSha256);
 
 public sealed record OpenRoadPowerActivitySnapshot(byte[] ActivityVcd, string ActivityVcdSha256,
-    string ActivityReceiptSha256, string IcarusTestbenchSha256);
+    string ActivityReceiptSha256, string IcarusTestbenchSha256)
+{
+    internal ReadOnlyMemory<byte> VerifiedReceipt { get; init; }
+}
 
 public sealed record ExternalToolProfileEntry(string Id, string Version,
     string ExecutablePath, string ExecutableSha256);

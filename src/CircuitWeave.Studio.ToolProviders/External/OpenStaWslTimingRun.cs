@@ -84,10 +84,12 @@ public sealed class OpenStaWslTimingRun
             string sandboxRoot = Path.Combine(stageRoot, "runtime", "openroad");
             string inputRoot = Path.Combine(stageRoot, "input");
             Directory.CreateDirectory(staRoot); Directory.CreateDirectory(cgroupRoot); Directory.CreateDirectory(sandboxRoot); Directory.CreateDirectory(inputRoot);
-            await CopyRuntimeAsync(sta.Profile.RuntimeDirectory, sta.Files.ToDictionary(x => x.Key, x => x.Value.Sha256, StringComparer.Ordinal), staRoot, OpenStaWslRuntimeSnapshot.MaximumFileBytes, cancellationToken).ConfigureAwait(false);
-            await CopyRuntimeAsync(cgroup.RuntimeDirectory, cgroup.FileSha256, cgroupRoot, 512L * 1024 * 1024, cancellationToken).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyLockedRuntimeAsync(sta.Profile.RuntimeDirectory, sta.Files,
+                staRoot, cancellationToken).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyYosysRuntimeAsync(cgroup, cgroupRoot, cancellationToken).ConfigureAwait(false);
             Dictionary<string, string> sandboxPins = sandbox.Files.ToDictionary(x => x.Key, x => x.Value.Sha256, StringComparer.Ordinal);
-            await CopyRuntimeAsync(sandbox.Profile.RuntimeDirectory, sandboxPins, sandboxRoot, OpenRoadWslRuntimeSnapshot.MaximumFileBytes, cancellationToken).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyLockedRuntimeAsync(sandbox.Profile.RuntimeDirectory, sandbox.Files,
+                sandboxRoot, cancellationToken).ConfigureAwait(false);
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, staRoot, sta.Files.ToDictionary(x => x.Key, x => x.Value.Sha256, StringComparer.Ordinal), cancellationToken,
                 _testOnlyAfterPathCheck).ConfigureAwait(false));
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, cgroupRoot, cgroup.FileSha256, cancellationToken,
@@ -208,15 +210,6 @@ public sealed class OpenStaWslTimingRun
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested) { throw new TimeoutException(); }
     }
 
-    private static async Task CopyRuntimeAsync(string sourceRoot, IReadOnlyDictionary<string, string> pins, string destinationRoot, long maximumFileBytes, CancellationToken token)
-    {
-        foreach ((string relative, string expected) in pins.OrderBy(x => x.Key, StringComparer.Ordinal))
-        {
-            token.ThrowIfCancellationRequested(); string source = Path.Combine(sourceRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            SafeToolPaths.CheckComponentsNoLinks(source, false); string destination = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!); await CopyCollateralAsync(source, destination, expected, maximumFileBytes, token).ConfigureAwait(false);
-        }
-    }
     private static async Task CopyCollateralAsync(string source, string destination, string expected, long maximum, CancellationToken token)
     {
         SafeToolPaths.CheckComponentsNoLinks(source, false); await using FileStream input = OpenReadLease(source);

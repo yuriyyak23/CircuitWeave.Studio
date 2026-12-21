@@ -83,8 +83,7 @@ public sealed class NextpnrWslPhysicalRun
             Directory.CreateDirectory(outputRoot);
             await CopyRuntimeAsync(nextpnrSnapshot.FileSha256, nextpnrSnapshot.RuntimeDirectory,
                 nextpnrRoot, NextpnrWslRuntimeSnapshot.MaximumTotalBytes, cancellationToken).ConfigureAwait(false);
-            await CopyRuntimeAsync(sandboxSnapshot.FileSha256, sandboxSnapshot.RuntimeDirectory,
-                sandboxRoot, YosysWslRuntimeSnapshot.MaximumTotalBytes, cancellationToken).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyYosysRuntimeAsync(sandboxSnapshot, sandboxRoot, cancellationToken).ConfigureAwait(false);
             runtimeLeases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, nextpnrRoot, nextpnrSnapshot.FileSha256,
                 cancellationToken).ConfigureAwait(false));
             runtimeLeases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, sandboxRoot, sandboxSnapshot.FileSha256,

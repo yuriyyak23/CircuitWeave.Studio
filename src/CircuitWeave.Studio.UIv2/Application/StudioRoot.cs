@@ -2612,9 +2612,8 @@ internal sealed class StudioRoot : Component
                     throw new InvalidDataException("Secure RTL snapshot differs from the pinned Core activity source.");
                 OpenRoadPowerActivitySnapshot snapshot = await OpenRoadPowerActivityReader.ReadVerifiedAsync(activity, token);
                 return await new OpenRoadWslPhysicalRun()
-                    .RunCoreCandidatePowerExperimentAsync(profile.YosysWslRuntime, profile.OpenRoadWslRuntime,
-                        verified.Content, activity.SourceSha256, snapshot.ActivityVcd, snapshot.ActivityVcdSha256,
-                        snapshot.ActivityReceiptSha256, userApproved: true, cancellationToken: token);
+                    .RunVerifiedPowerExperimentAsync(profile.YosysWslRuntime, profile.OpenRoadWslRuntime,
+                        verified.Content, activity.SourceSha256, snapshot, userApproved: true, cancellationToken: token);
             }, setPhysicalPowerResult, result => result.Status,
                 (status, detail) => new(status, detail));
         }

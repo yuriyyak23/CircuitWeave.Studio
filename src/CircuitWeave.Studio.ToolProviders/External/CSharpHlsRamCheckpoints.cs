@@ -229,13 +229,54 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Invalid full BIR operation order.");
             if (periodic.Contains(phase)) operations.Add((phase, order));
         }
+        // Only periodic instructions enter the calendar. Bind every retained
+        // physical use to its original instruction, including the parent datapath.
+        Dictionary<string, (StudioRamSharedUnit Unit, StudioRamUnitUse Use)> pending = new(StringComparer.Ordinal);
+        foreach (var unit in allocation.Units)
+        {
+            if (unit?.Uses is not { Count: >= 2 })
+                throw new InvalidDataException("Combinational sharing requires distinct phases.");
+            int previous = 0;
+            foreach (var use in unit.Uses)
+            {
+                token.ThrowIfCancellationRequested();
+                if (use is null || string.IsNullOrEmpty(use.Result) || use.Phase <= previous ||
+                    pending.Count >= 1024 || !pending.TryAdd(use.Result, (unit, use)))
+                    throw new InvalidDataException("Unordered, excessive or duplicate shared BIR uses.");
+                previous = use.Phase;
+            }
+        }
+        HashSet<string> results = new(StringComparer.Ordinal);
         for (int i = 0; i < blocks.GetArrayLength(); i++)
         {
             JsonElement block = blocks[i];
             int phase = i + 1;
             foreach (JsonElement instruction in block.GetProperty("instructions").EnumerateArray())
-                Add(phase, instruction.GetProperty("effectOrder").GetInt32());
+            {
+                int order = instruction.GetProperty("effectOrder").GetInt32();
+                Add(phase, order);
+                if (instruction.GetProperty("result").GetString() is not { Length: > 0 } result || !results.Add(result))
+                    throw new InvalidDataException("Ambiguous full BIR instruction result.");
+                if (!pending.Remove(result, out var binding)) continue;
+                var (unit, use) = binding;
+                string opcode = (unit.Opcode ?? allocation.Opcode) switch
+                {
+                    "add" => "add", "sub" => "subtract", "mul" => "multiply",
+                    "and" => "bitwiseAnd", "or" => "bitwiseOr", "xor" => "bitwiseXor",
+                    _ => throw new InvalidDataException("Unsupported shared BIR operation.")
+                };
+                JsonElement type = instruction.GetProperty("type");
+                JsonElement operands = instruction.GetProperty("operands");
+                if (use.Phase != phase || use.OriginalNode != FormattableString.Invariant($"cw_alloc_{phase}_{order}") ||
+                    unit.Timing is not null || use.IssueOffset != 0 || use.ReadyAfter is not null ||
+                    !instruction.GetProperty("opcode").ValueEquals(opcode) ||
+                    type.GetProperty("width").GetInt32() != unit.Width || type.GetProperty("isSigned").GetBoolean() != unit.Signed ||
+                    type.GetProperty("isBoolean").GetBoolean() && (unit.Width != 1 || unit.Signed) ||
+                    operands.GetArrayLength() != 2 || !operands[0].ValueEquals(use.Left) || !operands[1].ValueEquals(use.Right))
+                    throw new InvalidDataException("Shared issue differs from the retained BIR instruction.");
+            }
         }
+        if (pending.Count != 0) throw new InvalidDataException("Shared issue is missing from the retained BIR.");
         foreach (JsonElement effect in root.GetProperty("memoryOperations").EnumerateArray())
         {
             if (!positions.TryGetValue(effect.GetProperty("blockId").GetString()!, out int phase))

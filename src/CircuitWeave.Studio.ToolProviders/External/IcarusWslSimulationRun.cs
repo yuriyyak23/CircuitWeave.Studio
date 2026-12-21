@@ -152,19 +152,18 @@ public sealed class IcarusWslSimulationRun
             Directory.CreateDirectory(cgroupRoot);
             Directory.CreateDirectory(dependencyRoot);
             Directory.CreateDirectory(inputRoot);
-            await CopyPinnedFilesAsync(icarus.Root, icarus.Files, icarusRoot, linked.Token).ConfigureAwait(false);
-            await CopyPinnedFilesAsync(cgroupRuntime.RuntimeDirectory, cgroupRuntime.FileSha256,
-                cgroupRoot, linked.Token).ConfigureAwait(false);
-            await CopyPinnedFilesAsync(dependency.Profile.RuntimeDirectory, dependency.Files.ToDictionary(
-                pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal), dependencyRoot,
-                linked.Token).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyLockedRuntimeAsync(icarus.Root, icarus.Files, icarusRoot, linked.Token).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyYosysRuntimeAsync(cgroupRuntime, cgroupRoot, linked.Token).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyLockedRuntimeAsync(dependency.Profile.RuntimeDirectory, dependency.Files,
+                dependencyRoot, linked.Token).ConfigureAwait(false);
 
             string rtlPath = Path.Combine(inputRoot, "candidate.sv");
             string benchPath = Path.Combine(inputRoot, "sample-check.sv");
             await File.WriteAllBytesAsync(rtlPath, sourceBytes, linked.Token).ConfigureAwait(false);
             await File.WriteAllBytesAsync(benchPath, benchBytes, linked.Token).ConfigureAwait(false);
 
-            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, icarusRoot, icarus.Files, linked.Token)
+            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, icarusRoot, icarus.Files.ToDictionary(
+                pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal), linked.Token)
                 .ConfigureAwait(false));
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, cgroupRoot, cgroupRuntime.FileSha256,
                 linked.Token).ConfigureAwait(false));
@@ -323,36 +322,6 @@ public sealed class IcarusWslSimulationRun
         }
     }
 
-    private static async Task CopyPinnedFilesAsync(string sourceRoot,
-        IReadOnlyDictionary<string, string> pins, string destinationRoot, CancellationToken token)
-    {
-        foreach ((string relative, string digest) in pins.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            token.ThrowIfCancellationRequested();
-            string source = Path.Combine(sourceRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            string destination = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            await using FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read,
-                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await using FileStream output = new(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            byte[] buffer = new byte[64 * 1024]; long length = 0;
-            while (true)
-            {
-                int read = await input.ReadAsync(buffer, token).ConfigureAwait(false);
-                if (read == 0) break;
-                length = checked(length + read); hash.AppendData(buffer, 0, read);
-                await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-            }
-            await output.FlushAsync(token).ConfigureAwait(false);
-            if (input.Length != length || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(),
-                    Convert.FromHexString(digest)))
-                throw new InvalidDataException("STALE: staged pinned Icarus dependency changed: " + relative);
-        }
-    }
-
     private static FileStream OpenReadLease(string path) => new(path, FileMode.Open, FileAccess.Read,
         FileShare.Read, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
@@ -409,7 +378,7 @@ public sealed class IcarusWslSimulationRun
 }
 
 internal sealed record IcarusWslRuntimeSnapshot(string Root, string PackageSha256,
-    string IdentitySha256, IReadOnlyDictionary<string, string> Files)
+    string IdentitySha256, IReadOnlyDictionary<string, (long Length, string Sha256)> Files)
 {
     private const int MaximumLockBytes = 1024 * 1024;
     private const int MaximumFileCount = 256;
@@ -442,7 +411,7 @@ internal sealed record IcarusWslRuntimeSnapshot(string Root, string PackageSha25
         if (filesElement.ValueKind != JsonValueKind.Array || filesElement.GetArrayLength() is < 1 or > MaximumFileCount ||
             filesElement.GetArrayLength() != json.GetProperty("fileCount").GetInt32())
             throw new InvalidDataException("Icarus runtime lock file count is invalid.");
-        SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+        SortedDictionary<string, (long Length, string Sha256)> files = new(StringComparer.Ordinal);
         StringBuilder canonical = new(); long total = 0;
         foreach (JsonElement file in filesElement.EnumerateArray())
         {
@@ -451,7 +420,7 @@ internal sealed record IcarusWslRuntimeSnapshot(string Root, string PackageSha25
             string sha = file.GetProperty("sha256").GetString() ?? "";
             if (!Regex.IsMatch(relative, @"\A[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*\z") ||
                 relative.Split('/').Any(part => part is "." or "..") || length < 1 ||
-                !Regex.IsMatch(sha, @"\A[0-9a-fA-F]{64}\z") || !files.TryAdd(relative, sha.ToUpperInvariant()))
+                !Regex.IsMatch(sha, @"\A[0-9a-fA-F]{64}\z") || !files.TryAdd(relative, (length, sha.ToUpperInvariant())))
                 throw new InvalidDataException("Icarus runtime lock contains an invalid file entry.");
             total = checked(total + length);
             if (total > MaximumTotalBytes) throw new InvalidDataException("Icarus runtime exceeds its aggregate size bound.");
@@ -477,25 +446,28 @@ internal sealed record IcarusWslRuntimeSnapshot(string Root, string PackageSha25
             if (!CryptographicOperations.FixedTimeEquals(sha, Convert.FromHexString(PackageSha256ForLock)))
                 throw new InvalidDataException("STALE: Icarus package bytes differ from the pinned Ubuntu archive package.");
         }
-        foreach ((string relative, string expected) in files)
+        foreach ((string relative, (long expectedLength, string expected)) in files)
         {
             token.ThrowIfCancellationRequested();
             string path = Path.Combine(root, "runtime", relative.Replace('/', Path.DirectorySeparatorChar));
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            long expectedLength = filesElement.EnumerateArray().Single(entry =>
-                entry.GetProperty("path").GetString() == relative).GetProperty("length").GetInt64();
             if (stream.Length != expectedLength || !CryptographicOperations.FixedTimeEquals(
                     await SHA256.HashDataAsync(stream, token).ConfigureAwait(false), Convert.FromHexString(expected)))
                 throw new InvalidDataException("STALE: Icarus runtime file differs from its lock: " + relative);
         }
-        string[] actual = Directory.EnumerateFiles(Path.Combine(root, "runtime"), "*", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(Path.Combine(root, "runtime"), path).Replace(Path.DirectorySeparatorChar, '/'))
-            .OrderBy(path => path, StringComparer.Ordinal).ToArray();
-        if (!actual.SequenceEqual(files.Keys.OrderBy(path => path, StringComparer.Ordinal), StringComparer.Ordinal))
+        string runtimeRoot = Path.Combine(root, "runtime");
+        var remaining = new HashSet<string>(files.Keys, StringComparer.Ordinal);
+        foreach (string path in PinnedRuntimeLease.EnumerateRegularFiles(runtimeRoot, MaximumFileCount, token))
+        {
+            string relative = Path.GetRelativePath(runtimeRoot, path).Replace(Path.DirectorySeparatorChar, '/');
+            if (!remaining.Remove(relative))
+                throw new InvalidDataException("Unexpected file in Icarus runtime.");
+        }
+        if (remaining.Count != 0)
             throw new InvalidDataException("Icarus runtime file set differs from its exact lock.");
-        return new(Path.Combine(root, "runtime"), PackageSha256ForLock, identity, files);
+        return new(runtimeRoot, PackageSha256ForLock, identity, files);
     }
 
     private static async Task<byte[]> ReadBoundedAsync(string path, int maximum, CancellationToken token)

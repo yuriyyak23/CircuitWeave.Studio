@@ -8,15 +8,40 @@ public sealed class CSharpHlsPublicationSession : IDisposable
     private readonly object _gate = new();
     private Attempt? _pending;
     private bool _closed;
+    private long _approvalOrder;
+
+    internal long RegisterApproval()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            return checked(++_approvalOrder);
+        }
+    }
+
+    internal void RequireCurrent(long approvalOrder)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (approvalOrder <= 0 || approvalOrder > _approvalOrder ||
+                _pending is { } held && held.ApprovalOrder > approvalOrder)
+                throw new InvalidOperationException("STALE: a newer publication requires review.");
+        }
+    }
 
     internal sealed class Attempt : IDisposable
     {
         private readonly List<SafeFileHandle> _directories = [];
         internal readonly string StageRoot;
         internal readonly string ApprovalNonce;
+        internal readonly long ApprovalOrder;
         internal readonly string RequestSha256;
         internal readonly string PreviewDigest;
         internal string? ProposalSha256;
+        internal Guid? PublicationAttemptId;
+        // Null means the original attempt observed an absent predecessor.
+        internal string? PredecessorManifestSha256;
         internal bool ObservationStarted;
         internal bool Reading;
         internal bool OwnsStage;
@@ -25,6 +50,8 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         {
             StageRoot = preview.StageRoot;
             ApprovalNonce = approval.Nonce;
+            ApprovalOrder = preview.PublicationApprovalOrder;
+            if (ApprovalOrder <= 0) throw new InvalidOperationException("Publication attempt has no session approval.");
             RequestSha256 = preview.RequestSha256;
             PreviewDigest = preview.PreviewDigest;
             try
@@ -53,8 +80,12 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         Attempt? retired;
         lock (_gate)
         {
+            if (ReferenceEquals(_pending, attempt)) return;
             attempt.OwnsStage = true;
-            if (_closed) retired = attempt;
+            // Different previews may finish in reverse order. A delayed failure
+            // cannot displace a newer unresolved approval, even during its read.
+            if (_closed || _pending is { } held && held.ApprovalOrder >= attempt.ApprovalOrder)
+                retired = attempt;
             else
             {
                 retired = _pending is { Reading: false } previous ? previous : null;
@@ -70,7 +101,12 @@ public sealed class CSharpHlsPublicationSession : IDisposable
     }
 
     public sealed record Observation(string RequestSha256, string PreviewDigest, string? ProposalSha256,
-        CSharpHlsPublicationPointerState State, string? CurrentSha256);
+        CSharpHlsPublicationPointerState State, string? CurrentSha256)
+    {
+        public Guid? PublicationAttemptId { get; init; }
+        // When an attempt id is present, null records an expected-absent predecessor.
+        public string? PredecessorManifestSha256 { get; init; }
+    }
 
     /// <summary>One diagnostic read of the original workspace. Never grants admission.</summary>
     public async Task<Observation?> ObserveOnceAsync(string approvalNonce, CancellationToken token)
@@ -79,6 +115,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         Attempt attempt;
         lock (_gate)
         {
+            token.ThrowIfCancellationRequested();
             if (_pending is not { ObservationStarted: false } current || current.ApprovalNonce != approvalNonce)
                 return null;
             attempt = current;
@@ -88,11 +125,17 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         {
             (CSharpHlsPublicationPointerState state, string? digest) = await CSharpHlsProducerHost.ObserveUnconfirmedManifestAsync(attempt.StageRoot, token)
                 .ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
             lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
                 return ReferenceEquals(_pending, attempt)
-                    ? new(attempt.RequestSha256, attempt.PreviewDigest, attempt.ProposalSha256, state, digest)
+                    ? new Observation(attempt.RequestSha256, attempt.PreviewDigest, attempt.ProposalSha256, state, digest)
+                    {
+                        PublicationAttemptId = attempt.PublicationAttemptId,
+                        PredecessorManifestSha256 = attempt.PredecessorManifestSha256
+                    }
                     : null;
+            }
         }
         finally
         {

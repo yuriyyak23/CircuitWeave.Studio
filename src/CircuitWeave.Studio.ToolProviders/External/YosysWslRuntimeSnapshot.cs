@@ -87,7 +87,7 @@ public sealed class YosysWslRuntimeSnapshot
         ArgumentNullException.ThrowIfNull(profile);
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("The pinned WSL Yosys runner requires Windows x64.");
-        ValidateProfile(profile);
+        profile = FreezeAndValidate(profile);
         string[] selectedKeys = includeSky130HdLiberty
             ? RequiredFileKeys.Concat(OptionalFileKeys).ToArray()
             : RequiredFileKeys.ToArray();
@@ -105,8 +105,7 @@ public sealed class YosysWslRuntimeSnapshot
                 throw new FileNotFoundException("Pinned Yosys runtime file is missing: " + relative +
                     ". Restore the exact files from the approved runtime bundle and retain the existing SHA-256 pins.", path);
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-            await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using FileStream stream = PinnedRuntimeLease.OpenPinnedInput(path);
             bool isYosysShareData = relative.StartsWith("usr/share/yosys/", StringComparison.Ordinal);
             if ((!isYosysShareData && stream.Length < 1) || stream.Length > MaximumFileBytes)
                 throw new InvalidDataException("Pinned WSL runtime file is outside its size limit: " + relative);
@@ -121,13 +120,26 @@ public sealed class YosysWslRuntimeSnapshot
         return new YosysWslRuntimeSnapshot(profile, total, selectedKeys);
     }
 
-    public static void ValidateProfile(YosysWslRuntimeProfile profile)
+    public static void ValidateProfile(YosysWslRuntimeProfile profile) => _ = FreezeAndValidate(profile);
+
+    private static YosysWslRuntimeProfile FreezeAndValidate(YosysWslRuntimeProfile profile)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        // IReadOnlyDictionary can wrap a live map. Validate and hash the same private inventory.
+        var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+        int limit = RequiredFileKeys.Count + OptionalFileKeys.Count;
+        if (profile.FileSha256 is null)
+            throw new InvalidDataException("Missing WSL runtime pins.");
+        foreach ((string key, string digest) in profile.FileSha256)
+        {
+            if (pins.Count >= limit || key is null || !pins.TryAdd(key, digest))
+                throw new InvalidDataException("Duplicate or unexpected WSL runtime pin.");
+        }
+        profile = profile with { FileSha256 = pins };
         if (profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04") ||
             !Regex.IsMatch(profile.ExpectedVersionOutput ?? "",
                 @"\AYosys 0\.52 \(git sha1 [0-9a-f]{40}\)\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(profile.IdentitySha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
-            profile.FileSha256 is null ||
             !(profile.FileSha256.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(RequiredFileKeys) ||
               profile.FileSha256.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(
                   RequiredFileKeys.Concat(OptionalFileKeys))))
@@ -145,5 +157,6 @@ public sealed class YosysWslRuntimeSnapshot
                 Convert.FromHexString(identity)))
             throw new InvalidDataException("WSL runtime aggregate identity differs from its file pins.");
         _ = SafeToolPaths.RequireCanonicalAbsolute(profile.RuntimeDirectory);
+        return profile;
     }
 }

@@ -88,7 +88,28 @@ public static partial class CSharpHlsProducerHost
         JsonElement a = architecture.RootElement.GetProperty("Allocation");
         StudioRamRegisterBank[] banks = JsonSerializer.Deserialize<StudioRamRegisterBank[]>(a.GetProperty("Banks").GetRawText())
             ?? throw new InvalidDataException("Missing folded RAM banks.");
-        StudioRamSharedUnit[] units = JsonSerializer.Deserialize<StudioRamSharedUnit[]>(a.GetProperty("Units").GetRawText())
+        // The Studio DTO has internal setters for staged fields. Inspect the
+        // checkpoint before deserialization can silently drop those witnesses.
+        JsonElement rawUnits = a.GetProperty("Units");
+        if (rawUnits.GetArrayLength() > 512)
+            throw new InvalidDataException("Folded units exceed the full BIR instruction bound.");
+        int useCount = 0;
+        foreach (var rawUnit in rawUnits.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            JsonElement rawUses = rawUnit.GetProperty("Uses");
+            if (rawUses.GetArrayLength() < 2)
+                throw new InvalidDataException("Folded sharing requires at least two uses.");
+            foreach (var use in rawUses.EnumerateArray())
+            {
+                token.ThrowIfCancellationRequested();
+                if (++useCount > 1024 ||
+                    use.TryGetProperty("IssueOffset", out var offset) && offset.GetInt32() != 0 ||
+                    use.TryGetProperty("ReadyAfter", out var ready) && ready.ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException("Folded writeback requires bounded, unstaged issues.");
+            }
+        }
+        StudioRamSharedUnit[] units = JsonSerializer.Deserialize<StudioRamSharedUnit[]>(rawUnits.GetRawText())
             ?? throw new InvalidDataException("Missing folded RAM units.");
         StudioRamControlPhase[] phases = JsonSerializer.Deserialize<StudioRamControlPhase[]>(a.GetProperty("Phases").GetRawText())
             ?? throw new InvalidDataException("Missing folded RAM phases.");

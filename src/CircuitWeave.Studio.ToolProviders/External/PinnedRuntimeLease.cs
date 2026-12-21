@@ -21,6 +21,7 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
     {
         List<FileStream> streams = new(pins.Count);
         List<SafeFileHandle> directories = new();
+        var lease = new PinnedRuntimeLease(streams, directories);
         try
         {
             OpenDirectoryLease(stagingRoot, allowChildMutation: true, directories, afterPathCheckForTest);
@@ -55,8 +56,7 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
                 }
                 SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
                 afterPathCheckForTest?.Invoke(path);
-                SafeFileHandle handle = OpenNoFollow(path, directory: false, allowChildMutation: false);
-                FileStream stream = new(handle, FileAccess.Read, 64 * 1024, isAsync: true);
+                FileStream stream = OpenPinnedInput(path);
                 streams.Add(stream);
                 string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)
                     .ConfigureAwait(false));
@@ -64,12 +64,16 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
                         Convert.FromHexString(expectedDigest)))
                     throw new InvalidDataException("STALE: staged runtime changed before its read-only execution lease.");
             }
-            return new PinnedRuntimeLease(streams, directories);
+            return lease;
         }
-        catch
+        catch (Exception opening)
         {
-            foreach (FileStream stream in streams) await stream.DisposeAsync().ConfigureAwait(false);
-            foreach (SafeFileHandle directory in directories) directory.Dispose();
+            try { await lease.DisposeAsync().ConfigureAwait(false); }
+            catch (ToolCleanupUnconfirmedException cleanup)
+            {
+                throw new ToolCleanupUnconfirmedException("Partial runtime lease cleanup could not be confirmed.",
+                    new AggregateException(opening, cleanup));
+            }
             throw;
         }
     }
@@ -83,7 +87,11 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
             catch (Exception ex) { failure ??= ex; }
         }
         _streams.Clear();
-        foreach (SafeFileHandle directory in _directories) directory.Dispose();
+        for (int i = _directories.Count - 1; i >= 0; i--)
+        {
+            try { _directories[i].Dispose(); }
+            catch (Exception ex) { failure ??= ex; }
+        }
         _directories.Clear();
         if (failure is not null)
             throw new ToolCleanupUnconfirmedException("Pinned runtime handles could not be released.", failure);
@@ -96,6 +104,93 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
         afterPathCheckForTest?.Invoke(path);
         SafeFileHandle handle = OpenNoFollow(path, directory: true, allowChildMutation);
         leases.Add(handle);
+    }
+
+    internal static IEnumerable<string> EnumerateRegularFiles(string root, int maximumFiles, CancellationToken token)
+    {
+        Stack<string> pending = new();
+        pending.Push(root);
+        int entries = 0;
+        while (pending.Count != 0)
+        {
+            token.ThrowIfCancellationRequested();
+            string directory = pending.Pop();
+            SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                token.ThrowIfCancellationRequested();
+                if (++entries > maximumFiles * 8)
+                    throw new InvalidDataException("Pinned runtime directory inventory exceeds its limit.");
+                FileAttributes attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Pinned runtime may not contain reparse points.");
+                if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                else yield return entry;
+            }
+        }
+    }
+
+    internal static async Task CopyYosysRuntimeAsync(YosysWslRuntimeSnapshot snapshot, string destinationRoot, CancellationToken token)
+    {
+        long remaining = snapshot.TotalBytes;
+        if (remaining is < 0 or > YosysWslRuntimeSnapshot.MaximumTotalBytes)
+            throw new InvalidDataException("Invalid Yosys runtime staging budget.");
+        foreach ((string relative, string expected) in snapshot.FileSha256.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            string source = Path.Combine(snapshot.RuntimeDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
+            string destination = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(source, directory: false); Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            remaining -= await CopyPinnedFileAsync(source, destination, expected,
+                Math.Min(remaining, YosysWslRuntimeSnapshot.MaximumFileBytes), token).ConfigureAwait(false);
+        }
+        if (remaining != 0) throw new InvalidDataException("Staged Yosys runtime size differs from the snapshot.");
+    }
+
+    internal static async Task CopyLockedRuntimeAsync(string sourceRoot,
+        IReadOnlyDictionary<string, (long Length, string Sha256)> files, string destinationRoot, CancellationToken token)
+    {
+        foreach ((string relative, (long length, string expected)) in files.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            string source = Path.Combine(sourceRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string destination = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(source, directory: false); Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            if (await CopyPinnedFileAsync(source, destination, expected, length, token, exact: true).ConfigureAwait(false) != length)
+                throw new InvalidDataException("Staged runtime size differs from the lock.");
+        }
+    }
+
+    private static async Task<long> CopyPinnedFileAsync(string source, string destination, string expected,
+        long maximum, CancellationToken token, bool exact = false)
+    {
+        await using FileStream input = OpenPinnedInput(source);
+        long length = input.Length;
+        if (length > maximum || (exact && length != maximum))
+            throw new InvalidDataException("Runtime file length violates its staging budget or lock.");
+        await using FileStream output = new(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024]; long copied = 0;
+        while (true)
+        {
+            int read = await input.ReadAsync(buffer, token).ConfigureAwait(false); if (read == 0) break;
+            copied = checked(copied + read);
+            if (copied > length) throw new InvalidDataException("Runtime file grew during staging.");
+            hash.AppendData(buffer, 0, read); await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+        }
+        await output.FlushAsync(token).ConfigureAwait(false);
+        if (length != copied || input.Length != length ||
+            !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(expected)))
+            throw new InvalidDataException("STALE: staged runtime differs from locked bytes.");
+        return copied;
+    }
+
+    internal static FileStream OpenPinnedInput(string path)
+    {
+        SafeFileHandle handle = OpenNoFollow(path, directory: false, allowChildMutation: false);
+        try { return new FileStream(handle, FileAccess.Read, 64 * 1024, isAsync: true); }
+        catch { handle.Dispose(); throw; }
     }
 
     internal static SafeFileHandle HoldStageRoot(string path) =>

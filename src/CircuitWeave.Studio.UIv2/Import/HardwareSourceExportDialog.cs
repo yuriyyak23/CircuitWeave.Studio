@@ -1276,7 +1276,10 @@ internal static class HardwareSourceExportDialog
                             inspect.IsEnabled = false;
                             CSharpHlsPublicationSession.Observation? observed = await publicationSession.ObserveOnceAsync(nonce, token);
                             if (Retired() || observed is null || !publicationSession.HoldsAttempt(nonce)) return;
-                            string detail = $"Request {observed.RequestSha256}\nProposed {observed.ProposalSha256 ?? "unavailable"}" +
+                            string attempt = observed.PublicationAttemptId is { } id
+                                ? $"Attempt {id:N}\nExpected predecessor {observed.PredecessorManifestSha256 ?? "absent"}\n"
+                                : string.Empty;
+                            string detail = attempt + $"Request {observed.RequestSha256}\nProposed {observed.ProposalSha256 ?? "unavailable"}" +
                                 $"\nCurrent {observed.CurrentSha256 ?? observed.State.ToString()}\nCommit unconfirmed. No publication admitted.";
                             diagnosticLines.Add(detail);
                             results.Items.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });

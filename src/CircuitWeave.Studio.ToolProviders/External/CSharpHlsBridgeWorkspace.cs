@@ -809,7 +809,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     try
                     {
                         using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                        committed = bound.ReconcileProjectPin(revision, ex, input, recovery.Token);
+                        committed = bound.ReconcileProjectRequest(revision, ex, input, recovery.Token);
                         requiresReopen = false;
                     }
                     catch (CoreHlsPinConflictException conflict)
@@ -869,7 +869,11 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     CoreHlsProjectPinV1? observed) => new(pending.ProposedGeneration, pending.ProposedLedgerSha256,
                         observed?.Generation, observed?.LedgerSha256);
             }
-            catch { bound.Dispose(); throw; }
+            catch (Exception primary)
+            {
+                ReleaseAfterFailure(primary, bound.Dispose);
+                throw;
+            }
         }
 
         private static string Project(CSharpHlsSavedRamVariant saved) =>
@@ -1047,7 +1051,22 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             token.ThrowIfCancellationRequested();
             return new(bridge, request);
         }
-        catch { bridge.Release(request.Run); throw; }
+        catch (Exception primary)
+        {
+            ReleaseAfterFailure(primary, () => bridge.Release(request.Run));
+            throw;
+        }
+    }
+
+    // Cleanup has a separate authority outcome. Preserve the original exception
+    // and its observation so callers can still classify cancellation or CommitUnknown.
+    private static void ReleaseAfterFailure(Exception primary, Action release)
+    {
+        try { release(); }
+        catch (Exception cleanup) when (cleanup is not OutOfMemoryException)
+        {
+            primary.Data["CircuitWeave.Studio.BridgeReleaseFailure"] = cleanup;
+        }
     }
 
     private static void CheckDigest(byte[] data, string pin)
@@ -1131,20 +1150,25 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             return pin;
         }
 
-        internal CoreHlsProjectPinV1 ReconcileProjectPin(CoreHlsProjectPinV1 before,
+        internal CoreHlsProjectPinV1 ReconcileProjectRequest(CoreHlsProjectPinV1 before,
             CoreHlsAdvanceUncertainException pending, CoreHlsRequestInputV2 input, CancellationToken token)
         {
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(released, this);
-                var current = owner.ReconcileProjectPin(before.ProjectId, pending, token);
+                var method = owner.GetType().GetMethod("ReconcileProjectRequest",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance, null,
+                    [typeof(CoreHlsProjectPinV1), typeof(CoreHlsAdvanceUncertainException),
+                        typeof(CoreHlsCompilationRequestV1), typeof(CoreHlsRequestInputV2), typeof(CancellationToken)], null);
+                var parameterTypes = new[] { typeof(CoreHlsProjectPinV1), typeof(CoreHlsAdvanceUncertainException),
+                    typeof(CoreHlsCompilationRequestV1), typeof(CoreHlsRequestInputV2), typeof(CancellationToken) };
+                if (method?.ReturnType != typeof(CoreHlsProjectPinV1) || method.ContainsGenericParameters ||
+                    !method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(parameterTypes))
+                    throw new MissingMethodException("Exact HB project request reconciliation API is unavailable.");
+                var reconcile = method.CreateDelegate<Func<CoreHlsProjectPinV1, CoreHlsAdvanceUncertainException,
+                    CoreHlsCompilationRequestV1, CoreHlsRequestInputV2, CancellationToken, CoreHlsProjectPinV1>>(owner);
+                var current = reconcile(before, pending, request, input, token);
                 var pin = ValidateCommit(before, current);
-                var verified = owner.ReuseProjectRequest(pin, request.Run, RequestSha256,
-                    input.Root, input.Intent, input.Target, input.CanonicalCompanionJson, token);
-                if (!ReferenceEquals(verified.Run, request.Run) || verified.RequestSha256 != RequestSha256 ||
-                    !verified.RequestBytes.AsSpan().SequenceEqual(request.RequestBytes) ||
-                    owner.ReadProjectPin(before.ProjectId, token) != current)
-                    throw new InvalidDataException("HB request or ledger changed during reconciliation.");
                 return current;
             }
         }

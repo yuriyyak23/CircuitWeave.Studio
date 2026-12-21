@@ -44,6 +44,8 @@ public sealed record OpenRoadWslPhysicalResult(ToolRunStatus Status, string Mess
     public ReadOnlyMemory<byte> LibertyBytes { get; internal init; }
     public ReadOnlyMemory<byte> TechnologyLefBytes { get; internal init; }
     public ReadOnlyMemory<byte> CellLefBytes { get; internal init; }
+    public ReadOnlyMemory<byte> ActivityVcdBytes { get; internal init; }
+    public ReadOnlyMemory<byte> ActivityReceiptBytes { get; internal init; }
     public ReadOnlyMemory<byte> SourceRtlBytes { get; internal init; }
     public ReadOnlyMemory<byte> OpenRoadRecipeBytes { get; internal init; }
     public ReadOnlyMemory<byte> YosysScriptBytes { get; internal init; }
@@ -175,6 +177,28 @@ public sealed class OpenRoadWslPhysicalRun
         }
     }
 
+    public async Task<OpenRoadWslPhysicalResult> RunVerifiedPowerExperimentAsync(
+        YosysWslRuntimeProfile yosysProfile, OpenRoadWslRuntimeProfile openRoadProfile,
+        ReadOnlyMemory<byte> source, string expectedSourceSha256, OpenRoadPowerActivitySnapshot activity,
+        bool userApproved, CancellationToken cancellationToken = default)
+    {
+        if (!userApproved) return new(ToolRunStatus.Blocked, "No explicit user approval for the OpenROAD experiment.");
+        if (cancellationToken.IsCancellationRequested) return new(ToolRunStatus.Cancelled, "OpenROAD experiment cancelled.");
+        if (activity is null || activity.ActivityVcd is not { Length: > 0 and <= 128 * 1024 } ||
+            activity.VerifiedReceipt.IsEmpty ||
+            activity.IcarusTestbenchSha256 != CorePowerActivityExperimentPins.IcarusTestbenchSha256 ||
+            Convert.ToHexString(SHA256.HashData(activity.VerifiedReceipt.Span)) != CorePowerActivityExperimentPins.ActivityReceiptSha256)
+            return new(ToolRunStatus.Blocked, "Verified Icarus activity receipt required.");
+
+        // The public snapshot exposes a mutable byte array. Validate and stage one private copy.
+        OpenRoadWslPhysicalResult result = await RunCoreCandidatePowerExperimentAsync(yosysProfile,
+            openRoadProfile, source, expectedSourceSha256, activity.ActivityVcd.ToArray(), activity.ActivityVcdSha256,
+            activity.ActivityReceiptSha256, userApproved, cancellationToken).ConfigureAwait(false);
+        return result.Status == ToolRunStatus.CompletedUnqualified
+            ? result with { ActivityReceiptBytes = activity.VerifiedReceipt }
+            : result;
+    }
+
     public async Task<OpenRoadWslPhysicalResult> RunCoreCandidatePowerExperimentAsync(YosysWslRuntimeProfile yosysProfile,
         OpenRoadWslRuntimeProfile openRoadProfile, ReadOnlyMemory<byte> source, string expectedSourceSha256,
         ReadOnlyMemory<byte> activityVcd, string expectedActivityVcdSha256,
@@ -184,7 +208,8 @@ public sealed class OpenRoadWslPhysicalRun
         const string expectedSource = CorePowerActivityExperimentPins.SourceSha256;
         const string expectedVcd = CorePowerActivityExperimentPins.ActivityVcdSha256;
         const string expectedReceipt = CorePowerActivityExperimentPins.ActivityReceiptSha256;
-        if (!Convert.ToHexString(SHA256.HashData(source.Span)).Equals(expectedSource, StringComparison.Ordinal) ||
+        if (source.Length is < 1 or > MaximumInputBytes || activityVcd.Length is < 1 or > 128 * 1024 ||
+            !Convert.ToHexString(SHA256.HashData(source.Span)).Equals(expectedSource, StringComparison.Ordinal) ||
             !string.Equals(expectedSourceSha256, expectedSource, StringComparison.OrdinalIgnoreCase) ||
             !Convert.ToHexString(SHA256.HashData(activityVcd.Span)).Equals(expectedVcd, StringComparison.Ordinal) ||
             !string.Equals(expectedActivityVcdSha256, expectedVcd, StringComparison.OrdinalIgnoreCase) ||
@@ -245,10 +270,11 @@ public sealed class OpenRoadWslPhysicalRun
             string inputRoot = Path.Combine(stageRoot, "input");
             Directory.CreateDirectory(yosysRoot); Directory.CreateDirectory(openRoadRoot);
             Directory.CreateDirectory(inputRoot);
-            await CopyYosysRuntimeAsync(yosys, yosysRoot, cancellationToken).ConfigureAwait(false);
+            using var inputDirectory = PinnedRuntimeLease.HoldStageRoot(inputRoot);
+            await PinnedRuntimeLease.CopyYosysRuntimeAsync(yosys, yosysRoot, cancellationToken).ConfigureAwait(false);
             Dictionary<string, string> openRoadPins = openRoad.Files.ToDictionary(pair => pair.Key,
                 pair => pair.Value.Sha256, StringComparer.Ordinal);
-            await CopyOpenRoadRuntimeAsync(openRoad, openRoadRoot, cancellationToken).ConfigureAwait(false);
+            await PinnedRuntimeLease.CopyLockedRuntimeAsync(openRoad.Profile.RuntimeDirectory, openRoad.Files, openRoadRoot, cancellationToken).ConfigureAwait(false);
             runtimeLeases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, yosysRoot, yosys.FileSha256,
                 cancellationToken).ConfigureAwait(false));
             runtimeLeases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, openRoadRoot, openRoadPins,
@@ -260,11 +286,19 @@ public sealed class OpenRoadWslPhysicalRun
             string cellLefPath = Path.Combine(inputRoot, "cells.lef");
             string sdcPath = Path.Combine(inputRoot, "experiment.sdc");
             string? activityPath = null;
-            await File.WriteAllBytesAsync(rtlPath, sourceBytes, cancellationToken).ConfigureAwait(false);
+            static async Task StageInputAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                await using FileStream output = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await output.WriteAsync(bytes, token).ConfigureAwait(false);
+                await output.FlushAsync(token).ConfigureAwait(false);
+            }
+            await StageInputAsync(rtlPath, sourceBytes, cancellationToken).ConfigureAwait(false);
             await CopyCollateralAsync(openRoadProfile.LibertyPath, libertyPath, openRoadProfile.LibertySha256, cancellationToken).ConfigureAwait(false);
             await CopyCollateralAsync(openRoadProfile.TechnologyLefPath, technologyLefPath, openRoadProfile.TechnologyLefSha256, cancellationToken).ConfigureAwait(false);
             await CopyCollateralAsync(openRoadProfile.CellLefPath, cellLefPath, openRoadProfile.CellLefSha256, cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(sdcPath, ExperimentalSdc, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            await StageInputAsync(sdcPath, Encoding.UTF8.GetBytes(ExperimentalSdc), cancellationToken).ConfigureAwait(false);
             if (activityVcd is ReadOnlyMemory<byte> activity)
             {
                 if (activity.Length is < 1 or > 128 * 1024 || expectedActivityVcdSha256 is null ||
@@ -272,20 +306,21 @@ public sealed class OpenRoadWslPhysicalRun
                         StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Activity VCD is missing, oversized, or differs from its expected SHA-256.");
                 activityPath = Path.Combine(inputRoot, "activity.vcd");
-                await File.WriteAllBytesAsync(activityPath, activity.ToArray(), cancellationToken).ConfigureAwait(false);
+                await StageInputAsync(activityPath, activity.ToArray(), cancellationToken).ConfigureAwait(false);
             }
             string scriptPath = Path.Combine(inputRoot, "place-probe.tcl");
             string openRoadScript = CreateOpenRoadScript(topName, activityPath is not null);
-            await File.WriteAllTextAsync(scriptPath, openRoadScript, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            await StageInputAsync(scriptPath, Encoding.UTF8.GetBytes(openRoadScript), cancellationToken).ConfigureAwait(false);
             string abcWrapperPath = Path.Combine(inputRoot, "yosys-abc-wrapper");
             const string abcWrapper = "#!/bin/sh\nexec /runtime/yosys/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 --library-path /runtime/yosys/usr/lib/x86_64-linux-gnu /runtime/yosys/usr/lib/x86_64-linux-gnu/yosys-abc \"$@\"\n";
-            await File.WriteAllTextAsync(abcWrapperPath, abcWrapper, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            await StageInputAsync(abcWrapperPath, Encoding.UTF8.GetBytes(abcWrapper), cancellationToken).ConfigureAwait(false);
             string[] files = activityPath is null
                 ? [rtlPath, libertyPath, technologyLefPath, cellLefPath, sdcPath, scriptPath, abcWrapperPath]
                 : [rtlPath, libertyPath, technologyLefPath, cellLefPath, sdcPath, scriptPath, abcWrapperPath, activityPath];
             foreach (string path in files) SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream rtlLease = OpenReadLease(rtlPath);
-            if (!CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(rtlLease, cancellationToken), sourceHash))
+            if (rtlLease.Length != sourceBytes.Length ||
+                !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(rtlLease, cancellationToken), sourceHash))
                 throw new InvalidDataException("STALE: staged OpenROAD RTL changed before guest execution.");
             await using FileStream libLease = OpenReadLease(libertyPath);
             await using FileStream techLease = OpenReadLease(technologyLefPath);
@@ -293,6 +328,13 @@ public sealed class OpenRoadWslPhysicalRun
             await using FileStream sdcLease = OpenReadLease(sdcPath);
             await using FileStream scriptLease = OpenReadLease(scriptPath);
             await using FileStream abcWrapperLease = OpenReadLease(abcWrapperPath);
+            if (libLease.Length is < 1 or > MaximumCollateralBytes ||
+                techLease.Length is < 1 or > MaximumCollateralBytes ||
+                cellLease.Length is < 1 or > MaximumCollateralBytes ||
+                sdcLease.Length is < 1 or > MaximumExecutionRecipeInputBytes ||
+                scriptLease.Length is < 1 or > MaximumOutputArtifactBytes ||
+                abcWrapperLease.Length is < 1 or > MaximumExecutionRecipeInputBytes)
+                throw new InvalidDataException("Staged OpenROAD inputs exceed their execution bounds.");
             if (!CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(libLease, cancellationToken), Convert.FromHexString(openRoadProfile.LibertySha256)) ||
                 !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(techLease, cancellationToken), Convert.FromHexString(openRoadProfile.TechnologyLefSha256)) ||
                 !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(cellLease, cancellationToken), Convert.FromHexString(openRoadProfile.CellLefSha256)) ||
@@ -303,7 +345,8 @@ public sealed class OpenRoadWslPhysicalRun
             await using FileStream? activityLease = activityPath is null ? null : OpenReadLease(activityPath);
             if (activityLease is not null)
             {
-                if (!CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(activityLease, cancellationToken),
+                if (activityLease.Length is < 1 or > 128 * 1024 ||
+                    !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(activityLease, cancellationToken),
                         Convert.FromHexString(expectedActivityVcdSha256!)))
                     throw new InvalidDataException("STALE: staged OpenROAD activity VCD differs from the accepted trace.");
             }
@@ -329,7 +372,10 @@ public sealed class OpenRoadWslPhysicalRun
                 "--size", MaximumGuestTmpfsBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "--tmpfs", "/output", "--chmod", "1777", "/output",
                 "--ro-bind", stageWsl + "/runtime", "/runtime",
-                "--ro-bind", inputWsl, "/input", "--chdir", "/input",
+                "--dir", "/input",
+                .. files.SelectMany(path => new[] { "--ro-bind", inputWsl + "/" + Path.GetFileName(path),
+                    "/input/" + Path.GetFileName(path) }),
+                "--chmod", "0555", "/input", "--chdir", "/input",
                 "--dir", "/lib64", "--ro-bind", openRoadLoader, Loader,
                 "--ro-bind", abcWrapperWsl, "/lib64/yosys-abc",
                 "--dir", "/bin", "--ro-bind", openRoadWsl + "/usr/bin/dash", "/bin/sh",
@@ -506,7 +552,12 @@ public sealed class OpenRoadWslPhysicalRun
                 @"\bSHAPE\s+STRIPE\b", RegexOptions.CultureInvariant).Count;
             if (pdnStripeSegmentCount == 0)
                 throw new InvalidDataException("OpenROAD route DEF did not retain experimental PDN stripe geometry.");
-            byte[] timingConstraintsBytes = Encoding.UTF8.GetBytes(ExperimentalSdc);
+            byte[] timingConstraintsBytes = await ReadPinnedLeaseAsync(sdcLease,
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ExperimentalSdc))),
+                cancellationToken, MaximumExecutionRecipeInputBytes).ConfigureAwait(false);
+            byte[] activityBytes = activityLease is null ? [] :
+                await ReadPinnedLeaseAsync(activityLease, expectedActivityVcdSha256!, cancellationToken,
+                    128 * 1024).ConfigureAwait(false);
             string physicalRecipeSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(openRoadScript)));
             OpenRoadWslPhysicalResult result = new OpenRoadWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
                 "SKY130 HD ROUTING EXPERIMENT · sample-only virtual-clock STA smoke (10 ns period, 1 ns input/output delay, 0.10 ns input transition, 0.005 pF output load) · arbitrary 100×100 µm test die and 5 µm core margin · 25% placement target density · met1-met5 global + detailed route, max 10 detailed-route iterations; congestion/DRC are diagnostics, no target acceptance/PEX/signoff · lineage Unmapped · " +
@@ -537,6 +588,7 @@ public sealed class OpenRoadWslPhysicalRun
                 TapCellSpecialNetDefReferenceCount: explicitTapInstancePinReferences,
                 TapCellSpecialNetDefWildcardMappingCount: wildcardTapPinMappings)
             {
+                ActivityVcdBytes = activityBytes,
                 GuestDistribution = openRoadProfile.Distribution,
                 OpenRoadLockSha256 = openRoad.Profile.LockFileSha256,
                 YosysStatisticsJson = stats,
@@ -766,18 +818,18 @@ public sealed class OpenRoadWslPhysicalRun
         return (slack * scale, startpointMatch.Groups[1].Value, endpointMatch.Groups[1].Value);
     }
 
-    private static FileStream OpenReadLease(string path) => new(path, FileMode.Open, FileAccess.Read,
-        FileShare.Read, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+    private static FileStream OpenReadLease(string path) => PinnedRuntimeLease.OpenPinnedInput(path);
 
     private static async Task<byte[]> ReadPinnedLeaseAsync(FileStream input, string expectedSha256,
         CancellationToken token, int maximumBytes = MaximumCollateralBytes)
     {
-        if (input.Length is < 1 || input.Length > maximumBytes)
+        long length = input.Length;
+        if (length < 1 || length > maximumBytes)
             throw new InvalidDataException("OpenROAD collateral exceeds its copy limit.");
         input.Position = 0;
-        byte[] bytes = new byte[checked((int)input.Length)];
+        byte[] bytes = new byte[checked((int)length)];
         await input.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
-        if (input.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
+        if (input.ReadByte() != -1 || input.Length != length || !CryptographicOperations.FixedTimeEquals(
                 SHA256.HashData(bytes), Convert.FromHexString(expectedSha256)))
             throw new InvalidDataException("STALE: staged OpenROAD collateral changed before result handoff.");
         return bytes;
@@ -800,48 +852,6 @@ public sealed class OpenRoadWslPhysicalRun
         await output.FlushAsync(token).ConfigureAwait(false);
         if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(expected)))
             throw new InvalidDataException("STALE: OpenROAD collateral changed while staging.");
-    }
-
-    private static async Task CopyYosysRuntimeAsync(YosysWslRuntimeSnapshot snapshot, string destinationRoot, CancellationToken token)
-    {
-        foreach ((string relative, string expected) in snapshot.FileSha256.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            token.ThrowIfCancellationRequested();
-            string source = Path.Combine(snapshot.RuntimeDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
-            string destination = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            SafeToolPaths.CheckComponentsNoLinks(source, directory: false); Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            await CopyPinnedFileAsync(source, destination, expected, token).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task CopyOpenRoadRuntimeAsync(OpenRoadWslRuntimeSnapshot snapshot, string destinationRoot, CancellationToken token)
-    {
-        foreach ((string relative, (long _, string expected)) in snapshot.Files.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            token.ThrowIfCancellationRequested();
-            string source = Path.Combine(snapshot.Profile.RuntimeDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
-            string destination = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            SafeToolPaths.CheckComponentsNoLinks(source, directory: false); Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            await CopyPinnedFileAsync(source, destination, expected, token).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task CopyPinnedFileAsync(string source, string destination, string expected, CancellationToken token)
-    {
-        await using FileStream input = OpenReadLease(source);
-        await using FileStream output = new(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer = new byte[64 * 1024]; long copied = 0;
-        while (true)
-        {
-            int read = await input.ReadAsync(buffer, token).ConfigureAwait(false); if (read == 0) break;
-            copied = checked(copied + read);
-            hash.AppendData(buffer, 0, read); await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-        }
-        await output.FlushAsync(token).ConfigureAwait(false);
-        if (input.Length != copied || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(expected)))
-            throw new InvalidDataException("STALE: staged runtime differs from locked bytes.");
     }
 
     private static string ToWslPath(string path)

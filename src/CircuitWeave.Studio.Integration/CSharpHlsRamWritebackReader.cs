@@ -282,7 +282,7 @@ public static partial class CSharpHlsRamWritebackReader
                 : string.IsNullOrEmpty(selectedPolicy) || selectedPolicy != allocation.Opcode ||
                   !CSharpHlsRamAllocationReader.SupportsPhysicalPolicy(selectedPolicy) ||
                   StudioRamStagedPolicy.Parse(selectedPolicy) is not null || selectedPolicy == "mul3" ||
-                  allocation.Units.Count == 0 || allocation.Units.Any(u => u is null || u.Timing is not null || u.Uses.Count == 0)))
+                  allocation.Units.Count == 0 || allocation.Units.Any(u => u is null || u.Timing is not null || u.Uses is not { Count: > 0 })))
                 throw Invalid();
             selection = selectedPolicy!;
             node.Remove("selection");
@@ -327,7 +327,7 @@ public static partial class CSharpHlsRamWritebackReader
             c.Schedule.Assignments is not { Length: > 0 } ||
             c.Schedule.Assignments.Length > (allocation is not null ? 1024 : birBound ? 136 : 12) ||
             !(allocation is null ? MatchesPlacement(p, c, birBound) : fullBir
-                ? MatchesFullBirPlacement(p, c, allocation, pins, headerFusion)
+                ? MatchesFullBirPlacement(p, c, allocation, pins, token, headerFusion)
                 : MatchesSharedPlacement(p, c, allocation, pins.BankImages)) ||
             !Digest(s.CertificateSha256) || pins.CertificateSha256 is not null && s.CertificateSha256 != pins.CertificateSha256 ||
             s.CertificateSha256 != Hash(
@@ -452,7 +452,7 @@ public static partial class CSharpHlsRamWritebackReader
             a.ResourceId == resource && a.ResourceInstance == 0;
     }
     private static bool MatchesFullBirPlacement(StudioRamWritebackPlan plan,
-        StudioRamWritebackCertificate certificate, StudioRamAllocation allocation, StudioRamWritebackPins pins, bool headerFusion = false)
+        StudioRamWritebackCertificate certificate, StudioRamAllocation allocation, StudioRamWritebackPins pins, CancellationToken token, bool headerFusion = false)
     {
         if (pins.BirOperations is not { Count: > 0 and <= 1024 } operations) return false;
         Dictionary<int, StudioRamControlPhase> phases = new Dictionary<int, StudioRamControlPhase>();
@@ -476,6 +476,32 @@ public static partial class CSharpHlsRamWritebackReader
             operations.Any(op => op.Order < 0 || !offsets.ContainsKey(op.Phase))) return false;
 
         int Cycle(int offset) => headerFusion ? (offset + certificate.InitiationInterval - 1) % certificate.InitiationInterval : offset;
+        // Boundary uses belong to the parent datapath. Only periodic uses must
+        // also name an operation in the retained loop inventory.
+        HashSet<string> results = new(StringComparer.Ordinal);
+        HashSet<string> originals = new(StringComparer.Ordinal);
+        foreach (StudioRamSharedUnit unit in allocation.Units)
+        {
+            token.ThrowIfCancellationRequested();
+            if (unit.Uses.Count < 2 || unit.Uses.Count > phases.Count) return false;
+            int previous = 0;
+            foreach (StudioRamUnitUse? use in unit.Uses)
+            {
+                if (use is null || use.Phase <= previous || !phases.ContainsKey(use.Phase) ||
+                    use.IssueOffset != 0 || use.ReadyAfter is not null ||
+                    string.IsNullOrEmpty(use.Result) || string.IsNullOrEmpty(use.Left) || string.IsNullOrEmpty(use.Right) ||
+                    results.Count >= 1024 || !results.Add(use.Result) ||
+                    use.OriginalNode is not { Length: > 0 and <= 32 } original || !originals.Add(original))
+                    return false;
+                string prefix = FormattableString.Invariant($"cw_alloc_{use.Phase}_");
+                if (!original.StartsWith(prefix, StringComparison.Ordinal) ||
+                    !int.TryParse(original.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int order) ||
+                    original != FormattableString.Invariant($"cw_alloc_{use.Phase}_{order}") ||
+                    offsets.ContainsKey(use.Phase) && !operations.Contains((use.Phase, order)))
+                    return false;
+                previous = use.Phase;
+            }
+        }
         StudioRamWritebackAssignment[] expected = offsets.OrderBy(pair => pair.Value)
             .Select(pair => new StudioRamWritebackAssignment(FormattableString.Invariant($"phase:{pair.Key}"),
                 Cycle(pair.Value), null, null))
@@ -490,12 +516,14 @@ public static partial class CSharpHlsRamWritebackReader
         {
             Schedule = certificate.Schedule with { Assignments = assignments[..sharedCount] }
         };
-        return MatchesSharedPlacement(plan, sharedCertificate, allocation, pins.BankImages, requireCanonicalOrder: true, headerFusion: headerFusion);
+        return MatchesSharedPlacement(plan, sharedCertificate, allocation, pins.BankImages, requireCanonicalOrder: true,
+            headerFusion: headerFusion, hasParentHwir: !pins.ParentHwir.IsEmpty);
     }
 
     private static bool MatchesSharedPlacement(StudioRamWritebackPlan plan,
         StudioRamWritebackCertificate certificate, StudioRamAllocation allocation,
-        IReadOnlySet<(int Bank, int Phase)>? expectedImages, bool requireCanonicalOrder = false, bool headerFusion = false)
+        IReadOnlySet<(int Bank, int Phase)>? expectedImages, bool requireCanonicalOrder = false, bool headerFusion = false,
+        bool hasParentHwir = false)
     {
         Dictionary<int, StudioRamControlPhase> phases = new Dictionary<int, StudioRamControlPhase>();
         Dictionary<string, StudioRamControlPhase> blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
@@ -564,7 +592,18 @@ public static partial class CSharpHlsRamWritebackReader
                 periodicIssues?.Add(id);
                 periodic++;
             }
-        if (periodic == 0 && allocation.Units.Count != 0) return false;
+        if (periodic == 0 && allocation.Units.Count != 0)
+        {
+            // Only full BIR also checks the unchanged parent datapath. The two
+            // boundary phases consume no slots in the repeating calendar.
+            if (!requireCanonicalOrder || !hasParentHwir || phases.Count != offsets.Count + 2 ||
+                exit.TrueTarget is not null || exit.FalseTarget is not null ||
+                !phases.TryGetValue(1, out var entry) || offsets.ContainsKey(entry.Phase) ||
+                entry.Phase == exit.Phase || entry.TrueTarget != header.Block || entry.FalseTarget is not null ||
+                allocation.Units.Any(unit => unit.Uses.Count != 2 || unit.Uses[0].Phase != entry.Phase ||
+                    unit.Uses[1].Phase != exit.Phase || unit.Uses.Any(use => use.ReadyAfter is not null)))
+                return false;
+        }
         HashSet<(string Resource, int Lane, int Cycle)> occupied = new HashSet<(string Resource, int Lane, int Cycle)>();
         Dictionary<string, int> demand = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (StudioRamWritebackAssignment a in certificate.Schedule.Assignments)

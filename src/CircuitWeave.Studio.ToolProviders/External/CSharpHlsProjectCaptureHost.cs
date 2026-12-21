@@ -471,15 +471,19 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("STALE: staged project input changed after capture approval: " + expected.RelativePath);
     }
 
-    private static async Task<byte[]> ReadBoundedFileAsync(string path, long maximumBytes, CancellationToken token)
+    internal static async Task<byte[]> ReadBoundedFileAsync(string path, long maximumBytes, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (stream.Length is < 1 || stream.Length > maximumBytes)
-            throw new InvalidDataException("Core project capture output is empty or exceeds its bound.");
-        byte[] bytes = new byte[checked((int)stream.Length)];
+        long length = stream.Length;
+        if (length < 1 || length > maximumBytes)
+            throw new InvalidDataException("Core host file is empty or exceeds its bound.");
+        byte[] bytes = new byte[checked((int)length)];
         await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (stream.Length != length || await stream.ReadAsync(new byte[1], token).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("Core host file changed during read.");
         return bytes;
     }
 

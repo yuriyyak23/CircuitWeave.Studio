@@ -58,15 +58,17 @@ public static class OpenRoadPowerActivityReader
             throw new InvalidDataException("Icarus activity receipt is not bound to the exact Core source and VCD experiment.");
 
         return new OpenRoadPowerActivitySnapshot(vcdBytes, vcdSha, receiptSha,
-            CorePowerActivityExperimentPins.IcarusTestbenchSha256);
+            CorePowerActivityExperimentPins.IcarusTestbenchSha256) { VerifiedReceipt = receiptBytes };
     }
 
     private static async Task<byte[]> ReadBoundedAsync(string path, int maximumBytes,
         CancellationToken cancellationToken)
     {
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            32 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using FileStream stream = OperatingSystem.IsWindows()
+            ? PinnedRuntimeLease.OpenPinnedInput(path)
+            : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                32 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 1 || stream.Length > maximumBytes)
             throw new InvalidDataException("Power activity input exceeds its fixed byte bound.");
         byte[] bytes = new byte[(int)stream.Length];

@@ -13,6 +13,7 @@ internal static class ObjectInspectorProjection
     {
         internal StudioHierarchyPortBinding? ValidBinding { get; init; }
         internal StudioHierarchyPortBinding? ReadyBinding { get; init; }
+        internal string? SelectedParentPath { get; init; }
 
         internal string Describe() => (Instance, Port, Channel) switch
         {
@@ -186,7 +187,6 @@ internal static class ObjectInspectorProjection
                 owner.ModuleId == selected.ModuleId &&
                 (selected.Id == channel.LogicalNodeId || selected.Id == channel.ValidSignalId ||
                     selected.Id == channel.ReadySignalId);
-            if (!signal && !paths.Contains(channel.InstancePathId)) continue;
             StudioHierarchyPortBinding? ControlBinding(string signalId)
             {
                 if (owner is null || owner.IpBindingId is not null || owner.ParentInstancePathId is null) return null;
@@ -196,10 +196,20 @@ internal static class ObjectInspectorProjection
                     binding.ParentInstancePathId != owner.ParentInstancePathId) return null;
                 return binding;
             }
+            StudioHierarchyPortBinding? valid = ControlBinding(channel.ValidSignalId);
+            StudioHierarchyPortBinding? ready = ControlBinding(channel.ReadySignalId);
+            // Follow only the declared binding of this occurrence. Two instances
+            // of the same child can have entirely different control signals.
+            bool parentControl = owner?.ParentInstancePathId is { } parentPath &&
+                byPath.TryGetValue(parentPath, out StudioHierarchyInstance? parent) &&
+                parent.ModuleId == selected.ModuleId &&
+                (valid?.ParentSignalId == selected.Id || ready?.ParentSignalId == selected.Id);
+            if (!signal && !parentControl && !paths.Contains(channel.InstancePathId)) continue;
             rows.Add(new(null, null, channel)
             {
-                ValidBinding = ControlBinding(channel.ValidSignalId),
-                ReadyBinding = ControlBinding(channel.ReadySignalId)
+                ValidBinding = valid,
+                ReadyBinding = ready,
+                SelectedParentPath = parentControl ? owner!.ParentInstancePathId : null
             });
         }
         if (rows.Count == 0 && selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or
@@ -215,7 +225,11 @@ internal static class ObjectInspectorProjection
             token.ThrowIfCancellationRequested();
             HierarchyRow row = rows[ordinal];
             if (row.Instance is { } occurrence) Include(occurrence.InstancePathId, ordinal);
-            if (row.Channel is { } channel) Include(channel.InstancePathId, ordinal);
+            if (row.Channel is { } channel)
+            {
+                Include(channel.InstancePathId, ordinal);
+                if (row.SelectedParentPath is { } parentPath) Include(parentPath, ordinal);
+            }
             if (row.Port is { } port)
             {
                 Include(port.InstancePathId, ordinal);

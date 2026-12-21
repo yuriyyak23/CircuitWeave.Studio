@@ -95,7 +95,7 @@ public sealed class CSharpHlsGeneratorRouteReceipt
     {
         Schema = schema; Status = status; CaptureSha256 = captureSha256; HostPinsSha256 = hostPinsSha256;
         AttestationKeyId = attestationKeyId; TrustedPublicKeySha256 = trustedPublicKeySha256;
-        Steps = steps;
+        Steps = Array.AsReadOnly(steps.ToArray());
         AttachedCaptureSha256 = attachedCaptureSha256; FinalHlsRequestSha256 = finalHlsRequestSha256;
         ProducerImageSha256 = producerImageSha256; ProducerSourceSnapshotSha256 = producerSourceSnapshotSha256;
     }
@@ -151,6 +151,7 @@ public sealed class CSharpHlsGeneratorRouteRun
     public string FinalRequestSha256 { get; }
     public byte[] ReceiptBytes { get; }
     public string ReceiptSha256 { get; }
+    internal byte[]? RequestInventory { get; init; }
     public byte[] ObservationBundleBytes { get; }
     public string ObservationBundleSha256 { get; }
     public CSharpHlsGeneratorRouteReceipt Receipt { get; }
@@ -182,7 +183,7 @@ public static class CSharpHlsGeneratorRouteHost
     public const int MaximumCaptureBytes = 384 * 1024 * 1024;
     public const int MaximumContextBytes = 12 * 1024 * 1024;
     public const int MaximumHostPinsBytes = 64 * 1024;
-    public const int MaximumPublicKeyBytes = 64 * 1024;
+    public const int MaximumPublicKeyBytes = 16 * 1024;
     public const int MaximumReceiptBytes = 128 * 1024;
     public const int MaximumOutputBytes = 1024 * 1024;
     public const int MaximumObservationBundleBytes = 1024 * 1024 * 1024;
@@ -430,7 +431,7 @@ public static class CSharpHlsGeneratorRouteHost
                 expectedProjectIds, profile, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
                 attachedSha, requestSha);
             string observationBundleSha = Sha(observationBundle);
-            ValidateObservationBundle(observationBundle, receiptBytes, observationBundleSha, receipt);
+            byte[] inventory = BuildRequestInventory(observationBundle, receiptBytes, observationBundleSha, receipt, cancellationToken);
             using JsonDocument response = JsonDocument.Parse(process.StandardOutput,
                 new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             JsonElement responseRoot = response.RootElement;
@@ -446,7 +447,7 @@ public static class CSharpHlsGeneratorRouteHost
                 Boolean(responseRoot, "zeroOutputObserved") != receipt.ZeroOutputObserved)
                 throw new InvalidDataException("Core generator route stdout does not bind its receipt and output bytes.");
             return new(attached, attachedSha, request, requestSha, receiptBytes, receiptSha,
-                observationBundle, observationBundleSha, receipt);
+                observationBundle, observationBundleSha, receipt) { RequestInventory = inventory };
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
         {
@@ -502,6 +503,8 @@ public static class CSharpHlsGeneratorRouteHost
         CSharpHlsGeneratorRouteProfile profile, string producerImageSha256, string producerSourceSnapshotSha256,
         string attachedSha, string requestSha)
     {
+        if (bytes.Length is < 1 or > MaximumReceiptBytes)
+            throw new InvalidDataException("Generator route receipt exceeds its byte bound or is empty.");
         using JsonDocument document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
         JsonElement root = document.RootElement;
         RequireUniqueProperties(root);
@@ -517,6 +520,7 @@ public static class CSharpHlsGeneratorRouteHost
         int totalGeneratedSources = 0;
         int stepIndex = 0;
         HashSet<string> projectIds = new(StringComparer.Ordinal);
+        HashSet<string> isolationReceipts = new(StringComparer.OrdinalIgnoreCase);
         foreach (JsonElement item in stepsElement.EnumerateArray())
         {
             RequireExactFields(item, StepFields, "Generator route step");
@@ -548,6 +552,10 @@ public static class CSharpHlsGeneratorRouteHost
                          step.HostBudgetAttestationSha256, step.IsolationReceiptSha256,
                          step.AttachedCaptureSha256 })
                 RequireSha(digest, "generator route step digest");
+            // Match Core HasExactReceiptCoverage across the whole child-first
+            // route, including the root and analyzers that produced no sources.
+            if (!isolationReceipts.Add(step.IsolationReceiptSha256))
+                throw new InvalidDataException("Generator route steps must have distinct isolation receipts.");
             expectedInputCaptureSha = step.AttachedCaptureSha256;
             steps.Add(step);
             stepIndex++;
@@ -573,9 +581,51 @@ public static class CSharpHlsGeneratorRouteHost
         return receipt;
     }
 
+    // Only the route host supplies these documents. Never derive request pins
+    // from a semantic snapshot or from the signed claims being verified.
+    private static byte[] BuildRequestInventory(byte[] bundle, byte[] receiptBytes, string bundleSha,
+        CSharpHlsGeneratorRouteReceipt receipt, CancellationToken token)
+    {
+        const int limit = 32 * 1024 * 1024;
+        using MemoryStream output = new();
+        using Utf8JsonWriter writer = new(output);
+        writer.WriteStartObject();
+        writer.WriteString("schema", "circuitweave.csharp-hls-generator-request-pins/v1");
+        writer.WriteStartArray("requests");
+        HashSet<string> pins = new(StringComparer.OrdinalIgnoreCase);
+        ValidateObservationBundle(bundle, receiptBytes, bundleSha, receipt, (step, bytes) =>
+        {
+            token.ThrowIfCancellationRequested();
+            string pin = step.GeneratorRequestSha256.ToLowerInvariant();
+            if (!pins.Add(pin) || bytes.Length is < 2 or > 16 * 1024 * 1024)
+                throw new InvalidDataException("Duplicate or oversized generator request for Core admission.");
+            writer.WriteStartObject();
+            writer.WriteString("sha256", pin);
+            writer.WritePropertyName("base64");
+            // Two quotes, the row terminator and the final array/object terminators.
+            if (writer.BytesCommitted + writer.BytesPending + 4L * ((bytes.Length + 2) / 3) + 5 > limit)
+                throw new InvalidDataException("Generator request inventory exceeds the Core admission bound.");
+            writer.WriteBase64StringValue(bytes);
+            writer.WriteEndObject();
+            writer.Flush();
+        }, token);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.Flush();
+        if (pins.Count is < 1 or > 256 || output.Length > limit)
+            throw new InvalidDataException("Invalid generator request inventory.");
+        return output.ToArray();
+    }
+
     internal static void ValidateObservationBundle(ReadOnlySpan<byte> bundleBytes,
         ReadOnlySpan<byte> routeReceiptBytes, string expectedBundleSha256,
-        CSharpHlsGeneratorRouteReceipt receipt)
+        CSharpHlsGeneratorRouteReceipt receipt) =>
+        ValidateObservationBundle(bundleBytes, routeReceiptBytes, expectedBundleSha256, receipt, null, default);
+
+    private static void ValidateObservationBundle(ReadOnlySpan<byte> bundleBytes,
+        ReadOnlySpan<byte> routeReceiptBytes, string expectedBundleSha256,
+        CSharpHlsGeneratorRouteReceipt receipt, Action<CSharpHlsGeneratorRouteStepReceipt, byte[]>? collect,
+        CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (bundleBytes.Length is < 22 or > MaximumObservationBundleBytes ||
@@ -627,6 +677,7 @@ public static class CSharpHlsGeneratorRouteHost
         HashSet<string> expectedNames = new(StringComparer.Ordinal) { "bundle.json" };
         for (int index = 0; index < receipt.Steps.Count; index++)
         {
+            token.ThrowIfCancellationRequested();
             CSharpHlsGeneratorRouteStepReceipt step = receipt.Steps[index];
             JsonElement row = bundleStepRows[index];
             RequireUniqueProperties(row);
@@ -669,7 +720,7 @@ public static class CSharpHlsGeneratorRouteHost
                     throw new InvalidDataException("Generator observation bundle is missing a receipt-pinned entry: " + path);
                 long maximumLength = fileIndex switch
                 {
-                    0 => MaximumObservationRequestBytes,
+                    0 => collect is null ? MaximumObservationRequestBytes : 16 * 1024 * 1024,
                     1 => MaximumObservationManifestBytes,
                     _ => MaximumObservationAttestationBytes
                 };
@@ -691,6 +742,7 @@ public static class CSharpHlsGeneratorRouteHost
                     throw new InvalidDataException("Generator observation bundle entry differs from its route receipt pin.");
             }
             ValidateObservationDocuments(content[0], content[1], content[2], step, receipt.AttestationKeyId);
+            collect?.Invoke(step, content[0]);
         }
         if (!seen.SetEquals(expectedNames))
             throw new InvalidDataException("Generator observation bundle contains unexpected or unreferenced entries.");
@@ -885,7 +937,10 @@ public static class CSharpHlsGeneratorRouteHost
 
     private static string?[] AnalyzerNodeOrder(ReadOnlySpan<byte> captureBytes)
     {
-        using JsonDocument document = JsonDocument.Parse(captureBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        if (captureBytes.Length is < 1 or > MaximumCaptureBytes)
+            throw new InvalidDataException("Generator capture exceeds its byte bound or is empty.");
+        using JsonDocument document = JsonDocument.Parse(captureBytes.ToArray(),
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("snapshot", out JsonElement snapshot) ||
             snapshot.ValueKind != JsonValueKind.Object)
@@ -913,14 +968,14 @@ public static class CSharpHlsGeneratorRouteHost
         int visited = 0;
         void Visit(JsonElement nodes, int depth)
         {
-            if (depth > 6) throw new InvalidDataException("Captured project graph exceeds the Core route depth bound.");
             foreach (JsonElement node in nodes.EnumerateArray())
             {
+                if (depth > 6) throw new InvalidDataException("Captured project graph exceeds the Core route depth bound.");
                 if (++visited > 64) throw new InvalidDataException("Captured project graph exceeds the Core route node bound.");
                 if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty("projectId", out JsonElement idElement) ||
                     idElement.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(idElement.GetString()) ||
-                    !ids.Add(idElement.GetString()!))
-                    throw new InvalidDataException("Captured project IDs are missing or duplicated.");
+                    idElement.GetString()!.Length > 256 || !ids.Add(idElement.GetString()!))
+                    throw new InvalidDataException("Captured project IDs are missing, oversized or duplicated.");
                 if (!node.TryGetProperty("projectReferences", out JsonElement children) || children.ValueKind != JsonValueKind.Array)
                     throw new InvalidDataException("Captured project-reference children are malformed.");
                 Visit(children, depth + 1);

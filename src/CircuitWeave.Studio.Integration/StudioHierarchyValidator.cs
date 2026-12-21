@@ -329,6 +329,7 @@ public static class StudioHierarchyValidator
                 SignalType controlType = new(1, "Unsigned", false);
                 if (valid == ready || valid == channelId || ready == channelId ||
                     validContract.Type != controlType || readyContract.Type != controlType ||
+                    validContract.Kind is "Clock" or "Reset" || readyContract.Kind is "Clock" or "Reset" ||
                     validContract.Direction is not null && readyContract.Direction is not null &&
                     (validContract.Direction, readyContract.Direction) is not (("Input", "Output") or ("Output", "Input")))
                     throw Invalid();
