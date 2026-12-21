@@ -39,7 +39,7 @@ public sealed class GraphTreeProjection
     {
         ArgumentNullException.ThrowIfNull(index);
         cancellationToken.ThrowIfCancellationRequested();
-        var builder = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        ImmutableHashSet<string>.Builder builder = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
         if (expandedNodeIds is not null)
         {
             var position = 0;
@@ -55,7 +55,7 @@ public sealed class GraphTreeProjection
                     throw new InvalidDataException("Too many expanded graph nodes.");
             }
         }
-        var expanded = builder.ToImmutable();
+        ImmutableHashSet<string> expanded = builder.ToImmutable();
         List<int> visible = new List<int>();
         List<int> depths = new List<int>();
         Stack<(int Index, int Depth)> stack = new Stack<(int Index, int Depth)>();
@@ -65,7 +65,7 @@ public sealed class GraphTreeProjection
         while (stack.Count > 0)
         {
             GraphNavigationIndex.CheckCancellation(cancellationToken, iterations++);
-            var (node, depth) = stack.Pop();
+            (int node, int depth) = stack.Pop();
             if (depth > MaximumDepth)
                 throw new InvalidDataException("Expanded graph depth exceeds 256.");
             visible.Add(node);
@@ -86,7 +86,7 @@ public sealed class GraphTreeProjection
         cancellationToken.ThrowIfCancellationRequested();
         if (!_index.TryGetNode(nodeId, out _))
             throw new KeyNotFoundException("Unknown expansion node: " + nodeId);
-        var updated = expand ? _expanded.Add(nodeId) : _expanded.Remove(nodeId);
+        ImmutableHashSet<string> updated = expand ? _expanded.Add(nodeId) : _expanded.Remove(nodeId);
         return ReferenceEquals(updated, _expanded) ? this
             : Create(_index, updated, cancellationToken);
     }
@@ -106,12 +106,12 @@ public sealed class GraphTreeProjection
             throw new InvalidOperationException("Selection state belongs to another graph index; call Rebind.");
         cancellationToken.ThrowIfCancellationRequested();
         var count = Math.Min(take, Math.Max(0, _visible.Length - offset));
-        var rows = ImmutableArray.CreateBuilder<GraphTreeRow>(count);
+        ImmutableArray<GraphTreeRow>.Builder rows = ImmutableArray.CreateBuilder<GraphTreeRow>(count);
         for (var i = 0; i < count; i++)
         {
             GraphNavigationIndex.CheckCancellation(cancellationToken, i);
             var index = _visible[offset + i];
-            var node = _index.NodeAt(index);
+            GraphNavNode node = _index.NodeAt(index);
             rows.Add(new(node, _depths[offset + i],
                 _index.ChildCountAt(index), _expanded.Contains(node.Id),
                 state?.SelectedNodeId == node.Id,

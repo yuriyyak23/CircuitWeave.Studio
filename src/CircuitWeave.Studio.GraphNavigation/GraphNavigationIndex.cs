@@ -96,7 +96,7 @@ public sealed class GraphNavigationIndex
         for (var i = 0; i < nodes.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
-            var source = snapshot.Nodes[i]
+            StudioGraphNode source = snapshot.Nodes[i]
                 ?? throw new InvalidDataException("Null graph node.");
             CheckId(source.Id, "Node ID");
             if (!Enum.IsDefined(source.Kind))
@@ -122,7 +122,7 @@ public sealed class GraphNavigationIndex
         for (var i = 0; i < edges.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
-            var source = snapshot.Edges[i]
+            StudioGraphEdge source = snapshot.Edges[i]
                 ?? throw new InvalidDataException("Null graph edge.");
             CheckId(source.Id, "Edge ID");
             if (!Enum.IsDefined(source.Kind))
@@ -140,7 +140,7 @@ public sealed class GraphNavigationIndex
         for (var i = 0; i < edges.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
-            var edge = edges[i];
+            GraphNavEdge edge = edges[i];
             if (!edgeLookup.TryAdd(edge.Id, i))
                 throw new InvalidDataException("Duplicate graph edge ID: " + edge.Id);
             if (!lookup.TryGetValue(edge.FromId, out from[i]) ||
@@ -172,8 +172,8 @@ public sealed class GraphNavigationIndex
         {
             CheckCancellation(cancellationToken, i);
             if (edges[i].Kind != StudioGraphEdgeKind.Instantiates) continue;
-            var source = nodes[from[i]];
-            var destination = nodes[to[i]];
+            GraphNavNode source = nodes[from[i]];
+            GraphNavNode destination = nodes[to[i]];
             if (from[i] == to[i] || source.Kind is not
                 (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance))
                 throw new InvalidDataException("Invalid instantiation source or self-reference: " + edges[i].Id);
@@ -391,7 +391,7 @@ public sealed class GraphNavigationIndex
         if (kind is null)
         {
             var count = Math.Min(take, Math.Max(0, length - offset));
-            var result = ImmutableArray.CreateBuilder<GraphNavEdge>(count);
+            ImmutableArray<GraphNavEdge>.Builder result = ImmutableArray.CreateBuilder<GraphNavEdge>(count);
             for (var i = 0; i < count; i++)
             {
                 CheckCancellation(cancellationToken, i);
@@ -426,7 +426,7 @@ public sealed class GraphNavigationIndex
         int start, int length, int offset, int take, Func<int, bool> accept,
         CancellationToken cancellationToken)
     {
-        var result = ImmutableArray.CreateBuilder<GraphNavEdge>();
+        ImmutableArray<GraphNavEdge>.Builder result = ImmutableArray.CreateBuilder<GraphNavEdge>();
         var total = 0;
         for (var i = 0; i < length; i++)
         {
@@ -446,7 +446,7 @@ public sealed class GraphNavigationIndex
         CheckPage(offset, take);
         cancellationToken.ThrowIfCancellationRequested();
         var count = Math.Min(take, Math.Max(0, length - offset));
-        var builder = ImmutableArray.CreateBuilder<GraphNavNode>(count);
+        ImmutableArray<GraphNavNode>.Builder builder = ImmutableArray.CreateBuilder<GraphNavNode>(count);
         for (var i = 0; i < count; i++)
         {
             CheckCancellation(cancellationToken, i);
