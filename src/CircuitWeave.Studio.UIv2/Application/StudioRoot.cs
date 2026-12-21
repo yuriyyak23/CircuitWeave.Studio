@@ -35,6 +35,7 @@ using ContentDialog = Microsoft.UI.Xaml.Controls.ContentDialog;
 using ContentDialogButton = Microsoft.UI.Xaml.Controls.ContentDialogButton;
 using ContentDialogResult = Microsoft.UI.Xaml.Controls.ContentDialogResult;
 using RadioButtons = Microsoft.UI.Xaml.Controls.RadioButtons;
+using StackPanel = Microsoft.UI.Xaml.Controls.StackPanel;
 using TextBox = Microsoft.UI.Xaml.Controls.TextBox;
 
 namespace CircuitWeave.Studio.UIv2.Application;
@@ -437,6 +438,78 @@ internal sealed class StudioRoot : Component
                     setMessage($"Folded publication rechecked · invocation {foldedReceipt.CompilerInvocation:D} · " +
                         $"HWIR {foldedReceipt.HwirSha256} · RTL {foldedReceipt.RtlSha256} · " +
                         $"candidate {foldedReceipt.CandidateSha256} · manifest {foldedReceipt.ManifestSha256} · EvidenceUnavailable · NotRun");
+                    var reviewPrompt = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Folded publication rechecked", Content = $"Candidate {foldedReceipt.CandidateSha256}",
+                        PrimaryButtonText = "Inspect target measurements…", CloseButtonText = "Close"
+                    };
+                    using (var promptCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => reviewPrompt.Hide())))
+                    {
+                        if (await reviewPrompt.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                    }
+                    async Task<string?> PickReviewJsonAsync()
+                    {
+                        var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                        picker.FileTypeFilter.Add(".json");
+                        return (await picker.PickSingleFileAsync())?.Path;
+                    }
+                    string? reviewPath = await PickReviewJsonAsync();
+                    if (reviewPath is null || !CanUseCurrentPublication()) return;
+                    var reviewSha = new TextBox { Header = "Original review SHA-256", MaxLength = 64 };
+                    var constraintsSha = new TextBox { Header = "Target constraints SHA-256", MaxLength = 64 };
+                    var contextSha = new TextBox { Header = "Common measurement context SHA-256", MaxLength = 64 };
+                    var pinDialog = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Pin original target review",
+                        Content = new StackPanel { Spacing = 6, Children = { reviewSha, constraintsSha, contextSha } },
+                        PrimaryButtonText = "Select binding", CloseButtonText = "Cancel"
+                    };
+                    using (var pinCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => pinDialog.Hide())))
+                        if (await pinDialog.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                    static string ReadReviewPin(string value)
+                    {
+                        string pin = value.Trim().ToLowerInvariant();
+                        if (pin.Length != 64 || !pin.All(char.IsAsciiHexDigitLower))
+                            throw new InvalidDataException("A separate lowercase SHA-256 pin is required for every review input.");
+                        return pin;
+                    }
+                    string reviewPin = ReadReviewPin(reviewSha.Text);
+                    string targetPin = ReadReviewPin(constraintsSha.Text);
+                    string contextPin = ReadReviewPin(contextSha.Text);
+                    string? bindingPath = await PickReviewJsonAsync();
+                    if (bindingPath is null || !CanUseCurrentPublication()) return;
+                    var manifestPrompt = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Select original EDA manifest", PrimaryButtonText = "Select file", CloseButtonText = "Cancel"
+                    };
+                    using (var manifestCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => manifestPrompt.Hide())))
+                        if (await manifestPrompt.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
+                    string? manifestPath = await PickReviewJsonAsync();
+                    if (manifestPath is null || !CanUseCurrentPublication()) return;
+                    var artifactsPicker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                    artifactsPicker.FileTypeFilter.Add("*");
+                    var artifactFiles = await artifactsPicker.PickMultipleFilesAsync();
+                    if (artifactFiles is null || artifactFiles.Count == 0 || !CanUseCurrentPublication()) return;
+                    var targetReview = await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(
+                        foldedReceipt, reviewPath, reviewPin, targetPin, contextPin, bindingPath, manifestPath,
+                        artifactFiles.Select(file => file.Path).ToArray(), token);
+                    if (!CanUseCurrentPublication()) return;
+                    string reviewText = $"Diagnostic target review · {targetReview.Status} · {targetReview.Verification}\n" +
+                        $"Compiler invocation {foldedReceipt.CompilerInvocation:D}\nReview {targetReview.ReviewSha256}\n" +
+                        string.Join("\n", targetReview.Measurements.Select(metric => $"{metric.Name} · {metric.Value} {metric.Unit}"));
+                    var measurementsDialog = new ContentDialog
+                    {
+                        XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                        Title = "Target measurements · diagnostic only",
+                        Content = new TextBox { Text = reviewText, IsReadOnly = true, AcceptsReturn = true,
+                            TextWrapping = TextWrapping.Wrap, MaxHeight = 360 },
+                        CloseButtonText = "Close"
+                    };
+                    using var measurementsCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => measurementsDialog.Hide()));
+                    await measurementsDialog.ShowAsync();
                 }
                 var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
                 if (!CanUseCurrentPublication()) return;

@@ -12,7 +12,7 @@ public sealed class CSharpHlsFoldedPublicationReceipt
 {
     internal CSharpHlsFoldedPublicationReceipt(Guid invocation, string manifestSha256, string lineageSha256,
         string hwirSha256, string rtlSha256, string certificateSha256, string memoryMappingSha256,
-        string reportSha256, string candidateSha256, byte[] reportBytes)
+        string reportSha256, StudioRamFoldedReviewIdentity reviewIdentity, byte[] reportBytes)
     {
         CompilerInvocation = invocation;
         ManifestSha256 = manifestSha256;
@@ -22,7 +22,7 @@ public sealed class CSharpHlsFoldedPublicationReceipt
         CertificateSha256 = certificateSha256;
         MemoryMappingSha256 = memoryMappingSha256;
         ReportSha256 = reportSha256;
-        CandidateSha256 = candidateSha256;
+        ReviewIdentity = reviewIdentity;
         ReportBytes = reportBytes;
     }
 
@@ -34,7 +34,8 @@ public sealed class CSharpHlsFoldedPublicationReceipt
     public string CertificateSha256 { get; }
     public string MemoryMappingSha256 { get; }
     public string ReportSha256 { get; }
-    public string CandidateSha256 { get; }
+    public string CandidateSha256 => ReviewIdentity.CandidateSha256;
+    internal StudioRamFoldedReviewIdentity ReviewIdentity { get; }
     internal ReadOnlyMemory<byte> ReportBytes { get; }
 }
 
@@ -130,7 +131,7 @@ public static partial class CSharpHlsProducerHost
 
     private sealed record FoldedPublicationPins(string Request, string SnapshotSha256, string Image, string Source,
         string? Capture, string Companion, StudioRamPhysicalPins Parent, string Certificate, string Mapping,
-        string LoweredHwir, string ReportSha256, ReadOnlyMemory<byte> ReportBytes);
+        string LoweredHwir, string ReportSha256, string SearchConstraintsSha256, ReadOnlyMemory<byte> ReportBytes);
 
     private sealed record FoldedExportRecord(string Schema, string Status, string Verification, Guid CompilerInvocation,
         string ManifestSha256, string LineageSha256, string ReportSha256, string ProducerResponseSha256);
@@ -158,6 +159,7 @@ public static partial class CSharpHlsProducerHost
 
         var saved = await OpenRamVariantAsync(parentRecordPath, token, expectedParentRecordSha256).ConfigureAwait(false);
         if (saved.FoldedParentReportSha256 != export.ReportSha256 || saved.PhysicalPins is not { } physical ||
+            saved.RetainedComparisonConstraintsSha256 is not { } searchConstraints || !Pin(searchConstraints) ||
             TryReadSavedFoldedAlternative(saved) is not { CertificateSha256: { } certificate,
                 MappingSha256: { } mapping, LoweredHwirSha256: { } hwir })
             throw new InvalidDataException("Folded export differs from the accepted parent selection.");
@@ -178,7 +180,8 @@ public static partial class CSharpHlsProducerHost
         var expected = new FoldedPublicationPins(saved.Receipt.RequestSha256.ToLowerInvariant(),
             saved.Architecture.SnapshotSha256, saved.Receipt.ProducerImageSha256.ToLowerInvariant(),
             saved.Receipt.ProducerSourceSnapshotSha256.ToLowerInvariant(), saved.CaptureSha256,
-            ReadMemoryBirCompanionSha256(request).ToLowerInvariant(), physical, certificate, mapping, hwir, export.ReportSha256, report);
+            ReadMemoryBirCompanionSha256(request).ToLowerInvariant(), physical, certificate, mapping, hwir,
+            export.ReportSha256, searchConstraints, report);
         var observed = await ReadFoldedPublicationAsync(response, expected, Path.Combine(publicationRoot, "studio.project.json"),
             manifest, files, publication.RootElement, token).ConfigureAwait(false);
         if (observed.CompilerInvocation != export.CompilerInvocation || observed.ManifestSha256 != export.ManifestSha256 ||
@@ -186,6 +189,36 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Folded export receipt differs from the pinned export record.");
         token.ThrowIfCancellationRequested();
         return observed;
+    }
+
+    /// <summary>Inspect independently pinned target observations for a folded publication already rechecked by the host.</summary>
+    public static async Task<RamTargetReviewV1> ReadFoldedTargetReviewAsync(CSharpHlsFoldedPublicationReceipt receipt,
+        string reviewPath, string reviewSha256, string constraintsSha256, string contextSha256,
+        string bindingPath, string manifestPath, IReadOnlyList<string> artifactPaths, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        ArgumentNullException.ThrowIfNull(artifactPaths);
+        token.ThrowIfCancellationRequested();
+        if (contextSha256 is not { Length: 64 } || !contextSha256.All(char.IsAsciiHexDigitLower) ||
+            artifactPaths.Count is < 1 or > 64)
+            throw new InvalidDataException("A pinned measurement context and complete target artifact inventory are required.");
+        byte[] reviewBytes = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(reviewPath),
+            RamTargetReviewV1.MaximumBytes, token).ConfigureAwait(false);
+        var review = RamTargetReviewV1.ReadForFoldedDiagnostic(reviewBytes, reviewSha256, constraintsSha256, receipt.ReviewIdentity, token);
+        if (review.MeasurementContextSha256 != contextSha256)
+            throw new InvalidDataException("Folded target review differs from the independent measurement context pin.");
+        byte[] binding = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(bindingPath),
+            RamTargetReviewV1.MaximumMeasurementBindingBytes, token).ConfigureAwait(false);
+        review.VerifyMeasurementBinding(binding);
+        byte[] manifest = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(manifestPath),
+            RamTargetReviewV1.MaximumBytes, token).ConfigureAwait(false);
+        review.VerifyMeasurementManifest(manifest);
+        var paths = artifactPaths.Select(SafeToolPaths.RequireCanonicalAbsolute).ToArray();
+        foreach (string path in paths)
+            SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
+        await review.VerifyMeasurementArtifactsAsync(paths, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return review;
     }
 
     private static void ValidateFoldedPublicationCapability(byte[] bytes)
@@ -218,7 +251,8 @@ public static partial class CSharpHlsProducerHost
             preview.ProducerImageSha256.ToLowerInvariant(), preview.ProducerSourceSnapshotSha256.ToLowerInvariant(),
             approved.TryGetProperty("captureSha256", out var capture) ? capture.GetString() : null,
             approved.GetProperty("companion").GetProperty("sha256").GetString()!, physical, replay.CertificateSha256!,
-            replay.ApprovedMemoryMappingSha256!, replay.HwirSha256!, report.Sha256, comparison.ReportBytes);
+            replay.ApprovedMemoryMappingSha256!, replay.HwirSha256!, report.Sha256,
+            comparison.ApprovedConstraintsSha256, comparison.ReportBytes);
         return ReadFoldedPublicationAsync(response, pins, manifestPath, manifest, files, publication, token);
     }
 
@@ -353,8 +387,10 @@ public static partial class CSharpHlsProducerHost
         if (Convert.ToHexStringLower(SHA256.HashData(reportBytes)) != pins.ReportSha256)
             throw new InvalidDataException("Folded search report differs from the approved pin.");
         token.ThrowIfCancellationRequested();
+        var reviewIdentity = new StudioRamFoldedReviewIdentity(invocation, candidateSha, request,
+            pins.SnapshotSha256, parent.BirSha256, parent.Selection, hwir, rtl, pins.SearchConstraintsSha256);
         return new(invocation, manifestSha, lineageSha, hwir, rtl, pins.Certificate,
-            pins.Mapping, pins.ReportSha256, candidateSha, reportBytes);
+            pins.Mapping, pins.ReportSha256, reviewIdentity, reportBytes);
     }
 
     private static string FoldedContractDigest(string domain, object value) =>

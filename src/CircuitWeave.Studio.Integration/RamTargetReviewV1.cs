@@ -9,6 +9,11 @@ namespace CircuitWeave.Studio.Integration;
 public sealed record StudioRamTargetReviewMetric(string Name, string Unit, decimal Value);
 public sealed record StudioRamTargetReviewMetricComparison(string Name, string Unit, decimal Left, decimal Right);
 
+/// <summary>Independently pinned folded implementation identity for diagnostic review only.</summary>
+public sealed record StudioRamFoldedReviewIdentity(Guid CompilerInvocation, string CandidateSha256,
+    string RequestSha256, string SnapshotSha256, string BirSha256, string Selection,
+    string HwirSha256, string RtlSha256, string SearchConstraintsSha256);
+
 /// <summary>Candidate identity obtained independently of the review export.</summary>
 public sealed record StudioRamCandidateReviewPin(Guid CompilerInvocation, string CandidateSha256)
 {
@@ -62,7 +67,10 @@ public sealed class RamTargetReviewV1
     public string Status => "EvidenceUnavailable";
     public string Verification => "NotRun";
     public string ReviewSha256 { get; }
-    public StudioRamTargetSubject Subject { get; }
+    private readonly StudioRamTargetSubject? _subject;
+    public StudioRamTargetSubject Subject => _subject ??
+        throw new InvalidOperationException("A folded diagnostic review has no admitted physical subject.");
+    public StudioRamFoldedReviewIdentity? FoldedIdentity { get; private init; }
     public Guid CompilerInvocation { get; }
     public string CandidateSha256 { get; }
     public string BindingSha256 { get; }
@@ -77,11 +85,12 @@ public sealed class RamTargetReviewV1
     public ImmutableArray<string> Artifacts { get; }
     public ImmutableArray<StudioRamTargetReviewMetric> Measurements { get; }
 
-    private RamTargetReviewV1(string digest, StudioRamTargetSubject subject, Review wire,
+    private RamTargetReviewV1(string digest, StudioRamTargetSubject? subject, StudioRamFoldedReviewIdentity? folded, Review wire,
         ImmutableArray<StudioRamTargetReviewMetric> measurements)
     {
         ReviewSha256 = digest;
-        Subject = subject;
+        _subject = subject;
+        FoldedIdentity = folded;
         CompilerInvocation = wire.CompilerInvocation;
         CandidateSha256 = wire.CandidateSha256;
         BindingSha256 = wire.BindingSha256;
@@ -96,6 +105,13 @@ public sealed class RamTargetReviewV1
         Artifacts = wire.Artifacts.ToImmutableArray();
         Measurements = measurements;
     }
+
+    private (string Request, string Snapshot, string Bir, string Selection, string Hwir, string Rtl, string Constraints) Identity =>
+        FoldedIdentity is { } folded
+            ? (folded.RequestSha256, folded.SnapshotSha256, folded.BirSha256, folded.Selection,
+                folded.HwirSha256, folded.RtlSha256, folded.SearchConstraintsSha256)
+            : (Subject.RequestSha256, Subject.SnapshotSha256, Subject.Physical.BirSha256, Subject.Physical.Selection,
+                Subject.Physical.HwirSha256, Subject.RtlSha256, Subject.ConstraintsSha256);
 
     private sealed record Review(string Schema, Guid CompilerInvocation, string CandidateSha256,
         string BindingSha256, string ManifestSha256, string RequestSha256, string SnapshotSha256,
@@ -161,12 +177,13 @@ public sealed class RamTargetReviewV1
         MeasurementManifest? manifest;
         try { manifest = JsonSerializer.Deserialize<MeasurementManifest>(owned, Options); }
         catch (JsonException error) { throw new InvalidDataException("Invalid RAM measurement manifest JSON.", error); }
+        var subject = Identity;
         if (manifest is not { Schema: "circuitweave.ram-external-evidence/v2", Scope: "Target" } ||
             manifest.RunId != RunId || manifest.Producer != Producer || manifest.Target != Target ||
-            manifest.ToolSha256 != ToolSha256 || manifest.RequestSha256 != Subject.RequestSha256 ||
-            manifest.SnapshotSha256 != Subject.SnapshotSha256 || manifest.BirSha256 != Subject.Physical.BirSha256 ||
-            manifest.Selection != Subject.Physical.Selection || manifest.HwirSha256 != Subject.Physical.HwirSha256 ||
-            manifest.RtlSha256 != Subject.RtlSha256 || manifest.ConstraintsSha256 != TargetConstraintsSha256 ||
+            manifest.ToolSha256 != ToolSha256 || manifest.RequestSha256 != subject.Request ||
+            manifest.SnapshotSha256 != subject.Snapshot || manifest.BirSha256 != subject.Bir ||
+            manifest.Selection != subject.Selection || manifest.HwirSha256 != subject.Hwir ||
+            manifest.RtlSha256 != subject.Rtl || manifest.ConstraintsSha256 != TargetConstraintsSha256 ||
             manifest.InvocationSha256 != InvocationSha256 || manifest.Artifacts is not { } artifacts ||
             !Artifacts.SequenceEqual(artifacts) || manifest.Measurements is not { } measurements ||
             measurements.Count != Measurements.Length || Measurements.Any(metric =>
@@ -220,17 +237,19 @@ public sealed class RamTargetReviewV1
         string? expectedMeasurementContextSha256)
     {
         ArgumentNullException.ThrowIfNull(other);
+        var leftIdentity = Identity;
+        var rightIdentity = other.Identity;
+        bool folded = FoldedIdentity is not null || other.FoldedIdentity is not null;
         bool contextsMatch = expectedMeasurementContextSha256 is null
-            ? MeasurementContextSha256 is null && other.MeasurementContextSha256 is null &&
+            ? !folded && MeasurementContextSha256 is null && other.MeasurementContextSha256 is null &&
                 TargetConstraintsSha256 == other.TargetConstraintsSha256
             : Pin(expectedMeasurementContextSha256) && MeasurementContextSha256 == expectedMeasurementContextSha256 &&
                 other.MeasurementContextSha256 == expectedMeasurementContextSha256;
         if (ReviewSha256 == other.ReviewSha256 || BindingSha256 == other.BindingSha256 ||
             ManifestSha256 == other.ManifestSha256 || CandidateSha256 == other.CandidateSha256 ||
-            Subject.HasSameImplementation(other.Subject) ||
-            Subject.RequestSha256 != other.Subject.RequestSha256 || Subject.SnapshotSha256 != other.Subject.SnapshotSha256 ||
-            Subject.Physical.BirSha256 != other.Subject.Physical.BirSha256 ||
-            Subject.ConstraintsSha256 != other.Subject.ConstraintsSha256 || Producer != other.Producer ||
+            (leftIdentity.Hwir, leftIdentity.Rtl) == (rightIdentity.Hwir, rightIdentity.Rtl) ||
+            leftIdentity.Request != rightIdentity.Request || leftIdentity.Snapshot != rightIdentity.Snapshot ||
+            leftIdentity.Bir != rightIdentity.Bir || leftIdentity.Constraints != rightIdentity.Constraints || Producer != other.Producer ||
             Target != other.Target || ToolSha256 != other.ToolSha256 || !contextsMatch)
             throw new InvalidDataException("RAM reviews require distinct candidates and comparable measurement identities.");
 
@@ -255,6 +274,46 @@ public sealed class RamTargetReviewV1
         if (!expectedCandidate.MatchesAdmittedSubject(subject))
             throw new InvalidDataException("RAM target review requires the exact admitted catalog candidate.");
         return Read(bytes, expectedSha256, subject, expectedTargetConstraintsSha256, expectedCandidate);
+    }
+
+    /// <summary>Read a folded diagnostic review against a separately verified folded publication descriptor.
+    /// This does not create an admitted candidate pin or physical subject.</summary>
+    public static RamTargetReviewV1 ReadForFoldedDiagnostic(ReadOnlyMemory<byte> bytes, string expectedSha256,
+        string expectedTargetConstraintsSha256, StudioRamFoldedReviewIdentity expected,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        if (bytes.Length is < 1 or > MaximumBytes || !Pin(expectedSha256) ||
+            !Pin(expectedTargetConstraintsSha256) || expected.CompilerInvocation == Guid.Empty ||
+            !Pin(expected.CandidateSha256) || !Pin(expected.RequestSha256) || !Pin(expected.SnapshotSha256) ||
+            !Pin(expected.BirSha256) || !Label(expected.Selection) || !Pin(expected.HwirSha256) ||
+            !Pin(expected.RtlSha256) || !Pin(expected.SearchConstraintsSha256))
+            throw new InvalidDataException("Invalid folded RAM review size or independent identity pin.");
+
+        token.ThrowIfCancellationRequested();
+        byte[] owned = bytes.ToArray();
+        if (Convert.ToHexStringLower(SHA256.HashData(owned)) != expectedSha256)
+            throw new InvalidDataException("RAM review digest differs from the independent pin.");
+        Review wire;
+        try
+        {
+            wire = JsonSerializer.Deserialize<Review>(owned, Options)
+                ?? throw new InvalidDataException("Missing RAM review.");
+        }
+        catch (JsonException ex) { throw new InvalidDataException("Invalid RAM review JSON.", ex); }
+
+        if (wire.Schema != SchemaId || wire.Verification != "NotRun" || wire.Scope != "Target" ||
+            wire.CompilerInvocation != expected.CompilerInvocation || wire.CandidateSha256 != expected.CandidateSha256 ||
+            !Label(wire.RunId) || !Label(wire.Producer) || !Label(wire.Target) ||
+            !Pin(wire.BindingSha256) || !Pin(wire.ManifestSha256) || !Pin(wire.ToolSha256) ||
+            wire.MeasurementContextSha256 is not { } context || !Pin(context) ||
+            !Pin(wire.InvocationSha256) || wire.RequestSha256 != expected.RequestSha256 ||
+            wire.SnapshotSha256 != expected.SnapshotSha256 || wire.BirSha256 != expected.BirSha256 ||
+            wire.Selection != expected.Selection || wire.HwirSha256 != expected.HwirSha256 ||
+            wire.RtlSha256 != expected.RtlSha256 || wire.ConstraintsSha256 != expectedTargetConstraintsSha256)
+            throw new InvalidDataException("Folded RAM review differs from the independently pinned candidate or constraints.");
+        token.ThrowIfCancellationRequested();
+        return new(expectedSha256, null, expected, wire, ReadMetrics(wire));
     }
 
     /// <summary>Expected digests and candidate identity must come from independent pins.
@@ -300,6 +359,11 @@ public sealed class RamTargetReviewV1
             wire.RtlSha256 != subject.RtlSha256 || wire.ConstraintsSha256 != expectedTargetConstraintsSha256)
             throw new InvalidDataException("RAM review differs from the pinned candidate or constraints.");
 
+        return new(expectedSha256, subject, null, wire, ReadMetrics(wire));
+    }
+
+    private static ImmutableArray<StudioRamTargetReviewMetric> ReadMetrics(Review wire)
+    {
         if (wire.Artifacts is not { Length: >= 1 and <= 64 } ||
             wire.Artifacts.Any(a => !Pin(a)) ||
             wire.Artifacts.Distinct(StringComparer.Ordinal).Count() != wire.Artifacts.Length ||
@@ -324,6 +388,6 @@ public sealed class RamTargetReviewV1
             if (unit is null) throw new InvalidDataException("Invalid RAM review measurement.");
             metrics.Add(new(name, unit, value));
         }
-        return new(expectedSha256, subject, wire, metrics.MoveToImmutable());
+        return metrics.MoveToImmutable();
     }
 }
