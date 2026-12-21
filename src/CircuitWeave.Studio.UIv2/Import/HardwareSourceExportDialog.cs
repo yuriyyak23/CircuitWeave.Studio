@@ -1778,10 +1778,11 @@ internal static class HardwareSourceExportDialog
                     if (revisionFailure is null && (!CSharpHlsProducerHost.RequiresProjectReopen || refreshedAfterRejection) &&
                         current is { Generation: { } generation, LedgerSha256: { } ledger } &&
                         commitMeasurement is { Outcome: StudioBridgeCommitOutcome.Committed, LeaseDelivered: true,
-                            RequestSha256: { } request } && commitMeasurement.ConfirmedGeneration == generation &&
+                            Operation: { } operation, RequestSha256: { } request } &&
+                        commitMeasurement.ConfirmedGeneration == generation &&
                         commitMeasurement.ConfirmedLedgerSha256 == ledger)
                         retentionNotice.Text += FormattableString.Invariant(
-                            $"\nMeasured HB commit and lease delivery · {commitMeasurement.Elapsed.TotalMilliseconds:F3} ms · request {request}");
+                            $"\nMeasured HB {operation} commit and lease delivery · {commitMeasurement.Elapsed.TotalMilliseconds:F3} ms · request {request}");
                     operationHistory.Add(retentionNotice.Text);
                 }
             }
