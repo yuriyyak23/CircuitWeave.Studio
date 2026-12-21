@@ -195,14 +195,16 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
             }
         }
         else if (composition is null)
-            Require(inline.ValueKind == JsonValueKind.Null && r.GetProperty("compositionBytes").ValueKind == JsonValueKind.Null &&
+            Require(physical is null && inline.ValueKind == JsonValueKind.Null && r.GetProperty("compositionBytes").ValueKind == JsonValueKind.Null &&
                 (!scalarPayload || row.GetProperty("bindingsSha256").ValueKind == JsonValueKind.Null));
         else
         {
             Pin(r, "compositionSha256");
             int size = r.GetProperty("compositionBytes").GetInt32();
-            Require(scalarPayload && size > 0 && (size > 96 * 1024) == (inline.ValueKind == JsonValueKind.Null));
+            Require(scalarPayload && physical is not null && size > 0 &&
+                inline.ValueKind == (size > 96 * 1024 ? JsonValueKind.Null : JsonValueKind.String));
             string bindingsPin = Pin(row, "bindingsSha256");
+            Require(physical!.Sha256 == bindingsPin);
             if (size <= 96 * 1024)
             {
                 byte[] data = inline.GetBytesFromBase64();
@@ -213,7 +215,7 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
                     c.GetProperty("roots").GetArrayLength() is >= 1 and <= 16);
                 JsonElement bindings = c.GetProperty("bindings");
                 byte[] original = JsonSerializer.SerializeToUtf8Bytes(new { schema = "circuitweave.fixed-bindings/v1", bindings });
-                Require(physical?.Sha256 == bindingsPin && Hash(original) == bindingsPin);
+                Require(Hash(original) == bindingsPin);
                 JsonElement keys = row.GetProperty("stages").GetProperty("keys");
                 Require(keys.GetArrayLength() >= 4 &&
                     Pin(keys[2], "digest") == Pin(bindings, "architectureStageSha256") &&
