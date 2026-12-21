@@ -23,6 +23,7 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
     [System.Text.Json.Serialization.JsonIgnore]
     public CSharpHlsVariantPin? ConfirmedVariantPin { get; internal init; }
     public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
+    public CSharpHlsAuthenticatedCommitEvidence? AuthenticatedCommit { get; internal init; }
     public string? ProposedManifestSha256 { get; internal init; }
     public Guid? PublicationAttemptId { get; internal init; }
     public string? PredecessorManifestSha256 { get; internal init; }
@@ -2707,6 +2708,28 @@ public static partial class CSharpHlsProducerHost
                         originalStdoutPin = process.CapturedStdoutSha256;
                         process = process with { StandardOutput = recovered.Response };
                     }
+                    if (!legacy)
+                        pendingAttempt?.HoldAuthenticatedResponse(recovered.Response, requestSha, recovered.Manifest,
+                            process.ExitCode, process.OutputTruncated);
+                }
+            }
+            // The live private frame can survive an abnormal process result.
+            // Retain its exact authenticated bytes for the original session, without
+            // changing the process outcome or admitting a workspace.
+            if (pendingAttempt is not null && deliveryKey is not null && deliveryChallenge is not null &&
+                !process.StartedAndRunning && (process.ExitCode != 0 || process.OutputTruncated) &&
+                !cancellationToken.IsCancellationRequested)
+            {
+                string[] entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
+                if (entries.Length == 1 && Path.GetFileName(entries[0]) == "committed.v2")
+                {
+                    (byte[] Response, string Manifest) recovered = await deliveryKey.ClaimAsync(
+                        recoveryRoot, deliveryChallenge, requestSha, cancellationToken).ConfigureAwait(false);
+                    if (!recovered.Response.AsSpan().StartsWith(process.StandardOutput))
+                        throw new InvalidDataException("Captured stdout conflicts with the authenticated Core response.");
+                    pendingAttempt.HoldAuthenticatedResponse(recovered.Response, requestSha, recovered.Manifest,
+                        process.ExitCode, process.OutputTruncated);
+                    throw new InvalidDataException("The authenticated Core result is retained; the process outcome prevents admission.");
                 }
             }
             deliveryKey?.Dispose(); // No later admission or refusal handling needs the pipe secret.
@@ -3592,7 +3615,7 @@ public static partial class CSharpHlsProducerHost
             retainUncertainStage = true;
             if (pendingAttempt is not null)
             {
-                pendingAttempt.ProposalSha256 = error.ProposedManifestSha256;
+                pendingAttempt.ProposalSha256 = error.ProposedManifestSha256 ?? pendingAttempt.ProposalSha256;
                 pendingAttempt.PublicationAttemptId = error.PublicationAttemptId;
                 pendingAttempt.PredecessorManifestSha256 = error.PredecessorManifestSha256;
             }
@@ -3609,6 +3632,7 @@ public static partial class CSharpHlsProducerHost
                 $"CWHLS2003 · {correlation}proposed {error.ProposedManifestSha256} · Core observed {error.ObservedManifestSha256 ?? "unavailable"}" +
                 $" · host {status} · no publication admitted.", error)
             {
+                AuthenticatedCommit = pendingAttempt?.AuthenticatedCommit,
                 ProposedManifestSha256 = error.ProposedManifestSha256,
                 PublicationAttemptId = error.PublicationAttemptId,
                 PredecessorManifestSha256 = error.PredecessorManifestSha256,
@@ -3629,12 +3653,17 @@ public static partial class CSharpHlsProducerHost
             if (publicationInvoked && !staleVerifiedResult)
             {
                 (CSharpHlsPublicationPointerState pointerState, string? observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
-                if (pointerState != CSharpHlsPublicationPointerState.Absent)
+                CSharpHlsAuthenticatedCommitEvidence? evidence = pendingAttempt?.AuthenticatedCommit;
+                if (pointerState != CSharpHlsPublicationPointerState.Absent || evidence is not null)
                 {
                     retainUncertainStage = true;
+                    string committed = evidence is null ? string.Empty :
+                        $" · authenticated Core committed response {evidence.ResponseSha256} · manifest {evidence.ManifestSha256}" +
+                        $" · process exit {evidence.ProcessExitCode}, truncated={evidence.OutputTruncated}";
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
-                        $"Publication result could not be admitted · current pointer {observed ?? "unavailable"}.", error)
+                        $"Publication result could not be admitted · current pointer {observed ?? "unavailable"}{committed}.", error)
                     { CurrentManifestSha256 = observed, CurrentPointerState = pointerState,
+                      AuthenticatedCommit = evidence, ProposedManifestSha256 = evidence?.ManifestSha256,
                       UnconfirmedApprovalNonce = pendingAttempt?.ApprovalNonce };
                 }
             }

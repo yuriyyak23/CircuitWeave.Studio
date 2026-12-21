@@ -2,6 +2,10 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
+/// <summary>A committed response authenticated by the original live delivery secret.</summary>
+public sealed record CSharpHlsAuthenticatedCommitEvidence(string RequestSha256, string ManifestSha256,
+    string ResponseSha256, int ProcessExitCode, bool OutputTruncated);
+
 /// <summary>One unresolved Core publication per live UI context. No paths or write authority escape.</summary>
 public sealed class CSharpHlsPublicationSession : IDisposable
 {
@@ -58,6 +62,33 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         internal Guid? PublicationAttemptId;
         // Null means the original attempt observed an absent predecessor.
         internal string? PredecessorManifestSha256;
+        private byte[]? _authenticatedResponse;
+        private CSharpHlsAuthenticatedCommitEvidence? _authenticatedCommit;
+
+        internal void HoldAuthenticatedResponse(byte[] response, string request, string manifest,
+            int exitCode, bool truncated)
+        {
+            if (_authenticatedResponse is not null)
+                throw new InvalidOperationException("The original Core response is already retained.");
+            _authenticatedResponse = response.ToArray();
+            _authenticatedCommit = new(request, manifest,
+                Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_authenticatedResponse)),
+                exitCode, truncated);
+            ProposalSha256 = manifest;
+        }
+
+        internal CSharpHlsAuthenticatedCommitEvidence? AuthenticatedCommit
+        {
+            get
+            {
+                if (_authenticatedResponse is not null && _authenticatedCommit is { } evidence &&
+                    Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_authenticatedResponse)) ==
+                        evidence.ResponseSha256)
+                    return evidence;
+                return null;
+            }
+        }
+
         internal bool ObservationStarted;
         internal bool Reading;
         internal bool OwnsStage;
@@ -83,6 +114,8 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         {
             for (int i = _directories.Count - 1; i >= 0; --i) _directories[i].Dispose();
             _directories.Clear();
+            _authenticatedResponse = null;
+            _authenticatedCommit = null;
             if (OwnsStage)
             {
                 OwnsStage = false;
@@ -119,6 +152,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
     public sealed record Observation(string RequestSha256, string PreviewDigest, string? ProposalSha256,
         CSharpHlsPublicationPointerState State, string? CurrentSha256)
     {
+        public CSharpHlsAuthenticatedCommitEvidence? AuthenticatedCommit { get; init; }
         public Guid? PublicationAttemptId { get; init; }
         // When an attempt id is present, null records an expected-absent predecessor.
         public string? PredecessorManifestSha256 { get; init; }
@@ -147,6 +181,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
                 return ReferenceEquals(_pending, attempt)
                     ? new Observation(attempt.RequestSha256, attempt.PreviewDigest, attempt.ProposalSha256, state, digest)
                     {
+                        AuthenticatedCommit = attempt.AuthenticatedCommit,
                         PublicationAttemptId = attempt.PublicationAttemptId,
                         PredecessorManifestSha256 = attempt.PredecessorManifestSha256
                     }

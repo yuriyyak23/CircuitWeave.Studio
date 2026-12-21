@@ -1279,8 +1279,12 @@ internal static class HardwareSourceExportDialog
                             string attempt = observed.PublicationAttemptId is { } id
                                 ? $"Attempt {id:N}\nExpected predecessor {observed.PredecessorManifestSha256 ?? "absent"}\n"
                                 : string.Empty;
+                            string authenticated = observed.AuthenticatedCommit is { } committed
+                                ? $"\nAuthenticated Core committed response {committed.ResponseSha256}\nManifest {committed.ManifestSha256}" +
+                                  $"\nProcess exit {committed.ProcessExitCode}, truncated={committed.OutputTruncated}"
+                                : "\nCommit unconfirmed.";
                             string detail = attempt + $"Request {observed.RequestSha256}\nProposed {observed.ProposalSha256 ?? "unavailable"}" +
-                                $"\nCurrent {observed.CurrentSha256 ?? observed.State.ToString()}\nCommit unconfirmed. No publication admitted.";
+                                $"\nCurrent {observed.CurrentSha256 ?? observed.State.ToString()}" + authenticated + "\nNo publication admitted.";
                             diagnosticLines.Add(detail);
                             results.Items.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                         });

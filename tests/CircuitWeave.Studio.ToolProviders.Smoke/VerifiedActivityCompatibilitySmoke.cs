@@ -7,7 +7,7 @@ internal static class VerifiedActivityCompatibilitySmoke
     internal static async Task RunAsync()
     {
         var yosys = new YosysWslRuntimeProfile("Ubuntu", @"C:\synthetic", "", new Dictionary<string, string>(), "");
-        var road = new OpenRoadWslRuntimeProfile("Ubuntu", @"C:\synthetic", "", "", "", "", "", "", "", "", "");
+        var road = new OpenRoadWslRuntimeProfile("Ubuntu", @"C:\synthetic", "", "", "", "", "", "", "", "", "", "");
         var runner = new OpenRoadWslPhysicalRun();
         var snapshot = new OpenRoadPowerActivitySnapshot([9], CorePowerActivityExperimentPins.ActivityVcdSha256,
             CorePowerActivityExperimentPins.ActivityReceiptSha256, new string('0', 64));

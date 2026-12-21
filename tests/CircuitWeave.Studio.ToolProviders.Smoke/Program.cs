@@ -15,6 +15,13 @@ if (args is ["--openroad-verified-activity-guard-smoke"])
 {
     await VerifiedActivityGuardSmoke.RunAsync();
     await VerifiedActivityCompatibilitySmoke.RunAsync();
+    await YosysRuntimeAdmissionSmoke.RunAsync();
+    return;
+}
+
+if (args is ["--runtime-inventory-bounds-smoke"])
+{
+    await RuntimeInventoryBoundsSmoke.RunAsync();
     return;
 }
 

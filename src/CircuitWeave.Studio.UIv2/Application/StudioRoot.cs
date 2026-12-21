@@ -986,7 +986,12 @@ internal sealed class StudioRoot : Component
                                 !ReferenceEquals(_ramPublicationLifetime, operationLifetime) ||
                                 !publicationSession.HoldsAttempt(nonce)) return;
                             if (observation is not null)
-                                message += $" Pointer recheck: {observation.CurrentSha256 ?? observation.State.ToString()}. Commit unconfirmed.";
+                            {
+                                message += $" Pointer recheck: {observation.CurrentSha256 ?? observation.State.ToString()}.";
+                                if (observation.AuthenticatedCommit is { } committed)
+                                    message += $" Core committed response {committed.ResponseSha256} for manifest {committed.ManifestSha256}.";
+                                message += " No publication admitted.";
+                            }
                         }
                     }
                     setMessage(message);

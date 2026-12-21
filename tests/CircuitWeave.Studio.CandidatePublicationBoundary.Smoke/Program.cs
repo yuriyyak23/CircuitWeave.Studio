@@ -31,6 +31,7 @@ internal static class Program
         RamMeasurementBindingSmoke.Run(Check);
         ReopenedStageCapabilitiesSmoke.Run(Check);
         HierarchyIdentitySmoke.Run(Check);
+        HierarchyCancellationSmoke.Run(Check);
         await PendingRamSaveSmoke.Run(Check);
         CatalogLeaseSmoke.Run(Check);
         StageDeletionSmoke.Run(Check);
