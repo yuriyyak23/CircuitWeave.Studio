@@ -1351,8 +1351,9 @@ public static partial class CSharpHlsProducerHost
             string coreRoot = Path.Combine(runtimeRoot, "core");
             string inputRoot = Path.Combine(stageRoot, "input");
             string outputRoot = Path.Combine(stageRoot, "output");
+            using SafeFileHandle stageOwner = PinnedRuntimeLease.HoldStageRoot(stageRoot);
+            using SafeFileHandle inputOwner = PrivateWindowsToolStage.CreateCatalogStage(stageOwner, inputRoot);
             Directory.CreateDirectory(coreRoot);
-            Directory.CreateDirectory(inputRoot);
             Directory.CreateDirectory(outputRoot);
             await CopyPinnedFilesAsync(profile.RuntimeDirectory, coreRoot, producer.Files, cancellationToken)
                 .ConfigureAwait(false);
@@ -1410,6 +1411,11 @@ public static partial class CSharpHlsProducerHost
                     .ConfigureAwait(false)), expectedCaptureSha256))
                 throw new InvalidDataException("Staged capture differs from its external SHA-256 pin.");
 
+            if (contextLease.Length != frozenSemanticContext.Length ||
+                !EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(contextLease, cancellationToken)
+                    .ConfigureAwait(false)), Convert.ToHexString(SHA256.HashData(frozenSemanticContext))))
+                throw new InvalidDataException("Staged semantic context differs from the validated bytes.");
+
             string wslStage = ToWslPath(stageRoot);
             string systemWsl = wslStage + "/runtime";
             string inputWsl = wslStage + "/input";
@@ -1454,8 +1460,13 @@ public static partial class CSharpHlsProducerHost
             {
                 ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32")
             };
-            void CheckRuntimeTree() => PinnedRuntimeLease.RequireExactTree(runtimeRoot,
-                runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+            void CheckRuntimeTree()
+            {
+                PinnedRuntimeLease.RequireExactTree(runtimeRoot,
+                    runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+                PinnedRuntimeLease.RequireExactTree(inputRoot, ["capture.json", "semantic-context-v1.json"], 2,
+                    cancellationToken);
+            }
             CheckRuntimeTree();
             ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                 new BoundedProcessRunner(), wslExe, profile.Distribution, systemWsl,
@@ -2188,8 +2199,18 @@ public static partial class CSharpHlsProducerHost
             async Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery,
                 TimeSpan? timeoutOverride = null, byte[]? responseKey = null)
             {
-                void CheckRuntimeTree() => PinnedRuntimeLease.RequireExactTree(runtimeRoot,
-                    runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+                void CheckRuntimeTree()
+                {
+                    PinnedRuntimeLease.RequireExactTree(runtimeRoot,
+                        runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+                    List<string> inputs = ["request.json"];
+                    if (snapshotLease is not null) inputs.Add("snapshot.json");
+                    if (keyLease is not null) inputs.Add("attestation-public.pem");
+                    if (inventoryLease is not null) inputs.Add("generator-request-pins.json");
+                    if (reportLease is not null) inputs.Add("ranked-report.json");
+                    if (scheduleLease is not null) inputs.Add("schedule.json");
+                    PinnedRuntimeLease.RequireExactTree(inputRoot, inputs, 6, cancellationToken);
+                }
                 CheckRuntimeTree();
                 ToolProcessResult response = await WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
                 systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, arguments, stageRoot,
@@ -5017,8 +5038,7 @@ public static partial class CSharpHlsProducerHost
     private static FileStream OpenReadLease(string path)
     {
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        FileStream stream = PinnedRuntimeLease.OpenPinnedInput(path);
         if (stream.Length is < 1 or > MaximumRequestBytes) { stream.Dispose(); throw new InvalidDataException("Staged request exceeds its byte bound."); }
         return stream;
     }
