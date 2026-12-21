@@ -11,6 +11,17 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     int? Units, int? Muxes, int? Registers, string Manifest, StudioCSharpHlsTransactionCompletionV1? Completion,
     IReadOnlyList<StudioRamRegisterBank>? Banks, int? RegisteredUnits, int? SingleUseUnits)
 {
+    internal static string DescribeInterruptedPrefix(StudioRamSearchPrefixV1 prefix)
+    {
+        string summary = $"RAM · {prefix.Status} · {prefix.CompletedSelectionCount}/{prefix.RequestedSelections.Length}" +
+            $" selections completed · {prefix.Rows.Length} checkpoint candidates verified · publication {prefix.Publication}" +
+            $" · verification {prefix.Verification}";
+        return string.Join("\n", new[] { summary }.Concat(prefix.Rows.Select(row =>
+            row.ScheduleSha256 is { } schedule
+                ? $"{row.Selection} · HWIR {row.HwirSha256} · schedule {schedule}"
+                : $"{row.Selection} · HWIR {row.HwirSha256}")));
+    }
+
     internal static IEnumerable<string> DescribeHeaders(IEnumerable<StudioRamStructuralReport.LoopWitness> headers)
     {
         foreach (StudioRamStructuralReport.LoopWitness header in headers)

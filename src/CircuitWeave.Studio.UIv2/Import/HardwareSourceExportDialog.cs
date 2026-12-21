@@ -1261,6 +1261,14 @@ internal static class HardwareSourceExportDialog
             }
             if (ex is CSharpHlsHostException hostError)
             {
+                if (hostError.PartialRamSearch is { } prefix)
+                {
+                    string detail = RamArchitecturePresentation.DescribeInterruptedPrefix(prefix);
+                    diagnosticLines.Add(detail);
+                    results.Items.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                    status.Text = "RAM search interrupted. The previous workspace remains open.";
+                    return;
+                }
                 if (hostError.Kind == CSharpHlsHostFailure.CommitUnknown)
                 {
                     diagnosticLines.Add(hostError.Message);
@@ -1742,7 +1750,7 @@ internal static class HardwareSourceExportDialog
             }
             finally
             {
-                StudioBridgeCommitMeasurement? commitMeasurement = projectSnapshot.PendingCommitMeasurement;
+                var pendingCommit = projectSnapshot.PendingCommitMeasurement;
                 try { await projectSnapshot.FinishRetentionAsync(accepted); }
                 catch (Exception failure) { ReportCleanup(failure); }
                 CSharpHlsProducerHost.ObservedPin? current = CSharpHlsProducerHost.LastConfirmedPin ?? projectSnapshot.PreviousPin;
@@ -1777,8 +1785,9 @@ internal static class HardwareSourceExportDialog
                               "Studio kept the previous workspace. Reopen with independently approved HB project pins before replay."));
                     if (revisionFailure is null && (!CSharpHlsProducerHost.RequiresProjectReopen || refreshedAfterRejection) &&
                         current is { Generation: { } generation, LedgerSha256: { } ledger } &&
-                        commitMeasurement is { Outcome: StudioBridgeCommitOutcome.Committed, LeaseDelivered: true,
-                            Operation: { } operation, RequestSha256: { } request } &&
+                        pendingCommit is { } pending && CSharpHlsProducerHost.ObservedPin.SameRevision(pending.Pin, current) &&
+                        pending.Measurement is { Outcome: StudioBridgeCommitOutcome.Committed, LeaseDelivered: true,
+                            Operation: { } operation, RequestSha256: { } request } commitMeasurement &&
                         commitMeasurement.ConfirmedGeneration == generation &&
                         commitMeasurement.ConfirmedLedgerSha256 == ledger)
                         retentionNotice.Text += FormattableString.Invariant(

@@ -137,9 +137,10 @@ internal static class CSharpHlsBuildCoordinator
         private byte[]? semanticPin;
         public string? CaptureSha256 => frozen?.CaptureSha256;
         internal CSharpHlsProjectCaptureHostReceipt? Receipt => frozen?.HostReceipt;
-        internal StudioBridgeCommitMeasurement? PendingCommitMeasurement
+        private (StudioBridgeCommitMeasurement Measurement, CSharpHlsProducerHost.ObservedPin Pin)? pendingCommit;
+        internal (StudioBridgeCommitMeasurement Measurement, CSharpHlsProducerHost.ObservedPin Pin)? PendingCommitMeasurement
         {
-            get { lock (gate) return disposed ? null : pendingLease?.CommitMeasurement; }
+            get { lock (gate) return disposed ? null : pendingCommit; }
         }
 
         internal async Task RetainObservedAsync(CSharpHlsProducerRunPreview approved, CancellationToken token,
@@ -171,6 +172,14 @@ internal static class CSharpHlsBuildCoordinator
                     token.ThrowIfCancellationRequested();
                     if (ticket != generation || !ReferenceEquals(frozen, capture) || disposed)
                         throw new InvalidOperationException("The selected capture changed during HardwareBridge retention.");
+                    // Telemetry cannot veto a durable commit or authorize a publication.
+                    var expectedOperation = approvedPrevious is null
+                        ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace;
+                    pendingCommit = acquired.Pin is { } pin && pin.CaptureSha256 == capture.CaptureSha256 &&
+                        acquired.CommitMeasurement is { RequestSha256: { } request } measurement &&
+                        measurement.Operation == expectedOperation &&
+                        string.Equals(request, approved.RequestSha256, StringComparison.OrdinalIgnoreCase)
+                        ? (measurement, pin) : null;
                     pendingLease = acquired;
                     acquired = null;
                 }
@@ -201,6 +210,7 @@ internal static class CSharpHlsBuildCoordinator
                 }
                 else RestorePredecessor();
                 pendingLease = null;
+                pendingCommit = null;
             }
             // Disposal is deliberately independent of the cancelled operation.
             return release is null ? Task.CompletedTask : Task.Run(release.Dispose);
@@ -288,6 +298,7 @@ internal static class CSharpHlsBuildCoordinator
                 released = lease ?? predecessor;
                 pending = pendingLease;
                 lease = predecessor = pendingLease = null;
+                pendingCommit = null;
                 predecessorCapture = null;
                 predecessorSemanticPin = null;
                 draftPending = false;

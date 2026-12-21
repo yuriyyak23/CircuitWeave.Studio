@@ -125,6 +125,9 @@ public static class StudioHierarchyValidator
             if (node.TryGetProperty("enablePolicy", out JsonElement policy)) AddFact(facts, "Enable policy", policy);
             if (node.TryGetProperty("reset", out JsonElement reset) && reset.ValueKind != JsonValueKind.Null)
             {
+                _ = Text(reset, "signal");
+                _ = EnumName(reset, "kind", "Synchronous", "Asynchronous");
+                _ = EnumName(reset, "polarity", "ActiveHigh", "ActiveLow");
                 AddFact(facts, "Reset signal", reset.GetProperty("signal"));
                 AddFact(facts, "Reset kind", reset.GetProperty("kind"));
                 AddFact(facts, "Reset polarity", reset.GetProperty("polarity"));
@@ -429,7 +432,6 @@ public static class StudioHierarchyValidator
                 RequireNode("module:" + moduleId, StudioGraphNodeKind.Module);
                 RequireName("module:" + moduleId, Text(module, "name"));
                 RequireOrigin("module:" + moduleId, module);
-                AddModuleFacts("module:" + moduleId, module);
                 Dictionary<string, JsonElement> clockDomains = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
                 if (module.TryGetProperty("clockDomains", out JsonElement domains) && domains.ValueKind != JsonValueKind.Null)
                 {
@@ -437,9 +439,12 @@ public static class StudioHierarchyValidator
                     foreach (JsonElement domain in domains.EnumerateArray())
                     {
                         token.ThrowIfCancellationRequested();
+                        _ = EnumName(domain, "edge", "Rising", "Falling");
+                        _ = Optional(domain, "resetName");
                         if (!clockDomains.TryAdd(Text(domain, "name"), domain)) throw Invalid();
                     }
                 }
+                AddModuleFacts("module:" + moduleId, module);
                 Dictionary<string, string> signals = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (JsonElement port in module.GetProperty("ports").EnumerateArray())
                 {

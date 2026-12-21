@@ -14,6 +14,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
 {
     private readonly object _gate = new();
     private Attempt? _pending;
+    private Attempt? _activeClaim;
     private bool _closed;
     private long _approvalOrder;
     private long _lastTransferredOrder;
@@ -37,10 +38,28 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         }
     }
 
-    internal bool CanAuthorizeClaim(long approvalOrder)
+    internal bool TryAuthorizeClaim(Attempt attempt, Guid attemptId, CancellationToken token)
     {
         lock (_gate)
-            return !_closed && IsCurrent(approvalOrder);
+        {
+            if (token.IsCancellationRequested || _closed || _activeClaim is not null ||
+                !ReferenceEquals(attempt.Session, this) || !IsCurrent(attempt.ApprovalOrder) ||
+                attempt.ClaimClosed || attempt.PublicationAttemptId is not null || attemptId == Guid.Empty)
+                return false;
+
+            attempt.PublicationAttemptId = attemptId;
+            _activeClaim = attempt;
+            return true;
+        }
+    }
+
+    internal void ReleaseClaim(Attempt attempt)
+    {
+        lock (_gate)
+        {
+            attempt.ClaimClosed = true;
+            if (ReferenceEquals(_activeClaim, attempt)) _activeClaim = null;
+        }
     }
 
     // Called under _gate. Approval alone never supersedes a running publication.
@@ -62,6 +81,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
     internal sealed class Attempt : IDisposable
     {
         private readonly List<SafeFileHandle> _directories = [];
+        internal readonly CSharpHlsPublicationSession Session;
         internal readonly string StageRoot;
         internal readonly string ApprovalNonce;
         internal readonly long ApprovalOrder;
@@ -69,6 +89,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         internal readonly string PreviewDigest;
         internal string? ProposalSha256;
         internal Guid? PublicationAttemptId;
+        internal bool ClaimClosed;
         // Null means the original attempt observed an absent predecessor.
         internal string? PredecessorManifestSha256;
         private byte[]? _authenticatedResponse;
@@ -104,6 +125,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
 
         internal Attempt(CSharpHlsProducerRunPreview preview, CSharpHlsRunApproval approval)
         {
+            Session = preview.PublicationSession ?? throw new InvalidOperationException("Publication attempt has no session.");
             StageRoot = preview.StageRoot;
             ApprovalNonce = approval.Nonce;
             ApprovalOrder = preview.PublicationApprovalOrder;

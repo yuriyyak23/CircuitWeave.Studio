@@ -1877,6 +1877,7 @@ public static partial class CSharpHlsProducerHost
         bool success = false;
         bool retainUncertainStage = false;
         CSharpHlsPublicationSession.Attempt? pendingAttempt = null;
+        bool liveClaim = false;
         bool publicationInvoked = false;
         bool staleVerifiedResult = false;
         Exception? processCleanupFailure = null;
@@ -2267,14 +2268,8 @@ public static partial class CSharpHlsProducerHost
                 writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray(), deliveryKey: responseKey,
                 publicationClaimChallenge: claimChallenge,
                 authorizePublicationClaim: claimChallenge is null ? null :
-                    attemptId =>
-                    {
-                        if (pendingAttempt is null ||
-                            preview.PublicationSession?.CanAuthorizeClaim(preview.PublicationApprovalOrder) != true)
-                            return false;
-                        pendingAttempt.PublicationAttemptId = attemptId;
-                        return true;
-                    })
+                    attemptId => pendingAttempt is { } attempt &&
+                        attempt.Session.TryAuthorizeClaim(attempt, attemptId, cancellationToken))
                     .ConfigureAwait(false);
                 CheckRuntimeTree();
                 return response;
@@ -2618,7 +2613,10 @@ public static partial class CSharpHlsProducerHost
                 }
             }
             bool willPublish = describe is null && (preview.StopAfter is null || ranking is not null);
-            bool liveClaim = willPublish && preview.Profile.UseLivePublicationClaim && preview.PublicationSession is not null;
+            liveClaim = willPublish && preview.Profile.UseLivePublicationClaim;
+            if (liveClaim && preview.PublicationSession is null)
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.Refused,
+                    "The selected publication transport requires a live publication session.");
             bool streamReceipt = liveClaim && preview.Profile.UseStreamReceipt;
             if (willPublish && preview.Profile.UseDeliveryPipe)
             {
@@ -2719,12 +2717,9 @@ public static partial class CSharpHlsProducerHost
             Guid? authorizedAttemptId = pendingAttempt?.PublicationAttemptId;
             void RequireAuthorizedClaimReceipt()
             {
-                if (process.PublicationClaimAttemptId is { } reportedAttempt && authorizedAttemptId != reportedAttempt)
-                    throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
-                        "Core returned a receipt for a claim that the publication session did not authorize.")
-                    {
-                        PublicationAttemptId = reportedAttempt
-                    };
+                if ((liveClaim || process.PublicationClaimAttemptId is not null) &&
+                    (authorizedAttemptId is null || process.PublicationClaimAttemptId != authorizedAttemptId))
+                    throw new InvalidDataException("Core returned a receipt without the original authorized publication claim.");
             }
 
             async Task<(byte[] Response, string Manifest)> ReadPrivateReceiptAsync(string entry)
@@ -2767,8 +2762,8 @@ public static partial class CSharpHlsProducerHost
                 {
                     PublicationAttemptId = authorizedAttempt
                 };
-            if (pendingAttempt is not null)
-                pendingAttempt.PublicationAttemptId ??= process.PublicationClaimAttemptId;
+            if (process.PublicationClaimAttemptId is not null || liveClaim && process.ExitCode == 0)
+                RequireAuthorizedClaimReceipt();
             int? recoveredLauncherExit = null;
             string? confirmedManifest = null;
             string? originalStdoutPin = null;
@@ -2906,44 +2901,44 @@ public static partial class CSharpHlsProducerHost
                 CSharpHlsMemoryBirInput prefixInput = preview.MemoryBir!;
                 CSharpHlsStageCheckpoint prefixBir = prefixInput.ResumeCheckpoint!;
                 string snapshot = preview.BoundMemorySnapshotSha256!;
-                RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot,
-                    token: cancellationToken, requireBoundSnapshot: true)!;
-                StudioRamSearchPrefixV1 prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
-                    snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
-                    prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule, cancellationToken);
                 TimeSpan approvedBudget = prefixInput.SearchTimeBudget ?? TimeSpan.FromSeconds(300);
                 TimeSpan remaining = approvedBudget - searchElapsed.Elapsed;
                 if (remaining <= TimeSpan.Zero)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
                         "Approved RAM search time expired before interrupted prefix verification.");
-                if (prefix.Rows.Length > 0)
+                using CancellationTokenSource verificationBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                verificationBudget.CancelAfter(remaining);
+                CancellationToken verificationToken = verificationBudget.Token;
+                StudioRamSearchPrefixV1 prefix;
+                try
                 {
-                    using CancellationTokenSource verificationBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    verificationBudget.CancelAfter(remaining);
-                    try
+                    RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot,
+                        token: verificationToken, requireBoundSnapshot: true)!;
+                    prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
+                        snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
+                        prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule, verificationToken);
+                    foreach (StudioRamSearchPrefixRowV1 row in prefix.Rows)
                     {
-                        foreach (StudioRamSearchPrefixRowV1 row in prefix.Rows)
-                        {
-                            verificationBudget.Token.ThrowIfCancellationRequested();
-                            RamLineage lineage = await ReadRamLineageAsync(stageStoreRoot, prefix.BirCheckpointSha256,
-                                row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256,
-                                row.Selection == "dedicated" ? null : row.Selection, 64 * 1024 * 1024,
-                                verificationBudget.Token, expectedBir: prefix.BirSha256,
-                                expectedSemanticSnapshot: snapshot,
-                                identity: prefixIncludesSchedule
-                                    ? new(row.Selection, row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256,
-                                        row.HwirSha256, row.ScheduleSha256, row.RtlSha256)
-                                    : null).ConfigureAwait(false);
-                            RamBirPins checkedBir = InspectRamBir(lineage.BirManifest,
-                                expectedSemanticSnapshotSha256: snapshot, token: verificationBudget.Token, requireBoundSnapshot: true)!;
-                            if (!EqualDigest(checkedBir.BoundarySha256, prefix.BirSha256))
-                                throw new InvalidDataException("Interrupted RAM prefix checkpoint differs from the pinned BIR.");
-                        }
-                        verificationBudget.Token.ThrowIfCancellationRequested();
+                        RamLineage lineage = await ReadRamLineageAsync(stageStoreRoot, prefix.BirCheckpointSha256,
+                            row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256,
+                            row.Selection == "dedicated" ? null : row.Selection, 64 * 1024 * 1024,
+                            verificationToken, expectedBir: prefix.BirSha256,
+                            expectedSemanticSnapshot: snapshot,
+                            identity: prefixIncludesSchedule
+                                ? new(row.Selection, row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256,
+                                    row.HwirSha256, row.ScheduleSha256, row.RtlSha256)
+                                : null).ConfigureAwait(false);
+                        RamBirPins checkedBir = InspectRamBir(lineage.BirManifest,
+                            expectedSemanticSnapshotSha256: snapshot, token: verificationToken, requireBoundSnapshot: true)!;
+                        if (!EqualDigest(checkedBir.BoundarySha256, prefix.BirSha256))
+                            throw new InvalidDataException("Interrupted RAM prefix checkpoint differs from the pinned BIR.");
                     }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && verificationBudget.IsCancellationRequested)
-                    { throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
-                        "Approved RAM search time expired during interrupted prefix checkpoint verification."); }
+                    verificationToken.ThrowIfCancellationRequested();
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && verificationBudget.IsCancellationRequested)
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
+                        "Approved RAM search time expired during interrupted prefix verification.");
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (searchElapsed.Elapsed >= approvedBudget)
@@ -3778,8 +3773,10 @@ public static partial class CSharpHlsProducerHost
             if (pendingAttempt is not null)
             {
                 pendingAttempt.ProposalSha256 = error.ProposedManifestSha256 ?? pendingAttempt.ProposalSha256;
-                pendingAttempt.PublicationAttemptId ??= error.PublicationAttemptId;
-                pendingAttempt.PredecessorManifestSha256 = error.PredecessorManifestSha256;
+                if (!liveClaim)
+                    pendingAttempt.PublicationAttemptId ??= error.PublicationAttemptId;
+                if (pendingAttempt.PublicationAttemptId == error.PublicationAttemptId)
+                    pendingAttempt.PredecessorManifestSha256 = error.PredecessorManifestSha256;
             }
             // Read only the original private workspace. A matching pointer is
             // an observation, since the admitted result envelope is unavailable.
@@ -3787,7 +3784,8 @@ public static partial class CSharpHlsProducerHost
             string status = pointerState == CSharpHlsPublicationPointerState.Absent ? "pointer absent" :
                 observed is null ? "pointer unavailable" : observed == error.ProposedManifestSha256
                 ? $"pointer matches proposal {observed}" : $"pointer differs from proposal · {observed}";
-            Guid? originalAttempt = pendingAttempt?.PublicationAttemptId ?? error.PublicationAttemptId;
+            Guid? originalAttempt = liveClaim ? pendingAttempt?.PublicationAttemptId :
+                pendingAttempt?.PublicationAttemptId ?? error.PublicationAttemptId;
             string correlation = originalAttempt is { } id ? $"attempt {id:N} · " : string.Empty;
             if (error.PublicationAttemptId is not null && error.ProposedManifestSha256 is not null)
                 correlation += $"expected predecessor {error.PredecessorManifestSha256 ?? "absent"} · ";
@@ -3798,7 +3796,7 @@ public static partial class CSharpHlsProducerHost
                 AuthenticatedCommit = pendingAttempt?.AuthenticatedCommit,
                 ProposedManifestSha256 = error.ProposedManifestSha256,
                 PublicationAttemptId = originalAttempt,
-                PredecessorManifestSha256 = error.PredecessorManifestSha256,
+                PredecessorManifestSha256 = originalAttempt == error.PublicationAttemptId ? error.PredecessorManifestSha256 : null,
                 UnconfirmedApprovalNonce = pendingAttempt?.ApprovalNonce,
                 ObservedManifestSha256 = error.ObservedManifestSha256,
                 CurrentManifestSha256 = observed, CurrentPointerState = pointerState
@@ -3848,6 +3846,15 @@ public static partial class CSharpHlsProducerHost
                 { RetainedStages = stages, WritebackScheduleRefusal = hostError.WritebackScheduleRefusal };
         }
         finally
+        {
+            try { await FinishRunAsync().ConfigureAwait(false); }
+            finally
+            {
+                if (pendingAttempt is { } attempt) attempt.Session.ReleaseClaim(attempt);
+            }
+        }
+
+        async Task FinishRunAsync()
         {
             managedCompilation?.Dispose();
             Exception? leaseReleaseFailure = null;

@@ -957,7 +957,7 @@ public static partial class CSharpHlsProducerHost
             (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) group = await WithBridgeAsync(session => expectedAuthority is null || ReferenceEquals(session, expectedAuthority)
                 ? session.OpenPhysical(saved, token)
                 : throw new InvalidOperationException("HB session changed before retention validation."), token).ConfigureAwait(false);
-            bir = group.Bir;
+            // Keep the caller's checkpoint for the byte comparison against this reacquired lineage.
             retained = key => key == pin ? group.Bir.Bytes.ToArray() : key == arch ? group.Architecture : group.Hwir;
         }
         RamLineage lineage;

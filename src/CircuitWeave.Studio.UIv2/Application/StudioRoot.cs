@@ -1002,13 +1002,7 @@ internal sealed class StudioRoot : Component
                 if (token.IsCancellationRequested) return;
                 if (error.PartialRamSearch is { } prefix)
                 {
-                    string rows = string.Join("\n", prefix.Rows.Take(6)
-                        .Select(row => prefix.Schema == StudioRamSearchPrefixV1.ResultSchemaV2
-                            ? $"{row.Selection} · HWIR {row.HwirSha256} · schedule {row.ScheduleSha256 ?? "NotRun"}"
-                            : $"{row.Selection} · HWIR {row.HwirSha256}"));
-                    string detail = $"RAM · {prefix.Status} · {prefix.CompletedSelectionCount}/{prefix.RequestedSelections.Length} selections completed" +
-                        $" · {prefix.Rows.Length} checkpoint candidates verified · publication NotRun";
-                    setMessage(rows.Length == 0 ? detail : $"{detail}\n{rows}");
+                    setMessage(RamArchitecturePresentation.DescribeInterruptedPrefix(prefix));
                     return;
                 }
                 if (error.WritebackScheduleRefusal is { } scheduleRefusal)
