@@ -1797,7 +1797,7 @@ internal static class HardwareSourceExportDialog
             {
                 HostResponse = response,
                 HostResponseSha256 = host.ResponseSha256,
-                HostExitCode = host.ExitCode,
+                HostExitCode = host.RequireResultExitCode(response.Span),
                 CaptureSha256 = capture,
             };
             bool accepted = await OpenCandidateAsync(
@@ -1817,7 +1817,7 @@ internal static class HardwareSourceExportDialog
                 throw new InvalidDataException("Scheduled response differs from the admitted Host receipt.");
             CSharpHlsScheduledPublication binding = new CSharpHlsScheduledPublication(approvedRequest, host.RequestSha256,
                 captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
-                scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
+                scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.RequireResultExitCode(response.Span),
                 response, host.ResponseSha256, host.ManifestSha256);
             string directory = Directory.GetParent(Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
             await WriteReceiptAsync(Path.Combine(directory, "scheduled-host-receipt.json"),
@@ -1844,7 +1844,7 @@ internal static class HardwareSourceExportDialog
                 await ScheduledPublicationReopenStore.SaveAsync(run.PublicationPath, (stream, token) =>
                     CSharpHlsScheduledReopen.WriteAsync(stream, approvedRequest, host.RequestSha256,
                         captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
-                        scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
+                        scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.RequireResultExitCode(response.Span),
                         response, host.ResponseSha256, host.ManifestSha256, token),
                     CancellationToken.None);
                 status.Text = "Scheduled candidate opened in the design catalog and saved for reopening.";

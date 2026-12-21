@@ -1066,9 +1066,11 @@ public static partial class CSharpHlsProducerHost
         {
             JsonElement host = catalogDocument.RootElement.GetProperty("Receipt");
             bool hasDelivery = host.TryGetProperty("Delivery", out JsonElement delivery);
-            if (hasDelivery != (record.Receipt.Schema is RecoveredReceiptSchema or PrefixReceiptSchema) ||
+            bool recoveredExit = record.Receipt.Schema == RecoveredExitReceiptSchema;
+            if (hasDelivery != (record.Receipt.Schema is RecoveredReceiptSchema or PrefixReceiptSchema or RecoveredExitReceiptSchema) ||
                 hasDelivery && (delivery.ValueKind != JsonValueKind.Object ||
-                    delivery.TryGetProperty("StdoutPrefixBytes", out _) != (record.Receipt.Schema == PrefixReceiptSchema)) ||
+                    delivery.TryGetProperty("StdoutPrefixBytes", out _) != (record.Receipt.Schema == PrefixReceiptSchema || recoveredExit) ||
+                    delivery.TryGetProperty("ProcessOutputTruncated", out _) != recoveredExit) ||
                 host.TryGetProperty("ResponseSha256", out _))
                 throw new InvalidDataException("RAM host receipt has inconsistent delivery fields.");
             if (record.Schema == RamCatalogSchema && catalogDocument.RootElement.TryGetProperty("NonRankedComparisonV1", out _))

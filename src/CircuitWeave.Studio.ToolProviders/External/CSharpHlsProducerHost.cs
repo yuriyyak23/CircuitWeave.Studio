@@ -429,6 +429,9 @@ public sealed record CSharpHlsResponseDelivery(string Channel, string Challenge,
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? StdoutPrefixBytes { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ProcessOutputTruncated { get; init; }
 }
 
 public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, string RequestSha256,
@@ -449,14 +452,22 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
     [System.Text.Json.Serialization.JsonIgnore]
     public string ResponseSha256 => Delivery?.ResponseSha256 ?? StandardOutputSha256;
 
+    // Only the verified host receipt authorizes interpreting its Core completion
+    // envelope as a successful result. ExitCode always preserves the launcher exit.
+    public int RequireResultExitCode(ReadOnlySpan<byte> response) =>
+        MatchesResponse(response) ? 0 : throw new InvalidDataException("Core response differs from the admitted Host receipt.");
+
     public bool MatchesResponse(ReadOnlySpan<byte> response)
     {
-        if (response.IsEmpty || response.Length > 8 * 1024 * 1024 || ExitCode != 0) return false;
+        bool recoveredExit = Schema == CSharpHlsProducerHost.RecoveredExitReceiptSchema;
+        if (response.IsEmpty || response.Length > 8 * 1024 * 1024 ||
+            (recoveredExit ? !CSharpHlsProducerHost.IsRecoverableProcessExit(ExitCode) : ExitCode != 0) ||
+            !recoveredExit && Delivery?.ProcessOutputTruncated is not null) return false;
         string digest = Convert.ToHexStringLower(SHA256.HashData(response));
         if (Schema == CSharpHlsProducerHost.HostReceiptSchema)
             return Delivery is null && digest.Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase);
         bool partial = Schema == CSharpHlsProducerHost.PrefixReceiptSchema;
-        if ((!partial && Schema != CSharpHlsProducerHost.RecoveredReceiptSchema) ||
+        if ((!recoveredExit && !partial && Schema != CSharpHlsProducerHost.RecoveredReceiptSchema) ||
             Delivery is not { Challenge: { Length: 64 } challenge } delivery ||
             !challenge.All(char.IsAsciiHexDigitLower) || digest != delivery.ResponseSha256 ||
             RequestSha256 is not { Length: 64 } || !RequestSha256.All(char.IsAsciiHexDigit) ||
@@ -465,6 +476,11 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
         string empty = Convert.ToHexString(SHA256.HashData(ReadOnlySpan<byte>.Empty));
         string header = $"CW-COMMITTED/1 {challenge} {RequestSha256.ToLowerInvariant()} {ManifestSha256.ToLowerInvariant()} {digest}\n";
         if (response.Length + header.Length > CSharpHlsProducerHost.MaximumOutputBytesPerStream) return false;
+        if (recoveredExit)
+            return delivery.Channel == "private-file/v2" && delivery.ProcessOutputTruncated == false &&
+                delivery.StdoutPrefixBytes is int captured && captured >= 0 && captured <= response.Length &&
+                empty.Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase) &&
+                Convert.ToHexString(SHA256.HashData(response[..captured])).Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase);
         if (partial)
             return delivery.Channel == "private-file/v2" && delivery.StdoutPrefixBytes is int count &&
                 count > 0 && count < response.Length && response[count - 1] != (byte)'\n' &&
@@ -779,6 +795,11 @@ public static partial class CSharpHlsProducerHost
     public const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
     public const string RecoveredReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v6";
     public const string PrefixReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v7";
+    public const string RecoveredExitReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v8";
+
+    // Refusal (2), shell/launcher failure and timeout/termination codes do not
+    // qualify. The private frame must still attest a committed Core outcome.
+    internal static bool IsRecoverableProcessExit(int exitCode) => exitCode is > 0 and < 124 and not 2;
     private const string LoaderRelative = "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
     private const string LibraryRelative = "usr/lib/x86_64-linux-gnu";
     internal const string Entrypoint = "CircuitWeave.Cli";
@@ -2664,6 +2685,7 @@ public static partial class CSharpHlsProducerHost
             }
             // Freeze the runner's response before classification or hashing.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
+            int? recoveredLauncherExit = null;
             string? confirmedManifest = null;
             string? originalStdoutPin = null;
             int? stdoutPrefixBytes = null;
@@ -2693,6 +2715,9 @@ public static partial class CSharpHlsProducerHost
                         : await deliveryKey!.ClaimAsync(recoveryRoot, deliveryChallenge, requestSha,
                             cancellationToken).ConfigureAwait(false);
                     confirmedManifest = recovered.Manifest;
+                    if (!legacy)
+                        pendingAttempt?.HoldAuthenticatedResponse(recovered.Response, requestSha, recovered.Manifest,
+                            process.ExitCode, process.OutputTruncated);
                     if (!incomplete)
                     {
                         if (!recovered.Response.AsSpan().SequenceEqual(process.StandardOutput))
@@ -2708,14 +2733,10 @@ public static partial class CSharpHlsProducerHost
                         originalStdoutPin = process.CapturedStdoutSha256;
                         process = process with { StandardOutput = recovered.Response };
                     }
-                    if (!legacy)
-                        pendingAttempt?.HoldAuthenticatedResponse(recovered.Response, requestSha, recovered.Manifest,
-                            process.ExitCode, process.OutputTruncated);
                 }
             }
-            // The live private frame can survive an abnormal process result.
-            // Retain its exact authenticated bytes for the original session, without
-            // changing the process outcome or admitting a workspace.
+            // The private frame establishes the Core outcome. The launcher
+            // outcome and captured streams still determine eligibility for admission.
             if (pendingAttempt is not null && deliveryKey is not null && deliveryChallenge is not null &&
                 !process.StartedAndRunning && (process.ExitCode != 0 || process.OutputTruncated) &&
                 !cancellationToken.IsCancellationRequested)
@@ -2725,11 +2746,22 @@ public static partial class CSharpHlsProducerHost
                 {
                     (byte[] Response, string Manifest) recovered = await deliveryKey.ClaimAsync(
                         recoveryRoot, deliveryChallenge, requestSha, cancellationToken).ConfigureAwait(false);
-                    if (!recovered.Response.AsSpan().StartsWith(process.StandardOutput))
-                        throw new InvalidDataException("Captured stdout conflicts with the authenticated Core response.");
                     pendingAttempt.HoldAuthenticatedResponse(recovered.Response, requestSha, recovered.Manifest,
                         process.ExitCode, process.OutputTruncated);
-                    throw new InvalidDataException("The authenticated Core result is retained; the process outcome prevents admission.");
+                    if (!recovered.Response.AsSpan().StartsWith(process.StandardOutput))
+                        throw new InvalidDataException("Captured stdout conflicts with the authenticated Core response.");
+                    if (process.OutputTruncated || process.StandardError.Length != 0 ||
+                        !IsRecoverableProcessExit(process.ExitCode))
+                        throw new InvalidDataException("The authenticated Core result is retained; the process outcome prevents admission.");
+
+                    recoveredLauncherExit = process.ExitCode;
+                    confirmedManifest = recovered.Manifest;
+                    originalStdoutPin = process.CapturedStdoutSha256;
+                    stdoutPrefixBytes = process.StandardOutput.Length;
+                    recoveryChannel = "private-file/v2";
+                    // Existing result readers consume the authenticated Core result.
+                    // Preserve the launcher exit separately in the host receipt.
+                    process = process with { ExitCode = 0, StandardOutput = recovered.Response };
                 }
             }
             deliveryKey?.Dispose(); // No later admission or refusal handling needs the pipe secret.
@@ -3546,13 +3578,14 @@ public static partial class CSharpHlsProducerHost
             string systemIdentity = preview.SystemIdentitySha256;
             CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
                 new CSharpHlsHostOutputFile(file.RelativePath, file.Bytes, file.Sha256)).ToArray();
-            string receiptSchema = recoveryChannel is null ? HostReceiptSchema :
+            string receiptSchema = recoveredLauncherExit.HasValue ? RecoveredExitReceiptSchema :
+                recoveryChannel is null ? HostReceiptSchema :
                 stdoutPrefixBytes is null ? RecoveredReceiptSchema : PrefixReceiptSchema;
             CSharpHlsHostReceipt hostReceipt = new(receiptSchema,
                 approval.Nonce, preview.RequestSha256,
                 producerIdentity, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256, systemIdentity,
                 preview.FirtoolRuntimeIdentitySha256, preview.Profile.FirtoolSha256,
-                preview.Boundary, process.ExitCode, originalStdoutPin ?? stdoutSha256,
+                preview.Boundary, recoveredLauncherExit ?? process.ExitCode, originalStdoutPin ?? stdoutSha256,
                 process.CapturedStderrSha256, manifest.Sha256, Array.AsReadOnly(hostFiles),
                 preview.ProjectCaptureReceiptSha256, preview.ProjectCaptureReceipt,
                 preview.GeneratorRouteReceiptSha256, preview.GeneratorRouteReceipt,
@@ -3560,7 +3593,7 @@ public static partial class CSharpHlsProducerHost
             {
                 Delivery = recoveryChannel is null ? null :
                     new(recoveryChannel, deliveryChallenge!, stdoutSha256.ToLowerInvariant())
-                    { StdoutPrefixBytes = stdoutPrefixBytes }
+                    { StdoutPrefixBytes = stdoutPrefixBytes, ProcessOutputTruncated = recoveredLauncherExit.HasValue ? false : null }
             };
             // Transfer only a private snapshot of the exact validated transport.
             byte[] admittedResponse = process.StandardOutput.ToArray();
