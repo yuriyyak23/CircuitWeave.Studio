@@ -1250,6 +1250,14 @@ internal static class HardwareSourceExportDialog
         void ShowError(Exception ex)
         {
             results.Items.Clear();
+            if (ex is StudioRunPolicyRouteRefusedException preflight)
+            {
+                string detail = preflight.Message;
+                diagnosticLines.Add(detail);
+                results.Items.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                status.Text = "C# HLS policy preflight refused.";
+                return;
+            }
             if (ex is BridgeRetentionException bridgeError &&
                 (bridgeError.Status == BridgeRetentionStatus.CommitUnknown || bridgeError.UncertainAdvance is not null))
             {
@@ -1787,11 +1795,11 @@ internal static class HardwareSourceExportDialog
                         current is { Generation: { } generation, LedgerSha256: { } ledger } &&
                         pendingCommit is { } pending && CSharpHlsProducerHost.ObservedPin.SameRevision(pending.Pin, current) &&
                         pending.Measurement is { Outcome: StudioBridgeCommitOutcome.Committed, LeaseDelivered: true,
-                            Operation: { } operation, RequestSha256: { } request } commitMeasurement &&
+                            Operation: { } operation, RequestSha256: { } request, Origin: { } origin } commitMeasurement &&
                         commitMeasurement.ConfirmedGeneration == generation &&
                         commitMeasurement.ConfirmedLedgerSha256 == ledger)
                         retentionNotice.Text += FormattableString.Invariant(
-                            $"\nMeasured HB {operation} commit and lease delivery · {commitMeasurement.Elapsed.TotalMilliseconds:F3} ms · request {request}");
+                            $"\nMeasured HB {operation} commit and lease delivery · {commitMeasurement.Elapsed.TotalMilliseconds:F3} ms · request {request}\nCorrelation ID {origin.CorrelationId:D}");
                     operationHistory.Add(retentionNotice.Text);
                 }
             }

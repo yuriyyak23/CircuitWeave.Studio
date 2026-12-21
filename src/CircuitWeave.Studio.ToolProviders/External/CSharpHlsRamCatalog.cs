@@ -611,11 +611,13 @@ public static partial class CSharpHlsProducerHost
     {
         if (variant.BridgePin is not null)
         {
-            CSharpHlsStageCheckpoint authoritative = await ReacquireRamVariantAsync(variant, token).ConfigureAwait(false);
+            recordPath = SafeToolPaths.RequireCanonicalAbsolute(recordPath);
             byte[] request = await ReadRamCatalogFileAsync(Path.Combine(Path.GetDirectoryName(recordPath)!, "request.json"),
                 MaximumRequestBytes, token).ConfigureAwait(false);
             if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(request)), variant.Result.RequestSha256))
-                throw new InvalidDataException("Saved request changed during reacquisition.");
+                throw new InvalidDataException("Saved request differs from the publication receipt.");
+            await CheckRamRecordAsync(recordPath, variant.RecordSha256, token).ConfigureAwait(false);
+            CSharpHlsStageCheckpoint authoritative = await ReacquireRamVariantAsync(variant, token).ConfigureAwait(false);
             await CheckRamRecordAsync(recordPath, variant.RecordSha256, token).ConfigureAwait(false);
             return (request, authoritative with
                 { SavedRamOrigin = (variant.Result.RequestSha256, variant.Result.CoreSnapshotSha256) });

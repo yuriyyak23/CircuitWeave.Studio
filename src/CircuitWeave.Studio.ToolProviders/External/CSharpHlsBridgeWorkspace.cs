@@ -129,11 +129,17 @@ public readonly record struct StudioBridgeCommitMeasurements(long Committed, lon
 public enum StudioBridgeCommitOutcome { Committed, StaleOrRefused, Canceled, CommitUnknown, Failed }
 public enum StudioBridgeCommitOperation { Retain, Replace }
 
+public sealed record StudioBridgeCommitOrigin(Guid CorrelationId, string ProjectId, string CaptureSha256,
+    CSharpHlsProducerHost.ObservedPin? ReviewedPin, string ProducerIdentitySha256, string ProducerImageSha256,
+    string ProducerSourceSnapshotSha256, string SystemRuntimeIdentitySha256, string FirtoolRuntimeIdentitySha256);
+
 public sealed record StudioBridgeCommitMeasurement(string? RequestSha256, StudioBridgeCommitOutcome Outcome,
     TimeSpan Elapsed, long? ConfirmedGeneration, string? ConfirmedLedgerSha256)
 {
     public bool? LeaseDelivered { get; init; }
     public StudioBridgeCommitOperation? Operation { get; init; }
+    public StudioBridgeCommitOrigin? Origin { get; init; }
+    public CSharpHlsProducerHost.ObservedPin? ConfirmedPin { get; init; }
 }
 
 internal interface IBridgeVariantSession
@@ -156,6 +162,10 @@ internal interface IBridgeVariantSession
     CSharpHlsProducerHost.ObservedLease ReplaceObserved(CSharpHlsProjectCaptureRun capture, string requestSha256,
         CSharpHlsProducerHost.ObservedPin previous, CancellationToken token) =>
         throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Conditional project replacement unavailable.");
+    CSharpHlsProducerHost.ObservedLease CommitObservedWithOrigin(CSharpHlsProjectCaptureRun capture, string requestSha256,
+        StudioBridgeCommitOrigin origin, CancellationToken token) => origin.ReviewedPin is { } previous
+            ? ReplaceObserved(capture, requestSha256, previous, token)
+            : RetainObserved(capture, requestSha256, token);
     CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token);
     CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token, bool deferClaim) =>
         Retain(saved, token);
@@ -378,15 +388,19 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProducerRunPreview approved, ObservedPin? previous, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (ObservedProjectId is null || approved.ProjectCaptureReceipt != capture.HostReceipt ||
+        IBridgeVariantSession authority = RequireBridge();
+        if (authority.ObservedProjectId is not { } projectId || approved.ProjectCaptureReceipt != capture.HostReceipt ||
             capture.CaptureBytes.LongLength != capture.HostReceipt.CaptureBytes || capture.CaptureBytes.Length == 0 ||
             capture.CaptureSha256 != capture.HostReceipt.CaptureSha256)
             throw new BridgeRetentionException(BridgeStatus, "No approved graph observations for this capture.");
         CSharpHlsProjectCaptureRun frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
         string request = approved.RequestSha256.ToLowerInvariant();
-        return WithBridgeAsync(session => previous is null
-            ? session.RetainObserved(frozen, request, token)
-            : session.ReplaceObserved(frozen, request, previous, token), token);
+        var origin = new StudioBridgeCommitOrigin(Guid.NewGuid(), projectId, frozen.CaptureSha256, previous,
+            approved.ProducerIdentitySha256, approved.ProducerImageSha256, approved.ProducerSourceSnapshotSha256,
+            approved.SystemIdentitySha256, approved.FirtoolRuntimeIdentitySha256);
+        return WithBridgeAsync(session => ReferenceEquals(session, authority)
+            ? session.CommitObservedWithOrigin(frozen, request, origin, token)
+            : throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "HB session changed before retention."), token);
     }
 
     public static Task<CSharpHlsStageCheckpoint> ReacquireRamVariantAsync(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
@@ -698,8 +712,12 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             return CommitObserved(capture, requestSha256, previous, token);
         }
 
+        public CSharpHlsProducerHost.ObservedLease CommitObservedWithOrigin(CSharpHlsProjectCaptureRun capture, string requestSha256,
+            StudioBridgeCommitOrigin origin, CancellationToken token) =>
+            CommitObserved(capture, requestSha256, origin.ReviewedPin, token, origin);
+
         private CSharpHlsProducerHost.ObservedLease CommitObserved(CSharpHlsProjectCaptureRun capture, string requestSha256,
-            CSharpHlsProducerHost.ObservedPin? reviewed, CancellationToken token)
+            CSharpHlsProducerHost.ObservedPin? reviewed, CancellationToken token, StudioBridgeCommitOrigin? origin = null)
         {
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             var outcome = StudioBridgeCommitOutcome.Failed;
@@ -762,7 +780,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     System.Diagnostics.Stopwatch.GetElapsedTime(start, end), confirmedResult?.Generation, confirmedResult?.LedgerSha256)
                     {
                         LeaseDelivered = confirmedResult is null ? null : delivered,
-                        Operation = reviewed is null ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace
+                        Operation = reviewed is null ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace,
+                        Origin = origin,
+                        ConfirmedPin = confirmedResult
                     };
                 if (deliveredLease is not null) deliveredLease.CommitMeasurement = measurement;
                 Volatile.Write(ref latestCommitMeasurement, measurement);

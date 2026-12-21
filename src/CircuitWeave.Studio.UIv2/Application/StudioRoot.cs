@@ -957,10 +957,9 @@ internal sealed class StudioRoot : Component
             }
             catch (StudioRunPolicyRouteRefusedException error)
             {
-                if (!token.IsCancellationRequested && CanUseCurrentPublication())
-                    setMessage((error.Status == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable
-                        ? "CWHLS2010 · policy preflight blocked" : "Invalid requested policy") +
-                        " · effectiveMode=null · publication NotRun · " + error.Message);
+                if (!token.IsCancellationRequested && _gates.Load.Owns(producerTicket) &&
+                    CanUseCurrentPublication() && ReferenceEquals(_ramPublicationLifetime, operationLifetime))
+                    setMessage(error.Message);
             }
             catch (CSharpHlsHostException error)
             {
@@ -3392,9 +3391,19 @@ internal sealed class StudioRoot : Component
                 {
                     rootLease = await PublicationCommitLease.AcquireAsync(current, selectionToken);
                 }
-                catch (Exception) when (!selectionToken.IsCancellationRequested && _gates.Load.IsCurrent(ticket) && DocumentsCurrent())
+                catch (OperationCanceledException) when (selectionToken.IsCancellationRequested)
                 {
-                    if (_acceptedWorkspace.TryMarkStale(renderedWorkspace.Identity) is { } staleWorkspace)
+                    throw;
+                }
+                catch (Exception ex) when (DocumentsCurrent() && _gates.Load.Owns(ticket))
+                {
+                    // Preserve an observed revalidation failure even when cancellation
+                    // arrives before UI delivery, just as on ordinary workspace open.
+                    WorkspaceLoadResult outcome = WorkspaceLoadResult.Refused(
+                        ex.Message, current.ProjectPath).AtDelivery(true, selectionToken);
+                    AcceptedWorkspaceState before = _acceptedWorkspace;
+                    if (before.TryRetainAfterUnprepared(renderedWorkspace.Identity, _gates.Load, ticket, outcome)
+                        is { } staleWorkspace && !ReferenceEquals(before, staleWorkspace))
                     {
                         PublishAccepted(staleWorkspace);
                         RetirePublicationContext(replaced: false);

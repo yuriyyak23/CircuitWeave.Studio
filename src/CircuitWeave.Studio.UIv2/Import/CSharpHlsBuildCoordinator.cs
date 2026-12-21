@@ -177,6 +177,10 @@ internal static class CSharpHlsBuildCoordinator
                         ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace;
                     pendingCommit = acquired.Pin is { } pin && pin.CaptureSha256 == capture.CaptureSha256 &&
                         acquired.CommitMeasurement is { RequestSha256: { } request } measurement &&
+                        measurement.Origin is { } origin && origin.CorrelationId != Guid.Empty &&
+                        origin.ProjectId == pin.ProjectId && origin.CaptureSha256 == pin.CaptureSha256 &&
+                        ReferenceEquals(origin.ReviewedPin, approvedPrevious) &&
+                        CSharpHlsProducerHost.ObservedPin.SameRevision(measurement.ConfirmedPin, pin) &&
                         measurement.Operation == expectedOperation &&
                         string.Equals(request, approved.RequestSha256, StringComparison.OrdinalIgnoreCase)
                         ? (measurement, pin) : null;

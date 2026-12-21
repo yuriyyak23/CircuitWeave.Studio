@@ -111,12 +111,13 @@ public static class CSharpHlsRunPolicyCompatibility
         appliedRun = null;
         ArgumentNullException.ThrowIfNull(pins);
         if (bytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes ||
-            !TryReadRequestBoundPair(sessionBytes, resultBytes, pins.Mode, requestPins, out StudioRunPolicyPair? pair, out _) ||
-            pair is null || requestPins.RequestSha256 != pins.RequestSha256 ||
-            pair.Session.SnapshotSha256 != pins.SnapshotSha256 || pair.Session.RunId != pins.RunId ||
-            pair.Session.ProducerId != pins.ProducerId || pair.Session.SemanticProfile != pins.SemanticProfile ||
-            pair.SessionBytesSha256 != pins.SessionSha256 || pair.ResultBytesSha256 != pins.ResultSha256 ||
-            pair.ReportedMode != pins.Mode || !MatchesAppliedDecision(pair, pins.PolicySha256))
+            sessionBytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes ||
+            resultBytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes ||
+            !TryGetExpectedSession(pins.Mode, requestPins, out StudioCSharpHlsRunPolicySession? expected) ||
+            expected is null || requestPins.RequestSha256 != pins.RequestSha256 ||
+            expected.SnapshotSha256 != pins.SnapshotSha256 || expected.RunId != pins.RunId ||
+            expected.ProducerId != pins.ProducerId || expected.SemanticProfile != pins.SemanticProfile ||
+            requestPins.SessionBytesSha256 != pins.SessionSha256)
             return false;
         try
         {
@@ -152,6 +153,10 @@ public static class CSharpHlsRunPolicyCompatibility
                 !Pin("designSetSha256", pins.DesignSetSha256) ||
                 !OptionalPin("sessionLockSha256", pins.SessionLockSha256, pins.Mode != StudioCSharpHlsValidationMode.Prototype) ||
                 !OptionalPin("independentDecisionSha256", pins.IndependentDecisionSha256, pins.Mode == StudioCSharpHlsValidationMode.Qualification))
+                return false;
+            if (!TryReadRequestBoundPair(sessionBytes, resultBytes, pins.Mode, requestPins, out StudioRunPolicyPair? pair, out _) ||
+                pair is null || pair.ResultBytesSha256 != pins.ResultSha256 ||
+                pair.ReportedMode != pins.Mode || !MatchesAppliedDecision(pair, pins.PolicySha256))
                 return false;
             appliedRun = new(pins.RunId, pins.ProducerId, pins.SemanticProfile, pins.Mode, pins.RequestSha256,
                 pins.SnapshotSha256, pins.SessionSha256, pins.PolicySha256, pins.IsolationReceiptSha256,
