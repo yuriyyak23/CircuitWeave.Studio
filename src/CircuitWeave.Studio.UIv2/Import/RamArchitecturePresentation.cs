@@ -93,9 +93,15 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             ? DescribeSearchV3(report, run.VerifiedComparison, run.ComparisonIncompleteReason)
             : DescribeSearch(run);
         if (run.FoldedSearch is not { } folded) return baseline;
+        return baseline + "\n" + DescribeFoldedProgress(folded);
+    }
+
+    public static string DescribeFoldedProgress(StudioRamFoldedSearchV1 folded)
+    {
         string coverage = folded.IsPartial ? $" · {folded.Status} ({folded.CompletedCount}/{folded.TotalCount} reviewed)" : "";
-        return baseline + $"\nFolded RAM alternatives{coverage} · reported Core candidates · baseline constraints apply to parent checkpoints · publication and independent verification NotRun\n" +
-            string.Join("\n", folded.Alternatives.Select(DescribeFoldedAlternative));
+        string alternatives = string.Join("\n", folded.Alternatives.Select(DescribeFoldedAlternative));
+        return $"Folded RAM alternatives{coverage} · reported Core candidates · Publication NotRun · Verification NotRun" +
+            (alternatives.Length == 0 ? "\nNo folded alternatives were reported." : "\n" + alternatives);
     }
 
     public static string DescribeFoldedAlternative(StudioRamFoldedAlternativeV1 row)

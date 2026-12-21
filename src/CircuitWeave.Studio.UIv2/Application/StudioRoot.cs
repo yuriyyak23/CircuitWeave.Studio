@@ -765,7 +765,7 @@ internal sealed class StudioRoot : Component
                             HardwareSourceExportDialog.DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, token, async () =>
                             {
                                 ClearStop();
-                                if (!CanUseCurrentPublication()) return null;
+                                if (cooperativeStop.IsCancellationRequested || !CanUseCurrentPublication()) return null;
                                 if (report.BirSha256 != saved.Architecture.RamBirSha256 ||
                                     report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
                                     throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
@@ -785,10 +785,25 @@ internal sealed class StudioRoot : Component
                     if (exploration is not null && (exploration.BirSha256 != saved.Architecture.RamBirSha256 ||
                         exploration.SnapshotSha256 != saved.Architecture.SnapshotSha256))
                         throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
+                    if (exploration?.FoldedSearch is { } foldedProgress &&
+                        (foldedProgress.IsPartial || cooperativeStop.IsCancellationRequested))
+                    {
+                        setMessage($"Folded RAM · {foldedProgress.Status} · {foldedProgress.CompletedCount}/{foldedProgress.TotalCount} alternatives · Publication NotRun");
+                        var progressDialog = new ContentDialog
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Folded RAM search progress",
+                            Content = new TextBox { Text = RamArchitecturePresentation.DescribeFoldedProgress(foldedProgress),
+                                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360 },
+                            CloseButtonText = "Close"
+                        };
+                        using var closeProgress = token.Register(() => dispatcher.TryEnqueue(() => progressDialog.Hide()));
+                        await progressDialog.ShowAsync();
+                        return;
+                    }
                     if (exploration?.SelectedPlan is not { } plan)
                     {
-                        setMessage(exploration is null ? "RAM search cancelled." : exploration.FoldedSearch is { IsPartial: true } partial
-                            ? $"Folded RAM · {partial.Status} · {partial.CompletedCount}/{partial.TotalCount} alternatives · Publication NotRun"
+                        setMessage(exploration is null ? "RAM search cancelled."
                             : $"HWIR · {exploration.SearchStatus} · no selection · publication NotRun");
                         return;
                     }

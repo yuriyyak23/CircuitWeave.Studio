@@ -63,7 +63,7 @@ public sealed record OpenRoadWslPhysicalResult(ToolRunStatus Status, string Mess
 /// <summary>One explicit Yosys-to-OpenROAD experimental placement/routing run from exact accepted RTL bytes.</summary>
 public sealed class OpenRoadWslPhysicalRun
 {
-    public const int MaximumCollateralBytes = 32 * 1024 * 1024;
+    public const int MaximumCollateralBytes = OpenRoadWslRuntimeSnapshot.MaximumCollateralBytes;
     public const int MaximumInputBytes = 1024 * 1024;
     public const int MaximumExecutionRecipeInputBytes = 16 * 1024;
     private const int MaximumCapturedBytes = 1024 * 1024;

@@ -16,6 +16,7 @@ public sealed class OpenRoadWslRuntimeSnapshot
     private const string ExpectedTechnologyLefSha256 = "8E99B4E8B016DB0713029EBCAE6B2CC2AEDD9C2C49682E2F23521DD0B1A2085E";
     private const string ExpectedCellLefSha256 = "44180AAA0068B1FCB0789F128B090304C01AD48F511D3F7AFA66C90B3E176EC5";
     public const int MaximumManifestBytes = 1024 * 1024;
+    internal const int MaximumCollateralBytes = 32 * 1024 * 1024;
     public const int MaximumFileCount = 512;
     public const long MaximumFileBytes = 128L * 1024 * 1024;
     public const long MaximumTotalBytes = 512L * 1024 * 1024;
@@ -147,6 +148,8 @@ public sealed class OpenRoadWslRuntimeSnapshot
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length is < 1 or > MaximumCollateralBytes)
+            throw new InvalidDataException("OpenROAD technology collateral is empty or exceeds its size limit.");
         byte[] digest = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
         if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(expected)))
             throw new InvalidDataException("STALE: pinned OpenROAD technology collateral changed.");
