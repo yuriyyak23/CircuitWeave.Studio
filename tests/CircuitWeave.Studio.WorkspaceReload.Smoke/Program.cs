@@ -220,6 +220,22 @@ try
     Console.WriteLine($"S03 synthetic loader sample: {loaderTimer.Elapsed.TotalMilliseconds:F1} ms; includes four Yosys JSON candidates, one above the 2 MiB preview cap; not GUI latency.");
     Check(imported.Success && imported.Value is not null, "original import remains valid");
     var firstSession = imported.Value!;
+    var manifestBytesForPin = await File.ReadAllBytesAsync(manifestPath);
+    string exactManifestPin = Convert.ToHexStringLower(SHA256.HashData(manifestBytesForPin));
+    int pinnedCallbackCount = 0;
+    var pinnedLoader = new StudioWorkspaceLoader((_, _) =>
+    {
+        Interlocked.Increment(ref pinnedCallbackCount);
+        return Task.CompletedTask;
+    });
+    var wrongManifestPin = await pinnedLoader.OpenPinnedAsync(manifestPath, new string('0', 64));
+    Check(!wrongManifestPin.Success && pinnedCallbackCount == 0,
+        "pinned import refuses a manifest mismatch before callback or artifact admission");
+    var exactManifestImport = await pinnedLoader.OpenPinnedAsync(manifestPath, exactManifestPin);
+    Check(exactManifestImport.Success && exactManifestImport.Value?.Project.ProjectId == firstSession.Project.ProjectId &&
+          pinnedCallbackCount == 1 && string.Equals(exactManifestImport.Value.ProjectManifestSha256,
+              exactManifestPin, StringComparison.OrdinalIgnoreCase),
+        "exact manifest pin admits the same fixture after the callback");
     Check(firstSession.Project.ProjectId == "first" &&
           firstSession.ProjectPath == manifestPath &&
           firstSession.Artifacts.All(a => a.HasDeclaredDigest) &&

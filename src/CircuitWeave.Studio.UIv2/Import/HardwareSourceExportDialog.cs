@@ -23,6 +23,34 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
+    internal static string DescribeBridgeRetentionFailure(BridgeRetentionException error)
+    {
+        if (error.UncertainAdvance is not { } advance) return error.Message;
+        string observed = advance.ObservedGeneration is { } generation && advance.ObservedLedgerSha256 is { } ledger
+            ? $"Observed generation {generation} · ledger {ledger}" : "Observed revision unavailable";
+        return $"{error.Message}\nProposed generation {advance.ProposedGeneration} · ledger {advance.ProposedLedgerSha256}\n{observed}";
+    }
+
+    internal static string FormatMeasurementComparison(
+        RamTargetReviewV1 leftReview, RamTargetReviewV1 rightReview, string? contextPin)
+    {
+        var common = leftReview.Compare(rightReview, contextPin);
+        var rows = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var metric in common)
+            rows.Add(metric.Name, $"{metric.Left} / {metric.Right} {metric.Unit}");
+        foreach (var metric in leftReview.Measurements)
+        {
+            if (!rows.ContainsKey(metric.Name))
+                rows.Add(metric.Name, $"{metric.Value} {metric.Unit} / EvidenceUnavailable");
+        }
+        foreach (var metric in rightReview.Measurements)
+        {
+            if (!rows.ContainsKey(metric.Name))
+                rows.Add(metric.Name, $"EvidenceUnavailable / {metric.Value} {metric.Unit}");
+        }
+        return string.Join("\n", rows.Select(row => $"{row.Key} · {row.Value}"));
+    }
+
     internal static async Task InspectRamTargetAsync(Window owner, StudioRamTargetSubject subject, StudioRamCandidateReviewPin candidate,
         Func<bool> current, CancellationToken token,
         Func<Task<(StudioRamTargetSubject Subject, StudioRamCandidateReviewPin Pin)?>>? chooseComparison = null)
@@ -148,13 +176,12 @@ internal static class HardwareSourceExportDialog
             }) != ContentDialogResult.Primary || !Current()) return;
             context = ReadPin(pin.Text);
         }
-        var metrics = review.Compare(other, context);
         string comparison = $"{review.Subject.Physical.Selection} → {other.Subject.Physical.Selection}\n" +
             $"Target {review.Target} · producer {review.Producer}\n" +
             $"First review {review.ReviewSha256} · target constraints {review.TargetConstraintsSha256}\n" +
             $"Second review {other.ReviewSha256} · target constraints {other.TargetConstraintsSha256}\n" +
             (context is null ? "" : $"Measurement context {context}\n") +
-            string.Join("\n", metrics.Select(metric => $"{metric.Name} · {metric.Left} / {metric.Right} {metric.Unit}"));
+            FormatMeasurementComparison(review, other, context);
         await ShowAsync(new ContentDialog
         {
             XamlRoot = root, Title = "Compare RAM observations · diagnostic only",
@@ -1205,11 +1232,10 @@ internal static class HardwareSourceExportDialog
         void ShowError(Exception ex)
         {
             results.Items.Clear();
-            if (ex is BridgeRetentionException { UncertainAdvance: { } advance } bridgeError)
+            if (ex is BridgeRetentionException bridgeError &&
+                (bridgeError.Status == BridgeRetentionStatus.CommitUnknown || bridgeError.UncertainAdvance is not null))
             {
-                string observed = advance.ObservedGeneration is { } generation && advance.ObservedLedgerSha256 is { } ledger
-                    ? $"Observed generation {generation} · ledger {ledger}" : "Observed revision unavailable";
-                string details = $"{bridgeError.Message}\nProposed generation {advance.ProposedGeneration} · ledger {advance.ProposedLedgerSha256}\n{observed}";
+                string details = DescribeBridgeRetentionFailure(bridgeError);
                 diagnosticLines.Add(details);
                 results.Items.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                 status.Text = "HardwareBridge revision needs review. The previous workspace remains open.";

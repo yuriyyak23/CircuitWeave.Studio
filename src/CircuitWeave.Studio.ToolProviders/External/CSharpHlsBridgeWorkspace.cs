@@ -1249,7 +1249,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
                     $"Physical variant {variantProjectId} retention is unconfirmed at proposed generation " +
                     $"{error.ProposedGeneration}, ledger {error.ProposedLedgerSha256}.",
-                    new AggregateException(error, reconciliationError));
+                    new AggregateException(error, reconciliationError))
+                {
+                    UncertainAdvance = new(error.ProposedGeneration, error.ProposedLedgerSha256, null, null)
+                };
             }
         }
         // The SDK retains the source identity under the new project ID and returns

@@ -76,8 +76,20 @@ public sealed class StudioWorkspaceLoader
     internal StudioWorkspaceLoader(StudioSecureArtifactReader secureArtifactsForTests) =>
         _secureArtifactsForTests = secureArtifactsForTests ?? throw new ArgumentNullException(nameof(secureArtifactsForTests));
 
-    public async Task<StudioLoadResult<StudioWorkspaceSession>> OpenAsync(
+    public Task<StudioLoadResult<StudioWorkspaceSession>> OpenAsync(
         string projectPath, CancellationToken cancellationToken = default)
+        => OpenCoreAsync(projectPath, null, cancellationToken);
+
+    public Task<StudioLoadResult<StudioWorkspaceSession>> OpenPinnedAsync(
+        string projectPath, string expectedManifestSha256, CancellationToken cancellationToken = default)
+    {
+        if (expectedManifestSha256 is not { Length: 64 } || !expectedManifestSha256.All(Uri.IsHexDigit))
+            throw new ArgumentException("A 64-character hexadecimal manifest SHA-256 pin is required.", nameof(expectedManifestSha256));
+        return OpenCoreAsync(projectPath, expectedManifestSha256, cancellationToken);
+    }
+
+    private async Task<StudioLoadResult<StudioWorkspaceSession>> OpenCoreAsync(
+        string projectPath, string? expectedManifestSha256, CancellationToken cancellationToken)
     {
         string? pinnedRoot = null;
         try
@@ -103,6 +115,10 @@ public sealed class StudioWorkspaceLoader
                 if (pointer.Length != length)
                     return new(null, "Project manifest changed during capture.");
             }
+            string manifestPin = Convert.ToHexString(SHA256.HashData(pointerBytes));
+            if (expectedManifestSha256 is not null &&
+                !string.Equals(manifestPin, expectedManifestSha256, StringComparison.OrdinalIgnoreCase))
+                return new(null, "Project manifest differs from the independently pinned digest.");
             if (_afterManifestCapture is not null)
                 await _afterManifestCapture(fullPath, cancellationToken).ConfigureAwait(false);
             StudioLoadResult<StudioProjectManifest> manifestResult = _projects.ReadCaptured(pointerBytes, cancellationToken);
@@ -135,7 +151,6 @@ public sealed class StudioWorkspaceLoader
                     declaredTotal += declared;
                 }
             }
-            string manifestPin = Convert.ToHexString(SHA256.HashData(pointerBytes));
             await using var admittedPointer = await HoldManifestAsync(tree, fullPath, manifestPin, cancellationToken)
                 .ConfigureAwait(false);
             pinnedRoot = Directory.CreateTempSubdirectory("cwstudio-readonly-").FullName;

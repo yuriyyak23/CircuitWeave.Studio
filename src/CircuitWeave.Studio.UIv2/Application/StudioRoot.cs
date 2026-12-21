@@ -590,7 +590,6 @@ internal sealed class StudioRoot : Component
                             second.Review, second.ReviewPin, second.Constraints, contextPin,
                             second.Binding, second.Manifest, second.Artifacts, token);
                     if (!CanUseCurrentPublication()) return;
-                    var differences = targetReview.Compare(secondReview, contextPin);
                     var comparisonDialog = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -599,7 +598,8 @@ internal sealed class StudioRoot : Component
                         {
                             Text = $"{foldedReceipt.RtlSha256} → {secondFolded?.RtlSha256 ?? secondSubject!.RtlSha256}\n" +
                                 $"Target {targetReview.Target} · Context {contextPin}\n" +
-                                string.Join("\n", differences.Select(metric => $"{metric.Name} · {metric.Left} / {metric.Right} {metric.Unit}")),
+                                HardwareSourceExportDialog.FormatMeasurementComparison(
+                                    targetReview, secondReview, contextPin),
                             IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360
                         },
                         CloseButtonText = "Close"
@@ -1022,6 +1022,13 @@ internal sealed class StudioRoot : Component
                 }
                 await ReportPartialAsync($"RAM · {reason} · retained stages {error.RetainedStages.Count} · publication not established",
                     error.RetainedStages);
+            }
+            catch (BridgeRetentionException error) when (error.Status == BridgeRetentionStatus.CommitUnknown ||
+                error.UncertainAdvance is not null)
+            {
+                if (_gates.Load.Owns(producerTicket) && CanUseCurrentPublication() &&
+                    ReferenceEquals(_ramPublicationLifetime, operationLifetime))
+                    setMessage(HardwareSourceExportDialog.DescribeBridgeRetentionFailure(error));
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or InvalidOperationException or FormatException or KeyNotFoundException or

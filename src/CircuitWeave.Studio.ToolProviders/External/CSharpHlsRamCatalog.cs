@@ -306,7 +306,10 @@ public static partial class CSharpHlsProducerHost
                 {
                     preserveRecovery = true;
                     throw new BridgeRetentionException(error.Status,
-                        $"Retention is unconfirmed. The staged package is available at {staging}.", error);
+                        $"Retention is unconfirmed. The staged package is available at {staging}.", error)
+                    {
+                        UncertainAdvance = error.UncertainAdvance
+                    };
                 }
                 try
                 {

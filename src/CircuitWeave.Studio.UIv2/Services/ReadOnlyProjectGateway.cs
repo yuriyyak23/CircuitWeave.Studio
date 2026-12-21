@@ -32,7 +32,8 @@ internal sealed class PreparedScalarPublication
             !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(run.ProducerResponse.Span)),
                 host.StandardOutputSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Scalar Host receipt, outcome or response digest differs from the approved run.");
-        var loaded = await new ReadOnlyProjectGateway().OpenAsync(run.PublicationPath, token).ConfigureAwait(false);
+        var loaded = await new ReadOnlyProjectGateway().OpenPinnedAsync(
+            run.PublicationPath, host.ManifestSha256, token).ConfigureAwait(false);
         if (!loaded.Success || loaded.Value is not { } session)
             throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
         token.ThrowIfCancellationRequested();
@@ -97,12 +98,26 @@ internal sealed class ReadOnlyProjectGateway
     public Task<StudioLoadResult<StudioWorkspaceSession>> OpenAsync(
         string path, CancellationToken token)
     {
-        if (!Path.IsPathFullyQualified(path) ||
-            !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Choose an absolute studio.project.json", nameof(path));
+        RequireManifestPath(path);
         // Opening the no-follow Windows directory chain and manifest is synchronous.
         token.ThrowIfCancellationRequested();
         return _open(path, token);
+    }
+
+    public Task<StudioLoadResult<StudioWorkspaceSession>> OpenPinnedAsync(
+        string path, string expectedManifestSha256, CancellationToken token)
+    {
+        RequireManifestPath(path);
+        token.ThrowIfCancellationRequested();
+        var loader = new StudioWorkspaceLoader();
+        return Task.Run(() => loader.OpenPinnedAsync(path, expectedManifestSha256, token), token);
+    }
+
+    private static void RequireManifestPath(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) ||
+            !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Choose an absolute studio.project.json", nameof(path));
     }
 
     public Task<ProducerPublicationLoad> OpenCSharpHlsAsync(
