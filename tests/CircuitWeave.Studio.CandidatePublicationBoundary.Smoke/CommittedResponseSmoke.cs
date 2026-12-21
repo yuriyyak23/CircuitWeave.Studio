@@ -52,6 +52,22 @@ internal static class CommittedResponseSmoke
                 try { ReadFile(new byte[32], CancellationToken.None); }
                 catch (InvalidDataException) { refused = true; }
                 check(refused, "private file rejects foreign key");
+                byte[] badMacFile = (byte[])file.Clone();
+                badMacFile[0] ^= 0x80;
+                File.WriteAllBytes(Path.Combine(directory, "committed.v2"), badMacFile);
+                refused = false;
+                try { ReadFile(key, CancellationToken.None); }
+                catch (InvalidDataException) { refused = true; }
+                check(refused, "private file rejects a modified HMAC with the original synthetic attempt key");
+                byte[] repinnedFrame = (byte[])frame.Clone();
+                repinnedFrame[^3] ^= 1;
+                byte[] authenticatedCorruption = [.. HMACSHA256.HashData(key, repinnedFrame), .. repinnedFrame];
+                File.WriteAllBytes(Path.Combine(directory, "committed.v2"), authenticatedCorruption);
+                refused = false;
+                try { ReadFile(key, CancellationToken.None); }
+                catch (InvalidDataException) { refused = true; }
+                check(refused, "authenticated frame still rejects a payload that differs from its declared digest");
+                File.WriteAllBytes(Path.Combine(directory, "committed.v2"), file);
                 refused = false;
                 using var cancelled = new CancellationTokenSource();
                 cancelled.Cancel();
