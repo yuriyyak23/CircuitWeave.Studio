@@ -3902,7 +3902,9 @@ public static partial class CSharpHlsProducerHost
         {
             ReadOnlySpan<byte> tag = "CW-STREAM-RECEIPT/1\n"u8;
             token.ThrowIfCancellationRequested();
-            if (capture.Length > MaximumOutputBytesPerStream || !capture.StartsWith(tag))
+            // The runner strips READY, but the negotiated pipe-v3 limit includes it.
+            int receiptBudget = MaximumOutputBytesPerStream - BoundedProcessRunner.GetPublicationClaimReadyByteCount(challenge);
+            if (capture.Length > receiptBudget || !capture.StartsWith(tag))
                 throw new InvalidDataException("Invalid bounded Core stream receipt.");
             byte[] key = Interlocked.Exchange(ref _bytes, null) ??
                 throw new InvalidOperationException("The Core delivery was already claimed or retired.");

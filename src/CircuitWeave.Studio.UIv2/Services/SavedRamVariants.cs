@@ -15,6 +15,26 @@ internal static class SavedRamVariants
         string.Join("/", receipt.ProducerIdentitySha256, receipt.ProducerImageSha256,
             receipt.ProducerSourceSnapshotSha256, receipt.SystemRuntimeIdentitySha256, receipt.FirtoolRuntimeIdentitySha256);
 
+    private static bool SameComparison(StudioRamVariantComparisonV1? current, StudioRamVariantComparisonV1? previous)
+    {
+        if (current is null || previous is null) return current is null && previous is null;
+        if (current.Schema != previous.Schema || current.Status != previous.Status ||
+            current.RequestSha256 != previous.RequestSha256 || current.SnapshotSha256 != previous.SnapshotSha256 ||
+            current.BirSha256 != previous.BirSha256 || current.TargetMeasurements != previous.TargetMeasurements ||
+            current.Rows.Length != previous.Rows.Length) return false;
+
+        for (int index = 0; index < current.Rows.Length; index++)
+        {
+            StudioRamVariantRowV1 a = current.Rows[index];
+            StudioRamVariantRowV1 b = previous.Rows[index];
+            if (a.Selection != b.Selection || a.ArchitectureCheckpointSha256 != b.ArchitectureCheckpointSha256 ||
+                a.HwirCheckpointSha256 != b.HwirCheckpointSha256 || a.ConstraintsSha256 != b.ConstraintsSha256 ||
+                a.HwirSha256 != b.HwirSha256 || a.ScheduleSha256 != b.ScheduleSha256 || a.RtlSha256 != b.RtlSha256 ||
+                a.TargetEvidenceId != b.TargetEvidenceId || !a.StructuralMetrics.SequenceEqual(b.StructuralMetrics)) return false;
+        }
+        return true;
+    }
+
     internal sealed class RevalidationFailure(StudioCompiledDesign design, Exception error)
         : IOException("RAM package revalidation failed · " + error.Message, error)
     {
@@ -38,7 +58,7 @@ internal static class SavedRamVariants
                 saved.FoldedParentReportSha256 != design.RamFoldedParentReportSha256 ||
                 !saved.ValidatedLocalCheckpointSha256s.SequenceEqual(design.RamValidatedLocalCheckpointSha256s) ||
                 saved.RankedReportSha256 != design.RankedReportSha256 ||
-                saved.PinnedComparison?.Rows[0].ConstraintsSha256 != design.PinnedRamComparison?.Rows[0].ConstraintsSha256 ||
+                !SameComparison(saved.PinnedComparison, design.PinnedRamComparison) ||
                 !CSharpHlsVariantPin.SameLocator(saved.BridgePin, design.RamRetentionLocator) ||
                 saved.RootId != design.RootId || saved.Architecture.RamBirSha256 != design.RamArchitecture.RamBirSha256 ||
                 saved.Architecture.HwirSha256 != design.RamArchitecture.HwirSha256 ||

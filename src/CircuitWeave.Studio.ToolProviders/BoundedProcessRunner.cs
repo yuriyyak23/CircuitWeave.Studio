@@ -66,6 +66,12 @@ public interface IToolProcessRunner
 /// </summary>
 public sealed class BoundedProcessRunner : IToolProcessRunner
 {
+    private const string PublicationClaimReadyPrefix = "CW-CLAIM-READY/1 ";
+    private const int PublicationClaimAttemptHexLength = 32;
+
+    internal static int GetPublicationClaimReadyByteCount(string challenge) =>
+        PublicationClaimReadyPrefix.Length + challenge.Length + 1 + PublicationClaimAttemptHexLength + 1;
+
     private readonly Action<ToolLaunchSpec>? _afterProcessStart;
 
     public BoundedProcessRunner() { }
@@ -228,8 +234,8 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         public async Task DrainClaimAsync(Stream stream, string challenge, TaskCompletionSource<(Guid Attempt, byte[] Bytes)?> claim,
             CancellationToken token)
         {
-            byte[] prefix = Encoding.ASCII.GetBytes("CW-CLAIM-READY/1 " + challenge + " ");
-            byte[] line = new byte[prefix.Length + 33];
+            byte[] prefix = Encoding.ASCII.GetBytes(PublicationClaimReadyPrefix + challenge + " ");
+            byte[] line = new byte[GetPublicationClaimReadyByteCount(challenge)];
             int length = 0;
             try
             {
@@ -239,7 +245,8 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                     if (line[length++] == (byte)'\n' || length <= prefix.Length && line[length - 1] != prefix[length - 1])
                         break;
                 }
-                string idText = length == line.Length ? Encoding.ASCII.GetString(line, prefix.Length, 32) : "";
+                string idText = length == line.Length
+                    ? Encoding.ASCII.GetString(line, prefix.Length, PublicationClaimAttemptHexLength) : "";
                 if (length == line.Length && line[^1] == (byte)'\n' &&
                     idText.All(char.IsAsciiHexDigitLower) && Guid.TryParseExact(idText, "N", out Guid id) && id != Guid.Empty)
                 {

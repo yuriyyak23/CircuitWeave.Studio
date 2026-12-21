@@ -127,11 +127,13 @@ public readonly record struct StudioBridgeCommitMeasurements(long Committed, lon
     long Canceled, long CommitUnknown, long Failed, long ElapsedStopwatchTicks);
 
 public enum StudioBridgeCommitOutcome { Committed, StaleOrRefused, Canceled, CommitUnknown, Failed }
+public enum StudioBridgeCommitOperation { Retain, Replace }
 
 public sealed record StudioBridgeCommitMeasurement(string? RequestSha256, StudioBridgeCommitOutcome Outcome,
     TimeSpan Elapsed, long? ConfirmedGeneration, string? ConfirmedLedgerSha256)
 {
     public bool? LeaseDelivered { get; init; }
+    public StudioBridgeCommitOperation? Operation { get; init; }
 }
 
 internal interface IBridgeVariantSession
@@ -758,7 +760,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     ? requestSha256.ToLowerInvariant() : null;
                 var measurement = new StudioBridgeCommitMeasurement(requestPin, outcome,
                     System.Diagnostics.Stopwatch.GetElapsedTime(start, end), confirmedResult?.Generation, confirmedResult?.LedgerSha256)
-                    { LeaseDelivered = confirmedResult is null ? null : delivered };
+                    {
+                        LeaseDelivered = confirmedResult is null ? null : delivered,
+                        Operation = reviewed is null ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace
+                    };
                 if (deliveredLease is not null) deliveredLease.CommitMeasurement = measurement;
                 Volatile.Write(ref latestCommitMeasurement, measurement);
             }
