@@ -920,10 +920,14 @@ internal sealed class StudioRoot : Component
                 }
                 string directory = Path.GetDirectoryName(Path.GetDirectoryName(record)!)!;
                 string destination = Path.Combine(directory, "ram-" + run.HostReceipt.ManifestSha256.ToLowerInvariant());
-                string recordSha = await CSharpHlsProducerHost.SavePinnedRamVariantAsync(destination, run, inputs.Request, inputs.Checkpoint.Sha256,
-                    token, retainBir: inputs.Checkpoint, retainInBridge: saved.BridgePin is not null);
+                bool CurrentSave() => _gates.Load.IsCurrent(producerTicket) && CanUseCurrentPublication() &&
+                    ReferenceEquals(_ramPublicationLifetime, operationLifetime);
+                string recordSha = await HardwareSourceExportDialog.SaveRamWithRecoveryAsync(
+                    () => CSharpHlsProducerHost.SaveRecoverableRamVariantAsync(destination, run, inputs.Request,
+                        inputs.Checkpoint.Sha256, token, retainBir: inputs.Checkpoint, retainInBridge: saved.BridgePin is not null),
+                    CurrentSave, token);
                 token.ThrowIfCancellationRequested();
-                if (CanUseCurrentPublication()) await OpenAsync(
+                if (CurrentSave()) await OpenAsync(
                     new(Path.Combine(destination, "variant.cw-ram"), OpenHwir: true, ExpectedRamRecordSha256: recordSha),
                     token, retainedRamVariants: comparison, producer: producerTicket);
             }

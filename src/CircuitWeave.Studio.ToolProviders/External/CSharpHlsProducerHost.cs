@@ -16,6 +16,8 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
     : IOException($"{kind} · {detail}", cause)
 {
     public CSharpHlsHostFailure Kind { get; } = kind;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CSharpHlsVariantPin? ConfirmedVariantPin { get; internal init; }
     public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
     public string? ProposedManifestSha256 { get; internal init; }
     public string? ObservedManifestSha256 { get; internal init; }
@@ -651,6 +653,8 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public ReadOnlyMemory<byte> ProducerReceipt => _producerReceipt.ToArray();
     /// <summary>Exact bounded stdout bytes from Core, including the response envelope and embedded receipt.</summary>
     public ReadOnlyMemory<byte> ProducerResponse { get; }
+    /// <summary>True when the committed stdout bytes arrived via Core's session-bound mirror.</summary>
+    public bool RecoveredProducerResponse { get; internal init; }
     public string? AtomicReceiptSha256 { get; }
     public CSharpHlsHostReceipt HostReceipt { get; }
     public StudioCSharpHlsTransitionResultV1? TransitionResult { get; internal init; }
@@ -2431,6 +2435,13 @@ public static partial class CSharpHlsProducerHost
                 prefixProcessTimeout = TimeSpan.FromMilliseconds((long)deterministicBudgetMs + reserveMs);
             }
             publicationInvoked = describe is null && (preview.StopAfter is null || ranking is not null);
+            string? deliveryChallenge = null;
+            if (publicationInvoked)
+            {
+                deliveryChallenge = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+                guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
+                    ["--setenv", "CW_COMMITTED_RESPONSE_V1", deliveryChallenge]);
+            }
             try
             {
                 if (!foldedStopFile)
@@ -2466,6 +2477,15 @@ public static partial class CSharpHlsProducerHost
             }
             // Freeze the runner's response before classification or hashing.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
+            string? recoveredManifest = null;
+            if (deliveryChallenge is not null && process.ExitCode == 0 && !process.StartedAndRunning &&
+                !process.OutputTruncated && process.StandardOutput.Length == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var recovered = ReadCommittedResponse(process.StandardError, deliveryChallenge, requestSha);
+                recoveredManifest = recovered.Manifest;
+                process = process with { StandardOutput = recovered.Response };
+            }
             // An uncertain commit takes precedence over cancellation and ordinary refusals
             // in either stream. Preserve the private handoff even if delivery was canceled.
             if (publicationInvoked && process.ExitCode == 2 && !process.OutputTruncated)
@@ -3144,6 +3164,8 @@ public static partial class CSharpHlsProducerHost
                 Path.GetDirectoryName(manifestPath)!, cancellationToken).ConfigureAwait(false);
             OutputFile manifest = outputFiles.SingleOrDefault(file => file.RelativePath == "studio.project.json") ??
                 throw new InvalidDataException("Core producer did not publish studio.project.json.");
+            if (recoveredManifest is not null && !EqualDigest(recoveredManifest, manifest.Sha256))
+                throw new InvalidDataException("Recovered Core response differs from the installed manifest.");
             using var publicationDocument = ParseInspectedManifest(outputFiles);
             if (preview.MemoryBir is { Writeback: { PublishFoldedRtl: true } finalReplay, PhysicalPlan: { } finalParent })
                 foldedPublication = await ReadFoldedPublicationAsync(process.StandardOutput, preview, finalReplay,
@@ -3295,6 +3317,7 @@ public static partial class CSharpHlsProducerHost
             cancellationToken.ThrowIfCancellationRequested();
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
+                RecoveredProducerResponse = recoveredManifest is not null,
                 RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
                     CandidateReviewPin = validatedEvidence?.CandidateReviewPin, FoldedPublication = foldedPublication,
                     RetainedRamBir = retainedRamBir, RetainedPhysicalPlan = foldedPublication is null ? preview.MemoryBir?.PhysicalPlan : null,
@@ -3376,6 +3399,29 @@ public static partial class CSharpHlsProducerHost
             if (leaseReleaseFailure is not null) PrivateWindowsToolStage.AbandonOwned(stageRoot);
             preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure, retainUncertainStage);
         }
+    }
+
+    // The pinned producer emits this frame only after commit and stdout flush.
+    // Never use a workspace file, a refusal or a previous attempt as the response.
+    private static (byte[] Response, string Manifest) ReadCommittedResponse(
+        ReadOnlySpan<byte> frame, string challenge, string request)
+    {
+        const string tag = "CW-COMMITTED/1 ";
+        const int fields = 4;
+        int header = tag.Length + fields * 65;
+        if (frame.Length <= header || frame.Length > MaximumOutputBytesPerStream ||
+            frame[header - 1] != (byte)'\n' || frame[^1] != (byte)'\n')
+            throw new InvalidDataException("No bounded Core recovery frame.");
+        string prefix = tag + challenge + " " + request.ToLowerInvariant() + " ";
+        if (!frame.StartsWith(Encoding.ASCII.GetBytes(prefix)) || frame[prefix.Length + 64] != (byte)' ')
+            throw new InvalidDataException("Core recovery frame belongs to another request or attempt.");
+        string manifest = Encoding.ASCII.GetString(frame.Slice(prefix.Length, 64));
+        var response = frame[header..];
+        if (!manifest.All(char.IsAsciiHexDigitLower) ||
+            !frame.Slice(prefix.Length + 65, 64).SequenceEqual(
+                Encoding.ASCII.GetBytes(Convert.ToHexStringLower(SHA256.HashData(response)))))
+            throw new InvalidDataException("Invalid Core recovery pins.");
+        return (response.ToArray(), manifest);
     }
 
     private static async Task<(CSharpHlsPublicationPointerState State, string? Sha256)> ObserveUnconfirmedManifestAsync(string stageRoot)

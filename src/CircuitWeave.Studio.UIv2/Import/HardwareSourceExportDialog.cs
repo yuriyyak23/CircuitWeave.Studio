@@ -23,6 +23,20 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
+    internal static async Task<string> SaveRamWithRecoveryAsync(Func<Task<string>> save,
+        Func<bool> current, CancellationToken token)
+    {
+        try { return await save(); }
+        catch (BridgeRetentionException error) when (error.Status == BridgeRetentionStatus.CommitUnknown &&
+            error.PendingSave is not null)
+        {
+            using var pending = error.PendingSave;
+            if (token.IsCancellationRequested || !current()) throw;
+            // The save has unwound. Only the original HB read capability survives.
+            return await pending.ReconcileAsync(token);
+        }
+    }
+
     internal static string DescribeBridgeRetentionFailure(BridgeRetentionException error)
     {
         if (error.UncertainAdvance is not { } advance) return error.Message;
@@ -2865,9 +2879,9 @@ internal static class HardwareSourceExportDialog
                         {
                             string id = candidate.HostReceipt.ManifestSha256.ToLowerInvariant();
                             string destination = Path.Combine(folder.Path, "ram-" + id);
-                            string recordSha = await CSharpHlsProducerHost.SavePinnedRamVariantAsync(destination,
+                            string recordSha = await SaveRamWithRecoveryAsync(() => CSharpHlsProducerHost.SaveRecoverableRamVariantAsync(destination,
                                 candidate, request, checkpoint?.Sha256, actionToken, retainBir: checkpoint,
-                                retainInBridge: retainBridge.IsChecked == true);
+                                retainInBridge: retainBridge.IsChecked == true), () => !Retired(), actionToken);
                             if (Retired() || actionToken.IsCancellationRequested) return;
                             bool opened = await openCandidate(Path.Combine(destination, "variant.cw-ram"), recordSha, actionToken);
                             if (Retired() || actionToken.IsCancellationRequested) return;

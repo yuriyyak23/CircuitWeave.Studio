@@ -2,8 +2,49 @@ using System.Security.Cryptography;
 using System.Collections.Immutable;
 using System.Text.Json;
 using CircuitWeave.Studio.Integration;
+using Microsoft.Win32.SafeHandles;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
+
+/// <summary>One live save attempt. Dispose if delivery becomes stale. Cancellation
+/// releases unclaimed handles. Only ReconcileAsync owns handles after the claim.</summary>
+public sealed class PendingRamSave : IDisposable
+{
+    private sealed record Attempt(SafeFileHandle Parent, SafeFileHandle Stage,
+        Func<SafeFileHandle, CancellationToken, Task<string>> Complete) : IDisposable
+    {
+        public void Dispose() { Stage.Dispose(); Parent.Dispose(); }
+    }
+
+    private Attempt? pending;
+    private readonly CancellationToken original;
+    private readonly CancellationTokenRegistration registration;
+
+    internal PendingRamSave(string parent, string staging, CancellationToken original,
+        Func<SafeFileHandle, CancellationToken, Task<string>> complete)
+    {
+        this.original = original;
+        // Acquire while the original no-delete handles are still live.
+        var owner = PinnedRuntimeLease.HoldStageRoot(parent);
+        try { pending = new(owner, PinnedRuntimeLease.HoldStageRoot(staging), complete); }
+        catch { owner.Dispose(); throw; }
+        registration = original.UnsafeRegister(static state => ((PendingRamSave)state!).Release(), this);
+    }
+
+    private void Release() => Interlocked.Exchange(ref pending, null)?.Dispose();
+    public void Dispose() { registration.Dispose(); Release(); }
+
+    public async Task<string> ReconcileAsync(CancellationToken token)
+    {
+        using var attempt = Interlocked.Exchange(ref pending, null);
+        registration.Dispose();
+        original.ThrowIfCancellationRequested();
+        if (attempt is null) throw new InvalidOperationException("RAM save already claimed or closed.");
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(original, token);
+        lifetime.Token.ThrowIfCancellationRequested();
+        return await attempt.Complete(attempt.Stage, lifetime.Token).ConfigureAwait(false);
+    }
+}
 
 public sealed record CSharpHlsSavedRamVariant(string RootId, StudioCSharpHlsTransitionResultV1 Result,
     StudioRamArchitecture Architecture, StudioRamLoopWitness Loop, CSharpHlsHostReceipt Receipt)
@@ -105,9 +146,19 @@ public static partial class CSharpHlsProducerHost
         SavePinnedRamVariantAsync(destination, run, request, checkpoint, token, retainBir, retainInBridge);
 
     // Pin the exact catalog bytes across the save -> workspace admission boundary.
-    public static async Task<string> SavePinnedRamVariantAsync(string destination, CSharpHlsProducerRun run,
+    public static Task<string> SavePinnedRamVariantAsync(string destination, CSharpHlsProducerRun run,
         ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
-        CSharpHlsStageCheckpoint? retainBir = null, bool retainInBridge = false)
+        CSharpHlsStageCheckpoint? retainBir = null, bool retainInBridge = false) =>
+        SaveRamCoreAsync(destination, run, request, checkpoint, token, retainBir, retainInBridge, false);
+
+    public static Task<string> SaveRecoverableRamVariantAsync(string destination, CSharpHlsProducerRun run,
+        ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
+        CSharpHlsStageCheckpoint? retainBir, bool retainInBridge) =>
+        SaveRamCoreAsync(destination, run, request, checkpoint, token, retainBir, retainInBridge, true);
+
+    private static async Task<string> SaveRamCoreAsync(string destination, CSharpHlsProducerRun run,
+        ReadOnlyMemory<byte> request, string? checkpoint, CancellationToken token,
+        CSharpHlsStageCheckpoint? retainBir, bool retainInBridge, bool allowRecovery)
     {
         token.ThrowIfCancellationRequested();
         if (request.Length is < 1 or > MaximumRequestBytes ||
@@ -146,18 +197,28 @@ public static partial class CSharpHlsProducerHost
         Directory.CreateDirectory(staging);
         PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
         using var stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
-        async Task PublishAsync(string expectedRecordSha)
+        async Task PublishAsync(string expectedRecordSha, SafeFileHandle heldStage, CancellationToken delivery)
         {
-            token.ThrowIfCancellationRequested();
+            delivery.ThrowIfCancellationRequested();
             PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
             using var witness = PinnedRuntimeLease.ObserveCatalogMove(staging);
-            token.ThrowIfCancellationRequested();
-            stageLease.Dispose();
+            bool recovering = !ReferenceEquals(heldStage, stageLease);
+            if (recovering) PinnedRuntimeLease.RequireCatalogDestination(witness, heldStage);
+            delivery.ThrowIfCancellationRequested();
+            heldStage.Dispose();
             // From here the stage may already be visible. Never delete a replacement
             // directory or roll back a retention that the installed record may own.
             preserveRecovery = true;
-            try { Directory.Move(staging, destination); }
-            catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException)
+            try
+            {
+                Directory.Move(staging, destination);
+                if (recovering)
+                {
+                    using var installed = PinnedRuntimeLease.HoldStageRoot(destination);
+                    PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
+                }
+            }
+            catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 try
                 {
@@ -323,28 +384,92 @@ public static partial class CSharpHlsProducerHost
             if (retainInBridge)
             {
                 CSharpHlsVariantPin pin;
-                try { pin = await WithBridgeAsync(session => session.Retain(saved, token), token).ConfigureAwait(false); }
+                var authority = RequireBridge();
+                try
+                {
+                    pin = await WithBridgeAsync(session => ReferenceEquals(session, authority)
+                        ? session.Retain(saved, token)
+                        : throw new InvalidOperationException("HB session changed before retention."), token).ConfigureAwait(false);
+                }
                 catch (BridgeRetentionException error) when (error.Status == BridgeRetentionStatus.CommitUnknown)
                 {
                     preserveRecovery = true;
+                    PendingRamSave? pending = null;
+                    if (allowRecovery && error.ReadOriginalVariant is { } read && !token.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            pending = new(parent, staging, token, async (held, delivery) =>
+                            {
+                                CSharpHlsVariantPin confirmed;
+                                try
+                                {
+                                    using var budget = CancellationTokenSource.CreateLinkedTokenSource(delivery);
+                                    budget.CancelAfter(TimeSpan.FromSeconds(10));
+                                    PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
+                                    using (var current = PinnedRuntimeLease.HoldStageRoot(staging))
+                                        PinnedRuntimeLease.RequireCatalogDestination(held, current);
+                                    await CheckRamRecordAsync(recordPath, recordSha, budget.Token).ConfigureAwait(false);
+                                    confirmed = await WithBridgeAsync(session => ReferenceEquals(session, authority)
+                                        ? read(budget.Token)
+                                        : throw new InvalidOperationException("HB session changed during recovery."),
+                                        budget.Token).ConfigureAwait(false);
+                                    budget.Token.ThrowIfCancellationRequested();
+                                    confirmed.Validate(saved.CaptureSha256, saved.BirCheckpointSha256, saved.Architecture);
+                                }
+                                catch (Exception failure) when (failure is not OutOfMemoryException)
+                                {
+                                    throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                                        $"Original retention remains unconfirmed. Preserve {staging}.",
+                                        new AggregateException(error, failure)) { UncertainAdvance = error.UncertainAdvance };
+                                }
+                                try { return await FinishAsync(confirmed, held, delivery).ConfigureAwait(false); }
+                                catch (Exception failure) when (failure is not OutOfMemoryException)
+                                {
+                                    // No compensating mutation after an uncertain Advance.
+                                    var outcome = failure is CSharpHlsHostException { Kind: CSharpHlsHostFailure.CommitUnknown }
+                                        ? CSharpHlsHostFailure.CommitUnknown
+                                        : failure is OperationCanceledException ? CSharpHlsHostFailure.Cancelled
+                                        : CSharpHlsHostFailure.PublicationFailed;
+                                    throw new CSharpHlsHostException(outcome,
+                                        $"HB retention confirmed for {confirmed.VariantProjectId} / {confirmed.RetentionId}. " +
+                                        $"RAM delivery incomplete. Inspect {staging} and {destination}.", failure)
+                                        { ConfirmedVariantPin = confirmed };
+                                }
+                            });
+                        }
+                        catch (Exception failure) when (failure is not OutOfMemoryException)
+                        {
+                            throw new BridgeRetentionException(error.Status, $"Cannot hold the original stage at {staging}.",
+                                new AggregateException(error, failure)) { UncertainAdvance = error.UncertainAdvance };
+                        }
+                    }
                     throw new BridgeRetentionException(error.Status,
                         $"Retention is unconfirmed. The staged package is available at {staging}.", error)
                     {
+                        PendingSave = pending,
                         UncertainAdvance = error.UncertainAdvance
                     };
                 }
-                try
+                async Task<string> FinishAsync(CSharpHlsVariantPin exactPin, SafeFileHandle held, CancellationToken delivery)
                 {
-                    metadata = JsonSerializer.SerializeToUtf8Bytes(record with { BridgePin = pin });
-                    recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
+                    await CheckRamRecordAsync(recordPath, recordSha, delivery).ConfigureAwait(false);
+                    // The save may have returned to UI code. Use only the original
+                    // serialized record, never caller-owned arrays across that gap.
+                    var frozen = DecodeRamRecord(metadata);
+                    byte[] pinned = JsonSerializer.SerializeToUtf8Bytes(frozen with { BridgePin = exactPin });
+                    if (pinned.Length > 4 * 1024 * 1024)
+                        throw new InvalidDataException("Pinned RAM package exceeds the catalog limit.");
+                    string digest = Convert.ToHexStringLower(SHA256.HashData(pinned));
                     string replacement = recordPath + ".pending";
-                    await WriteNewAsync(replacement, metadata, token).ConfigureAwait(false);
+                    await WriteNewAsync(replacement, pinned, delivery).ConfigureAwait(false);
+                    delivery.ThrowIfCancellationRequested();
                     File.Move(replacement, recordPath, overwrite: true);
-                    _ = await OpenRamVariantAsync(recordPath, token, recordSha).ConfigureAwait(false);
-
-                    token.ThrowIfCancellationRequested();
-                    await PublishAsync(recordSha).ConfigureAwait(false);
+                    _ = await OpenRamVariantAsync(recordPath, delivery, digest).ConfigureAwait(false);
+                    await PublishAsync(digest, held, delivery).ConfigureAwait(false);
+                    return digest;
                 }
+                try { return await FinishAsync(pin, stageLease, token).ConfigureAwait(false); }
                 catch (Exception error) when (!preserveRecovery)
                 {
                     // Roll back only the unique project created by this save, never a discovered pin.
@@ -357,7 +482,6 @@ public static partial class CSharpHlsProducerHost
                     }
                     throw;
                 }
-                return recordSha;
             }
             token.ThrowIfCancellationRequested();
             // Revalidate the actual files after staging, including compilation-v1
@@ -369,7 +493,7 @@ public static partial class CSharpHlsProducerHost
                     retainBir.Sha256, token, saved.Architecture.RamBirSha256, saved.Result.CoreSnapshotSha256).ConfigureAwait(false);
             await CheckRamRecordAsync(recordPath, recordSha, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            await PublishAsync(recordSha).ConfigureAwait(false);
+            await PublishAsync(recordSha, stageLease, token).ConfigureAwait(false);
             return recordSha;
         }
         finally
@@ -865,6 +989,13 @@ public static partial class CSharpHlsProducerHost
             PinnedComparison = includeRetainedComparison || saved.RetainedComparison is null ? saved.PinnedComparison : null };
     }
 
+    private static RamCatalogRecord DecodeRamRecord(byte[] metadata) =>
+        JsonSerializer.Deserialize<RamCatalogRecord>(metadata, new JsonSerializerOptions
+        {
+            MaxDepth = 32, AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true,
+            RespectNullableAnnotations = true, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+        }) ?? throw new InvalidDataException("Missing RAM catalog record.");
+
     private static async Task<CSharpHlsSavedRamVariant> ReadRamRecordAsync(string path, CancellationToken token, string? expectedRecordSha256 = null)
     {
         path = SafeToolPaths.RequireCanonicalAbsolute(path);
@@ -873,11 +1004,7 @@ public static partial class CSharpHlsProducerHost
         string recordSha = Convert.ToHexStringLower(SHA256.HashData(metadata));
         if (expectedRecordSha256 is not null && !EqualDigest(recordSha, expectedRecordSha256))
             throw new InvalidDataException("RAM package changed since publication. Reopen it explicitly.");
-        var record = JsonSerializer.Deserialize<RamCatalogRecord>(metadata, new JsonSerializerOptions
-        {
-            MaxDepth = 32, AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true,
-            RespectNullableAnnotations = true, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
-        }) ?? throw new InvalidDataException("Missing RAM catalog record.");
+        var record = DecodeRamRecord(metadata);
         using (var catalogDocument = JsonDocument.Parse(metadata, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false }))
         {
             if (record.Schema == RamCatalogSchema && catalogDocument.RootElement.TryGetProperty("NonRankedComparisonV1", out _))

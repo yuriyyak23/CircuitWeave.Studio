@@ -118,6 +118,9 @@ public sealed class BridgeRetentionException(BridgeRetentionStatus status, strin
 {
     public BridgeRetentionStatus Status { get; } = status;
     public StudioBridgeUncertainAdvanceObservation? UncertainAdvance { get; internal init; }
+    internal Func<CancellationToken, CSharpHlsVariantPin>? ReadOriginalVariant { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public PendingRamSave? PendingSave { get; internal init; }
 }
 
 public readonly record struct StudioBridgeCommitMeasurements(long Committed, long StaleOrRefused,
@@ -1226,8 +1229,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         try { receipt = bridge.RetainPhysicalVariant(project, variantProjectId, roots, token); }
         catch (CoreHlsAdvanceUncertainException error)
         {
-            try
+            CoreHlsVariantRetentionV1 ReadOriginal(CancellationToken readToken)
             {
+                readToken.ThrowIfCancellationRequested();
                 var method = bridge.GetType().GetMethod("ReconcilePhysicalVariant",
                     System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance, null,
                     [typeof(CoreHlsAdvanceUncertainException), typeof(CancellationToken)], null);
@@ -1237,12 +1241,17 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     throw new MissingMethodException("Physical variant reconciliation is unavailable.");
                 var reconcile = method.CreateDelegate<Func<CoreHlsAdvanceUncertainException, CancellationToken,
                     CoreHlsVariantRetentionV1>>(bridge);
+                var confirmed = reconcile(error, readToken);
+                if (!MatchesVariantReceipt(confirmed, project, variantProjectId, roots))
+                    throw new InvalidDataException("Reconciled physical variant receipt differs from the request.");
+                return confirmed;
+            }
+            try
+            {
                 // Reconciliation can establish ownership after cancellation. Return the
                 // confirmed receipt so the caller can release it through its normal path.
                 using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                receipt = reconcile(error, recovery.Token);
-                if (!MatchesVariantReceipt(receipt, project, variantProjectId, roots))
-                    throw new InvalidDataException("Reconciled physical variant receipt differs from the request.");
+                receipt = ReadOriginal(recovery.Token);
             }
             catch (Exception reconciliationError) when (reconciliationError is not OutOfMemoryException)
             {
@@ -1251,7 +1260,15 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     $"{error.ProposedGeneration}, ledger {error.ProposedLedgerSha256}.",
                     new AggregateException(error, reconciliationError))
                 {
-                    UncertainAdvance = new(error.ProposedGeneration, error.ProposedLedgerSha256, null, null)
+                    UncertainAdvance = new(error.ProposedGeneration, error.ProposedLedgerSha256, null, null),
+                    ReadOriginalVariant = readToken =>
+                    {
+                        var exact = ReadOriginal(readToken);
+                        return new(project.ProjectId, variantProjectId, exact.RetentionId, project.CaptureSha256,
+                            project.SnapshotSha256, project.CompilerGraphSha256,
+                            exact.Roots.Select(x => new CSharpHlsVariantRoot(x.Stage, x.StageKeySha256,
+                                x.ArtifactSha256)).ToImmutableArray());
+                    }
                 };
             }
         }

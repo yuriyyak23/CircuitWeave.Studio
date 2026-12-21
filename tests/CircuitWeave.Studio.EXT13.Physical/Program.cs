@@ -93,10 +93,8 @@ Check(valid.Metrics.Count == 2 && valid.Metrics[0].Name == "wns" &&
       "OpenSTA WNS/TNS pinned metrics remain UNQUALIFIED");
 Check(valid.Body == sta && valid.Notice.Contains("UNQUALIFIED"),
       "plain-text report with no authority upgrade");
-var missingTimingMetric = Read("wns -0.125\n", PhysicalTool.OpenSta, staFormat);
-Check(missingTimingMetric.Metrics.Count == 0 && !missingTimingMetric.IsVerifiedEvidence &&
-      missingTimingMetric.Body == "wns -0.125\n",
-    "missing required timing metric leaves report readable with no evidence metrics");
+Block(() => Read("wns -0.125\n", PhysicalTool.OpenSta, staFormat),
+    "truncated OpenSTA report without TNS is refused before metric projection");
 var writableInput = Encoding.ASCII.GetBytes(sta);
 var defensivelyCopied = PhysicalReportProjection.Read(writableInput,
     Stamp(PhysicalTool.OpenSta, staFormat, sta), Current());

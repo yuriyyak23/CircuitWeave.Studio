@@ -21,6 +21,8 @@ internal static class Program
         static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
         RamMeasurementBindingSmoke.Run(Check);
+        ReopenedStageCapabilitiesSmoke.Run(Check);
+        HierarchyIdentitySmoke.Run(Check);
 
         void Refuses(byte[] manifest, byte[] request, byte[] sourceInventory, byte[] result,
             byte[] handoff, StudioCSharpHlsCandidatePublicationExpectationV1 identity, string name)
