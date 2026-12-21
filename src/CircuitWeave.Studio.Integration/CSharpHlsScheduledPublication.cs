@@ -24,6 +24,8 @@ public sealed class CSharpHlsScheduledPublication
         (int Width, string Signedness) Output)> rootInterfaces = new(StringComparer.Ordinal);
     private readonly int primaryWidth;
 
+    public string ManifestSha256 => manifest;
+
     public CSharpHlsScheduledPublication(ReadOnlyMemory<byte> request, string requestSha256,
         string captureSha256, string imageSha256, string sourceSha256, ReadOnlyMemory<byte> schedule,
         string scheduleSha256, bool emitRtl, int exitCode, ReadOnlyMemory<byte> response,

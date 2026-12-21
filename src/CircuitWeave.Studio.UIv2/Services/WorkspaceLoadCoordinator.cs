@@ -112,7 +112,8 @@ internal sealed class WorkspaceLoadCoordinator(
     Func<StudioWorkspaceSession, CancellationToken, Task<CSharpHlsScheduledPublication?>>? readScheduledReopen = null,
     Func<StudioWorkspaceSession, string, CancellationToken, Task<StudioWorkspaceSession>>? bindSavedRam = null,
     Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRam = null,
-    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRamWithoutRetainedComparison = null)
+    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>>? bindPinnedRamWithoutRetainedComparison = null,
+    Func<string, string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>>? openPinnedPublication = null)
 {
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
@@ -190,7 +191,15 @@ internal sealed class WorkspaceLoadCoordinator(
             else
             {
                 if (request.Scheduled is null) ordinaryValidation = publication;
-                response = await openPublication(publication, token).ConfigureAwait(false);
+                string? expectedManifest = request.ExpectedRamVariant?.Design.Key.ManifestSha256 ??
+                    request.ExpectedScheduledVariant?.Design.Key.ManifestSha256 ?? request.Scheduled?.ManifestSha256 ??
+                    request.Packed?.ManifestSha256;
+                if (expectedManifest is null)
+                    response = await openPublication(publication, token).ConfigureAwait(false);
+                else if (openPinnedPublication is null)
+                    return WorkspaceLoadResult.Refused("Pinned manifest admission is unavailable.");
+                else
+                    response = await openPinnedPublication(publication, expectedManifest, token).ConfigureAwait(false);
             }
 
             if (response.Success) observed = response.Value;

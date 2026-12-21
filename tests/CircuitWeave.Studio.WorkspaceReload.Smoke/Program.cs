@@ -108,7 +108,7 @@ var externalMlir = args.Length == 2 ? await File.ReadAllBytesAsync(Path.GetFullP
 if (externalMlir is { Length: > 1_000_000 }) throw new ArgumentException("MLIR fixture exceeds preview limit.");
 
 async Task<(StudioProjectManifest Manifest, string HwirPath, string RtlPath)> Bundle(
-    string id, char directoryId)
+    string id, char directoryId, string? projectId = null)
 {
     var snapshot = Path.Combine(workspace, "snapshots", new string(directoryId, 64));
     Directory.CreateDirectory(snapshot);
@@ -186,7 +186,7 @@ async Task<(StudioProjectManifest Manifest, string HwirPath, string RtlPath)> Bu
         await File.WriteAllBytesAsync(externalPath, externalMlir);
         artifacts.Add(await Artifact("mlir-external", StudioArtifactKind.Mlir, externalPath));
     }
-    return (new StudioProjectManifest(StudioContractVersions.Project, id, id, artifacts, "hwir"),
+    return (new StudioProjectManifest(StudioContractVersions.Project, projectId ?? id, id, artifacts, "hwir"),
         hwir, rtl);
 }
 
@@ -549,27 +549,48 @@ try
         var old = coordinator.CurrentSession!;
 
         // Publisher-like staging writes must NOT publish until atomic pointer rename.
-        var second = await Bundle("second", 'b');
+        var second = await Bundle("second", 'b', "first");
         await File.WriteAllTextAsync(Path.Combine(workspace, "unrelated.tmp"), "staging");
         await Task.Delay(350);
         Check(ReferenceEquals(coordinator.CurrentSession, old),
             "staging/unrelated writes ignored");
         await Publish(second.Manifest);
-        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "second",
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "first" &&
+                               !ReferenceEquals(coordinator.CurrentSession, old),
             "manifest rename publishes second snapshot");
         Check(!ReferenceEquals(coordinator.CurrentSession, old), "atomic session swap");
+        var sameProjectSession = coordinator.CurrentSession!;
+
+        var foreign = await Bundle("foreign", '3');
+        await Publish(foreign.Manifest);
+        long foreignGeneration = coordinator.Generation;
+        await coordinator.ReloadAsync();
+        await Eventually(() => updates.Any(e => e.Generation > foreignGeneration &&
+            e.Phase == StudioWorkspaceReloadPhase.Rejected &&
+            e.Diagnostic?.Contains("identity", StringComparison.OrdinalIgnoreCase) == true),
+            "foreign project identity is rejected");
+        Check(ReferenceEquals(coordinator.CurrentSession, sameProjectSession),
+            "foreign project identity rejection preserves exact last-good session");
+        await Publish(second.Manifest);
+        long restoredGeneration = coordinator.Generation;
+        await coordinator.ReloadAsync();
+        await Eventually(() => updates.Any(e => e.Generation > restoredGeneration &&
+            e.Phase == StudioWorkspaceReloadPhase.Published),
+            "same-project pointer restored after foreign identity refusal");
 
         // Multiple manifests in a burst coalesce to the final generation.
-        var third = await Bundle("third", 'c');
-        var fourth = await Bundle("fourth", 'd');
-        var fifth = await Bundle("fifth", 'e');
+        var third = await Bundle("third", 'c', "first");
+        var fourth = await Bundle("fourth", 'd', "first");
+        var fifth = await Bundle("fifth", 'e', "first");
         await Publish(third.Manifest);
         await Publish(fourth.Manifest);
         await Publish(fifth.Manifest);
-        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "fifth",
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "first" &&
+                               coordinator.CurrentSession.Project.Title == "fifth",
             "last manifest wins on burst");
         await Task.Delay(400);
-        Check(coordinator.CurrentSession?.Project.ProjectId == "fifth",
+        Check(coordinator.CurrentSession?.Project.ProjectId == "first" &&
+              coordinator.CurrentSession.Project.Title == "fifth",
             "no stale post-burst overwrite");
         var stable = coordinator.CurrentSession!;
         var publishedBefore = updates.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published);
@@ -593,7 +614,7 @@ try
         }
 
         // Bad byte digest: preserve the previously validated session.
-        var tampered = await Bundle("tampered", '6');
+        var tampered = await Bundle("tampered", '6', "first");
         await File.AppendAllTextAsync(tampered.RtlPath, "// modified after digest\n");
         await Publish(tampered.Manifest);
         await ReloadRejected("hash mismatch rejects without partial replacement", e =>
@@ -602,11 +623,11 @@ try
             e.Diagnostic?.Contains("byte length differs", StringComparison.OrdinalIgnoreCase) == true);
 
         // Incomplete folder and old manifest do not replace the snapshot.
-        var missing = await Bundle("missing", '7');
+        var missing = await Bundle("missing", '7', "first");
         File.Delete(missing.HwirPath);
         await Publish(missing.Manifest);
         await ReloadRejected("manifest referencing incomplete folder rejected");
-        var stale = await Bundle("stale", '8');
+        var stale = await Bundle("stale", '8', "first");
         // Make the pointer invalid before it becomes observable. Publishing a
         // valid snapshot and deleting its RTL afterward can legitimately race
         // with a watcher that already captured all valid immutable bytes.
@@ -629,7 +650,7 @@ try
             var path = "snapshots/" + new string('f', 64) + "/hwir-preview.json";
             var evil = first.Manifest with
             {
-                ProjectId = "reparse",
+                ProjectId = "first",
                 Artifacts = first.Manifest.Artifacts.Select(a =>
                     a.Id == "hwir" ? a with { RelativePath = path } : a).ToArray()
             };
@@ -638,7 +659,7 @@ try
         }
 
         // Scan succeeded, then an artifact was unlinked before the next Read.
-        var raced = await Bundle("lost-after-scan", '9');
+        var raced = await Bundle("lost-after-scan", '9', "first");
         var checkedPath = new WorkspaceArtifactLocator().ResolveExistingPath(
             workspace, raced.Manifest.Artifacts[0]);
         Check(File.Exists(checkedPath), "pre-read scan located artifact");
@@ -648,7 +669,7 @@ try
 
         // Two different artifact IDs naming one path must be rejected before capture,
     // even when both digests and lengths are individually correct.
-    var alias = await Bundle("alias", '1');
+    var alias = await Bundle("alias", '1', "first");
     var aliasedManifest = alias.Manifest with
     {
         Artifacts = alias.Manifest.Artifacts.Concat(
@@ -663,17 +684,17 @@ try
         e.Diagnostic?.Contains("collid", StringComparison.OrdinalIgnoreCase) == true);
 
     // Recovery from all failures: no sticky rejected state.
-        var recovered = await Bundle("recovered", '0');
+        var recovered = await Bundle("recovered", '0', "first");
         await Publish(recovered.Manifest);
         var recoveredImport = await loader.OpenAsync(manifestPath);
-        Check(recoveredImport.Success && recoveredImport.Value?.Project.ProjectId == "recovered" &&
+        Check(recoveredImport.Success && recoveredImport.Value?.Project.ProjectId == "first" &&
             recoveredImport.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
             "recovery fixture directly admits through ordinary loader: " + recoveredImport.Error);
         long recoveryBefore = coordinator.Generation;
         await coordinator.ReloadAsync();
-        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "recovered" &&
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "first" &&
             updates.Any(e => e.Generation > recoveryBefore && e.Phase == StudioWorkspaceReloadPhase.Published &&
-                e.CurrentSession?.Project.ProjectId == "recovered"),
+                e.CurrentSession?.Project.Title == "recovered"),
             "valid snapshot replaces prior one after rejections");
         Check(!ReferenceEquals(coordinator.CurrentSession, stable),
             "recovery commits a new complete accepted session");
@@ -705,7 +726,7 @@ try
         await pendingOld;
         Check(concurrent.CurrentSession?.Project.ProjectId == "last" &&
               observed.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published) == 1,
-            "old and canceled result cannot overwrite last generation");
+            $"old and canceled result cannot overwrite last generation (current={concurrent.CurrentSession?.Project.ProjectId}, published={observed.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published)}, calls={call})");
     }
 
     // A newer failed generation must retain the last accepted session and must
@@ -851,3 +872,4 @@ finally
 }
 
 Console.WriteLine("Studio S03 workspace reload smoke PASS (read-only, no RTL verification).");
+

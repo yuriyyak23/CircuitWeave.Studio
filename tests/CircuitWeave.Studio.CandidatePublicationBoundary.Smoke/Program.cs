@@ -225,6 +225,43 @@ internal static class Program
                         "NoArtifact", "Test boundary state"));
                 });
 
+            string? pinnedPath = null;
+            string? forwardedManifestPin = null;
+            int pinnedRouteCalls = 0;
+            int unpinnedRouteCalls = 0;
+            int pinnedBindingReads = 0;
+            var packedPins = new CSharpHlsPackedRunPins(
+                new string('a', 64), new string('b', 64), new string('c', 64), new string('d', 64));
+            var packedCoordinator = new WorkspaceLoadCoordinator(
+                (path, _) =>
+                {
+                    unpinnedRouteCalls++;
+                    return Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(null, "unexpected unpinned route"));
+                },
+                gateway.OpenCSharpHlsAsync,
+                (session, _) =>
+                {
+                    pinnedBindingReads++;
+                    return Task.FromResult(BindingMatrixSnapshot.Empty(session.Project.ProjectId,
+                        "NoArtifact", "Test boundary state"));
+                },
+                openPinnedPublication: (path, pin, _) =>
+                {
+                    pinnedRouteCalls++;
+                    pinnedPath = path;
+                    forwardedManifestPin = pin;
+                    return Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(null, "pinned refusal"));
+                });
+            WorkspaceLoadResult packedRefusal = await packedCoordinator.PrepareAsync(
+                new WorkspaceLoadRequest(samplePath, Packed: packedPins), accepted.Documents, [], CancellationToken.None);
+            Check(packedRefusal.Status == WorkspaceLoadStatus.Refused && packedRefusal.Prepared is null &&
+                packedRefusal.Error == "pinned refusal",
+                "packed publication refusal is returned without preparing a workspace");
+            Check(pinnedRouteCalls == 1 && unpinnedRouteCalls == 0 &&
+                pinnedPath == samplePath && forwardedManifestPin == packedPins.ManifestSha256 &&
+                pinnedBindingReads == 0 && ReferenceEquals(accepted.Session, acceptedSession),
+                "packed manifest pin reaches only the pinned loader before binding reads or acceptance");
+
             OperationTicket ticket = gate.Begin();
             byte[] unboundReceipt = "{}"u8.ToArray();
             WorkspaceLoadResult outcome = await coordinator.PrepareAsync(

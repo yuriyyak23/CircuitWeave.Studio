@@ -1928,7 +1928,8 @@ internal sealed class StudioRoot : Component
             _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync,
             readScheduledReopen: ScheduledPublicationReopenStore.ReadAsync,
             bindSavedRam: SavedRamVariants.BindAsync, bindPinnedRam: SavedRamVariants.BindPinnedAsync,
-            bindPinnedRamWithoutRetainedComparison: SavedRamVariants.BindPinnedWithoutRetainedComparisonAsync);
+            bindPinnedRamWithoutRetainedComparison: SavedRamVariants.BindPinnedWithoutRetainedComparisonAsync,
+            openPinnedPublication: _gateway.OpenPinnedAsync);
 
         async Task OpenComparisonAsync(string candidate)
         {
