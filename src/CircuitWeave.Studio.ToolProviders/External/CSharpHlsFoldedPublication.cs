@@ -64,16 +64,15 @@ public static partial class CSharpHlsProducerHost
         using SafeFileHandle parentLease = PinnedRuntimeLease.HoldStageRoot(parent);
         if (Path.Exists(destination)) throw new IOException("Choose a new folded publication destination.");
         string staging = Path.Combine(parent, ".folded-" + Guid.NewGuid().ToString("N"));
-        if (Path.Exists(staging)) throw new IOException("Folded publication staging already exists.");
-        Directory.CreateDirectory(staging);
-        PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
-        using SafeFileHandle stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
         byte[] exportRecord = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.studio.ram-folded-export/v1", status = "CandidateOnly", verification = "NotRun",
             folded.CompilerInvocation, folded.ManifestSha256, folded.LineageSha256, folded.ReportSha256,
             producerResponseSha256 = run.HostReceipt.ResponseSha256.ToLowerInvariant()
         }, JsonSerializerOptions.Web);
+        string exportSha = Convert.ToHexStringLower(SHA256.HashData(exportRecord));
+        using SafeFileHandle stageLease = PrivateWindowsToolStage.CreateCatalogStage(parentLease, staging);
+        SafeFileHandle witness;
         try
         {
             string publicationDirectory = Path.Combine(staging, "publication");
@@ -115,19 +114,61 @@ public static partial class CSharpHlsProducerHost
             await WriteNewAsync("folded-export.json", exportRecord).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
+            witness = PinnedRuntimeLease.ObserveCatalogMove(staging);
+            try
+            {
+                PinnedRuntimeLease.RequireCatalogDestination(witness, stageLease);
+                token.ThrowIfCancellationRequested();
+            }
+            catch { witness.Dispose(); throw; }
         }
-        catch
+        catch (Exception failure)
         {
-            PrivateWindowsToolStage.RemoveLeasedDirectory(staging, stageLease);
+            PrivateWindowsToolStage.RemoveFailedCatalogStage(staging, stageLease, failure);
             throw;
         }
-        stageLease.Dispose();
-        try { Directory.Move(staging, destination); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        using (witness)
         {
-            throw new IOException($"Folded publication move failed. Inspect retained staging at {staging}.", error);
+            stageLease.Dispose();
+            Exception? moveFailure = null;
+            try { Directory.Move(staging, destination); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                moveFailure = error;
+            }
+            try
+            {
+                using CancellationTokenSource recovery = new(TimeSpan.FromSeconds(15));
+                using SafeFileHandle installed = PinnedRuntimeLease.HoldStageRoot(destination);
+                PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
+                PrivateWindowsToolStage.VerifyCatalogDirectory(destination);
+                async Task CheckFileAsync(string name, int maximum, string expected)
+                {
+                    byte[] bytes = await ReadRamCatalogFileAsync(Path.Combine(destination, name), maximum,
+                        recovery.Token).ConfigureAwait(false);
+                    if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected))
+                        throw new InvalidDataException("Folded export file changed during delivery.");
+                }
+                await CheckFileAsync("producer-response.json", MaximumOutputBytesPerStream,
+                    run.HostReceipt.ResponseSha256).ConfigureAwait(false);
+                await CheckFileAsync("folded-search-report.json", 8 * 1024 * 1024, folded.ReportSha256).ConfigureAwait(false);
+                OutputFile[] files = await InspectPublicationAsync(Path.Combine(destination, "publication"),
+                    recovery.Token).ConfigureAwait(false);
+                if (!files.Select(file => new CSharpHlsHostOutputFile(file.RelativePath, file.Bytes, file.Sha256))
+                    .SequenceEqual(run.HostReceipt.OutputFiles.Where(file => file.RelativePath != ".studio-publish.lock")))
+                    throw new InvalidDataException("Folded export inventory differs from the admitted publication.");
+                await CheckFileAsync("folded-export.json", exportRecord.Length, exportSha).ConfigureAwait(false);
+                recovery.Token.ThrowIfCancellationRequested();
+                PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
+                return exportSha;
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                    $"Folded export move unconfirmed. Record SHA-256 {exportSha}. Inspect {staging} and {destination}.",
+                    moveFailure is null ? error : new AggregateException(moveFailure, error));
+            }
         }
-        return Convert.ToHexStringLower(SHA256.HashData(exportRecord));
     }
 
     private sealed record FoldedPublicationPins(string Request, string SnapshotSha256, string Image, string Source,

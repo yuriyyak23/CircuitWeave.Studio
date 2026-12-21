@@ -193,6 +193,103 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
         catch { handle.Dispose(); throw; }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeName
+    {
+        internal ushort Length, MaximumLength;
+        internal IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes
+    {
+        internal uint Length;
+        internal IntPtr RootDirectory, ObjectName;
+        internal uint Attributes;
+        internal IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock
+    {
+        internal IntPtr Status;
+        internal nuint Information;
+    }
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes,
+        out IoStatusBlock result, IntPtr allocationSize, uint fileAttributes, uint shareAccess,
+        uint disposition, uint options, IntPtr extendedAttributes, uint extendedAttributesLength);
+
+    // FILE_CREATE on one relative component returns the original non-delete-sharing
+    // handle. Never reopen the staging name to acquire ownership after creation.
+    internal static SafeFileHandle CreateStageRoot(SafeFileHandle parent, string path)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows staging required.");
+        string canonical = SafeToolPaths.RequireCanonicalAbsolute(path);
+        string name = Path.GetFileName(canonical);
+        if (name.Length is < 1 or > 128 || name is "." or ".." ||
+            name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-')) ||
+            !SafeToolPaths.Equal(GetResolvedPath(parent), Path.GetDirectoryName(canonical)!))
+            throw new InvalidDataException("Invalid private staging parent or name.");
+
+        const uint caseInsensitive = 0x40, create = 2, directoryFile = 1, synchronousNonAlert = 0x20;
+        const uint synchronize = 0x100000, created = 2;
+        bool referenced = false;
+        IntPtr text = IntPtr.Zero, descriptor = IntPtr.Zero;
+        try
+        {
+            parent.DangerousAddRef(ref referenced);
+            text = Marshal.StringToHGlobalUni(name);
+            descriptor = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeName>());
+            Marshal.StructureToPtr(new UnicodeName
+            {
+                Length = checked((ushort)(name.Length * 2)),
+                MaximumLength = checked((ushort)((name.Length + 1) * 2)),
+                Buffer = text
+            }, descriptor, false);
+            ObjectAttributes attributes = new()
+            {
+                Length = (uint)Marshal.SizeOf<ObjectAttributes>(),
+                RootDirectory = parent.DangerousGetHandle(), ObjectName = descriptor, Attributes = caseInsensitive
+            };
+            int status = NtCreateFile(out SafeFileHandle owner, FileReadAttributes | FileListDirectory | synchronize,
+                ref attributes, out IoStatusBlock result, IntPtr.Zero, 0, FileShareRead | FileShareWrite,
+                create, directoryFile | synchronousNonAlert, IntPtr.Zero, 0);
+            try
+            {
+                if (status != 0 || owner.IsInvalid || result.Information != created)
+                    throw new IOException($"Exclusive staging creation failed (NTSTATUS 0x{status:X8}).");
+                if (!SafeToolPaths.Equal(GetResolvedPath(owner), canonical))
+                    throw new IOException("Created staging directory resolved outside its expected path.");
+                return owner;
+            }
+            catch { owner.Dispose(); throw; }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(descriptor);
+            Marshal.FreeHGlobal(text);
+            if (referenced) parent.DangerousRelease();
+        }
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool DuplicateHandle(IntPtr sourceProcess, SafeFileHandle source,
+        IntPtr targetProcess, out SafeFileHandle duplicate, uint access, bool inherit, uint options);
+
+    internal static SafeFileHandle DuplicateStageLease(SafeFileHandle source)
+    {
+        const uint sameAccess = 2;
+        IntPtr process = GetCurrentProcess();
+        if (!DuplicateHandle(process, source, process, out SafeFileHandle duplicate, 0, false, sameAccess))
+            throw new IOException("Cannot retain the original stage lease.", new Win32Exception(Marshal.GetLastPInvokeError()));
+        return duplicate;
+    }
+
     internal static SafeFileHandle HoldStageRoot(string path) =>
         OpenNoFollow(path, directory: true, allowChildMutation: true);
 
@@ -224,15 +321,43 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
             throw new InvalidDataException("The original RAM package directory is not at the destination.");
     }
 
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte value, uint size);
+
+    // The witness keeps the original object alive while its no-delete lease is
+    // exchanged for DELETE access. Never fall back to removing a path by name.
+    internal static void DeleteEmptyStageRoot(string path, SafeFileHandle witness)
+    {
+        using SafeFileHandle target = OpenNoFollow(path, directory: true, allowChildMutation: true,
+            deleteAccess: true);
+        RequireCatalogDestination(witness, target);
+        MarkStageEntryForDeletion(target);
+    }
+
+    internal static SafeFileHandle HoldStageEntryForDeletion(string path, bool directory) =>
+        OpenNoFollow(path, directory, allowChildMutation: true, deleteAccess: true);
+
+    internal static void MarkStageEntryForDeletion(SafeFileHandle target)
+    {
+        const int fileDispositionInfo = 4;
+        byte delete = 1;
+        if (!SetFileInformationByHandle(target, fileDispositionInfo, ref delete, sizeof(byte)))
+            throw new IOException("Cannot remove a verified staging entry.",
+                new Win32Exception(Marshal.GetLastPInvokeError()));
+    }
+
     private static SafeFileHandle OpenNoFollow(string path, bool directory, bool allowChildMutation,
-        bool shareDelete = false)
+        bool shareDelete = false, bool deleteAccess = false)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Pinned runtime no-follow handles require Windows.");
         uint share = allowChildMutation ? FileShareRead | FileShareWrite : FileShareRead;
         if (shareDelete) share |= (uint)FileShare.Delete;
         uint flags = OpenReparsePoint | (directory ? BackupSemantics : SequentialScan | Overlapped);
-        SafeFileHandle handle = CreateFileW(ToExtendedPath(path), directory ? FileReadAttributes : GenericRead, share,
+        const uint delete = 0x00010000;
+        uint access = directory ? FileReadAttributes | FileListDirectory : GenericRead;
+        if (deleteAccess) access |= delete;
+        SafeFileHandle handle = CreateFileW(ToExtendedPath(path), access, share,
             IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -295,6 +420,7 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
     }
 
     private const uint GenericRead = 0x80000000;
+    private const uint FileListDirectory = 1;
     private const uint FileReadAttributes = 0x00000080;
     private const uint FileShareRead = 0x00000001;
     private const uint FileShareWrite = 0x00000002;

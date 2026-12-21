@@ -11,6 +11,13 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
+if (args is ["--openroad-verified-activity-guard-smoke"])
+{
+    await VerifiedActivityGuardSmoke.RunAsync();
+    await VerifiedActivityCompatibilitySmoke.RunAsync();
+    return;
+}
+
 static async Task RunHostProfileSchemaSmokeAsync()
 {
     string root = Path.Combine(Path.GetTempPath(), "cw-host-profile-schema-" + Guid.NewGuid().ToString("N"));

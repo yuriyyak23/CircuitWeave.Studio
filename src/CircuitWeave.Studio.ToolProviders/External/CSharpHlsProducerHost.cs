@@ -1857,9 +1857,11 @@ public static partial class CSharpHlsProducerHost
             string toolchainRoot = Path.Combine(runtimeRoot, "toolchain");
             string inputRoot = Path.Combine(stageRoot, "input");
             string publicationRoot = Path.Combine(stageRoot, "publication");
+            using SafeFileHandle stageOwner = PinnedRuntimeLease.HoldStageRoot(stageRoot);
+            using SafeFileHandle runtimeOwner = PrivateWindowsToolStage.CreateCatalogStage(stageOwner, runtimeRoot);
+            using SafeFileHandle inputOwner = PrivateWindowsToolStage.CreateCatalogStage(stageOwner, inputRoot);
             Directory.CreateDirectory(coreRoot);
             Directory.CreateDirectory(toolchainRoot);
-            Directory.CreateDirectory(inputRoot);
             Directory.CreateDirectory(publicationRoot);
             Directory.CreateDirectory(Path.Combine(publicationRoot, "workspace"));
             bool exportCheckpoint = preview.Profile.EnableStageCheckpoints && preview.Schedule is { Elastic: null } &&
@@ -3522,8 +3524,8 @@ public static partial class CSharpHlsProducerHost
                 File.Delete(Path.Combine(recoveryRoot, "committed.pending"));
                 File.Delete(Path.Combine(recoveryRoot, "committed.v2"));
             }
-            Directory.Delete(runtimeRoot, recursive: true);
-            Directory.Delete(inputRoot, recursive: true);
+            PrivateWindowsToolStage.RemoveLeasedDirectory(runtimeRoot, runtimeOwner);
+            PrivateWindowsToolStage.RemoveLeasedDirectory(inputRoot, inputOwner);
             cancellationToken.ThrowIfCancellationRequested();
             if (!willPublish) preview.PublicationSession?.RequireCurrent(preview.PublicationApprovalOrder);
             CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, admittedResponse,

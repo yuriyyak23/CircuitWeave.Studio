@@ -39,8 +39,7 @@ internal static class PrivateWindowsToolStage
     [SupportedOSPlatform("windows")]
     internal static DirectoryInfo CreateOwned(string prefix, bool compactPath = false)
     {
-        DirectoryInfo stage = Create(prefix, compactPath);
-        SafeFileHandle lease = PinnedRuntimeLease.HoldStageRoot(stage.FullName);
+        DirectoryInfo stage = CreateLeased(prefix, compactPath, out SafeFileHandle lease);
         if (OwnedRoots.TryAdd(stage.FullName, lease)) return stage;
         lease.Dispose();
         throw new IOException("Duplicate private tool stage ownership.");
@@ -87,6 +86,24 @@ internal static class PrivateWindowsToolStage
             new(WellKnownSidType.LocalSystemSid, null), new(WellKnownSidType.BuiltinAdministratorsSid, null));
     }
 
+    // The caller holds the verified parent. Never adopt an existing staging name.
+    internal static SafeFileHandle CreateCatalogStage(SafeFileHandle parent, string path)
+    {
+        SafeFileHandle owner = PinnedRuntimeLease.CreateStageRoot(parent, path);
+        try
+        {
+            VerifyCatalogDirectory(path);
+            if (Directory.EnumerateFileSystemEntries(path).Any())
+                throw new IOException("New catalog staging is not empty.");
+            return owner;
+        }
+        catch
+        {
+            owner.Dispose();
+            throw;
+        }
+    }
+
     internal static void RemoveOwned(string path)
     {
         if (!OperatingSystem.IsWindows())
@@ -96,6 +113,16 @@ internal static class PrivateWindowsToolStage
         RemoveLeasedDirectory(path, lease);
     }
 
+    internal static void RemoveFailedCatalogStage(string path, SafeFileHandle lease, Exception failure)
+    {
+        try { RemoveLeasedDirectory(path, lease); }
+        catch (Exception cleanup) when (cleanup is not OutOfMemoryException)
+        {
+            throw new ToolCleanupUnconfirmedException("Catalog staging cleanup could not be confirmed.",
+                new AggregateException(failure, cleanup));
+        }
+    }
+
     internal static void RemoveLeasedDirectory(string path, Microsoft.Win32.SafeHandles.SafeFileHandle lease)
     {
         if (lease.IsClosed || lease.IsInvalid)
@@ -103,27 +130,56 @@ internal static class PrivateWindowsToolStage
         using (lease)
         {
             VerifyCatalogDirectory(path);
-            DirectoryInfo root = new(path);
-            // Refuse the whole tree before deleting anything. Default enumeration includes hidden files.
-            Stack<DirectoryInfo> pending = new();
-            pending.Push(root);
+            using SafeFileHandle witness = PinnedRuntimeLease.ObserveCatalogMove(path);
+            PinnedRuntimeLease.RequireCatalogDestination(lease, witness);
+            RemoveStageContents(path);
+            // All child traversal is complete before releasing the rename guard.
+            lease.Dispose();
+            PinnedRuntimeLease.DeleteEmptyStageRoot(path, witness);
+        }
+    }
+
+    // The root lease remains live throughout. Pin each directory before descending
+    // and each file before deletion. A late arrival is never swept by a second walk.
+    private static void RemoveStageContents(string path)
+    {
+        // SDK closure (20k files + 20k directories), project and publication trees.
+        const int maximumEntries = 65_536;
+        List<SafeFileHandle> entries = new();
+        Stack<DirectoryInfo> pending = new();
+        pending.Push(new DirectoryInfo(path));
+        try
+        {
             while (pending.TryPop(out DirectoryInfo? parent))
             {
                 foreach (FileSystemInfo entry in parent.EnumerateFileSystemInfos())
                 {
+                    if (entries.Count >= maximumEntries)
+                        throw new IOException("Private staging cleanup inventory exceeds its bound.");
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                         throw new UnauthorizedAccessException("Reparse point in private tool stage.");
+                    SafeFileHandle handle = PinnedRuntimeLease.HoldStageEntryForDeletion(
+                        entry.FullName, entry is DirectoryInfo);
+                    try { entries.Add(handle); }
+                    catch { handle.Dispose(); throw; }
                     if (entry is DirectoryInfo child) pending.Push(child);
                 }
             }
-            foreach (FileSystemInfo entry in root.EnumerateFileSystemInfos())
+
+            // Parents precede all descendants in the inventory. Close each deleted
+            // object before requesting disposition on its containing directory.
+            while (entries.Count != 0)
             {
-                if (entry is DirectoryInfo directory) directory.Delete(recursive: true);
-                else entry.Delete();
+                SafeFileHandle handle = entries[^1];
+                PinnedRuntimeLease.MarkStageEntryForDeletion(handle);
+                handle.Dispose();
+                entries.RemoveAt(entries.Count - 1);
             }
         }
-        // Once the lease is released, never recurse into a replacement directory.
-        Directory.Delete(path, recursive: false);
+        finally
+        {
+            for (int i = entries.Count - 1; i >= 0; --i) entries[i].Dispose();
+        }
     }
 
     private static string StagingRoot(string localAppData, bool compactPath) => compactPath
@@ -132,6 +188,14 @@ internal static class PrivateWindowsToolStage
 
     [SupportedOSPlatform("windows")]
     public static DirectoryInfo Create(string prefix, bool compactPath)
+    {
+        DirectoryInfo stage = CreateLeased(prefix, compactPath, out SafeFileHandle lease);
+        lease.Dispose();
+        return stage;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static DirectoryInfo CreateLeased(string prefix, bool compactPath, out SafeFileHandle lease)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private tool staging requires Windows ACLs.");
         if (string.IsNullOrWhiteSpace(prefix) || prefix.Length > 48 || prefix.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
@@ -165,11 +229,10 @@ internal static class PrivateWindowsToolStage
         VerifyNoUntrustedWriters(new DirectoryInfo(root), user, system, administrators);
 
         string path = Path.Combine(root, prefix + Guid.NewGuid().ToString("N"));
-        if (Directory.Exists(path)) throw new IOException("Private Windows tool stage name collision.");
-        Directory.CreateDirectory(path);
-        SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
-        VerifyNoUntrustedWriters(new DirectoryInfo(path), user, system, administrators);
-        return new DirectoryInfo(path);
+        using SafeFileHandle parent = PinnedRuntimeLease.HoldStageRoot(root);
+        DirectoryInfo stage = new(path);
+        lease = CreateCatalogStage(parent, path);
+        return stage;
     }
 
     [SupportedOSPlatform("windows")]

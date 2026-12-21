@@ -337,7 +337,7 @@ public static class CSharpHlsGeneratorRouteHost
             string driveRoot = Path.GetPathRoot(stageRoot) ?? throw new InvalidDataException("Private route stage has no drive root.");
             if (new DriveInfo(driveRoot).AvailableFreeSpace < minimumFree)
                 throw new IOException("Insufficient local disk space for the pinned generator route stage.");
-            await runtime.CopyToAsync(runtimeRoot, cancellationToken).ConfigureAwait(false);
+            await runtime.CopyToOwnedStageAsync(runtimeRoot, cancellationToken).ConfigureAwait(false);
             Directory.CreateDirectory(inputRoot);
             Directory.CreateDirectory(outputRoot);
             string capturePath = Path.Combine(inputRoot, "capture.json");
@@ -2029,6 +2029,17 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
                 cancellationToken).ConfigureAwait(false);
         return new(root, lockPath, profile.RuntimeLockSha256.ToUpperInvariant(), total, files, executableFiles,
             coreLockSha256, systemRelease);
+    }
+
+    internal async Task CopyToOwnedStageAsync(string destinationDirectory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string destination = SafeToolPaths.RequireCanonicalAbsolute(destinationDirectory);
+        string parent = Path.GetDirectoryName(destination) ?? throw new IOException("Missing generator stage parent.");
+        SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
+        using var owner = PinnedRuntimeLease.HoldStageRoot(parent);
+        using var lease = PrivateWindowsToolStage.CreateCatalogStage(owner, destination);
+        await PinnedRuntimeLease.CopyLockedRuntimeAsync(RuntimeDirectory, Files, destination, token).ConfigureAwait(false);
     }
 
     public async Task CopyToAsync(string destinationDirectory, CancellationToken cancellationToken)

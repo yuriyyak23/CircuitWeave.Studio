@@ -12,8 +12,12 @@ internal static class PendingRamSaveSmoke
         try
         {
             var constructor = typeof(PendingRamSave).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic,
-                null, [typeof(string), typeof(string), typeof(CancellationToken),
+                null, [typeof(SafeFileHandle), typeof(SafeFileHandle), typeof(CancellationToken),
                     typeof(Func<SafeFileHandle, CancellationToken, Task<string>>)], null)!;
+            var hold = typeof(PendingRamSave).Assembly.GetType("CircuitWeave.Studio.ToolProviders.External.PinnedRuntimeLease")!
+                .GetMethod("HoldStageRoot", BindingFlags.Static | BindingFlags.NonPublic)!;
+            using var parentHandle = (SafeFileHandle)hold.Invoke(null, [root.FullName])!;
+            using var stageHandle = (SafeFileHandle)hold.Invoke(null, [stage])!;
             int calls = 0;
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var finish = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -26,7 +30,7 @@ internal static class PendingRamSaveSmoke
                 return finish.Task;
             }
             using var original = new CancellationTokenSource();
-            using var pending = (PendingRamSave)constructor.Invoke([root.FullName, stage, original.Token,
+            using var pending = (PendingRamSave)constructor.Invoke([parentHandle, stageHandle, original.Token,
                 (Func<SafeFileHandle, CancellationToken, Task<string>>)Complete]);
             Task<string> first = pending.ReconcileAsync(CancellationToken.None);
             await entered.Task;
@@ -39,7 +43,7 @@ internal static class PendingRamSaveSmoke
                 "one reconciliation completes and releases the stage handle once");
 
             using var cancelled = new CancellationTokenSource();
-            using var unclaimed = (PendingRamSave)constructor.Invoke([root.FullName, stage, cancelled.Token,
+            using var unclaimed = (PendingRamSave)constructor.Invoke([parentHandle, stageHandle, cancelled.Token,
                 (Func<SafeFileHandle, CancellationToken, Task<string>>)Complete]);
             cancelled.Cancel();
             try { await unclaimed.ReconcileAsync(CancellationToken.None); throw new Exception("Canceled claim succeeded."); }

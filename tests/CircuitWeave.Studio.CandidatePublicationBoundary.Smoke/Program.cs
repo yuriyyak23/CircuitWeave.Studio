@@ -32,6 +32,8 @@ internal static class Program
         ReopenedStageCapabilitiesSmoke.Run(Check);
         HierarchyIdentitySmoke.Run(Check);
         await PendingRamSaveSmoke.Run(Check);
+        CatalogLeaseSmoke.Run(Check);
+        StageDeletionSmoke.Run(Check);
         await PublicationSessionSmoke.Run(Check);
         CommittedResponseSmoke.Run(Check);
         PolicyV3SyntheticSmoke.Run(Check);

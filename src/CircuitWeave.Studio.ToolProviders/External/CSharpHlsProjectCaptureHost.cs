@@ -158,7 +158,7 @@ public static partial class CSharpHlsProducerHost
                 cancellationToken).ConfigureAwait(false);
             await CopyHashPinnedFilesAsync(system.RuntimeDirectory, runtimeRoot, system.FileSha256,
                 YosysWslRuntimeSnapshot.MaximumFileBytes, cancellationToken).ConfigureAwait(false);
-            await captureRuntime.CopyToAsync(captureRuntimeRoot, cancellationToken).ConfigureAwait(false);
+            await captureRuntime.CopyToOwnedStageAsync(captureRuntimeRoot, cancellationToken).ConfigureAwait(false);
             (string projectTreeSha, long projectBytes, List<ProjectInputFile> projectPins) = await CopyProjectTreeAsync(
                 canonicalProjectRoot, projectInputRoot, cancellationToken).ConfigureAwait(false);
             string stagedProject = Path.Combine(projectInputRoot,

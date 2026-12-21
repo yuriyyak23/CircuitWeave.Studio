@@ -21,15 +21,25 @@ public sealed class PendingRamSave : IDisposable
     private readonly CancellationToken original;
     private readonly CancellationTokenRegistration registration;
 
-    internal PendingRamSave(string parent, string staging, CancellationToken original,
+    internal PendingRamSave(SafeFileHandle parent, SafeFileHandle staging, CancellationToken original,
         Func<SafeFileHandle, CancellationToken, Task<string>> complete)
     {
         this.original = original;
-        // Acquire while the original no-delete handles are still live.
-        SafeFileHandle owner = PinnedRuntimeLease.HoldStageRoot(parent);
-        try { pending = new(owner, PinnedRuntimeLease.HoldStageRoot(staging), complete); }
-        catch { owner.Dispose(); throw; }
-        registration = original.UnsafeRegister(static state => ((PendingRamSave)state!).Release(), this);
+        // Preserve the original file objects across the UI handoff without reopening either path.
+        SafeFileHandle owner = PinnedRuntimeLease.DuplicateStageLease(parent);
+        SafeFileHandle? stage = null;
+        try
+        {
+            stage = PinnedRuntimeLease.DuplicateStageLease(staging);
+            pending = new(owner, stage, complete);
+            registration = original.UnsafeRegister(static state => ((PendingRamSave)state!).Release(), this);
+        }
+        catch
+        {
+            stage?.Dispose();
+            owner.Dispose();
+            throw;
+        }
     }
 
     private void Release() => Interlocked.Exchange(ref pending, null)?.Dispose();
@@ -186,11 +196,9 @@ public static partial class CSharpHlsProducerHost
         if (request.Length is < 1 or > MaximumRequestBytes ||
             run.ProducerResponseLength is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("RAM package inputs exceed the approved transport bounds.");
-        request = request.ToArray();
         byte[] response = run.CopyProducerResponse();
-        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(request.Span)), run.HostReceipt.RequestSha256) ||
-            !run.HostReceipt.MatchesResponse(response))
-            throw new InvalidDataException("RAM package request or response differs from the admitted Host receipt.");
+        if (!run.HostReceipt.MatchesResponse(response))
+            throw new InvalidDataException("RAM package response differs from the admitted Host receipt.");
         if (run.RamArchitecture is not { } architecture || run.RamLoop is null)
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
         retainBir ??= run.RetainedRamBir;
@@ -218,56 +226,60 @@ public static partial class CSharpHlsProducerHost
         using SafeFileHandle parentLease = PinnedRuntimeLease.HoldStageRoot(parent);
         string staging = Path.Combine(parent, ".ram-" + Guid.NewGuid().ToString("N"));
         bool preserveRecovery = false;
-        bool published = false;
-        if (Directory.Exists(destination) || File.Exists(destination) || Directory.Exists(staging))
+        if (Directory.Exists(destination) || File.Exists(destination))
             throw new IOException("Choose a new RAM package destination.");
-        Directory.CreateDirectory(staging);
-        PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
-        using SafeFileHandle stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
+        using SafeFileHandle stageLease = PrivateWindowsToolStage.CreateCatalogStage(parentLease, staging);
+        string? stagedBirSha = retainBir?.Sha256;
         async Task PublishAsync(string expectedRecordSha, SafeFileHandle heldStage, CancellationToken delivery)
         {
             delivery.ThrowIfCancellationRequested();
             PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
             using SafeFileHandle witness = PinnedRuntimeLease.ObserveCatalogMove(staging);
-            bool recovering = !ReferenceEquals(heldStage, stageLease);
-            if (recovering) PinnedRuntimeLease.RequireCatalogDestination(witness, heldStage);
+            PinnedRuntimeLease.RequireCatalogDestination(witness, heldStage);
             delivery.ThrowIfCancellationRequested();
             heldStage.Dispose();
-            // From here the stage may already be visible. Never delete a replacement
-            // directory or roll back a retention that the installed record may own.
+            // The one move can commit even when its acknowledgement is lost.
+            // Neither cancellation nor a failed read authorizes a second move or rollback.
             preserveRecovery = true;
+            Exception? moveFailure = null;
+            try { Directory.Move(staging, destination); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                moveFailure = error;
+            }
+
             try
             {
-                Directory.Move(staging, destination);
-                if (recovering)
-                {
-                    using SafeFileHandle installed = PinnedRuntimeLease.HoldStageRoot(destination);
-                    PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
-                }
+                // Both acknowledged and uncertain moves must install the original directory.
+                // Keep it pinned through validation of the record and its referenced files.
+                using CancellationTokenSource recovery = new(TimeSpan.FromSeconds(15));
+                using SafeFileHandle installed = PinnedRuntimeLease.HoldStageRoot(destination);
+                PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
+                PrivateWindowsToolStage.VerifyCatalogDirectory(destination);
+                string installedPath = Path.Combine(destination, "variant.cw-ram");
+                // An ordinary reopen of a bridge-backed package reacquires an HB run.
+                // Reconciliation may only inspect the already validated pin and local bytes.
+                CSharpHlsSavedRamVariant installedRecord = await ReadRamRecordAsync(installedPath,
+                    recovery.Token, expectedRecordSha).ConfigureAwait(false);
+                if (installedRecord.BridgePin is null && (installedRecord.PhysicalPins is not null ||
+                    stagedBirSha is not null && installedRecord.Architecture.ArchitectureCheckpointSha256 is not null))
+                    await ValidateRetainedPlanAsync(installedPath, installedRecord, recovery.Token,
+                        readPortScheduleIdentity: installedRecord.PhysicalPins is not null).ConfigureAwait(false);
+                else if (stagedBirSha is not null)
+                    _ = await ReadMemoryBirCheckpointAsync(RetainedBirPath(installedPath, stagedBirSha),
+                        stagedBirSha, recovery.Token, installedRecord.Architecture.RamBirSha256,
+                        installedRecord.Result.CoreSnapshotSha256).ConfigureAwait(false);
+                await CheckRamRecordAsync(installedPath, expectedRecordSha, recovery.Token).ConfigureAwait(false);
+                recovery.Token.ThrowIfCancellationRequested();
+                PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
             }
-            catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException or InvalidDataException)
+            catch (Exception readError) when (readError is not OutOfMemoryException)
             {
-                try
-                {
-                    // Resolve only the original attempt, even if delivery was cancelled.
-                    // A matching record in a competing directory is insufficient.
-                    using CancellationTokenSource recovery = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                    using SafeFileHandle installed = PinnedRuntimeLease.HoldStageRoot(destination);
-                    PinnedRuntimeLease.RequireCatalogDestination(witness, installed);
-                    PrivateWindowsToolStage.VerifyCatalogDirectory(destination);
-                    _ = await OpenRamVariantAsync(Path.Combine(destination, "variant.cw-ram"),
-                        recovery.Token, expectedRecordSha).ConfigureAwait(false);
-                    recovery.Token.ThrowIfCancellationRequested();
-                }
-                catch (Exception readError) when (readError is not OutOfMemoryException)
-                {
-                    throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
-                        $"RAM package move unconfirmed. Record SHA-256 {expectedRecordSha}. " +
-                        $"Inspect {staging} and {destination}. No package admitted.",
-                        new AggregateException(moveError, readError));
-                }
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                    $"RAM package move unconfirmed. Record SHA-256 {expectedRecordSha}. " +
+                    $"Inspect {staging} and {destination}. No package admitted.",
+                    moveFailure is null ? readError : new AggregateException(moveFailure, readError));
             }
-            published = true;
         }
 
         static async Task WriteNewAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellation)
@@ -279,6 +291,26 @@ public static partial class CSharpHlsProducerHost
         }
         try
         {
+            // The caller can still own the request buffer. Hash exactly the private
+            // chunks written to staging before any bridge retention or package move.
+            token.ThrowIfCancellationRequested();
+            await using (FileStream output = new(Path.Combine(staging, "request.json"), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.Asynchronous))
+            {
+                using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                byte[] buffer = new byte[Math.Min(request.Length, 64 * 1024)];
+                for (int offset = 0; offset < request.Length; offset += buffer.Length)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int count = Math.Min(buffer.Length, request.Length - offset);
+                    request.Slice(offset, count).CopyTo(buffer);
+                    hash.AppendData(buffer, 0, count);
+                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                }
+                if (!EqualDigest(Convert.ToHexString(hash.GetHashAndReset()), run.HostReceipt.RequestSha256))
+                    throw new InvalidDataException("RAM package request differs from the admitted Host receipt.");
+                await output.FlushAsync(token).ConfigureAwait(false);
+            }
             string publication = Path.Combine(staging, "publication");
             Directory.CreateDirectory(publication);
             using StudioSecureFileTree sourceTree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(
@@ -309,7 +341,6 @@ public static partial class CSharpHlsProducerHost
                 if (!EqualDigest(Convert.ToHexStringLower(hash.GetHashAndReset()), file.Sha256))
                     throw new InvalidDataException("RAM publication bytes changed during save.");
             }
-            await WriteNewAsync(Path.Combine(staging, "request.json"), request, token).ConfigureAwait(false);
             if (run.RankedReport is { } report)
                 await WriteNewAsync(Path.Combine(staging, "ranked-report.json"), report, token).ConfigureAwait(false);
             using JsonDocument responseDoc = JsonDocument.Parse(response, PartialStageJson);
@@ -425,7 +456,7 @@ public static partial class CSharpHlsProducerHost
                     {
                         try
                         {
-                            pending = new(parent, staging, token, async (held, delivery) =>
+                            pending = new(parentLease, stageLease, token, async (held, delivery) =>
                             {
                                 CSharpHlsVariantPin confirmed;
                                 try
@@ -522,10 +553,10 @@ public static partial class CSharpHlsProducerHost
             await PublishAsync(recordSha, stageLease, token).ConfigureAwait(false);
             return recordSha;
         }
-        finally
+        catch (Exception failure) when (!preserveRecovery)
         {
-            if (!published && !preserveRecovery && Directory.Exists(staging))
-                PrivateWindowsToolStage.RemoveLeasedDirectory(staging, stageLease);
+            PrivateWindowsToolStage.RemoveFailedCatalogStage(staging, stageLease, failure);
+            throw;
         }
     }
 

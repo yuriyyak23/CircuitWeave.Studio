@@ -203,27 +203,7 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
         try
         {
             Directory.CreateDirectory(destination);
-            SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
-            SafeToolPaths.CheckComponentsNoLinks(destination, directory: true);
-            long total = 0;
-            foreach (CSharpHlsCaptureRuntimeFile entry in Entries)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                total = checked(total + entry.Bytes);
-                if (total > MaximumTotalBytes)
-                    throw new InvalidDataException("Capture runtime staging exceeded its aggregate byte bound.");
-                string source = Path.Combine(RuntimeDirectory, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
-                string target = Path.Combine(destination, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
-                SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
-                string targetDirectory = Path.GetDirectoryName(target)!;
-                Directory.CreateDirectory(targetDirectory);
-                SafeToolPaths.CheckComponentsNoLinks(destination, directory: true);
-                SafeToolPaths.CheckComponentsNoLinks(targetDirectory, directory: true);
-                await CopyAndVerifyFileAsync(source, target, entry, cancellationToken).ConfigureAwait(false);
-            }
-            SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
-            SafeToolPaths.CheckComponentsNoLinks(destination, directory: true);
-            ValidateNoReparseTree(destination);
+            await CopyEntriesAsync(parent, destination, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -238,6 +218,44 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
             catch { /* The owning private stage reports cleanup failure when it is disposed. */ }
             throw;
         }
+    }
+
+    // Only the owning host cleans up this tree. In particular a partial copy
+    // must not recursively remove whatever happens to occupy its old path.
+    internal async Task CopyToOwnedStageAsync(string destinationDirectory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string destination = SafeToolPaths.RequireCanonicalAbsolute(destinationDirectory);
+        string parent = Path.GetDirectoryName(destination) ?? throw new IOException("Missing SDK stage parent.");
+        SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
+        using var owner = PinnedRuntimeLease.HoldStageRoot(parent);
+        using var lease = PrivateWindowsToolStage.CreateCatalogStage(owner, destination);
+        await CopyEntriesAsync(parent, destination, token).ConfigureAwait(false);
+    }
+
+    private async Task CopyEntriesAsync(string parent, string destination, CancellationToken cancellationToken)
+    {
+        SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
+        SafeToolPaths.CheckComponentsNoLinks(destination, directory: true);
+        long total = 0;
+        foreach (CSharpHlsCaptureRuntimeFile entry in Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            total = checked(total + entry.Bytes);
+            if (total > MaximumTotalBytes)
+                throw new InvalidDataException("Capture runtime staging exceeded its aggregate byte bound.");
+            string source = Path.Combine(RuntimeDirectory, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            string target = Path.Combine(destination, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
+            string targetDirectory = Path.GetDirectoryName(target)!;
+            Directory.CreateDirectory(targetDirectory);
+            SafeToolPaths.CheckComponentsNoLinks(destination, directory: true);
+            SafeToolPaths.CheckComponentsNoLinks(targetDirectory, directory: true);
+            await CopyAndVerifyFileAsync(source, target, entry, cancellationToken).ConfigureAwait(false);
+        }
+        SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
+        SafeToolPaths.CheckComponentsNoLinks(destination, directory: true);
+        ValidateNoReparseTree(destination);
     }
 
     private static async Task CopyAndVerifyFileAsync(string source, string destination,

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using CircuitWeave.Studio.ToolProviders.External;
 
@@ -9,6 +10,48 @@ internal static class PublicationSessionSmoke
         string root = Directory.CreateTempSubdirectory("cw-publication-session-").FullName;
         try
         {
+            // The public memory views must never expose the admitted backing arrays.
+            foreach (string version in new[] { "v5", "v6", "v7" })
+            {
+                byte[] response = [1, 2, 3];
+                byte[] receipt = [4, 5, 6];
+                var hostReceipt = new CSharpHlsHostReceipt(version, "nonce", "request", "producer", "image",
+                    "source", "system", "runtime", "firtool", "boundary", 0, "stdout", "stderr", "manifest", []);
+                var constructor = typeof(CSharpHlsProducerRun).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+                var run = (CSharpHlsProducerRun)constructor.Invoke([root, root, receipt.ToArray(), response.ToArray(), null, hostReceipt]);
+                var exposed = run.ProducerResponse;
+                check(MemoryMarshal.TryGetArray(exposed, out ArraySegment<byte> segment), "response view can be inspected");
+                segment.Array![segment.Offset] = 99;
+                check(run.ProducerResponse.Span.SequenceEqual(response), version + " response remains unchanged after caller mutation");
+                check(MemoryMarshal.TryGetArray(run.ProducerReceipt, out ArraySegment<byte> receiptSegment), "receipt view can be inspected");
+                receiptSegment.Array![receiptSegment.Offset] = 99;
+                check(run.ProducerReceipt.Span.SequenceEqual(receipt), version + " receipt remains unchanged after caller mutation");
+            }
+            using (var ordering = new CSharpHlsPublicationSession())
+            {
+                var constructor = typeof(CSharpHlsProducerRunPreview).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+                CSharpHlsProducerRunPreview Preview()
+                {
+                    var preview = (CSharpHlsProducerRunPreview)constructor.Invoke([root, Array.Empty<byte>(), new string('a', 64), null,
+                        new string('b', 64), new string('c', 64), new string('d', 64), null, new string('e', 64),
+                        new string('f', 64), new string('1', 64), null, null, null, null, null]);
+                    preview.BindPublicationSession(ordering);
+                    preview.ApproveOnce();
+                    return preview;
+                }
+                var a = Preview();
+                var b = Preview();
+                var transfer = typeof(CSharpHlsPublicationSession).GetMethod("TryTransferResult", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .CreateDelegate<Func<long, CancellationToken, bool>>(ordering);
+                long Order(CSharpHlsProducerRunPreview p) => (long)typeof(CSharpHlsProducerRunPreview)
+                    .GetProperty("PublicationApprovalOrder", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(p)!;
+                check(transfer(Order(b), default) && !transfer(Order(a), default), "older approval cannot transfer after newer result");
+                using var cancelled = new CancellationTokenSource();
+                cancelled.Cancel();
+                bool refused = false;
+                try { transfer(Order(b), cancelled.Token); } catch (OperationCanceledException) { refused = true; }
+                check(refused, "cancelled transfer does not acquire result");
+            }
             using var session = new CSharpHlsPublicationSession();
             (object Attempt, string Nonce) CreateAttempt(string name)
             {
@@ -24,6 +67,7 @@ internal static class PublicationSessionSmoke
                     new string('c', 64), new string('d', 64), null, new string('e', 64), new string('f', 64),
                     new string('1', 64), null, null, null, null, null];
                 object preview = previewConstructor.Invoke(values);
+                ((CSharpHlsProducerRunPreview)preview).BindPublicationSession(session);
                 var approval = ((CSharpHlsProducerRunPreview)preview).ApproveOnce();
                 var attemptType = typeof(CSharpHlsPublicationSession).GetNestedType("Attempt", BindingFlags.NonPublic)!;
                 return (Activator.CreateInstance(attemptType, BindingFlags.Instance | BindingFlags.NonPublic,
