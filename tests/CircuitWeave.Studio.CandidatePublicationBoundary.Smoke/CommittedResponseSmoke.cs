@@ -41,9 +41,10 @@ internal static class CommittedResponseSmoke
                     BindingFlags.NonPublic | BindingFlags.Static)!;
                 byte[] key = RandomNumberGenerator.GetBytes(32);
                 byte[] file = [.. HMACSHA256.HashData(key, frame), .. frame];
-                File.WriteAllBytes(Path.Combine(directory, "committed.v2"), file);
+                string entry = Path.Combine(directory, "committed.v2");
+                File.WriteAllBytes(entry, file);
                 (byte[] Response, string Manifest) ReadFile(byte[] pin, CancellationToken token) =>
-                    ((Task<(byte[], string)>)fileReader.Invoke(null, [directory, pin, challenge, request, token])!)
+                    ((Task<(byte[], string)>)fileReader.Invoke(null, [directory, "committed.v2", pin, challenge, request, token])!)
                     .GetAwaiter().GetResult();
                 var recovered = ReadFile(key, CancellationToken.None);
                 check(recovered.Response.SequenceEqual(response) && recovered.Manifest == manifest,

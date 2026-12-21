@@ -15,6 +15,7 @@ internal static class StageDeletionSmoke
         var remove = stage.GetMethod("RemoveLeasedDirectory", flags)!;
         var observe = runtime.GetMethod("ObserveCatalogMove", flags)!;
         var delete = runtime.GetMethod("DeleteEmptyStageRoot", flags)!;
+        var requireIdentity = runtime.GetMethod("RequireCatalogDestination", flags)!;
         object?[] firstArgs = ["cw-qa-delete-", false, null];
         object?[] secondArgs = ["cw-qa-other-", false, null];
         var first = (DirectoryInfo)create.Invoke(null, firstArgs)!;
@@ -25,6 +26,14 @@ internal static class StageDeletionSmoke
         {
             using (var witness = (SafeFileHandle)observe.Invoke(null, [first.FullName])!)
             {
+                using SafeFileHandle installed = (SafeFileHandle)observe.Invoke(null, [first.FullName])!;
+                requireIdentity.Invoke(null, [witness, installed]);
+                check(true, "same moved directory witness and destination identity are accepted");
+                using SafeFileHandle foreign = (SafeFileHandle)observe.Invoke(null, [second.FullName])!;
+                bool identityRefused = false;
+                try { requireIdentity.Invoke(null, [witness, foreign]); }
+                catch (TargetInvocationException e) when (e.InnerException is InvalidDataException) { identityRefused = true; }
+                check(identityRefused, "byte-distinct foreign stage directory fails witness identity verification");
                 bool refused = false;
                 try { delete.Invoke(null, [second.FullName, witness]); }
                 catch (TargetInvocationException e) when (e.InnerException is IOException or UnauthorizedAccessException) { refused = true; }
