@@ -101,6 +101,7 @@ internal sealed class StudioRoot : Component
         ToolProfileSnapshot tools = renderedTools.Snapshot;
         bool toolsLoading = renderedTools.Loading;
         (string? batchStatus, Action<string?>? setBatchStatus) = UseState<string?>(null);
+        (Action? stopSavedRamSearch, Action<Action?> setStopSavedRamSearch) = UseState<Action?>(null);
         (ToolOperationSnapshot toolOperations, Action<ToolOperationSnapshot>? setToolOperations) =
             UseState(_toolOperations.Snapshot);
         bool toolInspecting = toolOperations.Inspection.IsActive;
@@ -738,19 +739,52 @@ internal sealed class StudioRoot : Component
                 });
                 if (intent.Search is not null || intent.Intent is not null)
                 {
-                    var exploration = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(profile, host, inputs.Request,
-                        intent, ApproveRamAsync, token, mode, report =>
-                        HardwareSourceExportDialog.DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, token, async () =>
-                        {
-                            if (!CanUseCurrentPublication()) return null;
-                            if ((report.BirSha256) != saved.Architecture.RamBirSha256 ||
-                                (report.SnapshotSha256) != saved.Architecture.SnapshotSha256)
-                                throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
-                            selectedRow = await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
-                            return selectedRow;
-                        }));
+                    using var cooperativeStop = new CancellationTokenSource();
+                    bool searching = true;
+                    void ClearStop()
+                    {
+                        if (!searching) return;
+                        searching = false;
+                        if (!_closing) setStopSavedRamSearch(null);
+                    }
+                    bool CanStopSearch() => searching && !token.IsCancellationRequested && CanUseCurrentPublication() &&
+                        _gates.Load.IsCurrent(producerTicket) && ReferenceEquals(_ramPublicationLifetime, operationLifetime);
+                    void StopSearch()
+                    {
+                        if (!CanStopSearch() || cooperativeStop.IsCancellationRequested) return;
+                        setStopSavedRamSearch(null);
+                        setMessage("Folded RAM · Stop requested · Waiting for completed progress");
+                        try { cooperativeStop.Cancel(); }
+                        catch (AggregateException error) { setMessage("Could not request RAM search stop · " + error.Message); }
+                    }
+                    CSharpHlsProducerHost.RamExplorationRun? exploration;
+                    try
+                    {
+                        exploration = await CSharpHlsBuildCoordinator.ExploreMemoryAsync(profile, host, inputs.Request,
+                            intent, ApproveRamAsync, token, mode, report =>
+                            HardwareSourceExportDialog.DispatchAsync<StudioRamStructuralReport.Variant?>(dispatcher, token, async () =>
+                            {
+                                ClearStop();
+                                if (!CanUseCurrentPublication()) return null;
+                                if (report.BirSha256 != saved.Architecture.RamBirSha256 ||
+                                    report.SnapshotSha256 != saved.Architecture.SnapshotSha256)
+                                    throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
+                                selectedRow = await HardwareSourceExportDialog.SelectStructuralVariantAsync(window, report, token);
+                                return selectedRow;
+                            }), cooperativeStop: cooperativeStop.Token, cooperativeStopAvailable: () =>
+                            {
+                                dispatcher.TryEnqueue(() =>
+                                {
+                                    if (CanStopSearch()) setStopSavedRamSearch(StopSearch);
+                                });
+                            });
+                    }
+                    finally { ClearStop(); }
                     token.ThrowIfCancellationRequested();
                     if (!CanUseCurrentPublication()) return;
+                    if (exploration is not null && (exploration.BirSha256 != saved.Architecture.RamBirSha256 ||
+                        exploration.SnapshotSha256 != saved.Architecture.SnapshotSha256))
+                        throw new InvalidDataException("Structural report belongs to a different BIR or snapshot.");
                     if (exploration?.SelectedPlan is not { } plan)
                     {
                         setMessage(exploration is null ? "RAM search cancelled." : exploration.FoldedSearch is { IsPartial: true } partial
@@ -3590,6 +3624,7 @@ internal sealed class StudioRoot : Component
                 ? ramState.Status : null,
             openRamVariant: variant => _ = OpenRamVariantAsync(variant),
             resumeRamVariant: variant => _ = ResumeRamVariantAsync(variant),
+            stopSavedRamSearch: isSelected && !stale ? stopSavedRamSearch : null,
             inspectRamTarget: isSelected && !busy && !stale && !_closing && !_rootOperations.CleanupUnconfirmed
                 ? subject => _ = InspectRamTargetAsync(subject) : null,
             discoverRamVariants: ramDiscovery is { Busy: true } ramSearch && ReferenceEquals(ramSearch.Session, workspace)

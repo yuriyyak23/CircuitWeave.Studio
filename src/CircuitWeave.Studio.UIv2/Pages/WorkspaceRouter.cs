@@ -80,7 +80,8 @@ internal static class WorkspaceRouter
         IReadOnlyList<StudioSavedRamVariant>? openedRamVariants = null, string? ramDiscoveryStatus = null,
         Action<bool>? discoverRamVariants = null, Action<StudioSavedRamVariant>? openRamVariant = null,
         Action<StudioSavedRamVariant>? resumeRamVariant = null,
-        Action<StudioRamTargetSubject>? inspectRamTarget = null) => view switch
+        Action<StudioRamTargetSubject>? inspectRamTarget = null,
+        Action? stopSavedRamSearch = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -117,7 +118,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Optimization => RamCatalogPage.Wrap(session, stale, 4, Microsoft.UI.Reactor.Factories.Component<
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision, OpenProducer: importCSharp))
             .WithKey("s04:" + StageIdentity(session, revision)),
-            openedRamVariants, ramDiscoveryStatus, discoverRamVariants, openRamVariant, resumeRamVariant),
+            openedRamVariants, ramDiscoveryStatus, discoverRamVariants, openRamVariant, resumeRamVariant,
+            stopSavedRamSearch: stopSavedRamSearch),
         WorkbenchView.Rtl => RamCatalogPage.Wrap(session, stale, 5, Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
                 toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,

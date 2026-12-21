@@ -77,7 +77,8 @@ internal static class RamCatalogPage
         IReadOnlyList<StudioSavedRamVariant>? openedVariants = null, string? discoveryStatus = null,
         Action<bool>? discover = null, Action<StudioSavedRamVariant>? openVariant = null,
         Action<StudioSavedRamVariant>? resumeVariant = null,
-        Action<StudioRamTargetSubject>? inspectTarget = null)
+        Action<StudioRamTargetSubject>? inspectTarget = null,
+        Action? stopSavedRamSearch = null)
     {
         if (session?.DesignCatalog is not { DefaultDesign: { } key } catalog ||
             catalog.Find(key) is not { RamArchitecture: { } ram, RamLoop: { } loop,
@@ -173,6 +174,10 @@ internal static class RamCatalogPage
                     Button("Find saved RAM variants", () => discover(false)),
                     Button("Search another folder…", () => discover(true))) : Empty(),
                 stage == 4 && discoveryStatus is not null ? TextBlock(discoveryStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
+                stage == 4 && stopSavedRamSearch is not null
+                    ? Button("Stop RAM search and show progress", stopSavedRamSearch)
+                        .AutomationName("Stop RAM search and show progress")
+                    : Empty(),
                 stage == 8 && inspectTarget is not null && TargetSubject(session) is { } target
                     ? Button("Inspect pinned target review…", () => inspectTarget(target)) : Empty(),
                 stage == 4 && resumeVariant is not null && currentEntry.RecordPath is not null
