@@ -1787,7 +1787,7 @@ internal static class HardwareSourceExportDialog
             string capture = host.GeneratorRouteReceipt?.AttachedCaptureSha256 ??
                 host.ProjectCaptureReceipt?.CaptureSha256 ?? throw new InvalidDataException("Missing packed project capture.");
             VerifyProjectLineage(run, capture, host.RequestSha256);
-            byte[] response = run.ProducerResponse.ToArray();
+            ReadOnlyMemory<byte> response = run.ProducerResponse;
             CSharpHlsPackedRunPins pins = new CSharpHlsPackedRunPins(host.ManifestSha256, host.RequestSha256,
                 host.ProducerImageSha256, host.ProducerSourceSnapshotSha256)
             {
@@ -1808,17 +1808,20 @@ internal static class HardwareSourceExportDialog
             if (openScheduled is null || approvedRequest is null)
                 throw new InvalidDataException("Missing scheduled workspace context.");
             CSharpHlsHostReceipt host = run.HostReceipt;
+            ReadOnlyMemory<byte> response = run.ProducerResponse;
+            if (!host.MatchesResponse(response.Span))
+                throw new InvalidDataException("Scheduled response differs from the admitted Host receipt.");
             CSharpHlsScheduledPublication binding = new CSharpHlsScheduledPublication(approvedRequest, host.RequestSha256,
                 captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
                 scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
-                run.ProducerResponse, host.ResponseSha256, host.ManifestSha256);
+                response, host.ResponseSha256, host.ManifestSha256);
             string directory = Directory.GetParent(Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
             await WriteReceiptAsync(Path.Combine(directory, "scheduled-host-receipt.json"),
                 JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     schema = "circuitweave.studio.scheduled-host-receipt/v1",
                     producerHostReceipt = host, scheduleSha256 = scheduled.Sha256, captureSha256,
-                    producerResponse = run.ProducerResponse, qualification = "CandidateOnly"
+                    producerResponse = response, qualification = "CandidateOnly"
                 }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), actionToken);
             bool accepted = await OpenCandidateAsync(
                 ct => openScheduled(run.PublicationPath, binding, retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
@@ -1838,7 +1841,7 @@ internal static class HardwareSourceExportDialog
                     CSharpHlsScheduledReopen.WriteAsync(stream, approvedRequest, host.RequestSha256,
                         captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
                         scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.ExitCode,
-                        run.ProducerResponse, host.ResponseSha256, host.ManifestSha256, token),
+                        response, host.ResponseSha256, host.ManifestSha256, token),
                     CancellationToken.None);
                 status.Text = "Scheduled candidate opened in the design catalog and saved for reopening.";
             }

@@ -53,7 +53,7 @@ public static partial class CSharpHlsProducerHost
         token.ThrowIfCancellationRequested();
         if (run.FoldedPublication is not { } folded || !EqualDigest(run.HostReceipt.ManifestSha256, folded.ManifestSha256))
             throw new InvalidDataException("Export requires a verified folded publication.");
-        byte[] response = run.ProducerResponse.ToArray();
+        byte[] response = run.CopyProducerResponse();
         if (response.Length is < 1 or > MaximumOutputBytesPerStream ||
             !run.HostReceipt.MatchesResponse(response))
             throw new InvalidDataException("Folded publication response changed before export.");

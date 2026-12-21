@@ -9,6 +9,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
     private Attempt? _pending;
     private bool _closed;
     private long _approvalOrder;
+    private long _lastTransferredOrder;
 
     internal long RegisterApproval()
     {
@@ -24,9 +25,24 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
-            if (approvalOrder <= 0 || approvalOrder > _approvalOrder ||
-                _pending is { } held && held.ApprovalOrder > approvalOrder)
-                throw new InvalidOperationException("STALE: a newer publication requires review.");
+            if (!IsCurrent(approvalOrder))
+                throw new InvalidOperationException("STALE: this publication approval has been superseded.");
+        }
+    }
+
+    // Called under _gate. Approval alone never supersedes a running publication.
+    private bool IsCurrent(long order) => order > _lastTransferredOrder && order <= _approvalOrder &&
+        (_pending is null || _pending.ApprovalOrder < order);
+
+    internal bool TryTransferResult(long approvalOrder, CancellationToken token)
+    {
+        lock (_gate)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_closed || !IsCurrent(approvalOrder)) return false;
+            // Keep the unresolved attempt independently available for its diagnostic read.
+            _lastTransferredOrder = approvalOrder;
+            return true;
         }
     }
 

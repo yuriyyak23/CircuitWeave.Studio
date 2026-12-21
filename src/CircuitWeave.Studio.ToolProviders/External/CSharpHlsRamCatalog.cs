@@ -184,8 +184,13 @@ public static partial class CSharpHlsProducerHost
     {
         token.ThrowIfCancellationRequested();
         if (request.Length is < 1 or > MaximumRequestBytes ||
-            run.ProducerResponse.Length is < 1 or > MaximumOutputBytesPerStream)
+            run.ProducerResponseLength is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("RAM package inputs exceed the approved transport bounds.");
+        request = request.ToArray();
+        byte[] response = run.CopyProducerResponse();
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(request.Span)), run.HostReceipt.RequestSha256) ||
+            !run.HostReceipt.MatchesResponse(response))
+            throw new InvalidDataException("RAM package request or response differs from the admitted Host receipt.");
         if (run.RamArchitecture is not { } architecture || run.RamLoop is null)
             throw new InvalidDataException("A saved RAM variant requires allocation and loop evidence.");
         retainBir ??= run.RetainedRamBir;
@@ -307,7 +312,6 @@ public static partial class CSharpHlsProducerHost
             await WriteNewAsync(Path.Combine(staging, "request.json"), request, token).ConfigureAwait(false);
             if (run.RankedReport is { } report)
                 await WriteNewAsync(Path.Combine(staging, "ranked-report.json"), report, token).ConfigureAwait(false);
-            byte[] response = run.ProducerResponse.ToArray();
             using JsonDocument responseDoc = JsonDocument.Parse(response, PartialStageJson);
             string publicationFormat = responseDoc.RootElement.GetProperty("schema").GetString() switch
             {

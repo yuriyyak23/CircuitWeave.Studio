@@ -718,7 +718,7 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     internal CSharpHlsProducerRun(string stageRoot, string publicationPath, byte[] producerReceipt,
         byte[] producerResponse, string? atomicReceiptSha256, CSharpHlsHostReceipt hostReceipt)
     { StageRoot = stageRoot; PublicationPath = publicationPath; _producerReceipt = producerReceipt;
-        ProducerResponse = producerResponse; AtomicReceiptSha256 = atomicReceiptSha256; HostReceipt = hostReceipt; }
+        _producerResponse = producerResponse; AtomicReceiptSha256 = atomicReceiptSha256; HostReceipt = hostReceipt; }
     private string StageRoot { get; }
     public string PublicationPath { get; }
     private readonly byte[] _producerReceipt;
@@ -726,7 +726,10 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public ReadOnlyMemory<byte> ProducerReceipt => _producerReceipt.ToArray();
     /// <summary>Exact bounded Core response bytes, including the envelope and embedded receipt.
     /// RecoveryChannel identifies delivery outside the primary stdout pipe.</summary>
-    public ReadOnlyMemory<byte> ProducerResponse { get; }
+    public ReadOnlyMemory<byte> ProducerResponse => CopyProducerResponse();
+    private readonly byte[] _producerResponse;
+    internal int ProducerResponseLength => _producerResponse.Length;
+    internal byte[] CopyProducerResponse() => _producerResponse.ToArray();
     /// <summary>True when the committed response arrived via Core's session-bound mirror.</summary>
     public bool RecoveredProducerResponse => RecoveryChannel is not null;
     public string? RecoveryChannel => HostReceipt.Delivery?.Channel;
@@ -1824,6 +1827,7 @@ public static partial class CSharpHlsProducerHost
         bool retainUncertainStage = false;
         CSharpHlsPublicationSession.Attempt? pendingAttempt = null;
         bool publicationInvoked = false;
+        bool staleVerifiedResult = false;
         Exception? processCleanupFailure = null;
         JsonDocument? managedCompilation = null;
         if (!preview.TryBegin(approval)) throw new UnauthorizedAccessException("One-use C# HLS approval is invalid, stale, or already consumed.");
@@ -3500,7 +3504,9 @@ public static partial class CSharpHlsProducerHost
                     new(recoveryChannel, deliveryChallenge!, stdoutSha256.ToLowerInvariant())
                     { StdoutPrefixBytes = stdoutPrefixBytes }
             };
-            if (!hostReceipt.MatchesResponse(process.StandardOutput))
+            // Transfer only a private snapshot of the exact validated transport.
+            byte[] admittedResponse = process.StandardOutput.ToArray();
+            if (!hostReceipt.MatchesResponse(admittedResponse))
                 throw new InvalidDataException("Core response transport differs from the publication receipt.");
 
             await requestLease.DisposeAsync().ConfigureAwait(false);
@@ -3519,8 +3525,8 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(runtimeRoot, recursive: true);
             Directory.Delete(inputRoot, recursive: true);
             cancellationToken.ThrowIfCancellationRequested();
-            preview.PublicationSession?.RequireCurrent(preview.PublicationApprovalOrder);
-            CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
+            if (!willPublish) preview.PublicationSession?.RequireCurrent(preview.PublicationApprovalOrder);
+            CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, admittedResponse,
                 atomicReceiptSha256, hostReceipt) { TransitionResult = transitionResult,
                 RamArchitecture = validatedEvidence?.Architecture, RamLoop = validatedEvidence?.Loop,
                     CandidateReviewPin = validatedEvidence?.CandidateReviewPin, FoldedPublication = foldedPublication,
@@ -3534,6 +3540,15 @@ public static partial class CSharpHlsProducerHost
                         ? retainedMemory.CatalogComparison : null,
                     RetainedPortMapping = ranking is null && preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2"
                         ? preview.MemoryBir.CatalogPortMapping : null };
+            if (willPublish && preview.PublicationSession is { } session &&
+                !session.TryTransferResult(preview.PublicationApprovalOrder, cancellationToken))
+            {
+                // Receipt and publication were verified. Only the local handoff
+                // is stale, so it must not enter the unknown-commit path.
+                staleVerifiedResult = true;
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.Refused,
+                    "STALE: publication verified but its session closed or accepted a newer result.");
+            }
             success = true;
             return (run, null, null);
         }
@@ -3576,7 +3591,7 @@ public static partial class CSharpHlsProducerHost
         catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or
             TimeoutException or JsonException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            if (publicationInvoked)
+            if (publicationInvoked && !staleVerifiedResult)
             {
                 (CSharpHlsPublicationPointerState pointerState, string? observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
                 if (pointerState != CSharpHlsPublicationPointerState.Absent)

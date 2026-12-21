@@ -25,10 +25,11 @@ internal sealed class PreparedScalarPublication
         token.ThrowIfCancellationRequested();
         ReadOnlyMemory<byte> receipt = run.ProducerReceipt;
         CSharpHlsHostReceipt host = run.HostReceipt;
-        if (!host.MatchesResponse(run.ProducerResponse.Span) ||
+        ReadOnlyMemory<byte> response = run.ProducerResponse;
+        if (!host.MatchesResponse(response.Span) ||
             receipt.Length is < 1 or > CSharpHlsProducerReceiptReader.MaximumBytes ||
             run.AtomicReceiptSha256 is not { Length: 64 } ||
-            run.ProducerResponse.Length is < 1 or > CSharpHlsProducerHost.MaximumOutputBytesPerStream)
+            response.Length is < 1 or > CSharpHlsProducerHost.MaximumOutputBytesPerStream)
             throw new InvalidDataException("Scalar Host receipt, outcome or response digest differs from the approved run.");
         StudioLoadResult<StudioWorkspaceSession> loaded = await new ReadOnlyProjectGateway().OpenPinnedAsync(
             run.PublicationPath, host.ManifestSha256, token).ConfigureAwait(false);

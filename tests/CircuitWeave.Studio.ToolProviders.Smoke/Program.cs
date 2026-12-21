@@ -1445,13 +1445,13 @@ if (args.Length == 1 && args[0] == "--csharp-hls-generator-attestation-detection
     JsonNode v14AttestedNode = JsonNode.Parse(v14NoAttestation)!;
     v14AttestedNode["snapshot"]!["projectReferences"]![0]!["generatorAttestation"] = new JsonObject { ["keyId"] = "test" };
     byte[] v14Nested = Encoding.UTF8.GetBytes(v14AttestedNode.ToJsonString());
-    if (!CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v11Nested) ||
-        !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v12Nested) ||
-        !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13Nested) ||
-        !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v14Nested) ||
-        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v12NoAttestation) ||
-        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13NoAttestation) ||
-        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v14NoAttestation))
+    if (!HostRequestTestBoundary.RequiresAttestation(v11Nested) ||
+        !HostRequestTestBoundary.RequiresAttestation(v12Nested) ||
+        !HostRequestTestBoundary.RequiresAttestation(v13Nested) ||
+        !HostRequestTestBoundary.RequiresAttestation(v14Nested) ||
+        HostRequestTestBoundary.RequiresAttestation(v12NoAttestation) ||
+        HostRequestTestBoundary.RequiresAttestation(v13NoAttestation) ||
+        HostRequestTestBoundary.RequiresAttestation(v14NoAttestation))
         throw new InvalidDataException("Nested generator-attestation detection did not preserve v11-v13 semantics.");
     Console.WriteLine("PASS v11-v14 nested generator attestations are detected; requests without attestations remain unmarked.");
     return;
@@ -2052,13 +2052,13 @@ if (args.Length == 1 && args[0] == "--csharp-hls-receipt-toolchain-smoke")
     CSharpHlsProducerRuntimeProfile testProfile = new("Ubuntu", "C:\\runtime", "C:\\lock.json",
         new string('a', 64), new string('b', 40), "/usr/local/bin/cw-firtool-1.160.0", firtoolSha, "1.160.0");
     byte[] requestBytes = Encoding.UTF8.GetBytes(requestJson);
-    CSharpHlsProducerHost.ValidateRequestToolchain(requestBytes, testProfile);
+    HostRequestTestBoundary.ValidateToolchain(requestBytes, testProfile);
     JsonObject wrongPathRequest = JsonNode.Parse(requestJson)!.AsObject();
     wrongPathRequest["toolchain"]!["circtExecutablePath"] = "/usr/local/libexec/circuitweave-p00/firtool-1.160.0/bin/firtool";
     bool wrongPathRejectedWithDetails = false;
     try
     {
-        CSharpHlsProducerHost.ValidateRequestToolchain(
+        HostRequestTestBoundary.ValidateToolchain(
             Encoding.UTF8.GetBytes(wrongPathRequest.ToJsonString()), testProfile);
     }
     catch (InvalidDataException error)

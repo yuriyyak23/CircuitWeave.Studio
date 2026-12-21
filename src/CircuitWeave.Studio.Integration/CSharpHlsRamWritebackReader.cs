@@ -460,13 +460,11 @@ public static partial class CSharpHlsRamWritebackReader
         StudioRamWritebackCertificate certificate, StudioRamAllocation allocation, StudioRamWritebackPins pins, CancellationToken token, bool headerFusion = false)
     {
         if (pins.BirOperations is not { Count: > 0 and <= 1024 } operations) return false;
-        int phaseNumber = 0;
-        foreach (StudioRamControlPhase? phase in allocation.ControlPhases)
-            if (phase is null || phase.Phase != ++phaseNumber || string.IsNullOrEmpty(phase.Block)) return false;
         Dictionary<int, StudioRamControlPhase> phases = new Dictionary<int, StudioRamControlPhase>();
         Dictionary<string, StudioRamControlPhase> blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
         foreach (StudioRamControlPhase? phase in allocation.ControlPhases)
-            if (phase is null || !phases.TryAdd(phase.Phase, phase) || !blocks.TryAdd(phase.Block, phase)) return false;
+            if (phase is null || phase.Phase != phases.Count + 1 || string.IsNullOrEmpty(phase.Block) ||
+                !phases.TryAdd(phase.Phase, phase) || !blocks.TryAdd(phase.Block, phase)) return false;
         if (!phases.TryGetValue(plan.HeaderPhase, out StudioRamControlPhase? header) || header.TrueTarget is null ||
             header.FalseTarget is null || !phases.TryGetValue(plan.LatchPhase, out StudioRamControlPhase? latch) ||
             latch.TrueTarget != header.Block || latch.FalseTarget is not null) return false;

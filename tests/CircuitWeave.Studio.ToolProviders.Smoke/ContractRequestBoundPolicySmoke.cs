@@ -753,7 +753,7 @@ internal static class ContractRequestBoundPolicySmoke
             Dictionary<string, string> sources = new(StringComparer.Ordinal) { [sourcePath] = source };
             Dictionary<string, string> pinned = new(StringComparer.Ordinal) { [hwirRow.Artifact.Id] = captured };
             StudioCSharpHlsDesignIndex Read(CancellationToken token = default) =>
-                CSharpHlsDesignIndexReader.ReadCapturedArtifacts(partialBytes, inspections, map,
+                new CSharpHlsDesignIndexReader.CapturedIndex(partialBytes, inspections).Complete(map,
                     sources, null, inventory, pinned, token);
             Check(Read().DefaultRootId == "A", "captured v3 source-HWIR mapping accepts exact bytes");
             byte[] mutation = hwir.ToArray();
