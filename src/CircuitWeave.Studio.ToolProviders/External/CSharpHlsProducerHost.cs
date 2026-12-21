@@ -2696,23 +2696,24 @@ public static partial class CSharpHlsProducerHost
                 cancellationToken.ThrowIfCancellationRequested();
                 bool legacy = deliveryKey is null;
                 bool incomplete = process.StandardOutput.Length == 0 || process.StandardOutput[^1] != (byte)'\n';
-                bool ready = false;
+                string? recoveryEntry = null;
                 if (!legacy)
                 {
                     string[] entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
                     string? entry = entries.Length == 1 ? Path.GetFileName(entries[0]) : null;
-                    ready = entry == "committed.v2";
-                    if (entries.Length > 1 || entries.Length == 1 && !ready && entry != "committed.pending" ||
-                        incomplete && (!ready || process.StandardError.Length != 0))
+                    if (entries.Length > 1 || entries.Length == 1 && !IsCommittedRecoveryEntry(entry) ||
+                        incomplete && (entry is null || process.StandardError.Length != 0))
                         throw new InvalidDataException("Unexpected Core recovery output.");
+                    if (entry == "committed.v2" || incomplete)
+                        recoveryEntry = entry;
                 }
-                // A failed mirror write can leave just the pending file. A ready
-                // frame, however, must agree with even a complete primary response.
-                if (legacy || ready)
+                // Core generates this authenticated frame only after workspace commit.
+                // A failed delivery rename can leave the complete frame at its source.
+                if (legacy || recoveryEntry is not null)
                 {
                     (byte[] Response, string Manifest) recovered = legacy
                         ? ReadCommittedResponse(process.StandardError, deliveryChallenge, requestSha)
-                        : await deliveryKey!.ClaimAsync(recoveryRoot, deliveryChallenge, requestSha,
+                        : await deliveryKey!.ClaimAsync(recoveryRoot, recoveryEntry!, deliveryChallenge, requestSha,
                             cancellationToken).ConfigureAwait(false);
                     confirmedManifest = recovered.Manifest;
                     if (!legacy)
@@ -2742,10 +2743,10 @@ public static partial class CSharpHlsProducerHost
                 !cancellationToken.IsCancellationRequested)
             {
                 string[] entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
-                if (entries.Length == 1 && Path.GetFileName(entries[0]) == "committed.v2")
+                if (entries.Length == 1 && Path.GetFileName(entries[0]) is { } entry && IsCommittedRecoveryEntry(entry))
                 {
                     (byte[] Response, string Manifest) recovered = await deliveryKey.ClaimAsync(
-                        recoveryRoot, deliveryChallenge, requestSha, cancellationToken).ConfigureAwait(false);
+                        recoveryRoot, entry, deliveryChallenge, requestSha, cancellationToken).ConfigureAwait(false);
                     pendingAttempt.HoldAuthenticatedResponse(recovered.Response, requestSha, recovered.Manifest,
                         process.ExitCode, process.OutputTruncated);
                     if (!recovered.Response.AsSpan().StartsWith(process.StandardOutput))
@@ -3743,6 +3744,9 @@ public static partial class CSharpHlsProducerHost
         }
     }
 
+    private static bool IsCommittedRecoveryEntry(string? name) =>
+        name is "committed.v2" or "committed.pending";
+
     private sealed class DeliveryKey : IDisposable
     {
         private byte[]? _bytes = RandomNumberGenerator.GetBytes(32);
@@ -3751,14 +3755,14 @@ public static partial class CSharpHlsProducerHost
         // The only consumer of the live transport secret after process cleanup.
         // Disposal cannot erase the selected reader's key while it is in flight.
         internal async Task<(byte[] Response, string Manifest)> ClaimAsync(
-            string directory, string challenge, string request, CancellationToken token)
+            string directory, string entry, string challenge, string request, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             byte[] key = Interlocked.Exchange(ref _bytes, null) ??
                 throw new InvalidOperationException("The Core delivery was already claimed or retired.");
             try
             {
-                return await ReadCommittedFileAsync(directory, key, challenge, request, token).ConfigureAwait(false);
+                return await ReadCommittedFileAsync(directory, entry, key, challenge, request, token).ConfigureAwait(false);
             }
             finally { CryptographicOperations.ZeroMemory(key); }
         }
@@ -3772,7 +3776,7 @@ public static partial class CSharpHlsProducerHost
     // The one-use key binds this frame to the live pinned process. It is not a
     // deployment credential and never travels in the saved package.
     private static async Task<(byte[] Response, string Manifest)> ReadCommittedFileAsync(
-        string directory, byte[] key, string challenge, string request, CancellationToken token)
+        string directory, string entry, byte[] key, string challenge, string request, CancellationToken token)
     {
         using StudioSecureFileTree tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(directory);
         // A transient sharing violation must not discard the only authenticated
@@ -3783,7 +3787,7 @@ public static partial class CSharpHlsProducerHost
             token.ThrowIfCancellationRequested();
             try
             {
-                opened = tree.OpenRegularRead("committed.v2");
+                opened = tree.OpenRegularRead(entry);
                 break;
             }
             catch (IOException error) when (attempt < 3 && OperatingSystem.IsWindows() &&
