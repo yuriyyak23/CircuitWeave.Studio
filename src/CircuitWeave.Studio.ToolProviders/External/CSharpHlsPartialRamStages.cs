@@ -372,10 +372,11 @@ public static partial class CSharpHlsProducerHost
         }
     }
 
-    private static byte[] ReadPinnedPayload(JsonElement encoded, string expected, CancellationToken token = default)
+    private static byte[] ReadPinnedPayload(JsonElement encoded, string expected, CancellationToken token = default,
+        int maximumBytes = int.MaxValue)
     {
         token.ThrowIfCancellationRequested();
-        if (!encoded.TryGetBytesFromBase64(out byte[]? bytes) || bytes.Length == 0 ||
+        if (!encoded.TryGetBytesFromBase64(out byte[]? bytes) || bytes.Length < 1 || bytes.Length > maximumBytes ||
             !EqualDigest(HashCheckpoint(bytes, token), expected))
             throw new InvalidDataException("RAM stage payload differs from its digest pin.");
         return bytes;

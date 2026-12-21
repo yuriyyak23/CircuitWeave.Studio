@@ -380,8 +380,7 @@ public static partial class CSharpHlsProducerHost
         JsonElement encoded = entry.GetProperty("Payload");
         if (encoded.ValueKind != JsonValueKind.String || encoded.GetString()!.Length > (maxPayload + 2) / 3 * 4)
             throw new InvalidDataException("RAM BIR payload exceeds the Core bound.");
-        byte[] payload = ReadPinnedPayload(encoded, entry.GetProperty("PayloadSha256").GetString() ?? "", token);
-        if (payload.Length > maxPayload) throw new InvalidDataException("Oversized RAM BIR payload.");
+        byte[] payload = ReadPinnedPayload(encoded, entry.GetProperty("PayloadSha256").GetString() ?? "", token, maxPayload);
         using JsonDocument materialization = JsonDocument.Parse(payload, PartialStageJson);
         JsonElement row = materialization.RootElement;
         string? semanticSnapshot = null;
