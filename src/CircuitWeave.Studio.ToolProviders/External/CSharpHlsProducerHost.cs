@@ -1009,7 +1009,7 @@ public static partial class CSharpHlsProducerHost
                 if (portLineage && expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
                     EqualDigest(origin.RequestSha256, requestSha))
                     expectedSnapshot = origin.SnapshotSha256;
-                RamBirPins inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot)!;
+                RamBirPins inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot, token: cancellationToken)!;
                 if (portLineage && !inspectedBir.HasBoundSemanticSnapshot)
                     throw new InvalidDataException("RAM port lineage or interrupted prefix requires a BIR bound to the saved semantic snapshot.");
                 if (inspectedBir.SemanticSnapshotSha256 is not null)
@@ -2583,7 +2583,7 @@ public static partial class CSharpHlsProducerHost
                 if (preview.Profile.RamStructuralFormat is not ("ram-structural-v3" or StudioRamPortLineage.Format or StudioRamStructuralV5.Format or StudioRamFoldedSearchV1.FormatV2) ||
                     preview.MemoryBir is not { Intent: { } prefixIntent, ResumeCheckpoint: { } prefixBir } ||
                     preview.BoundMemorySnapshotSha256 is not { } expectedSnapshot ||
-                    !EqualDigest(InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: expectedSnapshot)!.SemanticSnapshotSha256 ?? "", expectedSnapshot))
+                    !EqualDigest(InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: expectedSnapshot, token: cancellationToken)!.SemanticSnapshotSha256 ?? "", expectedSnapshot))
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "Interrupted RAM prefixes require the original BIR pinned to the approved semantic snapshot.");
                 List<string> prefixProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
@@ -2821,12 +2821,14 @@ public static partial class CSharpHlsProducerHost
             string stdoutSha256 = process.CapturedStdoutSha256;
             if (interruptedPrefixResponse)
             {
+                if (process.StandardError.Length != 0)
+                    throw new InvalidDataException("Interrupted RAM search returned conflicting stderr.");
                 if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
                     throw new InvalidDataException("Interrupted RAM search wrote a publication.");
                 CSharpHlsMemoryBirInput prefixInput = preview.MemoryBir!;
                 CSharpHlsStageCheckpoint prefixBir = prefixInput.ResumeCheckpoint!;
                 string snapshot = preview.BoundMemorySnapshotSha256!;
-                RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot)!;
+                RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot, token: cancellationToken)!;
                 StudioRamSearchPrefixV1 prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
                     snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
                     prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule, cancellationToken);
@@ -2854,7 +2856,7 @@ public static partial class CSharpHlsProducerHost
                                         row.HwirSha256, row.ScheduleSha256, row.RtlSha256)
                                     : null).ConfigureAwait(false);
                             RamBirPins checkedBir = InspectRamBir(lineage.BirManifest,
-                                expectedSemanticSnapshotSha256: snapshot)!;
+                                expectedSemanticSnapshotSha256: snapshot, token: verificationBudget.Token)!;
                             if (!EqualDigest(checkedBir.BoundarySha256, prefix.BirSha256))
                                 throw new InvalidDataException("Interrupted RAM prefix checkpoint differs from the pinned BIR.");
                         }
@@ -2868,6 +2870,8 @@ public static partial class CSharpHlsProducerHost
                 if (searchElapsed.Elapsed >= approvedBudget)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
                         "Approved RAM search time expired before interrupted prefix delivery.");
+                preview.PublicationSession?.RequireCurrent(preview.PublicationApprovalOrder);
+                cancellationToken.ThrowIfCancellationRequested();
                 throw new CSharpHlsHostException(prefix.Status == "Cancelled"
                         ? CSharpHlsHostFailure.Cancelled : CSharpHlsHostFailure.SearchTimedOut,
                     $"Interrupted RAM search · {prefix.Status} · {prefix.CompletedSelectionCount} selections completed · {prefix.Rows.Length} checkpoint sets verified · Publication NotRun · Verification NotRun")
@@ -3003,7 +3007,7 @@ public static partial class CSharpHlsProducerHost
                 if ((preview.BoundMemorySnapshotSha256 is { } boundSnapshot &&
                         !EqualDigest(exploration.SnapshotSha256, boundSnapshot)) ||
                     !EqualDigest(exploration.BirSha256, InspectRamBir(bir.Bytes,
-                        expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256)!.BoundarySha256))
+                        expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256, token: cancellationToken)!.BoundarySha256))
                     throw new InvalidDataException("Structural response differs from the approved BIR boundary.");
                 cancellationToken.ThrowIfCancellationRequested();
                 if (current is { Variants.IsEmpty: false } && intent.Intent is { } approvedIntent)
@@ -3192,7 +3196,7 @@ public static partial class CSharpHlsProducerHost
                             ? CSharpHlsRamWritebackReader.ReadSharedStage(process.StandardOutput, pins, shared, writebackStop.FullBirSchedule, cancellationToken)
                         : CSharpHlsRamWritebackReader.ReadStage(process.StandardOutput, pins, writebackStop.BirBoundSchedule);
                     RequireWritebackParent(writebackStop, observed);
-                    IReadOnlyList<CSharpHlsStageKey> keys = InspectRamBir(parentBir.Bytes, expectedSemanticSnapshotSha256: parent.SnapshotSha256)!.Keys;
+                    IReadOnlyList<CSharpHlsStageKey> keys = InspectRamBir(parentBir.Bytes, expectedSemanticSnapshotSha256: parent.SnapshotSha256, token: cancellationToken)!.Keys;
                     cancellationToken.ThrowIfCancellationRequested();
                     return (null, new CSharpHlsStageObservation(requested, observed.Invocation, observed.RequestSha256,
                         observed.SnapshotSha256, keys[0].Sha256, keys[1].Sha256, null, observed.HwirSha256,
@@ -3280,7 +3284,7 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
-                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256)!;
+                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256, token: cancellationToken)!;
                     if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot
                         ? !stored.HasBoundSemanticSnapshot || !EqualDigest(memorySnapshot, boundSnapshot)
                         : stored.SemanticSnapshotSha256 is not null)
@@ -3524,7 +3528,7 @@ public static partial class CSharpHlsProducerHost
             {
                 StudioRamStructuralIdentityRow? identity = preview.MemoryBir.StructuralIdentity;
                 string? portSchedule = ValidateCheckpointAllocation(stagedPlan.ArchitectureManifest,
-                    validatedEvidence?.Allocation, readPortScheduleIdentity: identity is not null);
+                    validatedEvidence?.Allocation, cancellationToken, readPortScheduleIdentity: identity is not null);
                 if (identity is not null && portSchedule != identity.ScheduleSha256)
                     throw new InvalidDataException("Published allocation differs from the approved RAM port schedule.");
             }
@@ -3558,9 +3562,9 @@ public static partial class CSharpHlsProducerHost
                         architecture.HwirSha256, architecture.SharedOpcode, 64 * 1024 * 1024, cancellationToken,
                         expectedBir: architecture.RamBirSha256, expectedSemanticSnapshot: architecture.SnapshotSha256,
                         identity: preview.MemoryBir?.StructuralIdentity).ConfigureAwait(false);
-                    ValidateCheckpointAllocation(lineage.ArchitectureManifest, ramEvidence.Allocation);
+                    ValidateCheckpointAllocation(lineage.ArchitectureManifest, ramEvidence.Allocation, cancellationToken);
                     if (!EqualDigest(InspectRamBir(lineage.BirManifest,
-                        expectedSemanticSnapshotSha256: architecture.SnapshotSha256)!.BoundarySha256, architecture.RamBirSha256))
+                        expectedSemanticSnapshotSha256: architecture.SnapshotSha256, token: cancellationToken)!.BoundarySha256, architecture.RamBirSha256))
                         throw new InvalidDataException("Published RAM graph BIR differs from its allocation lineage.");
                     if (preview.MemoryBir?.ResumeCheckpoint is { } approvedBir &&
                         (!EqualDigest(approvedBir.Sha256, checkpoint) || !approvedBir.Bytes.Span.SequenceEqual(lineage.BirManifest)))

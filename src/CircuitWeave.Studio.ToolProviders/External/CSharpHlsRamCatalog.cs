@@ -418,7 +418,7 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("The retained BIR checkpoint differs from the saved variant provenance.");
                 byte[] frozen = retainBir.Bytes.ToArray();
                 if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(frozen)), pin) ||
-                    !EqualDigest(InspectRamBir(frozen, expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256)!.BoundarySha256,
+                    !EqualDigest(InspectRamBir(frozen, expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256, token: token)!.BoundarySha256,
                         saved.Architecture.RamBirSha256))
                     throw new InvalidDataException("The retained BIR checkpoint bytes differ from the saved pin.");
                 await WriteNewAsync(RetainedBirPath(recordPath, pin), frozen, token).ConfigureAwait(false);
@@ -573,7 +573,7 @@ public static partial class CSharpHlsProducerHost
         byte[] bytes = await ReadRamCatalogFileAsync(path, 64 * 1024 * 1024, token).ConfigureAwait(false);
         if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), digest))
             throw new InvalidDataException("Retained RAM BIR bytes differ from their checkpoint pin.");
-        RamBirPins inspected = InspectRamBir(bytes, expectedSemanticSnapshotSha256: expectedSnapshot)!;
+        RamBirPins inspected = InspectRamBir(bytes, expectedSemanticSnapshotSha256: expectedSnapshot, token: token)!;
         if (expectedBir is not null && !EqualDigest(inspected.BoundarySha256, expectedBir))
             throw new InvalidDataException("Checkpoint belongs to another RAM BIR.");
         token.ThrowIfCancellationRequested();
@@ -797,7 +797,7 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("The saved plan does not support this writeback format.");
         RamLineage? lineage = null;
         CSharpHlsMemoryBirInput input = await ReadSavedPhysicalAsync(recordPath, current, null, token, value => lineage = value).ConfigureAwait(false);
-        ValidateCheckpointAllocation(input.PhysicalPlan!.ArchitectureManifest, current.PublishedAllocation);
+        ValidateCheckpointAllocation(input.PhysicalPlan!.ArchitectureManifest, current.PublishedAllocation, token);
         if (lineage is null) throw new InvalidDataException("Missing verified writeback lineage.");
         StudioRamStructuralReport.LoopWitness loop = current.Loop.Headers.Single();
         int header = loop.Phases.Single(phase => phase.Block == loop.Header).Phase;
@@ -950,7 +950,7 @@ public static partial class CSharpHlsProducerHost
         // Use the same digest-verified BIR bytes that established both graph
         // prefixes. A supplied checkpoint must agree even if its label matches.
         if (bir is not null && !bir.Bytes.Span.SequenceEqual(lineage.BirManifest) ||
-            !EqualDigest(InspectRamBir(lineage.BirManifest, expectedSemanticSnapshotSha256: design.SnapshotSha256)!.BoundarySha256,
+            !EqualDigest(InspectRamBir(lineage.BirManifest, expectedSemanticSnapshotSha256: design.SnapshotSha256, token: token)!.BoundarySha256,
                 design.RamBirSha256))
             throw new InvalidDataException("RAM BIR checkpoint bytes differ from the saved lineage.");
         token.ThrowIfCancellationRequested();
@@ -989,7 +989,7 @@ public static partial class CSharpHlsProducerHost
     {
         CSharpHlsMemoryBirInput exact = await ReadSavedPhysicalAsync(path, saved, null, token).ConfigureAwait(false);
         return ValidateCheckpointAllocation(exact.PhysicalPlan!.ArchitectureManifest, saved.PublishedAllocation,
-            readPortScheduleIdentity);
+            token, readPortScheduleIdentity);
     }
 
     private static async Task CheckRamRecordAsync(string path, string? expected, CancellationToken token)
@@ -1382,7 +1382,7 @@ public static partial class CSharpHlsProducerHost
             !EqualDigest(digest, Path.GetFileNameWithoutExtension(checkpointPath)) ||
             variant.BirCheckpointSha256 is { } prior && !EqualDigest(digest, prior))
             throw new InvalidDataException("The checkpoint differs from its filename or saved BIR provenance.");
-        if (!EqualDigest(InspectRamBir(bytes, expectedSemanticSnapshotSha256: variant.Result.CoreSnapshotSha256)!.BoundarySha256,
+        if (!EqualDigest(InspectRamBir(bytes, expectedSemanticSnapshotSha256: variant.Result.CoreSnapshotSha256, token: token)!.BoundarySha256,
                 variant.Architecture.RamBirSha256))
             throw new InvalidDataException("Checkpoint belongs to a different RAM BIR.");
         await CheckRamRecordAsync(recordPath, variant.RecordSha256, token).ConfigureAwait(false);

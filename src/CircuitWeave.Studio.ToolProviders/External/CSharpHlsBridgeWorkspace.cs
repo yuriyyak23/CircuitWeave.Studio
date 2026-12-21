@@ -946,7 +946,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 throw new InvalidDataException("Saved RAM architecture differs from the publication snapshot.");
             var bir = workspace.OpenCheckpoint(project, root, token);
             var inspected = CSharpHlsProducerHost.InspectRamBir(bir.Bytes,
-                expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256)!;
+                expectedSemanticSnapshotSha256: saved.Result.CoreSnapshotSha256, token: token)!;
             if (!string.Equals(inspected.BoundarySha256, saved.Architecture.RamBirSha256,
                     StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Authoritative checkpoint differs from the published BIR.");
@@ -1367,7 +1367,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 remaining -= bytes.Length;
                 if (remaining < 0) throw new InvalidDataException("RAM discovery byte budget exceeded.");
                 CheckDigest(bytes, candidate.StageKeySha256);
-                var pins = CSharpHlsProducerHost.InspectRamBir(bytes, discovery: true);
+                var pins = CSharpHlsProducerHost.InspectRamBir(bytes, discovery: true, token: token);
                 if (pins is null || !string.Equals(pins.BoundarySha256, baseline.Architecture.RamBirSha256,
                     StringComparison.OrdinalIgnoreCase)) return;
                 if (pins.SemanticSnapshotSha256 is { } snapshot && !string.Equals(snapshot,

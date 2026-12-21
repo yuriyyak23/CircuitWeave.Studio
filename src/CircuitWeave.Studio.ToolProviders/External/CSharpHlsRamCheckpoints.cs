@@ -356,8 +356,9 @@ public static partial class CSharpHlsProducerHost
     }
 
     internal static RamBirPins? InspectRamBir(ReadOnlyMemory<byte> bytes, bool discovery = false,
-        string? expectedSemanticSnapshotSha256 = null)
+        string? expectedSemanticSnapshotSha256 = null, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (bytes.Length is < 1 or > 64 * 1024 * 1024)
             throw new InvalidDataException("RAM checkpoint exceeds the manifest bound.");
         using JsonDocument document = JsonDocument.Parse(bytes, PartialStageJson);
@@ -379,7 +380,7 @@ public static partial class CSharpHlsProducerHost
         JsonElement encoded = entry.GetProperty("Payload");
         if (encoded.ValueKind != JsonValueKind.String || encoded.GetString()!.Length > (maxPayload + 2) / 3 * 4)
             throw new InvalidDataException("RAM BIR payload exceeds the Core bound.");
-        byte[] payload = ReadPinnedPayload(encoded, entry.GetProperty("PayloadSha256").GetString() ?? "");
+        byte[] payload = ReadPinnedPayload(encoded, entry.GetProperty("PayloadSha256").GetString() ?? "", token);
         if (payload.Length > maxPayload) throw new InvalidDataException("Oversized RAM BIR payload.");
         using JsonDocument materialization = JsonDocument.Parse(payload, PartialStageJson);
         JsonElement row = materialization.RootElement;
@@ -411,8 +412,13 @@ public static partial class CSharpHlsProducerHost
         }
         if (semanticSnapshot is not null && schema.GetString() != "circuitweave.memory-materialization-input/v2")
             throw new InvalidDataException("Unsupported snapshot-bound RAM BIR input schema.");
-        if (row.EnumerateObject().Count() != 6 || !row.GetProperty("Boundary").TryGetBytesFromBase64(out byte[]? boundary) ||
-            boundary.Length == 0 || row.GetProperty("Origin").ValueKind != JsonValueKind.Object ||
+        const int maximumBoundaryBytes = 16 * 1024 * 1024;
+        if (row.EnumerateObject().Count() != 6 ||
+            !row.TryGetProperty("Boundary", out JsonElement encodedBoundary) ||
+            encodedBoundary.ValueKind != JsonValueKind.String ||
+            encodedBoundary.GetString()!.Length > (maximumBoundaryBytes + 2) / 3 * 4 ||
+            !encodedBoundary.TryGetBytesFromBase64(out byte[]? boundary) ||
+            boundary.Length is < 1 or > maximumBoundaryBytes || row.GetProperty("Origin").ValueKind != JsonValueKind.Object ||
             row.GetProperty("OrderedInputPorts").GetArrayLength() > 128 ||
             !row.TryGetProperty("MaximumEnabledEdges", out JsonElement bound) ||
             bound.ValueKind != JsonValueKind.Null && bound.GetInt32() is < 1 or > 65536 ||
@@ -422,6 +428,6 @@ public static partial class CSharpHlsProducerHost
                 : canonical.ValueKind != JsonValueKind.Null) ||
             schema.GetString() == "circuitweave.memory-semantic-input/v1" && bound.ValueKind == JsonValueKind.Null)
             throw new InvalidDataException("Incomplete RAM BIR evidence.");
-        return new(stages, Convert.ToHexStringLower(SHA256.HashData(boundary)), semanticSnapshot, hasBoundSnapshot);
+        return new(stages, HashCheckpoint(boundary, token), semanticSnapshot, hasBoundSnapshot);
     }
 }

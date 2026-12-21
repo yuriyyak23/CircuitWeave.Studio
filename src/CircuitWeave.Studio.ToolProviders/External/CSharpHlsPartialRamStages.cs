@@ -171,7 +171,7 @@ public static partial class CSharpHlsProducerHost
             retainedHwir.GetProperty("Schema").GetString() != "circuitweave.memory-hwir-checkpoint/v1" ||
             !EqualDigest(retainedHwir.GetProperty("Architecture").GetString() ?? "", architecturePin))
             throw new InvalidDataException("RAM HWIR does not bind the retained Architecture.");
-        byte[] artifact = ReadPinnedPayload(retainedHwir.GetProperty("Bytes"), artifactPin);
+        byte[] artifact = ReadPinnedPayload(retainedHwir.GetProperty("Bytes"), artifactPin, token);
         using JsonDocument artifactDoc = JsonDocument.Parse(artifact, PartialStageJson);
         if (artifactDoc.RootElement.GetProperty("schemaVersion").GetString() != "hwir/v0.1")
             throw new InvalidDataException("RAM HWIR has an unsupported schema.");
@@ -184,7 +184,7 @@ public static partial class CSharpHlsProducerHost
             if (portMapping.Disposition == "Mapped")
             {
                 if (expectedSemanticSnapshot is null ||
-                    InspectRamBir(bir.Manifest, expectedSemanticSnapshotSha256: expectedSemanticSnapshot) is not { HasBoundSemanticSnapshot: true })
+                    InspectRamBir(bir.Manifest, expectedSemanticSnapshotSha256: expectedSemanticSnapshot, token: token) is not { HasBoundSemanticSnapshot: true })
                     throw new InvalidDataException("Mapped RAM lineage requires an independently bound semantic snapshot.");
                 ValidatePortOrigins(portMapping, bir.Payload, token);
             }
@@ -202,7 +202,7 @@ public static partial class CSharpHlsProducerHost
                 : retained(pin);
             if (bytes.Length < 1 || bytes.Length > limit)
                 throw new InvalidDataException("RAM stage exceeds the manifest size limit.");
-            if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), pin))
+            if (!EqualDigest(HashCheckpoint(bytes, token), pin))
                 throw new InvalidDataException("RAM checkpoint bytes differ from their reported pin.");
             using JsonDocument document = JsonDocument.Parse(bytes, PartialStageJson);
             JsonElement entry = document.RootElement;
@@ -226,7 +226,7 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("RAM stage DAG has incompatible keys or dependencies.");
                 keys[i] = key;
             }
-            return (keys, ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? ""), bytes);
+            return (keys, ReadPinnedPayload(entry.GetProperty("Payload"), entry.GetProperty("PayloadSha256").GetString() ?? "", token), bytes);
         }
     }
 
@@ -322,22 +322,27 @@ public static partial class CSharpHlsProducerHost
     // Core serializes the same RamAllocationPlan with PascalCase in the stage and camelCase in the artifact.
     // Compare every field, including order-sensitive unit uses, guards, version edges and memory lanes.
     private static string? ValidateCheckpointAllocation(ReadOnlyMemory<byte> manifest, byte[]? artifact,
-        bool readPortScheduleIdentity = false)
+        CancellationToken token, bool readPortScheduleIdentity = false)
     {
+        token.ThrowIfCancellationRequested();
         if (artifact is null) throw new InvalidDataException("The approved plan has no published allocation.");
         using JsonDocument entry = JsonDocument.Parse(manifest, PartialStageJson);
         JsonElement root = entry.RootElement;
         using JsonDocument checkpoint = JsonDocument.Parse(ReadPinnedPayload(root.GetProperty("Payload"),
-            root.GetProperty("PayloadSha256").GetString()!), PartialStageJson);
+            root.GetProperty("PayloadSha256").GetString()!, token), PartialStageJson);
         using JsonDocument published = JsonDocument.Parse(artifact, PartialStageJson);
         JsonElement allocation = checkpoint.RootElement.GetProperty("Allocation");
         Compare(allocation, published.RootElement.GetProperty("allocation"));
+        token.ThrowIfCancellationRequested();
         if (!readPortScheduleIdentity) return null;
         allocation.TryGetProperty("MemorySchedule", out JsonElement schedule);
-        return StudioRamStructuralV5.ComputeRetainedScheduleDigest(schedule);
+        string? digest = StudioRamStructuralV5.ComputeRetainedScheduleDigest(schedule);
+        token.ThrowIfCancellationRequested();
+        return digest;
 
-        static void Compare(JsonElement stage, JsonElement output)
+        void Compare(JsonElement stage, JsonElement output)
         {
+            token.ThrowIfCancellationRequested();
             if (stage.ValueKind == output.ValueKind)
             {
                 if (stage.ValueKind == JsonValueKind.Object &&
@@ -367,11 +372,26 @@ public static partial class CSharpHlsProducerHost
         }
     }
 
-    private static byte[] ReadPinnedPayload(JsonElement encoded, string expected)
+    private static byte[] ReadPinnedPayload(JsonElement encoded, string expected, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (!encoded.TryGetBytesFromBase64(out byte[]? bytes) || bytes.Length == 0 ||
-            !EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected))
+            !EqualDigest(HashCheckpoint(bytes, token), expected))
             throw new InvalidDataException("RAM stage payload differs from its digest pin.");
         return bytes;
+    }
+
+    private static string HashCheckpoint(ReadOnlySpan<byte> bytes, CancellationToken token)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        while (!bytes.IsEmpty)
+        {
+            token.ThrowIfCancellationRequested();
+            int length = Math.Min(bytes.Length, 128 * 1024);
+            hash.AppendData(bytes[..length]);
+            bytes = bytes[length..];
+        }
+        token.ThrowIfCancellationRequested();
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 }
