@@ -863,6 +863,7 @@ internal static class HardwareSourceExportDialog
         var actions = new OwnedOperationGroup();
         ContentDialog? activeApproval = null;
         bool Retired() => closed || closing || ownerToken.IsCancellationRequested;
+        using var publicationSession = new CSharpHlsPublicationSession();
         CancellationTokenSource? bridgeCancellation = null;
         CancellationTokenSource? producerCancellation = null;
         int page = 0;
@@ -1263,6 +1264,8 @@ internal static class HardwareSourceExportDialog
                     results.Items.Add(new TextBlock { Text = hostError.Message,
                         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                     status.Text = "Core publication needs review. The previous workspace remains open.";
+                    if (publicationSession.HoldsAttempt(hostError.UnconfirmedApprovalNonce))
+                        status.Text += " Original staging held while this dialog remains open.";
                     return;
                 }
                 if (hostError.PartialScalarHwir is { } partial)
@@ -2672,6 +2675,7 @@ internal static class HardwareSourceExportDialog
                 Task<bool> Approve(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                 {
                     if (Retired() || actionToken.IsCancellationRequested) return false;
+                    preview.BindPublicationSession(publicationSession);
                     if (origin is not null && (origin.ProducerRuntimeIdentitySha256 != preview.ProducerIdentitySha256 ||
                         origin.SystemRuntimeIdentitySha256 != preview.SystemIdentitySha256 ||
                         origin.ProducerImageSha256 != preview.ProducerImageSha256 ||
@@ -2972,6 +2976,7 @@ internal static class HardwareSourceExportDialog
                 Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
+                        preview.BindPublicationSession(publicationSession);
                         directPacked = preview.IsDirectPacked;
                         if (directPacked && preview.ProjectCaptureReceipt is null)
                             throw new InvalidDataException("Packed publication requires the approved project capture receipt. Use Capture project and build Core C# HLS.");
@@ -3324,6 +3329,7 @@ internal static class HardwareSourceExportDialog
                 Task<bool> ApproveProducerAsync(CSharpHlsProducerRunPreview preview) => DispatchAsync<bool>(dispatcher, actionToken, async () =>
                     {
                         if (Retired() || actionToken.IsCancellationRequested) return false;
+                        preview.BindPublicationSession(publicationSession);
                         string requestSummary = preview.ProjectCaptureReceipt is { } projectCaptureReceipt
                             ? "Core project capture · " + projectCaptureReceipt.ProjectRelativePath +
                                 " · " + projectCaptureReceipt.TargetFramework + " / " + projectCaptureReceipt.Configuration +

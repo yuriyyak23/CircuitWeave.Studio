@@ -70,6 +70,7 @@ internal sealed class StudioRoot : Component
     private bool _closing;
     private readonly OwnedOperationGroup _rootOperations = new();
     private CancellationTokenSource _ramPublicationLifetime = new();
+    private CSharpHlsPublicationSession _corePublicationSession = new();
     private CancellationTokenSource? _hardwareImportLifetime;
     private readonly GtkWaveJobLifetime _viewerJobs = new();
     private readonly PhysicalOperationLane _physicalLane = new();
@@ -365,6 +366,7 @@ internal sealed class StudioRoot : Component
             if (owned is null) return;
             if (_gates.BeginAdmission() is not { } producerTicket) return;
             var operationLifetime = _ramPublicationLifetime;
+            var publicationSession = _corePublicationSession;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token, producerTicket.Token);
             var token = cancellation.Token;
             SavedWritebackObservation? requestedWritebackReplay = null;
@@ -702,6 +704,7 @@ internal sealed class StudioRoot : Component
                 {
                     token.ThrowIfCancellationRequested();
                     if (!CanUseCurrentPublication()) return false;
+                    preview.BindPublicationSession(publicationSession);
                     if (!string.Equals(preview.ProducerImageSha256, saved.Receipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(preview.ProducerSourceSnapshotSha256, saved.Receipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(preview.SystemIdentitySha256, saved.Receipt.SystemRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
@@ -962,7 +965,8 @@ internal sealed class StudioRoot : Component
                     !ReferenceEquals(_ramPublicationLifetime, operationLifetime)) return;
                 if (error.Kind == CSharpHlsHostFailure.CommitUnknown)
                 {
-                    setMessage(error.Message);
+                    setMessage(error.Message + (publicationSession.HoldsAttempt(error.UnconfirmedApprovalNonce)
+                        ? " Original staging held for this session." : ""));
                     return;
                 }
                 if (token.IsCancellationRequested) return;
@@ -1139,6 +1143,8 @@ internal sealed class StudioRoot : Component
         {
             using var retiredRam = _ramPublicationLifetime;
             _ramPublicationLifetime = new();
+            _corePublicationSession.Dispose();
+            _corePublicationSession = new();
             TransitionCleanup(retiredRam.Cancel);
         }
 
@@ -3307,6 +3313,7 @@ internal sealed class StudioRoot : Component
                 TransitionCleanup(_toolOperations.Dispose);
                 TransitionCleanup(_physicalLane.Dispose);
                 TransitionCleanup(_ramPublicationLifetime.Dispose);
+                TransitionCleanup(_corePublicationSession.Dispose);
             };
         }, "startup-only");
 
