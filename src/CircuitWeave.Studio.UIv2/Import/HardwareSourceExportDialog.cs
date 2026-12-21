@@ -3287,7 +3287,7 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(
                     Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 if (local.Schema is not (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe or CSharpHlsProducerLocalProfile.LocalSchemaWithLiveClaim) ||
+                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe or CSharpHlsProducerLocalProfile.LocalSchemaWithLiveClaim or CSharpHlsProducerLocalProfile.LocalSchemaWithStreamReceipt) ||
                     local.CaptureRuntimeDirectory is not { Length: > 0 } ||
                     local.CaptureRuntimeLockFilePath is not { Length: > 0 } ||
                     local.CaptureRuntimeLockFileSha256 is not { Length: 64 })
@@ -3812,7 +3812,7 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerLocalProfile localProfile = await CSharpHlsProducerLocalProfile.ReadAsync(
                     Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), token);
                 if (localProfile.Schema is (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
-                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe or CSharpHlsProducerLocalProfile.LocalSchemaWithLiveClaim) &&
+                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute or CSharpHlsProducerLocalProfile.LocalSchemaWithDeliveryPipe or CSharpHlsProducerLocalProfile.LocalSchemaWithLiveClaim or CSharpHlsProducerLocalProfile.LocalSchemaWithStreamReceipt) &&
                     localProfile.CaptureRuntimeDirectory is { Length: > 0 } captureRuntimeDirectory &&
                     localProfile.CaptureRuntimeLockFilePath is { Length: > 0 } captureRuntimeLockPath &&
                     localProfile.CaptureRuntimeLockFileSha256 is { Length: 64 } &&

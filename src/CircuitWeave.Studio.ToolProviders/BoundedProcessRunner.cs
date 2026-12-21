@@ -19,7 +19,7 @@ public sealed class ToolLaunchSpec
     public string ExecutableSha256 { get; }
     internal External.AppContainerInputTreeManifest? AppContainerInputTree { get; }
     internal string? PublicationClaimChallenge { get; init; }
-    internal Func<bool>? AuthorizePublicationClaim { get; init; }
+    internal Func<Guid, bool>? AuthorizePublicationClaim { get; init; }
 
     internal ToolLaunchSpec(string executablePath, string workingDirectory, IEnumerable<string> arguments,
         IReadOnlyDictionary<string, string> environment, int maximumOutputBytesPerStream,
@@ -98,7 +98,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         PipeCapture stdout = new PipeCapture(launch.MaximumOutputBytesPerStream, quotaExceeded);
         PipeCapture stderr = new PipeCapture(launch.MaximumOutputBytesPerStream, quotaExceeded);
         var claim = launch.PublicationClaimChallenge is null ? null :
-            new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            new TaskCompletionSource<(Guid Attempt, byte[] Bytes)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using Process process = new Process { StartInfo = start };
         List<Task> tasks = new(4);
         int killFailed = 0;
@@ -187,7 +187,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         };
     }
 
-    private static async Task PumpInputAsync(Process process, byte[]? input, Task<byte[]?>? claim, Func<bool>? authorizeClaim, CancellationToken token)
+    private static async Task PumpInputAsync(Process process, byte[]? input, Task<(Guid Attempt, byte[] Bytes)?>? claim, Func<Guid, bool>? authorizeClaim, CancellationToken token)
     {
         try
         {
@@ -200,10 +200,10 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             if (claim is not null && await claim.WaitAsync(token).ConfigureAwait(false) is { } decision)
             {
                 token.ThrowIfCancellationRequested();
-                if (authorizeClaim?.Invoke() != true) return;
+                if (authorizeClaim?.Invoke(decision.Attempt) != true) return;
                 try
                 {
-                    await process.StandardInput.BaseStream.WriteAsync(decision, token).ConfigureAwait(false);
+                    await process.StandardInput.BaseStream.WriteAsync(decision.Bytes, token).ConfigureAwait(false);
                     await process.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
                 }
                 catch (IOException)
@@ -225,7 +225,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         public bool Truncated { get; private set; }
         public byte[] Bytes => _captured.ToArray();
 
-        public async Task DrainClaimAsync(Stream stream, string challenge, TaskCompletionSource<byte[]?> claim,
+        public async Task DrainClaimAsync(Stream stream, string challenge, TaskCompletionSource<(Guid Attempt, byte[] Bytes)?> claim,
             CancellationToken token)
         {
             byte[] prefix = Encoding.ASCII.GetBytes("CW-CLAIM-READY/1 " + challenge + " ");
@@ -245,7 +245,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                 {
                     _controlBytes = length;
                     PublicationClaimAttemptId = id;
-                    claim.TrySetResult(Encoding.ASCII.GetBytes($"CW-CLAIM/1 {challenge} {id:N}\n"));
+                    claim.TrySetResult((id, Encoding.ASCII.GetBytes($"CW-CLAIM/1 {challenge} {id:N}\n")));
                 }
                 else
                 {

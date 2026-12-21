@@ -183,9 +183,10 @@ public static partial class CSharpHlsProducerHost
                 artifactDoc.RootElement.GetProperty("topModule").GetString());
             if (portMapping.Disposition == "Mapped")
             {
-                if (expectedSemanticSnapshot is null ||
-                    InspectRamBir(bir.Manifest, expectedSemanticSnapshotSha256: expectedSemanticSnapshot, token: token) is not { HasBoundSemanticSnapshot: true })
+                if (expectedSemanticSnapshot is null)
                     throw new InvalidDataException("Mapped RAM lineage requires an independently bound semantic snapshot.");
+                _ = InspectRamBir(bir.Manifest, expectedSemanticSnapshotSha256: expectedSemanticSnapshot,
+                    token: token, requireBoundSnapshot: true);
                 ValidatePortOrigins(portMapping, bir.Payload, token);
             }
         }

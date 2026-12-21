@@ -19,7 +19,7 @@ internal static class WslCgroupProcessRunner
         string? unprivilegedLauncherWsl = null,
         IReadOnlyList<string>? runtimeExecutablePaths = null,
         string? shellDashWsl = null,
-        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null, string? publicationClaimChallenge = null, Func<bool>? authorizePublicationClaim = null)
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null, string? publicationClaimChallenge = null, Func<Guid, bool>? authorizePublicationClaim = null)
         => await RunCoreAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
             dashWsl, guestArguments, workingDirectory, environment, maximumOutputBytes, wallBudget,
             token, memoryLimitBytes, shellLoaderWsl, shellLibraryWsl, cleanupOutputObserver,
@@ -96,7 +96,7 @@ internal static class WslCgroupProcessRunner
         IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources,
         string? unprivilegedLauncherWsl, bool rootRoute, byte[]? rootRuntimeModePlan = null,
         IReadOnlyList<string>? normalRuntimeExecutablePaths = null, string? shellDashWsl = null,
-        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null, string? publicationClaimChallenge = null, Func<bool>? authorizePublicationClaim = null)
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null, byte[]? deliveryKey = null, string? publicationClaimChallenge = null, Func<Guid, bool>? authorizePublicationClaim = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
         token.ThrowIfCancellationRequested();

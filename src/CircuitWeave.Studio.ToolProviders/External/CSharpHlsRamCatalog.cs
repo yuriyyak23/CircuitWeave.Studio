@@ -230,7 +230,8 @@ public static partial class CSharpHlsProducerHost
             throw new IOException("Choose a new RAM package destination.");
         using SafeFileHandle stageLease = PrivateWindowsToolStage.CreateCatalogStage(parentLease, staging);
         string? stagedBirSha = retainBir?.Sha256;
-        async Task PublishAsync(string expectedRecordSha, SafeFileHandle heldStage, CancellationToken delivery)
+        async Task PublishAsync(string expectedRecordSha, SafeFileHandle heldStage, CancellationToken delivery,
+            CSharpHlsVariantPin? confirmedPin = null)
         {
             delivery.ThrowIfCancellationRequested();
             PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
@@ -275,10 +276,13 @@ public static partial class CSharpHlsProducerHost
             }
             catch (Exception readError) when (readError is not OutOfMemoryException)
             {
+                string retention = confirmedPin is null ? string.Empty :
+                    $"HB retention confirmed for {confirmedPin.VariantProjectId} / {confirmedPin.RetentionId}. ";
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
-                    $"RAM package move unconfirmed. Record SHA-256 {expectedRecordSha}. " +
+                    retention + $"RAM package move unconfirmed. Record SHA-256 {expectedRecordSha}. " +
                     $"Inspect {staging} and {destination}. No package admitted.",
-                    moveFailure is null ? readError : new AggregateException(moveFailure, readError));
+                    moveFailure is null ? readError : new AggregateException(moveFailure, readError))
+                    { ConfirmedVariantPin = confirmedPin };
             }
         }
 
@@ -445,7 +449,7 @@ public static partial class CSharpHlsProducerHost
                 try
                 {
                     pin = await WithBridgeAsync(session => ReferenceEquals(session, authority)
-                        ? session.Retain(saved, token)
+                        ? session.Retain(saved, token, deferClaim: allowRecovery)
                         : throw new InvalidOperationException("HB session changed before retention."), token).ConfigureAwait(false);
                 }
                 catch (BridgeRetentionException error) when (error.Status == BridgeRetentionStatus.CommitUnknown)
@@ -459,10 +463,10 @@ public static partial class CSharpHlsProducerHost
                             pending = new(parentLease, stageLease, token, async (held, delivery) =>
                             {
                                 CSharpHlsVariantPin confirmed;
+                                using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(delivery);
+                                budget.CancelAfter(TimeSpan.FromSeconds(10));
                                 try
                                 {
-                                    using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(delivery);
-                                    budget.CancelAfter(TimeSpan.FromSeconds(10));
                                     PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
                                     using (SafeFileHandle current = PinnedRuntimeLease.HoldStageRoot(staging))
                                         PinnedRuntimeLease.RequireCatalogDestination(held, current);
@@ -471,7 +475,6 @@ public static partial class CSharpHlsProducerHost
                                         ? read(budget.Token)
                                         : throw new InvalidOperationException("HB session changed during recovery."),
                                         budget.Token).ConfigureAwait(false);
-                                    budget.Token.ThrowIfCancellationRequested();
                                     confirmed.Validate(saved.CaptureSha256, saved.BirCheckpointSha256, saved.Architecture);
                                 }
                                 catch (Exception failure) when (failure is not OutOfMemoryException)
@@ -480,9 +483,16 @@ public static partial class CSharpHlsProducerHost
                                         $"Original retention remains unconfirmed. Preserve {staging}.",
                                         new AggregateException(error, failure)) { UncertainAdvance = error.UncertainAdvance };
                                 }
-                                try { return await FinishAsync(confirmed, held, delivery).ConfigureAwait(false); }
+                                try
+                                {
+                                    budget.Token.ThrowIfCancellationRequested();
+                                    return await FinishAsync(confirmed, held, delivery).ConfigureAwait(false);
+                                }
                                 catch (Exception failure) when (failure is not OutOfMemoryException)
                                 {
+                                    // The move failure already carries the exact HB pin and local publication details.
+                                    if (failure is CSharpHlsHostException { ConfirmedVariantPin: not null })
+                                        throw;
                                     // No compensating mutation after an uncertain Advance.
                                     CSharpHlsHostFailure outcome = failure is CSharpHlsHostException { Kind: CSharpHlsHostFailure.CommitUnknown }
                                         ? CSharpHlsHostFailure.CommitUnknown
@@ -522,20 +532,36 @@ public static partial class CSharpHlsProducerHost
                     await WriteNewAsync(replacement, pinned, delivery).ConfigureAwait(false);
                     delivery.ThrowIfCancellationRequested();
                     File.Move(replacement, recordPath, overwrite: true);
-                    _ = await OpenRamVariantAsync(recordPath, delivery, digest).ConfigureAwait(false);
-                    await PublishAsync(digest, held, delivery).ConfigureAwait(false);
+                    CSharpHlsSavedRamVariant installed = await ReadRamRecordAsync(recordPath, delivery, digest)
+                        .ConfigureAwait(false);
+                    _ = await ValidateRetainedPlanAsync(recordPath, installed, delivery,
+                        readPortScheduleIdentity: installed.PhysicalPins is not null, expectedAuthority: authority)
+                        .ConfigureAwait(false);
+                    await CheckRamRecordAsync(recordPath, digest, delivery).ConfigureAwait(false);
+                    await PublishAsync(digest, held, delivery, exactPin).ConfigureAwait(false);
                     return digest;
                 }
                 try { return await FinishAsync(pin, stageLease, token).ConfigureAwait(false); }
                 catch (Exception error) when (!preserveRecovery)
                 {
                     // Roll back only the unique project created by this save, never a discovered pin.
-                    try { await ReleaseRamVariantAsync(saved with { BridgePin = pin }, CancellationToken.None).ConfigureAwait(false); }
+                    try
+                    {
+                        await WithBridgeAsync(session =>
+                        {
+                            if (!ReferenceEquals(session, authority))
+                                throw new InvalidOperationException("HB session changed before retention cleanup.");
+                            session.Release(saved with { BridgePin = pin }, CancellationToken.None);
+                            return true;
+                        }, CancellationToken.None).ConfigureAwait(false);
+                    }
                     catch (Exception cleanup)
                     {
                         preserveRecovery = true;
-                        throw new IOException($"HB rollback unconfirmed for {pin.VariantProjectId} / {pin.RetentionId}. " +
-                            $"Preserve the authority state and inspect the incomplete save at {staging}.", new AggregateException(error, cleanup));
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.PublicationFailed,
+                            $"Original HB retention confirmed for {pin.VariantProjectId} / {pin.RetentionId}; cleanup unconfirmed. " +
+                            $"Inspect the incomplete save at {staging}.",
+                            new AggregateException(error, cleanup)) { ConfirmedVariantPin = pin };
                     }
                     throw;
                 }
@@ -915,7 +941,7 @@ public static partial class CSharpHlsProducerHost
 
     private static async Task<CSharpHlsMemoryBirInput> ReadSavedPhysicalAsync(string recordPath,
         CSharpHlsSavedRamVariant saved, CSharpHlsStageCheckpoint? bir, CancellationToken token,
-        Action<RamLineage>? captureLineage = null)
+        Action<RamLineage>? captureLineage = null, IBridgeVariantSession? expectedAuthority = null)
     {
         token.ThrowIfCancellationRequested();
         StudioRamArchitecture design = saved.Architecture;
@@ -928,7 +954,9 @@ public static partial class CSharpHlsProducerHost
         if (saved.BridgePin is not null)
         {
             // All three checkpoint reads share the same reacquired HB receipt and run lease.
-            (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) group = await WithBridgeAsync(session => session.OpenPhysical(saved, token), token).ConfigureAwait(false);
+            (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) group = await WithBridgeAsync(session => expectedAuthority is null || ReferenceEquals(session, expectedAuthority)
+                ? session.OpenPhysical(saved, token)
+                : throw new InvalidOperationException("HB session changed before retention validation."), token).ConfigureAwait(false);
             bir = group.Bir;
             retained = key => key == pin ? group.Bir.Bytes.ToArray() : key == arch ? group.Architecture : group.Hwir;
         }
@@ -985,9 +1013,10 @@ public static partial class CSharpHlsProducerHost
     }
 
     private static async Task<string?> ValidateRetainedPlanAsync(string path, CSharpHlsSavedRamVariant saved,
-        CancellationToken token, bool readPortScheduleIdentity = false)
+        CancellationToken token, bool readPortScheduleIdentity = false, IBridgeVariantSession? expectedAuthority = null)
     {
-        CSharpHlsMemoryBirInput exact = await ReadSavedPhysicalAsync(path, saved, null, token).ConfigureAwait(false);
+        CSharpHlsMemoryBirInput exact = await ReadSavedPhysicalAsync(path, saved, null, token,
+            expectedAuthority: expectedAuthority).ConfigureAwait(false);
         return ValidateCheckpointAllocation(exact.PhysicalPlan!.ArchitectureManifest, saved.PublishedAllocation,
             token, readPortScheduleIdentity);
     }
@@ -1067,7 +1096,7 @@ public static partial class CSharpHlsProducerHost
             JsonElement host = catalogDocument.RootElement.GetProperty("Receipt");
             bool hasDelivery = host.TryGetProperty("Delivery", out JsonElement delivery);
             bool recoveredExit = record.Receipt.Schema == RecoveredExitReceiptSchema;
-            if (hasDelivery != (record.Receipt.Schema is RecoveredReceiptSchema or PrefixReceiptSchema or RecoveredExitReceiptSchema) ||
+            if (hasDelivery != (record.Receipt.Schema is RecoveredReceiptSchema or PrefixReceiptSchema or RecoveredExitReceiptSchema or StreamReceiptSchema) ||
                 hasDelivery && (delivery.ValueKind != JsonValueKind.Object ||
                     delivery.TryGetProperty("StdoutPrefixBytes", out _) != (record.Receipt.Schema == PrefixReceiptSchema || recoveredExit) ||
                     delivery.TryGetProperty("ProcessOutputTruncated", out _) != recoveredExit) ||

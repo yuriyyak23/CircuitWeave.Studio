@@ -356,7 +356,8 @@ public static partial class CSharpHlsProducerHost
     }
 
     internal static RamBirPins? InspectRamBir(ReadOnlyMemory<byte> bytes, bool discovery = false,
-        string? expectedSemanticSnapshotSha256 = null, CancellationToken token = default)
+        string? expectedSemanticSnapshotSha256 = null, CancellationToken token = default,
+        bool? requireBoundSnapshot = null)
     {
         token.ThrowIfCancellationRequested();
         if (bytes.Length is < 1 or > 64 * 1024 * 1024)
@@ -401,6 +402,10 @@ public static partial class CSharpHlsProducerHost
             row = input;
             hasBoundSnapshot = expectedSemanticSnapshotSha256 is not null;
         }
+        if (requireBoundSnapshot is true && !hasBoundSnapshot)
+            throw new InvalidDataException("RAM BIR requires an independently bound semantic snapshot.");
+        if (requireBoundSnapshot is false && semanticSnapshot is not null)
+            throw new InvalidDataException("An unbound RAM stage cannot supply a snapshot-bound checkpoint.");
         if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("Schema", out JsonElement schema) ||
             schema.ValueKind != JsonValueKind.String ||
             schema.GetString() is not ("circuitweave.memory-materialization-input/v1" or

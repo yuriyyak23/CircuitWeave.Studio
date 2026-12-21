@@ -155,6 +155,8 @@ internal interface IBridgeVariantSession
         CSharpHlsProducerHost.ObservedPin previous, CancellationToken token) =>
         throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Conditional project replacement unavailable.");
     CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token);
+    CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token, bool deferClaim) =>
+        Retain(saved, token);
     CSharpHlsStageCheckpoint Reacquire(CSharpHlsSavedRamVariant saved, CancellationToken token);
     (CSharpHlsStageCheckpoint Bir, byte[] Architecture, byte[] Hwir) OpenPhysical(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
         throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Exact physical checkpoints unavailable.");
@@ -899,7 +901,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 throw new InvalidDataException("Semantic revision changed. A compatible fresh run is required.");
         }
 
-        public CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token)
+        public CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token) =>
+            Retain(saved, token, deferClaim: false);
+
+        public CSharpHlsVariantPin Retain(CSharpHlsSavedRamVariant saved, CancellationToken token, bool deferClaim)
         {
             var project = workspace.bridge.GetProjectRetention(sourceId);
             CheckRequest(project, saved, token);
@@ -908,7 +913,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             _ = OpenBir(saved, project, roots.Single(x => x.StageKeySha256 == saved.BirCheckpointSha256), token);
             foreach (var root in roots.Where(x => x.StageKeySha256 != saved.BirCheckpointSha256))
                 _ = workspace.OpenCheckpoint(project, root, token);
-            var identity = workspace.Retain(project, Project(saved) + "-" + Guid.NewGuid().ToString("N"), roots, token);
+            var identity = workspace.Retain(project, Project(saved) + "-" + Guid.NewGuid().ToString("N"), roots, token, deferClaim);
             return new(sourceId, identity.VariantProjectId, identity.RetentionId, project.CaptureSha256,
                 project.SnapshotSha256, project.CompilerGraphSha256,
                 identity.Roots.Select(x => new CSharpHlsVariantRoot(x.Stage, x.StageKeySha256, x.ArtifactSha256)).ToImmutableArray());
@@ -1241,7 +1246,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         Guid RetentionId, ImmutableArray<CoreHlsCompilerStageRootV1> Roots);
 
     public VariantIdentity Retain(CoreHlsProjectRetentionV1 project, string variantProjectId,
-        IReadOnlyList<CoreHlsCompilerStageRootV1> selected, CancellationToken token)
+        IReadOnlyList<CoreHlsCompilerStageRootV1> selected, CancellationToken token, bool deferClaim = false)
     {
         var roots = selected.Take(257).ToArray();
         if (roots.Length is < 1 or > 256 || roots.Length != selected.Count || roots.Distinct().Count() != roots.Length)
@@ -1270,6 +1275,22 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     throw new InvalidDataException("Reconciled physical variant receipt differs from the request.");
                 return confirmed;
             }
+            if (deferClaim && !token.IsCancellationRequested)
+            {
+                int claimStarted = 0;
+                throw Unconfirmed(error, readToken =>
+                {
+                    readToken.ThrowIfCancellationRequested();
+                    if (Interlocked.Exchange(ref claimStarted, 1) != 0)
+                        throw new InvalidOperationException("The original physical retention has already been claimed.");
+                    var exact = ReadOriginal(readToken);
+                    return new(project.ProjectId, variantProjectId, exact.RetentionId, project.CaptureSha256,
+                        project.SnapshotSha256, project.CompilerGraphSha256,
+                        exact.Roots.Select(x => new CSharpHlsVariantRoot(x.Stage, x.StageKeySha256,
+                            x.ArtifactSha256)).ToImmutableArray());
+                });
+            }
+
             try
             {
                 // Reconciliation can establish ownership after cancellation. Return the
@@ -1279,22 +1300,17 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             }
             catch (Exception reconciliationError) when (reconciliationError is not OutOfMemoryException)
             {
-                throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
+                throw Unconfirmed(new AggregateException(error, reconciliationError), null);
+            }
+
+            BridgeRetentionException Unconfirmed(Exception cause, Func<CancellationToken, CSharpHlsVariantPin>? read) =>
+                new(BridgeRetentionStatus.CommitUnknown,
                     $"Physical variant {variantProjectId} retention is unconfirmed at proposed generation " +
-                    $"{error.ProposedGeneration}, ledger {error.ProposedLedgerSha256}.",
-                    new AggregateException(error, reconciliationError))
+                    $"{error.ProposedGeneration}, ledger {error.ProposedLedgerSha256}.", cause)
                 {
                     UncertainAdvance = new(error.ProposedGeneration, error.ProposedLedgerSha256, null, null),
-                    ReadOriginalVariant = readToken =>
-                    {
-                        var exact = ReadOriginal(readToken);
-                        return new(project.ProjectId, variantProjectId, exact.RetentionId, project.CaptureSha256,
-                            project.SnapshotSha256, project.CompilerGraphSha256,
-                            exact.Roots.Select(x => new CSharpHlsVariantRoot(x.Stage, x.StageKeySha256,
-                                x.ArtifactSha256)).ToImmutableArray());
-                    }
+                    ReadOriginalVariant = read
                 };
-            }
         }
         // The SDK retains the source identity under the new project ID and returns
         // the selected workspace-owned roots. Admit only that exact receipt.

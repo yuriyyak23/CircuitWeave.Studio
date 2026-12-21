@@ -192,6 +192,7 @@ public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string
     public string? BindDataLauncherSha256 { get; init; }
     public bool UseDeliveryPipe { get; init; }
     internal bool UseLivePublicationClaim { get; init; }
+    internal bool UseStreamReceipt { get; init; }
     public string? GeneratorAttestationPublicKeyPath { get; init; }
     public string? GeneratorAttestationPublicKeySha256 { get; init; }
     public string? GeneratorAttestationKeyId { get; init; }
@@ -210,6 +211,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
     public const string LocalSchemaWithGeneratorRoute = "circuitweave.studio.csharp-hls-host-profile/v4";
     public const string LocalSchemaWithDeliveryPipe = "circuitweave.studio.csharp-hls-host-profile/v5";
     public const string LocalSchemaWithLiveClaim = "circuitweave.studio.csharp-hls-host-profile/v6";
+    public const string LocalSchemaWithStreamReceipt = "circuitweave.studio.csharp-hls-host-profile/v7";
     public const int MaximumBytes = 64 * 1024;
     public string? GeneratorAttestationPublicKeyPath { get; init; }
     public string? GeneratorAttestationPublicKeySha256 { get; init; }
@@ -304,7 +306,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
             LocalSchema => !captureRuntimeNames.Any(seen.Contains) && !generatorRouteNames.Any(seen.Contains),
             LocalSchemaWithCaptureRuntime => hasCapture && !generatorRouteNames.Any(seen.Contains),
             LocalSchemaWithGeneratorRoute => hasCapture && hasRoute,
-            LocalSchemaWithDeliveryPipe or LocalSchemaWithLiveClaim => (!captureRuntimeNames.Any(seen.Contains) || hasCapture) &&
+            LocalSchemaWithDeliveryPipe or LocalSchemaWithLiveClaim or LocalSchemaWithStreamReceipt => (!captureRuntimeNames.Any(seen.Contains) || hasCapture) &&
                 (!generatorRouteNames.Any(seen.Contains) || hasCapture && hasRoute),
             _ => false
         };
@@ -345,7 +347,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         bool captureSchema = profile.Schema == LocalSchemaWithCaptureRuntime && captureRuntimeNames.All(seen.Contains);
         bool routeSchema = profile.Schema == LocalSchemaWithGeneratorRoute && captureRuntimeNames.All(seen.Contains) &&
             generatorRouteNames.All(seen.Contains);
-        bool pipeSchema = profile.Schema is LocalSchemaWithDeliveryPipe or LocalSchemaWithLiveClaim;
+        bool pipeSchema = profile.Schema is LocalSchemaWithDeliveryPipe or LocalSchemaWithLiveClaim or LocalSchemaWithStreamReceipt;
         bool routeDistributionMatches = !(routeSchema || pipeSchema && hasRoute) || GeneratorRouteDistributionMatches(
             profile.Distribution, profile.GeneratorRouteProfile);
         if ((!legacySchema && !captureSchema && !routeSchema && !pipeSchema) || !routeDistributionMatches ||
@@ -401,8 +403,9 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         SourceSnapshotSha256 = SourceSnapshotSha256,
         RamStructuralFormat = RamStructuralFormat,
         UseInterruptedRamPrefix = UseInterruptedRamPrefix,
-        UseDeliveryPipe = Schema is LocalSchemaWithDeliveryPipe or LocalSchemaWithLiveClaim,
-        UseLivePublicationClaim = Schema == LocalSchemaWithLiveClaim,
+        UseDeliveryPipe = Schema is LocalSchemaWithDeliveryPipe or LocalSchemaWithLiveClaim or LocalSchemaWithStreamReceipt,
+        UseLivePublicationClaim = Schema is LocalSchemaWithLiveClaim or LocalSchemaWithStreamReceipt,
+        UseStreamReceipt = Schema == LocalSchemaWithStreamReceipt,
         StudioGraphFormat = StudioGraphFormat,
         UseScheduledStudioGraph = UseScheduledStudioGraph,
         UseRamStudioGraph = UseRamStudioGraph,
@@ -462,15 +465,16 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
 
     public bool MatchesResponse(ReadOnlySpan<byte> response)
     {
+        bool streamReceipt = Schema == CSharpHlsProducerHost.StreamReceiptSchema;
         bool recoveredExit = Schema == CSharpHlsProducerHost.RecoveredExitReceiptSchema;
         if (response.IsEmpty || response.Length > 8 * 1024 * 1024 ||
-            (recoveredExit ? !CSharpHlsProducerHost.IsRecoverableProcessExit(ExitCode) : ExitCode != 0) ||
+            (streamReceipt ? ExitCode != 2 : recoveredExit ? !CSharpHlsProducerHost.IsRecoverableProcessExit(ExitCode) : ExitCode != 0) ||
             !recoveredExit && Delivery?.ProcessOutputTruncated is not null) return false;
         string digest = Convert.ToHexStringLower(SHA256.HashData(response));
         if (Schema == CSharpHlsProducerHost.HostReceiptSchema)
             return Delivery is null && digest.Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase);
         bool partial = Schema == CSharpHlsProducerHost.PrefixReceiptSchema;
-        if ((!recoveredExit && !partial && Schema != CSharpHlsProducerHost.RecoveredReceiptSchema) ||
+        if ((!streamReceipt && !recoveredExit && !partial && Schema != CSharpHlsProducerHost.RecoveredReceiptSchema) ||
             Delivery is not { Challenge: { Length: 64 } challenge } delivery ||
             !challenge.All(char.IsAsciiHexDigitLower) || digest != delivery.ResponseSha256 ||
             RequestSha256 is not { Length: 64 } || !RequestSha256.All(char.IsAsciiHexDigit) ||
@@ -491,6 +495,10 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
                 Convert.ToHexString(SHA256.HashData(response[..count])).Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase);
         if (delivery.StdoutPrefixBytes is not null ||
             !empty.Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase)) return false;
+        if (streamReceipt)
+            return delivery.Channel == "stderr-receipt/v1" &&
+                StandardErrorSha256 is { Length: 64 } && StandardErrorSha256.All(char.IsAsciiHexDigit) &&
+                !empty.Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase);
         if (delivery.Channel == "private-file/v2")
             return empty.Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase);
         if (delivery.Channel != "stderr/v1") return false;
@@ -799,6 +807,7 @@ public static partial class CSharpHlsProducerHost
     public const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
     public const string RecoveredReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v6";
     public const string PrefixReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v7";
+    public const string StreamReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v9";
     public const string RecoveredExitReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v8";
 
     // Refusal (2), shell/launcher failure and timeout/termination codes do not
@@ -1009,9 +1018,8 @@ public static partial class CSharpHlsProducerHost
                 if (portLineage && expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
                     EqualDigest(origin.RequestSha256, requestSha))
                     expectedSnapshot = origin.SnapshotSha256;
-                RamBirPins inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot, token: cancellationToken)!;
-                if (portLineage && !inspectedBir.HasBoundSemanticSnapshot)
-                    throw new InvalidDataException("RAM port lineage or interrupted prefix requires a BIR bound to the saved semantic snapshot.");
+                RamBirPins inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot,
+                    token: cancellationToken, requireBoundSnapshot: portLineage ? true : null)!;
                 if (inspectedBir.SemanticSnapshotSha256 is not null)
                 {
                     if (!inspectedBir.HasBoundSemanticSnapshot)
@@ -1175,7 +1183,8 @@ public static partial class CSharpHlsProducerHost
         previewDigest = HashText($"{previewDigest}\nstage-checkpoints-v1\n{profile.EnableStageCheckpoints}");
         if (inventorySha is not null) previewDigest = HashText($"{previewDigest}\ngenerator-request-pins-v1\n{inventorySha}");
         if (profile.UseDeliveryPipe)
-            previewDigest = HashText($"{previewDigest}\ncommitted-response-{(profile.UseLivePublicationClaim ? "pipe-v2" : "pipe-v1")}");
+            previewDigest = HashText($"{previewDigest}\ncommitted-response-{(profile.UseStreamReceipt ? "pipe-v3" :
+                profile.UseLivePublicationClaim ? "pipe-v2" : "pipe-v1")}");
         if (useProducerStructuralGraph)
         {
             string graphCapability = ramGraph ? StudioStructuralGraphCapability.RamFormatV2 :
@@ -2258,7 +2267,14 @@ public static partial class CSharpHlsProducerHost
                 writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray(), deliveryKey: responseKey,
                 publicationClaimChallenge: claimChallenge,
                 authorizePublicationClaim: claimChallenge is null ? null :
-                    () => preview.PublicationSession?.CanAuthorizeClaim(preview.PublicationApprovalOrder) == true)
+                    attemptId =>
+                    {
+                        if (pendingAttempt is null ||
+                            preview.PublicationSession?.CanAuthorizeClaim(preview.PublicationApprovalOrder) != true)
+                            return false;
+                        pendingAttempt.PublicationAttemptId = attemptId;
+                        return true;
+                    })
                     .ConfigureAwait(false);
                 CheckRuntimeTree();
                 return response;
@@ -2603,19 +2619,22 @@ public static partial class CSharpHlsProducerHost
             }
             bool willPublish = describe is null && (preview.StopAfter is null || ranking is not null);
             bool liveClaim = willPublish && preview.Profile.UseLivePublicationClaim && preview.PublicationSession is not null;
+            bool streamReceipt = liveClaim && preview.Profile.UseStreamReceipt;
             if (willPublish && preview.Profile.UseDeliveryPipe)
             {
                 // Older producers ignore the delivery environment. Never pass them
                 // a secret on stdin that a child compiler could inherit.
                 List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "produce",
+                    streamReceipt ? "--committed-stream-receipt-capability" :
                     liveClaim ? "--committed-claim-capability" : "--committed-response-capability"]);
                 ToolProcessResult capability = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (capability.StartedAndRunning || capability.ExitCode != 0 || capability.OutputTruncated ||
                     capability.StandardError.Length != 0 ||
-                    !capability.StandardOutput.AsSpan().SequenceEqual(liveClaim
-                        ? "CW-CLAIM/1 pipe-v2 32 private-file/v2 524288 attempt-mac-v1\n"u8
+                    !capability.StandardOutput.AsSpan().SequenceEqual(streamReceipt
+                        ? "CW-CLAIM/1 pipe-v3 32 private-file/v2 524288 attempt-mac-v1 stderr-receipt/v1\n"u8
+                        : liveClaim ? "CW-CLAIM/1 pipe-v2 32 private-file/v2 524288 attempt-mac-v1\n"u8
                         : "CW-COMMITTED/1 pipe-v1 32 private-file/v2 524288\n"u8))
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "Pinned Core does not support the selected committed response transport.");
@@ -2653,7 +2672,7 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Core recovery directory is not empty.");
                 writableOutputs.Add(outputWsl + "/recovery");
                 guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
-                    ["--setenv", "CW_COMMITTED_RESPONSE_V2", liveClaim ? "pipe-v2" : "pipe-v1",
+                    ["--setenv", "CW_COMMITTED_RESPONSE_V2", streamReceipt ? "pipe-v3" : liveClaim ? "pipe-v2" : "pipe-v1",
                         "--setenv", "CW_PUBLICATION_ATTEMPT_V1", "1"]);
             }
             using SafeFileHandle? recoveryLease = deliveryKey is null ? null : PinnedRuntimeLease.HoldStageRoot(recoveryRoot);
@@ -2715,14 +2734,53 @@ public static partial class CSharpHlsProducerHost
                 }
             }
 
+            string[] ReadRecoveryEntries()
+            {
+                try { return Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray(); }
+                catch (Exception error) when (process.PublicationClaimAttemptId is { } attemptId &&
+                    error is (IOException or UnauthorizedAccessException))
+                {
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                        "The private Core receipt directory could not be read after the live publication claim.", error)
+                    {
+                        PublicationAttemptId = attemptId
+                    };
+                }
+            }
+
+            if (pendingAttempt?.PublicationAttemptId is { } authorizedAttempt &&
+                process.PublicationClaimAttemptId != authorizedAttempt)
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                    "The launcher result does not match the authorized Core claim.")
+                {
+                    PublicationAttemptId = authorizedAttempt
+                };
             if (pendingAttempt is not null)
-                pendingAttempt.PublicationAttemptId = process.PublicationClaimAttemptId;
+                pendingAttempt.PublicationAttemptId ??= process.PublicationClaimAttemptId;
             int? recoveredLauncherExit = null;
             string? confirmedManifest = null;
             string? originalStdoutPin = null;
             int? stdoutPrefixBytes = null;
             string? recoveryChannel = null;
-            if (deliveryChallenge is not null && process.ExitCode == 0 && !process.StartedAndRunning &&
+            if (streamReceipt && pendingAttempt is not null && process.PublicationClaimAttemptId is { } streamAttempt &&
+                !process.StartedAndRunning && !process.OutputTruncated &&
+                process.StandardError.AsSpan().StartsWith("CW-STREAM-RECEIPT/1\n"u8))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (ReadRecoveryEntries().Length != 0)
+                    throw new InvalidDataException("Stream receipt conflicts with a private recovery entry.");
+                (byte[] response, string streamManifest) = deliveryKey!.ClaimStream(process.StandardError,
+                    deliveryChallenge!, requestSha, streamAttempt, cancellationToken);
+                pendingAttempt.HoldAuthenticatedResponse(response, requestSha, streamManifest, process.ExitCode,
+                    process.OutputTruncated, streamAttempt);
+                if (process.ExitCode != 2 || process.StandardOutput.Length != 0)
+                    throw new InvalidDataException("The authenticated stream receipt is retained; the process outcome prevents admission.");
+                confirmedManifest = streamManifest;
+                originalStdoutPin = process.CapturedStdoutSha256;
+                recoveryChannel = "stderr-receipt/v1";
+                process = process with { ExitCode = 0, StandardOutput = response };
+            }
+            if (confirmedManifest is null && deliveryChallenge is not null && process.ExitCode == 0 && !process.StartedAndRunning &&
                 !process.OutputTruncated && (process.StandardOutput.Length == 0 || deliveryKey is not null))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2731,7 +2789,7 @@ public static partial class CSharpHlsProducerHost
                 string? recoveryEntry = null;
                 if (!legacy)
                 {
-                    string[] entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
+                    string[] entries = ReadRecoveryEntries();
                     string? entry = entries.Length == 1 ? Path.GetFileName(entries[0]) : null;
                     bool requiresClaimReceipt = process.PublicationClaimAttemptId is not null;
                     if (requiresClaimReceipt && (!IsCommittedRecoveryEntry(entry) || process.StandardError.Length != 0))
@@ -2780,7 +2838,7 @@ public static partial class CSharpHlsProducerHost
                 !process.StartedAndRunning && (process.ExitCode != 0 || process.OutputTruncated) &&
                 !cancellationToken.IsCancellationRequested)
             {
-                string[] entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
+                string[] entries = ReadRecoveryEntries();
                 if (entries.Length == 1 && Path.GetFileName(entries[0]) is { } entry && IsCommittedRecoveryEntry(entry))
                 {
                     (byte[] Response, string Manifest) recovered = await ReadPrivateReceiptAsync(entry).ConfigureAwait(false);
@@ -2812,6 +2870,13 @@ public static partial class CSharpHlsProducerHost
                 ReadCoreRefusal(process.StandardError, null, true, deliveryKey is null ? null : deliveryChallenge,
                     process.PublicationClaimAttemptId);
             }
+            if (process.PublicationClaimAttemptId is { } unconfirmedClaim && confirmedManifest is null)
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
+                    "The live publication claim ended without an authenticated Core receipt.")
+                {
+                    PublicationAttemptId = unconfirmedClaim
+                };
+
             bool interruptedPrefixResponse = prefixEnabled && !process.OutputTruncated && (process.ExitCode is 2 or 130) &&
                 process.StandardOutput.Length > 0 && HasRamPrefixSchema(process.StandardOutput);
             if (!interruptedPrefixResponse) cancellationToken.ThrowIfCancellationRequested();
@@ -2828,7 +2893,8 @@ public static partial class CSharpHlsProducerHost
                 CSharpHlsMemoryBirInput prefixInput = preview.MemoryBir!;
                 CSharpHlsStageCheckpoint prefixBir = prefixInput.ResumeCheckpoint!;
                 string snapshot = preview.BoundMemorySnapshotSha256!;
-                RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot, token: cancellationToken)!;
+                RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot,
+                    token: cancellationToken, requireBoundSnapshot: true)!;
                 StudioRamSearchPrefixV1 prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
                     snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
                     prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule, cancellationToken);
@@ -2856,7 +2922,7 @@ public static partial class CSharpHlsProducerHost
                                         row.HwirSha256, row.ScheduleSha256, row.RtlSha256)
                                     : null).ConfigureAwait(false);
                             RamBirPins checkedBir = InspectRamBir(lineage.BirManifest,
-                                expectedSemanticSnapshotSha256: snapshot, token: verificationBudget.Token)!;
+                                expectedSemanticSnapshotSha256: snapshot, token: verificationBudget.Token, requireBoundSnapshot: true)!;
                             if (!EqualDigest(checkedBir.BoundarySha256, prefix.BirSha256))
                                 throw new InvalidDataException("Interrupted RAM prefix checkpoint differs from the pinned BIR.");
                         }
@@ -3284,10 +3350,9 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
-                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256, token: cancellationToken)!;
-                    if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot
-                        ? !stored.HasBoundSemanticSnapshot || !EqualDigest(memorySnapshot, boundSnapshot)
-                        : stored.SemanticSnapshotSha256 is not null)
+                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256,
+                        token: cancellationToken, requireBoundSnapshot: preview.BoundMemorySnapshotSha256 is not null)!;
+                    if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot && !EqualDigest(memorySnapshot, boundSnapshot))
                         throw new InvalidDataException("Memory BIR bytes differ from the approved snapshot contract.");
                     IReadOnlyList<CSharpHlsStageKey> storedKeys = stored.Keys;
                     if (!storedKeys.Select(key => key.Sha256).SequenceEqual(memoryKeys.Select(key => key.Sha256),
@@ -3626,14 +3691,16 @@ public static partial class CSharpHlsProducerHost
             string systemIdentity = preview.SystemIdentitySha256;
             CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
                 new CSharpHlsHostOutputFile(file.RelativePath, file.Bytes, file.Sha256)).ToArray();
-            string receiptSchema = recoveredLauncherExit.HasValue ? RecoveredExitReceiptSchema :
+            bool streamDelivered = recoveryChannel == "stderr-receipt/v1";
+            string receiptSchema = streamDelivered ? StreamReceiptSchema :
+                recoveredLauncherExit.HasValue ? RecoveredExitReceiptSchema :
                 recoveryChannel is null ? HostReceiptSchema :
                 stdoutPrefixBytes is null ? RecoveredReceiptSchema : PrefixReceiptSchema;
             CSharpHlsHostReceipt hostReceipt = new(receiptSchema,
                 approval.Nonce, preview.RequestSha256,
                 producerIdentity, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256, systemIdentity,
                 preview.FirtoolRuntimeIdentitySha256, preview.Profile.FirtoolSha256,
-                preview.Boundary, recoveredLauncherExit ?? process.ExitCode, originalStdoutPin ?? stdoutSha256,
+                preview.Boundary, streamDelivered ? 2 : recoveredLauncherExit ?? process.ExitCode, originalStdoutPin ?? stdoutSha256,
                 process.CapturedStderrSha256, manifest.Sha256, Array.AsReadOnly(hostFiles),
                 preview.ProjectCaptureReceiptSha256, preview.ProjectCaptureReceipt,
                 preview.GeneratorRouteReceiptSha256, preview.GeneratorRouteReceipt,
@@ -3698,7 +3765,7 @@ public static partial class CSharpHlsProducerHost
             if (pendingAttempt is not null)
             {
                 pendingAttempt.ProposalSha256 = error.ProposedManifestSha256 ?? pendingAttempt.ProposalSha256;
-                pendingAttempt.PublicationAttemptId = error.PublicationAttemptId;
+                pendingAttempt.PublicationAttemptId ??= error.PublicationAttemptId;
                 pendingAttempt.PredecessorManifestSha256 = error.PredecessorManifestSha256;
             }
             // Read only the original private workspace. A matching pointer is
@@ -3707,7 +3774,8 @@ public static partial class CSharpHlsProducerHost
             string status = pointerState == CSharpHlsPublicationPointerState.Absent ? "pointer absent" :
                 observed is null ? "pointer unavailable" : observed == error.ProposedManifestSha256
                 ? $"pointer matches proposal {observed}" : $"pointer differs from proposal · {observed}";
-            string correlation = error.PublicationAttemptId is { } id ? $"attempt {id:N} · " : string.Empty;
+            Guid? originalAttempt = pendingAttempt?.PublicationAttemptId ?? error.PublicationAttemptId;
+            string correlation = originalAttempt is { } id ? $"attempt {id:N} · " : string.Empty;
             if (error.PublicationAttemptId is not null && error.ProposedManifestSha256 is not null)
                 correlation += $"expected predecessor {error.PredecessorManifestSha256 ?? "absent"} · ";
             throw new CSharpHlsHostException(error.Kind,
@@ -3716,7 +3784,7 @@ public static partial class CSharpHlsProducerHost
             {
                 AuthenticatedCommit = pendingAttempt?.AuthenticatedCommit,
                 ProposedManifestSha256 = error.ProposedManifestSha256,
-                PublicationAttemptId = error.PublicationAttemptId,
+                PublicationAttemptId = originalAttempt,
                 PredecessorManifestSha256 = error.PredecessorManifestSha256,
                 UnconfirmedApprovalNonce = pendingAttempt?.ApprovalNonce,
                 ObservedManifestSha256 = error.ObservedManifestSha256,
@@ -3816,6 +3884,19 @@ public static partial class CSharpHlsProducerHost
             finally { CryptographicOperations.ZeroMemory(key); }
         }
 
+        internal (byte[] Response, string Manifest) ClaimStream(
+            ReadOnlySpan<byte> capture, string challenge, string request, Guid attempt, CancellationToken token)
+        {
+            ReadOnlySpan<byte> tag = "CW-STREAM-RECEIPT/1\n"u8;
+            token.ThrowIfCancellationRequested();
+            if (capture.Length > MaximumOutputBytesPerStream || !capture.StartsWith(tag))
+                throw new InvalidDataException("Invalid bounded Core stream receipt.");
+            byte[] key = Interlocked.Exchange(ref _bytes, null) ??
+                throw new InvalidOperationException("The Core delivery was already claimed or retired.");
+            try { return ReadAuthenticatedCommittedFrame(capture[tag.Length..], key, challenge, request, attempt); }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _bytes, null) is { } key) CryptographicOperations.ZeroMemory(key);
@@ -3874,17 +3955,26 @@ public static partial class CSharpHlsProducerHost
             }
         }
         token.ThrowIfCancellationRequested();
+        return ReadAuthenticatedCommittedFrame(file, key, challenge, request, claimedAttempt);
+    }
+
+    private static (byte[] Response, string Manifest) ReadAuthenticatedCommittedFrame(
+        ReadOnlySpan<byte> receipt, byte[] key, string challenge, string request, Guid? claimedAttempt)
+    {
+        const int macBytes = 32;
+        if (receipt.Length is <= macBytes or > MaximumOutputBytesPerStream + macBytes)
+            throw new InvalidDataException("Invalid Core recovery frame size.");
         using var authentication = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, key);
         if (claimedAttempt is { } id)
         {
             authentication.AppendData("CW-CLAIM-RECEIPT/1"u8);
             authentication.AppendData(id.ToByteArray());
         }
-        authentication.AppendData(file.AsSpan(macBytes));
+        authentication.AppendData(receipt[macBytes..]);
         byte[] expected = authentication.GetHashAndReset();
-        if (!CryptographicOperations.FixedTimeEquals(expected, file.AsSpan(0, macBytes)))
+        if (!CryptographicOperations.FixedTimeEquals(expected, receipt[..macBytes]))
             throw new InvalidDataException("Core recovery file does not match the live attempt.");
-        return ReadCommittedResponse(file.AsSpan(macBytes), challenge, request);
+        return ReadCommittedResponse(receipt[macBytes..], challenge, request);
     }
 
     // Both transports carry the same bounded frame. The old CLI emits it on stderr.

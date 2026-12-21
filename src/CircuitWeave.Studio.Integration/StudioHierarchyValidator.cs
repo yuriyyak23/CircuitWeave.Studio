@@ -451,7 +451,10 @@ public static class StudioHierarchyValidator
                     if (direction == "InOut") throw Invalid();
                     RequireNode(id, direction == "Input" ? StudioGraphNodeKind.InputPort : StudioGraphNodeKind.OutputPort);
                     RequireName(id, name);
-                    if (graphNodes[id].ModuleId != moduleId) throw Invalid();
+                    SignalType type = Type(port.GetProperty("type"));
+                    if (graphNodes[id].ModuleId != moduleId ||
+                        graphNodes[id].Width != type.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        throw Invalid();
                     RequireOrigin(id, default);
                     AddPortFacts(id, port, clockDomains);
                     if (!signals.TryAdd(name, id)) throw Invalid();
