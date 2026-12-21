@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders.External;
 

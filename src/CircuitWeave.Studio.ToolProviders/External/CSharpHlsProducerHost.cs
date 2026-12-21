@@ -1454,6 +1454,9 @@ public static partial class CSharpHlsProducerHost
             {
                 ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32")
             };
+            void CheckRuntimeTree() => PinnedRuntimeLease.RequireExactTree(runtimeRoot,
+                runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+            CheckRuntimeTree();
             ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                 new BoundedProcessRunner(), wslExe, profile.Distribution, systemWsl,
                 cgroupLoader, cgroupLibrary, systemWsl + "/usr/bin/dash", guestArgs, stageRoot,
@@ -1467,6 +1470,7 @@ public static partial class CSharpHlsProducerHost
                 {
                     "core/" + Entrypoint, "host/cw-run-nobody-bind-data", profile.FirtoolWslPath.TrimStart('/')
                 }).ToArray(), shellDashWsl: "/usr/bin/dash").ConfigureAwait(false);
+            CheckRuntimeTree();
             cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
                 throw new InvalidDataException("Core semantic request factory exceeded the bounded output capture limit.");
@@ -2181,9 +2185,13 @@ public static partial class CSharpHlsProducerHost
             if (useStageStore) writableOutputs.Add(stageStoreWsl);
             if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
             IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
-            Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery,
-                TimeSpan? timeoutOverride = null, byte[]? responseKey = null) =>
-                WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
+            async Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery,
+                TimeSpan? timeoutOverride = null, byte[]? responseKey = null)
+            {
+                void CheckRuntimeTree() => PinnedRuntimeLease.RequireExactTree(runtimeRoot,
+                    runtimePins.Keys.Concat(producer.Files.Keys.Select(key => "core/" + key)), 65_536, cancellationToken);
+                CheckRuntimeTree();
+                ToolProcessResult response = await WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
                 systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, arguments, stageRoot,
                 environment, discovery ? 16384 : preview.ArchitectureSearch || preview.MemoryBir?.Writeback is not null
                     ? 8 * 1024 * 1024 : (preview.StructuralContract?.MaximumBytes ?? MaximumOutputBytesPerStream),
@@ -2199,7 +2207,11 @@ public static partial class CSharpHlsProducerHost
                     "core/" + Entrypoint, "host/cw-run-nobody-bind-data",
                     preview.Profile.FirtoolWslPath.TrimStart('/')
                 }).ToArray(), shellDashWsl: "/usr/bin/dash",
-                writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray(), deliveryKey: responseKey);
+                writableOutputDirectoriesWsl: discovery ? null : writableOutputs.ToArray(), deliveryKey: responseKey)
+                    .ConfigureAwait(false);
+                CheckRuntimeTree();
+                return response;
+            }
 
             StudioRamStructuralCapabilities? negotiated = null;
             StudioRamStructuralCapabilitiesV3? negotiatedV3 = null;

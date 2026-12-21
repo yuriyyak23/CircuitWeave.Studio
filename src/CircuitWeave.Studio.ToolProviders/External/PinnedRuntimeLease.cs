@@ -17,7 +17,8 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
 
     public static async Task<PinnedRuntimeLease> OpenAsync(string stagingRoot, string runtimeRoot,
         IReadOnlyDictionary<string, string> pins, CancellationToken cancellationToken,
-        Action<string>? afterPathCheckForTest = null)
+        Action<string>? afterPathCheckForTest = null,
+        Func<string, long?>? expectedLength = null)
     {
         List<FileStream> streams = new(pins.Count);
         List<SafeFileHandle> directories = new();
@@ -58,6 +59,8 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
                 afterPathCheckForTest?.Invoke(path);
                 FileStream stream = OpenPinnedInput(path);
                 streams.Add(stream);
+                if (expectedLength?.Invoke(relative) is long bytes && stream.Length != bytes)
+                    throw new InvalidDataException("STALE: staged file size differs from the approved inventory.");
                 string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)
                     .ConfigureAwait(false));
                 if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(digest),

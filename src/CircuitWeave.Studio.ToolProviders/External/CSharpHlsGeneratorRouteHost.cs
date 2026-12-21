@@ -356,7 +356,8 @@ public static class CSharpHlsGeneratorRouteHost
             Dictionary<string, string> runtimePins = runtime.Files.ToDictionary(row => row.Key,
                 row => row.Value.Sha256, StringComparer.Ordinal);
             await using PinnedRuntimeLease runtimeLease = await PinnedRuntimeLease.OpenAsync(stageRoot,
-                runtimeRoot, runtimePins, cancellationToken).ConfigureAwait(false);
+                runtimeRoot, runtimePins, cancellationToken, expectedLength: path => runtime.Files[path].Bytes)
+                .ConfigureAwait(false);
             using var inputOwner = PinnedRuntimeLease.HoldStageRoot(inputRoot);
             void CheckGuestInputs()
             {

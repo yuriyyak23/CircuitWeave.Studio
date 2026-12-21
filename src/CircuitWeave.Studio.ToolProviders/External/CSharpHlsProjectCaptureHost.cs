@@ -171,13 +171,18 @@ public static partial class CSharpHlsProducerHost
                 runtimePins.Add("capture/dotnet/" + relative, sha);
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, coreRoot,
                 producer.Files.ToDictionary(pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal),
-                cancellationToken).ConfigureAwait(false));
+                cancellationToken, expectedLength: path => producer.Files[path].Bytes).ConfigureAwait(false));
+            var sdkLengths = captureRuntime.Entries.ToDictionary(file => "capture/dotnet/" + file.RelativePath,
+                file => file.Bytes, StringComparer.Ordinal);
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot, runtimePins,
-                cancellationToken).ConfigureAwait(false));
+                cancellationToken, expectedLength: path => sdkLengths.TryGetValue(path, out long bytes) ? bytes : null)
+                .ConfigureAwait(false));
             var projectInventory = projectPins.ToDictionary(file => "project/" + file.RelativePath,
                 file => file.Sha256, StringComparer.Ordinal);
+            var projectLengths = projectPins.ToDictionary(file => "project/" + file.RelativePath,
+                file => file.Bytes, StringComparer.Ordinal);
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, inputRoot, projectInventory,
-                cancellationToken).ConfigureAwait(false));
+                cancellationToken, expectedLength: path => projectLengths[path]).ConfigureAwait(false));
             void CheckGuestInputs()
             {
                 PinnedRuntimeLease.RequireExactTree(runtimeRoot,
@@ -358,30 +363,29 @@ public static partial class CSharpHlsProducerHost
             if (++visitedDirectories > MaximumProjectDirectories)
                 throw new InvalidDataException("Project source tree exceeds the directory bound.");
             SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
-            foreach (string child in Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal))
+            // Charge entries as they arrive. Only the bounded accepted inventory
+            // is sorted, below, when computing the canonical project identity.
+            foreach (string source in Directory.EnumerateFileSystemEntries(directory))
             {
-                if (++visitedEntries > 100_000)
-                    throw new InvalidDataException("Project source tree exceeds the 100,000-entry scan bound.");
-                FileAttributes attributes = File.GetAttributes(child);
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("Project source tree contains a reparse-point directory.");
-                string name = Path.GetFileName(child);
-                if (name.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals(".vs", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("obj", StringComparison.OrdinalIgnoreCase)) continue;
-                pending.Push(child);
-            }
-            foreach (string source in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
-            {
-                if (++visitedEntries > 100_000)
-                    throw new InvalidDataException("Project source tree exceeds the 100,000-entry scan bound.");
                 token.ThrowIfCancellationRequested();
+                if (++visitedEntries > 100_000)
+                    throw new InvalidDataException("Project source tree exceeds the 100,000-entry scan bound.");
                 FileAttributes attributes = File.GetAttributes(source);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("Project source tree contains a reparse-point file.");
-                string extension = Path.GetExtension(source);
+                    throw new InvalidDataException("Project source tree contains a reparse point.");
                 string name = Path.GetFileName(source);
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    if (name.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals(".vs", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("obj", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (visitedDirectories + pending.Count >= MaximumProjectDirectories)
+                        throw new InvalidDataException("Project source tree exceeds the directory bound.");
+                    pending.Push(source);
+                    continue;
+                }
+                string extension = Path.GetExtension(source);
                 if (!extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
                     !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) &&
                     !extension.Equals(".props", StringComparison.OrdinalIgnoreCase) &&
@@ -413,19 +417,19 @@ public static partial class CSharpHlsProducerHost
         }
         if (files.Count == 0 || files.All(file => !file.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Selected source root contains no staged C# project files.");
-        string canonical = string.Join('\n', files.OrderBy(file => file.RelativePath, StringComparer.Ordinal)
+        files.Sort((left, right) => StringComparer.Ordinal.Compare(left.RelativePath, right.RelativePath));
+        string canonical = string.Join('\n', files
             .Select(file => file.RelativePath + "\0" + file.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 "\0" + file.Sha256)) + "\n";
         return (Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant(),
-            files.Sum(file => file.Bytes), files.OrderBy(file => file.RelativePath, StringComparer.Ordinal).ToList());
+            files.Sum(file => file.Bytes), files);
     }
 
     private static async Task<string> CopyProjectFileAsync(string source, string target, long expectedBytes,
         CancellationToken token)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        await using FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using FileStream input = PinnedRuntimeLease.OpenPinnedInput(source);
         if (input.Length != expectedBytes) throw new InvalidDataException("Project file changed before staging.");
         await using FileStream output = new(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -450,8 +454,7 @@ public static partial class CSharpHlsProducerHost
     {
         string path = Path.Combine(root, expected.RelativePath.Replace('/', Path.DirectorySeparatorChar));
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using FileStream stream = PinnedRuntimeLease.OpenPinnedInput(path);
         if (stream.Length != expected.Bytes || !EqualDigest(
                 Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)), expected.Sha256))
             throw new InvalidDataException("STALE: staged project input changed after capture approval: " + expected.RelativePath);
@@ -476,8 +479,7 @@ public static partial class CSharpHlsProducerHost
     private static FileStream OpenRuntimeLockLease(string path, int maximumBytes)
     {
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
-        FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        FileStream stream = PinnedRuntimeLease.OpenPinnedInput(path);
         if (stream.Length is < 1 || stream.Length > maximumBytes)
         { stream.Dispose(); throw new InvalidDataException("Capture runtime lock is outside its byte bound."); }
         return stream;
