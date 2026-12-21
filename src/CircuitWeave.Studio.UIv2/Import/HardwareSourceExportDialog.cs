@@ -1205,8 +1205,26 @@ internal static class HardwareSourceExportDialog
         void ShowError(Exception ex)
         {
             results.Items.Clear();
+            if (ex is BridgeRetentionException { UncertainAdvance: { } advance } bridgeError)
+            {
+                string observed = advance.ObservedGeneration is { } generation && advance.ObservedLedgerSha256 is { } ledger
+                    ? $"Observed generation {generation} · ledger {ledger}" : "Observed revision unavailable";
+                string details = $"{bridgeError.Message}\nProposed generation {advance.ProposedGeneration} · ledger {advance.ProposedLedgerSha256}\n{observed}";
+                diagnosticLines.Add(details);
+                results.Items.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                status.Text = "HardwareBridge revision needs review. The previous workspace remains open.";
+                return;
+            }
             if (ex is CSharpHlsHostException hostError)
             {
+                if (hostError.Kind == CSharpHlsHostFailure.CommitUnknown)
+                {
+                    diagnosticLines.Add(hostError.Message);
+                    results.Items.Add(new TextBlock { Text = hostError.Message,
+                        TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                    status.Text = "Core publication needs review. The previous workspace remains open.";
+                    return;
+                }
                 if (hostError.PartialScalarHwir is { } partial)
                 {
                     results.Items.Add(new TextBlock { Text = "BackendFailed · PartialHwir · publication and verification NotRun" });

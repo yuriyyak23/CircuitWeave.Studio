@@ -11,6 +11,7 @@ using CircuitWeave.Studio.Integration;
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 public enum CSharpHlsHostFailure { UnsupportedCapability, Refused, NeedsContract, FreshRunRequired, ProcessFailed, Cancelled, PublicationFailed, SearchTimedOut, CaptureBindingRefused, ProjectCaptureRefused, GeneratorAdmissionRefused, PolicyRefused, GeneratorRouteRefused, DiagnosticOnly, CommitUnknown }
+public enum CSharpHlsPublicationPointerState { Unavailable, Absent, Observed }
 public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string detail, Exception? cause = null)
     : IOException($"{kind} · {detail}", cause)
 {
@@ -19,6 +20,7 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
     public string? ProposedManifestSha256 { get; internal init; }
     public string? ObservedManifestSha256 { get; internal init; }
     public string? CurrentManifestSha256 { get; internal init; }
+    public CSharpHlsPublicationPointerState? CurrentPointerState { get; internal init; }
     public CSharpHlsStageCheckpoint? PartialScalarHwir { get; internal init; }
     public StudioRamWritebackStage? PartialRamWriteback { get; internal init; }
     public StudioRamWritebackScheduleRefusal? WritebackScheduleRefusal { get; internal init; }
@@ -3313,15 +3315,17 @@ public static partial class CSharpHlsProducerHost
             retainUncertainStage = true;
             // Read only the original private workspace. A matching pointer is
             // an observation, since the admitted result envelope is unavailable.
-            var (_, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
-            string status = observed is null ? "pointer unavailable" : observed == error.ProposedManifestSha256
+            var (pointerState, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
+            string status = pointerState == CSharpHlsPublicationPointerState.Absent ? "pointer absent" :
+                observed is null ? "pointer unavailable" : observed == error.ProposedManifestSha256
                 ? $"pointer matches proposal {observed}" : $"pointer differs from proposal · {observed}";
             throw new CSharpHlsHostException(error.Kind,
-                $"CWHLS2003 · proposed {error.ProposedManifestSha256} · {status} · no publication admitted.", error)
+                $"CWHLS2003 · proposed {error.ProposedManifestSha256} · Core observed {error.ObservedManifestSha256 ?? "unavailable"}" +
+                $" · host {status} · no publication admitted.", error)
             {
                 ProposedManifestSha256 = error.ProposedManifestSha256,
                 ObservedManifestSha256 = error.ObservedManifestSha256,
-                CurrentManifestSha256 = observed
+                CurrentManifestSha256 = observed, CurrentPointerState = pointerState
             };
         }
         catch (Exception ex) when (ex is WslCleanupUnconfirmedException or ToolCleanupUnconfirmedException)
@@ -3335,13 +3339,13 @@ public static partial class CSharpHlsProducerHost
         {
             if (publicationInvoked)
             {
-                var (absent, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
-                if (!absent)
+                var (pointerState, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
+                if (pointerState != CSharpHlsPublicationPointerState.Absent)
                 {
                     retainUncertainStage = true;
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
                         $"Publication result could not be admitted · current pointer {observed ?? "unavailable"}.", error)
-                    { CurrentManifestSha256 = observed };
+                    { CurrentManifestSha256 = observed, CurrentPointerState = pointerState };
                 }
             }
             if (error is not CSharpHlsHostException { Kind: CSharpHlsHostFailure.PublicationFailed or
@@ -3374,7 +3378,7 @@ public static partial class CSharpHlsProducerHost
         }
     }
 
-    private static async Task<(bool Absent, string? Sha256)> ObserveUnconfirmedManifestAsync(string stageRoot)
+    private static async Task<(CSharpHlsPublicationPointerState State, string? Sha256)> ObserveUnconfirmedManifestAsync(string stageRoot)
     {
         using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         string workspace = Path.Combine(stageRoot, "publication", "workspace");
@@ -3390,20 +3394,22 @@ public static partial class CSharpHlsProducerHost
                 error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 2 })
             {
                 // ERROR_FILE_NOT_FOUND inside the already-open workspace.
-                return (true, null);
+                return (CSharpHlsPublicationPointerState.Absent, null);
             }
             await using var stream = pointer;
             long length = stream.Length;
-            if (length is < 1 or > 4L * 1024 * 1024) return (false, null);
+            if (length is < 1 or > 4L * 1024 * 1024) return (CSharpHlsPublicationPointerState.Unavailable, null);
             var bytes = new byte[(int)length];
             await stream.ReadExactlyAsync(bytes, recovery.Token).ConfigureAwait(false);
-            if (stream.ReadByte() != -1) return (false, null);
-            return (false, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            if (await stream.ReadAsync(bytes.AsMemory(0, 1), recovery.Token).ConfigureAwait(false) != 0 || stream.Length != length)
+                return (CSharpHlsPublicationPointerState.Unavailable, null);
+            recovery.Token.ThrowIfCancellationRequested();
+            return (CSharpHlsPublicationPointerState.Observed, Convert.ToHexStringLower(SHA256.HashData(bytes)));
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException or
             System.Security.SecurityException or PlatformNotSupportedException)
         {
-            return (false, null);
+            return (CSharpHlsPublicationPointerState.Unavailable, null);
         }
     }
 

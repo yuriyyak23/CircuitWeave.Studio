@@ -1903,8 +1903,8 @@ internal sealed class StudioRoot : Component
                     new ComparisonScope(candidatePair.Primary!, candidatePair.Secondary!),
                     token), token);
                 using var heldSecondary = await PublicationCommitLease.AcquireAsync(secondary, token);
-                heldSecondary.Claim(token);
                 if (!_gates.Comparison.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
+                heldSecondary.Claim(secondary, token);
                 setComparePair(candidatePair);
                 setCompareInventory(next);
                 setPreviewComparison(false);
@@ -2106,7 +2106,7 @@ internal sealed class StudioRoot : Component
                 }
                 if (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested)
                     return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
-                heldPublication.Claim(loadToken);
+                heldPublication.Claim(accepted, loadToken);
                 // Commit before ancillary UI/preferences. A late cancellation or a
                 // failure in presentation must not discard the accepted publication.
                 committed = true;
@@ -3384,7 +3384,7 @@ internal sealed class StudioRoot : Component
                     renderedWorkspace.Identity, _gates.Load, ticket, selectionToken,
                     selected.Value, projection, rootDocuments, rootSelection: true);
                 if (nextAccepted is null) return;
-                heldRoot.Claim(selectionToken);
+                heldRoot.Claim(current, selectionToken);
                 // The new root and its document keys become visible together. Commit
                 // first, then retire only the replaced context.
                 committed = true;

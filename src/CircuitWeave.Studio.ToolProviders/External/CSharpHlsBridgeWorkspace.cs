@@ -110,10 +110,14 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
 public enum BridgeRetentionStatus { SdkAbsent, AuthorityUnavailable, Incompatible, Untrusted, Ready, StaleOrRefused,
     CommitUnknown, Missing, FreshRunRequired, Busy, Ambiguous }
 
+public sealed record StudioBridgeUncertainAdvanceObservation(long ProposedGeneration, string ProposedLedgerSha256,
+    long? ObservedGeneration, string? ObservedLedgerSha256);
+
 public sealed class BridgeRetentionException(BridgeRetentionStatus status, string message, Exception? inner = null)
     : IOException($"HB {status} · {message}", inner)
 {
     public BridgeRetentionStatus Status { get; } = status;
+    public StudioBridgeUncertainAdvanceObservation? UncertainAdvance { get; internal init; }
 }
 
 public readonly record struct StudioBridgeCommitMeasurements(long Committed, long StaleOrRefused,
@@ -812,20 +816,32 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                         if (!ValidRevision(observed, sourceId, workspace.bridge.WorkspaceTrust))
                             throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
                                 "HB could not confirm the project revision after the interrupted advance. Reopen before updating.",
-                                cause);
+                                cause)
+                            {
+                                UncertainAdvance = ObserveAdvance(ex, null)
+                            };
                         if (observed == revision)
                             throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
                                 "HB still reports the revision used for the update. The proposed advance is unconfirmed. Reopen before updating.",
-                                cause);
+                                cause)
+                            {
+                                UncertainAdvance = ObserveAdvance(ex, observed)
+                            };
                         throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
                             "HB reports a different revision after the interrupted advance. Reopen and review the current revision.",
-                            cause);
+                            cause)
+                        {
+                            UncertainAdvance = ObserveAdvance(ex, observed)
+                        };
                     }
                     catch (Exception recoveryError) when (recoveryError is not OutOfMemoryException)
                     {
                         throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
                             "HB project update was not confirmed. Reopen using independently approved project pins.",
-                            new AggregateException(ex, recoveryError));
+                            new AggregateException(ex, recoveryError))
+                        {
+                            UncertainAdvance = ObserveAdvance(ex, null)
+                        };
                     }
                 }
                 catch (Exception error) when (error is not OutOfMemoryException)
@@ -845,6 +861,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 confirmed = acceptedPin;
                 confirmedResult = acceptedPin;
                 return bound.TransferLease(project, requestSha256, capture.HostReceipt, input, AcquireDeployment, acceptedPin);
+
+                static StudioBridgeUncertainAdvanceObservation ObserveAdvance(CoreHlsAdvanceUncertainException pending,
+                    CoreHlsProjectPinV1? observed) => new(pending.ProposedGeneration, pending.ProposedLedgerSha256,
+                        observed?.Generation, observed?.LedgerSha256);
             }
             catch { bound.Dispose(); throw; }
         }

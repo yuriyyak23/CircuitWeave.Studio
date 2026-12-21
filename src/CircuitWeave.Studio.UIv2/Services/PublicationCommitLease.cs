@@ -6,17 +6,20 @@ namespace CircuitWeave.Studio.UIv2.Services;
 // Retain the verified pointer across dispatch and the synchronous state swap.
 internal sealed class PublicationCommitLease : IDisposable
 {
+    private readonly StudioWorkspaceSession _admittedSession;
     private StudioPublicationFiles? _files;
     private int _claimed;
-    private PublicationCommitLease() { }
+    private PublicationCommitLease(StudioWorkspaceSession admittedSession) => _admittedSession = admittedSession;
     private CancellationTokenRegistration _pending;
     private int _released;
 
     // While delivery is queued the operation owns cleanup, including shutdown
     // with an abandoned continuation. Once claimed, only the UI scope releases
     // handles. Cancellation must never unlock a file during the state swap.
-    public void Claim(CancellationToken token)
+    public void Claim(StudioWorkspaceSession admittedSession, CancellationToken token)
     {
+        if (!ReferenceEquals(_admittedSession, admittedSession))
+            throw new InvalidDataException("Publication claim differs from the session protected by this lease.");
         if (Interlocked.Exchange(ref _claimed, 1) != 0)
             throw new InvalidOperationException("Publication lease was already claimed.");
         _pending.Dispose();
@@ -27,7 +30,7 @@ internal sealed class PublicationCommitLease : IDisposable
     public static Task<PublicationCommitLease> AcquireAsync(StudioWorkspaceSession session,
         CancellationToken token) => Task.Run(async () =>
     {
-        var lease = new PublicationCommitLease();
+        var lease = new PublicationCommitLease(session);
         try
         {
             token.ThrowIfCancellationRequested();

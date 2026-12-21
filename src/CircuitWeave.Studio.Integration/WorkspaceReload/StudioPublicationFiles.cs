@@ -17,6 +17,7 @@ public sealed class StudioPublicationFiles : IDisposable
         var lease = new StudioPublicationFiles();
         try
         {
+            byte[] buffer = new byte[64 * 1024];
             var directories = new Dictionary<string, StudioSecureFileTree>(StringComparer.Ordinal);
             StudioSecureFileTree HoldDirectory(string path)
             {
@@ -67,6 +68,9 @@ public sealed class StudioPublicationFiles : IDisposable
                 if (design.RankedReportSha256 is { } report)
                     await PinAsync(package, "ranked-report.json", report, 8 * 1024 * 1024, null)
                         .ConfigureAwait(false);
+                if (design.RamFoldedParentReportSha256 is { } foldedParentReport)
+                    await PinAsync(package, "structural-report.json", foldedParentReport, 8 * 1024 * 1024, null)
+                        .ConfigureAwait(false);
             }
             // The accepted session also exposes bindings, evidence and previews,
             // including publications without a selected C# root.
@@ -84,11 +88,30 @@ public sealed class StudioPublicationFiles : IDisposable
                 token.ThrowIfCancellationRequested();
                 var file = directory.OpenRegularRead(relativePath);
                 lease._handles.Add(file);
-                if (expected is not { Length: 64 } || file.Length < 1 || file.Length > maximum ||
-                    (size.HasValue && file.Length != size.Value) ||
-                    !Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false))
-                        .Equals(expected, StringComparison.OrdinalIgnoreCase))
+                long observedLength = file.Length;
+                if (expected is not { Length: 64 } || observedLength < 1 || observedLength > maximum ||
+                    (size.HasValue && observedLength != size.Value) ||
+                    !await MatchesPinnedBytesAsync(file, expected, observedLength, buffer, token).ConfigureAwait(false))
                     throw new InvalidDataException("Publication changed before acceptance. Reload the current snapshot.");
+            }
+
+            static async Task<bool> MatchesPinnedBytesAsync(Stream file, string expected, long observedLength, byte[] buffer,
+                CancellationToken cancellationToken)
+            {
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long remaining = observedLength;
+                while (remaining > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int count = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)),
+                        cancellationToken).ConfigureAwait(false);
+                    if (count == 0) return false;
+                    hash.AppendData(buffer, 0, count);
+                    remaining -= count;
+                }
+                return await file.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) == 0 &&
+                    file.Length == observedLength &&
+                    Convert.ToHexString(hash.GetHashAndReset()).Equals(expected, StringComparison.OrdinalIgnoreCase);
             }
         }
         catch
