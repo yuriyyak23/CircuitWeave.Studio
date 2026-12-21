@@ -232,6 +232,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     {
         string? policy = plan is null ? null : plan.SharedOpcode ?? "dedicated";
         string delivery = receipt.Delivery is { } transport ? $" · recovered via {transport.Channel}" : "";
+        if (receipt.Delivery?.StdoutPrefixBytes is int prefixBytes)
+            delivery += $" · {prefixBytes} stdout bytes received";
         return new($"{policy ?? "RAM"} · HWIR {result.HwirSha256[..12]} · {receipt.ResponseSha256[..10]}{delivery}",
             Describe(result, plan, loop), result.RequestSha256, result.CoreSnapshotSha256, plan?.RamBirSha256,
             receipt.ProducerImageSha256, Services.SavedRamVariants.RuntimeIdentity(receipt), policy,

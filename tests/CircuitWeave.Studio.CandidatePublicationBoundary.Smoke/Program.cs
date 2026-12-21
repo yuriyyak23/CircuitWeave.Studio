@@ -27,6 +27,7 @@ internal static class Program
             return 0;
         }
         HostReceiptV6Smoke.Run(Check);
+        await DeliveryLauncherSmoke.Run(Check);
         RamMeasurementBindingSmoke.Run(Check);
         ReopenedStageCapabilitiesSmoke.Run(Check);
         HierarchyIdentitySmoke.Run(Check);

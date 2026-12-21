@@ -33,6 +33,26 @@ internal static class HostReceiptV6Smoke
         check(!(legacy with { Delivery = file.Delivery }).MatchesResponse(response) &&
             !(file with { Delivery = null }).MatchesResponse(response), "v5/v6 delivery fields cannot be mixed");
         check(!(file with { ExitCode = 2 }).MatchesResponse(response), "v6 nonzero exit refused");
+        byte[] unicode = Encoding.UTF8.GetBytes("{\"value\":\"Ж\"}\n");
+        int split = Array.IndexOf(unicode, (byte)0xD0) + 1;
+        var partial = file with { Schema = CSharpHlsProducerHost.PrefixReceiptSchema,
+            StandardOutputSha256 = Hash(unicode[..split]),
+            Delivery = new("private-file/v2", challenge, Hash(unicode)) { StdoutPrefixBytes = split } };
+        check(partial.MatchesResponse(unicode), "v7 accepts a byte prefix inside UTF-8");
+        var beforeLf = partial with { StandardOutputSha256 = Hash(unicode[..^1]),
+            Delivery = partial.Delivery! with { StdoutPrefixBytes = unicode.Length - 1 } };
+        check(beforeLf.MatchesResponse(unicode), "v7 accepts prefix immediately before LF");
+        foreach (int count in new[] { 0, unicode.Length, unicode.Length + 1 })
+            check(!(partial with { Delivery = partial.Delivery! with { StdoutPrefixBytes = count } }).MatchesResponse(unicode),
+                "v7 rejects invalid prefix length");
+        check(!(partial with { StandardOutputSha256 = empty }).MatchesResponse(unicode) &&
+            !(partial with { StandardErrorSha256 = digest }).MatchesResponse(unicode) &&
+            !(partial with { Delivery = partial.Delivery! with { Channel = "stderr/v1" } }).MatchesResponse(unicode),
+            "v7 rejects incorrect prefix digest, stderr and legacy channel");
+        check(!(partial with { Schema = CSharpHlsProducerHost.RecoveredReceiptSchema }).MatchesResponse(unicode) &&
+            !(file with { Schema = CSharpHlsProducerHost.PrefixReceiptSchema }).MatchesResponse(response) &&
+            !partial.MatchesResponse(Encoding.UTF8.GetBytes("{\"value\":\"Я\"}\n")),
+            "v5/v6/v7 fields and changed responses cannot be mixed");
     }
 
     public static void RunInventory(Action<bool, string> check)

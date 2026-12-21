@@ -20,6 +20,7 @@ public sealed class CSharpHlsHostException(CSharpHlsHostFailure kind, string det
     public CSharpHlsVariantPin? ConfirmedVariantPin { get; internal init; }
     public StudioPolicyRefusal? PolicyRefusal { get; internal init; }
     public string? ProposedManifestSha256 { get; internal init; }
+    public string? UnconfirmedApprovalNonce { get; internal init; }
     public string? ObservedManifestSha256 { get; internal init; }
     public string? CurrentManifestSha256 { get; internal init; }
     public CSharpHlsPublicationPointerState? CurrentPointerState { get; internal init; }
@@ -418,7 +419,11 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
 public sealed record CSharpHlsHostOutputFile(string RelativePath, long Bytes, string Sha256);
 
 /// <summary>Host-generated isolation record; producer-reported evidence remains separate.</summary>
-public sealed record CSharpHlsResponseDelivery(string Channel, string Challenge, string ResponseSha256);
+public sealed record CSharpHlsResponseDelivery(string Channel, string Challenge, string ResponseSha256)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? StdoutPrefixBytes { get; init; }
+}
 
 public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, string RequestSha256,
     string ProducerIdentitySha256, string ProducerImageSha256, string ProducerSourceSnapshotSha256,
@@ -444,16 +449,23 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
         string digest = Convert.ToHexStringLower(SHA256.HashData(response));
         if (Schema == CSharpHlsProducerHost.HostReceiptSchema)
             return Delivery is null && digest.Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase);
-        if (Schema != CSharpHlsProducerHost.RecoveredReceiptSchema ||
+        bool partial = Schema == CSharpHlsProducerHost.PrefixReceiptSchema;
+        if ((!partial && Schema != CSharpHlsProducerHost.RecoveredReceiptSchema) ||
             Delivery is not { Challenge: { Length: 64 } challenge } delivery ||
             !challenge.All(char.IsAsciiHexDigitLower) || digest != delivery.ResponseSha256 ||
             RequestSha256 is not { Length: 64 } || !RequestSha256.All(char.IsAsciiHexDigit) ||
             ManifestSha256 is not { Length: 64 } || !ManifestSha256.All(char.IsAsciiHexDigit) ||
             response[^1] != (byte)'\n') return false;
         string empty = Convert.ToHexString(SHA256.HashData(ReadOnlySpan<byte>.Empty));
-        if (!empty.Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase)) return false;
         string header = $"CW-COMMITTED/1 {challenge} {RequestSha256.ToLowerInvariant()} {ManifestSha256.ToLowerInvariant()} {digest}\n";
         if (response.Length + header.Length > CSharpHlsProducerHost.MaximumOutputBytesPerStream) return false;
+        if (partial)
+            return delivery.Channel == "private-file/v2" && delivery.StdoutPrefixBytes is int count &&
+                count > 0 && count < response.Length && response[count - 1] != (byte)'\n' &&
+                empty.Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase) &&
+                Convert.ToHexString(SHA256.HashData(response[..count])).Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase);
+        if (delivery.StdoutPrefixBytes is not null ||
+            !empty.Equals(StandardOutputSha256, StringComparison.OrdinalIgnoreCase)) return false;
         if (delivery.Channel == "private-file/v2")
             return empty.Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase);
         if (delivery.Channel != "stderr/v1") return false;
@@ -504,6 +516,18 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     }
 
     internal string StageRoot { get; }
+    internal CSharpHlsPublicationSession? PublicationSession { get; private set; }
+
+    public void BindPublicationSession(CSharpHlsPublicationSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        lock (_lifecycle)
+        {
+            if (_state != PreviewState.Pending || PublicationSession is not null)
+                throw new InvalidOperationException("Bind the publication session once before approval.");
+            PublicationSession = session;
+        }
+    }
     internal byte[] RequestBytes { get; }
     internal CSharpHlsScheduledInput? Schedule { get; init; }
     internal bool ArchitectureSearch => Schedule?.TemporalEdges is not null || MemoryBir?.RankedPriorities is not null;
@@ -741,6 +765,7 @@ public static partial class CSharpHlsProducerHost
     internal const string RuntimeLockSchemaV4 = "circuitweave.csharp-hls-runtime-lock/v4";
     public const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
     public const string RecoveredReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v6";
+    public const string PrefixReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v7";
     private const string LoaderRelative = "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
     private const string LibraryRelative = "usr/lib/x86_64-linux-gnu";
     internal const string Entrypoint = "CircuitWeave.Cli";
@@ -1781,6 +1806,7 @@ public static partial class CSharpHlsProducerHost
         List<PinnedRuntimeLease> leases = new();
         bool success = false;
         bool retainUncertainStage = false;
+        CSharpHlsPublicationSession.Attempt? pendingAttempt = null;
         bool publicationInvoked = false;
         Exception? processCleanupFailure = null;
         JsonDocument? managedCompilation = null;
@@ -2514,6 +2540,8 @@ public static partial class CSharpHlsProducerHost
                     ["--setenv", "CW_COMMITTED_RESPONSE_V2", "pipe-v1"]);
             }
             using var recoveryLease = deliveryKey is null ? null : PinnedRuntimeLease.HoldStageRoot(recoveryRoot);
+            if (willPublish && preview.PublicationSession is not null)
+                pendingAttempt = new(preview, approval);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2553,9 +2581,11 @@ public static partial class CSharpHlsProducerHost
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
             string? recoveredManifest = null;
             string? originalStdoutPin = null;
+            int? stdoutPrefixBytes = null;
             string? recoveryChannel = null;
             if (deliveryChallenge is not null && process.ExitCode == 0 && !process.StartedAndRunning &&
-                !process.OutputTruncated && process.StandardOutput.Length == 0)
+                !process.OutputTruncated && (process.StandardOutput.Length == 0 ||
+                    deliveryKey is not null && process.StandardOutput[^1] != (byte)'\n'))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 bool legacy = deliveryKey is null;
@@ -2570,6 +2600,13 @@ public static partial class CSharpHlsProducerHost
                     ? ReadCommittedResponse(process.StandardError, deliveryChallenge, requestSha)
                     : await ReadCommittedFileAsync(recoveryRoot, deliveryKey!.Bytes, deliveryChallenge, requestSha,
                         cancellationToken).ConfigureAwait(false);
+                if (process.StandardOutput.Length > 0)
+                {
+                    if (process.StandardOutput.Length >= recovered.Response.Length ||
+                        !recovered.Response.AsSpan().StartsWith(process.StandardOutput))
+                        throw new InvalidDataException("Partial stdout conflicts with the committed Core response.");
+                    stdoutPrefixBytes = process.StandardOutput.Length;
+                }
                 recoveryChannel = legacy ? "stderr/v1" : "private-file/v2";
                 recoveredManifest = recovered.Manifest;
                 originalStdoutPin = process.CapturedStdoutSha256;
@@ -3388,7 +3425,9 @@ public static partial class CSharpHlsProducerHost
             string systemIdentity = preview.SystemIdentitySha256;
             CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
                 new CSharpHlsHostOutputFile(file.RelativePath, file.Bytes, file.Sha256)).ToArray();
-            CSharpHlsHostReceipt hostReceipt = new(recoveryChannel is null ? HostReceiptSchema : RecoveredReceiptSchema,
+            string receiptSchema = recoveryChannel is null ? HostReceiptSchema :
+                stdoutPrefixBytes is null ? RecoveredReceiptSchema : PrefixReceiptSchema;
+            CSharpHlsHostReceipt hostReceipt = new(receiptSchema,
                 approval.Nonce, preview.RequestSha256,
                 producerIdentity, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256, systemIdentity,
                 preview.FirtoolRuntimeIdentitySha256, preview.Profile.FirtoolSha256,
@@ -3400,6 +3439,7 @@ public static partial class CSharpHlsProducerHost
             {
                 Delivery = recoveryChannel is null ? null :
                     new(recoveryChannel, deliveryChallenge!, stdoutSha256.ToLowerInvariant())
+                    { StdoutPrefixBytes = stdoutPrefixBytes }
             };
             if (!hostReceipt.MatchesResponse(process.StandardOutput))
                 throw new InvalidDataException("Core response transport differs from the publication receipt.");
@@ -3437,6 +3477,7 @@ public static partial class CSharpHlsProducerHost
         catch (CSharpHlsHostException error) when (error.Kind == CSharpHlsHostFailure.CommitUnknown)
         {
             retainUncertainStage = true;
+            if (pendingAttempt is not null) pendingAttempt.ProposalSha256 = error.ProposedManifestSha256;
             // Read only the original private workspace. A matching pointer is
             // an observation, since the admitted result envelope is unavailable.
             var (pointerState, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
@@ -3448,6 +3489,7 @@ public static partial class CSharpHlsProducerHost
                 $" · host {status} · no publication admitted.", error)
             {
                 ProposedManifestSha256 = error.ProposedManifestSha256,
+                UnconfirmedApprovalNonce = pendingAttempt?.ApprovalNonce,
                 ObservedManifestSha256 = error.ObservedManifestSha256,
                 CurrentManifestSha256 = observed, CurrentPointerState = pointerState
             };
@@ -3469,7 +3511,8 @@ public static partial class CSharpHlsProducerHost
                     retainUncertainStage = true;
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.CommitUnknown,
                         $"Publication result could not be admitted · current pointer {observed ?? "unavailable"}.", error)
-                    { CurrentManifestSha256 = observed, CurrentPointerState = pointerState };
+                    { CurrentManifestSha256 = observed, CurrentPointerState = pointerState,
+                      UnconfirmedApprovalNonce = pendingAttempt?.ApprovalNonce };
                 }
             }
             if (error is not CSharpHlsHostException { Kind: CSharpHlsHostFailure.PublicationFailed or
@@ -3498,6 +3541,13 @@ public static partial class CSharpHlsProducerHost
                 catch (Exception ex) { leaseReleaseFailure ??= ex; }
             }
             if (leaseReleaseFailure is not null) PrivateWindowsToolStage.AbandonOwned(stageRoot);
+            if (pendingAttempt is not null)
+            {
+                if (retainUncertainStage && leaseReleaseFailure is null && processCleanupFailure is null)
+                    preview.PublicationSession!.Retain(pendingAttempt);
+                else
+                    pendingAttempt.Dispose();
+            }
             preview.CompleteRun(success, leaseReleaseFailure ?? processCleanupFailure, retainUncertainStage);
         }
     }
