@@ -84,7 +84,7 @@ public sealed class WaveformViewerAdapter(
     {
         try
         {
-            var preview = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
+            ViewerLaunchPreview preview = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
             return new(ViewerStatus.Blocked, "NOT RUN — explicit UI approval required.", preview);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -106,29 +106,29 @@ public sealed class WaveformViewerAdapter(
     {
         try
         {
-            var before = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
+            ViewerLaunchPreview before = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
             if (!await consent.ConfirmAsync(before, cancellationToken).ConfigureAwait(false))
                 return new(ViewerStatus.Blocked, "Blocked: explicit user approval declined.", before);
 
             // Compare the actual bytes as well as approved tool, path and size.
             // A same-length replacement must not inherit consent from the old file.
-            var after = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
+            ViewerLaunchPreview after = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
             if (after != before ||
                 !string.Equals(after.WaveformSha256, before.WaveformSha256,
                     StringComparison.Ordinal))
                 return new(ViewerStatus.Blocked, "Blocked: launch target changed during approval.", after);
 
             cancellationToken.ThrowIfCancellationRequested();
-            var invocation = new ViewerProcessInvocation(
+            ViewerProcessInvocation invocation = new ViewerProcessInvocation(
                 after.ExecutablePath, Array.AsReadOnly(new[] { after.WaveformPath }), StartupObservation);
-            var outcome = await runner.RunAsync(invocation, cancellationToken).ConfigureAwait(false);
+            ViewerProcessOutcome? outcome = await runner.RunAsync(invocation, cancellationToken).ConfigureAwait(false);
             // Only a trusted runner's explicit committed handoff, not a generic
             // success-shaped result from a non-cooperative runner, wins late cancellation.
             bool transferred = outcome is { ExitCode: null, OwnershipTransferred: true };
             if (!transferred) cancellationToken.ThrowIfCancellationRequested();
             if (outcome is null)
                 return new(ViewerStatus.Failed, "Viewer runner returned no outcome.", after);
-            var diagnostic = Bound(outcome.Diagnostic);
+            string diagnostic = Bound(outcome.Diagnostic);
             if (outcome.ExitCode is int code && code != 0)
                 return new(ViewerStatus.Failed,
                     "Viewer exited nonzero (" + code + "). " + diagnostic, after);
@@ -154,43 +154,43 @@ public sealed class WaveformViewerAdapter(
         if (!Enum.IsDefined(request.Viewer) || request.ExtraArguments is { Count: > 0 })
             throw new InvalidDataException("Unsupported viewer or extra arguments.");
 
-        var path = ValidateAbsoluteLocalPath(request.WaveformPath);
-        var ext = Path.GetExtension(path);
+        string path = ValidateAbsoluteLocalPath(request.WaveformPath);
+        string ext = Path.GetExtension(path);
         if (ext.Equals(".ghw", StringComparison.OrdinalIgnoreCase) && request.Viewer != ViewerKind.GtkWave)
             throw new InvalidDataException("GHW handoff is available only for GTKWave; select VCD or FST for this viewer.");
         if (!ext.Equals(".vcd", StringComparison.OrdinalIgnoreCase) &&
             !ext.Equals(".fst", StringComparison.OrdinalIgnoreCase) &&
             !ext.Equals(".ghw", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Unsupported waveform format; select VCD, FST or GTKWave GHW.");
-        var profile = await profiles.FindAsync(request.Viewer, ct).ConfigureAwait(false);
+        ApprovedViewerProfile? profile = await profiles.FindAsync(request.Viewer, ct).ConfigureAwait(false);
         if (profile is null || !profile.Approved || profile.Viewer != request.Viewer ||
             string.IsNullOrWhiteSpace(profile.ProfileId) ||
             !IsHexSha256(profile.ExecutableSha256))
             throw new InvalidDataException("No approved pinned viewer profile.");
 
-        var toolPath = ValidateAbsoluteLocalPath(profile.ExecutablePath);
-        var suffix = Path.GetExtension(toolPath);
+        string toolPath = ValidateAbsoluteLocalPath(profile.ExecutablePath);
+        string suffix = Path.GetExtension(toolPath);
         if (new[] { ".sh", ".bat", ".cmd", ".ps1", ".py", ".js", ".vbs" }
             .Contains(suffix, StringComparer.OrdinalIgnoreCase) ||
             (OperatingSystem.IsWindows() && !suffix.Equals(".exe", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Shell wrappers and scripts are forbidden.");
 
         // Verify executable *bytes* against the host-approved profile (never a manifest hash).
-        await using (var executable = OpenLocalReadOnly(toolPath, MaxExecutableBytes))
+        await using (FileStream executable = OpenLocalReadOnly(toolPath, MaxExecutableBytes))
         {
-            var head = new byte[4];
+            byte[] head = new byte[4];
             if (await executable.ReadAsync(head, ct).ConfigureAwait(false) != head.Length ||
                 !IsNativeBinaryHeader(head))
                 throw new InvalidDataException("The viewer is not a native executable.");
             if (!OperatingSystem.IsWindows())
             {
-                var mode = File.GetUnixFileMode(toolPath);
+                UnixFileMode mode = File.GetUnixFileMode(toolPath);
                 if ((mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute |
                              UnixFileMode.OtherExecute)) == 0)
                     throw new InvalidDataException("Viewer executable bit is missing.");
             }
             executable.Position = 0;
-            var digest = Convert.ToHexString(
+            string digest = Convert.ToHexString(
                 await SHA256.HashDataAsync(executable, ct).ConfigureAwait(false));
             if (!digest.Equals(profile.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Pinned viewer digest mismatch.");
@@ -198,14 +198,14 @@ public sealed class WaveformViewerAdapter(
 
         long waveformBytes;
         string waveformSha256;
-        await using (var waveform = OpenLocalReadOnly(path, MaxWaveformBytes))
+        await using (FileStream waveform = OpenLocalReadOnly(path, MaxWaveformBytes))
         {
             waveformBytes = waveform.Length;
             if (ext.Equals(".ghw", StringComparison.OrdinalIgnoreCase))
             {
                 // Header sanity check only; do not claim to parse or validate GHW data.
                 if (waveformBytes <= 16) throw new InvalidDataException("Incomplete GHW file.");
-                var header = new byte[16];
+                byte[] header = new byte[16];
                 await waveform.ReadExactlyAsync(header, ct).ConfigureAwait(false);
                 if (!header.AsSpan(0, 9).SequenceEqual("GHDLwave\n"u8) || header[9] != 16 ||
                     header[10] != 0 || header[11] > 1 || header[12] is not (1 or 2) || header[15] != 0)
@@ -217,7 +217,7 @@ public sealed class WaveformViewerAdapter(
                 // both FST_BL_HDR (0) and FST_BL_ZWRAPPER (254).
                 if (waveformBytes < 20)
                     throw new InvalidDataException("Empty or placeholder FST.");
-                var head = new byte[(int)Math.Min(waveformBytes, 330)];
+                byte[] head = new byte[(int)Math.Min(waveformBytes, 330)];
                 await waveform.ReadExactlyAsync(head, ct).ConfigureAwait(false);
                 if (head[0] == 0)
                 {
@@ -234,8 +234,8 @@ public sealed class WaveformViewerAdapter(
                     // uncompressed length][gzip stream]. libfst fills section
                     // length with the complete file length minus the tag byte;
                     // zero denotes an unfinished write.
-                    var sectionLength = BinaryPrimitives.ReadUInt64BigEndian(head.AsSpan(1, 8));
-                    var unpacked = BinaryPrimitives.ReadUInt64BigEndian(head.AsSpan(9, 8));
+                    ulong sectionLength = BinaryPrimitives.ReadUInt64BigEndian(head.AsSpan(1, 8));
+                    ulong unpacked = BinaryPrimitives.ReadUInt64BigEndian(head.AsSpan(9, 8));
                     if (waveformBytes < 35 || sectionLength != (ulong)waveformBytes - 1 ||
                         unpacked <= 330 || unpacked > (ulong)MaxWaveformBytes ||
                         head[17] != 0x1f || head[18] != 0x8b)
@@ -247,9 +247,9 @@ public sealed class WaveformViewerAdapter(
             else
             {
                 // A bounded sanity check, not a claim that the VCD is valid.
-                var head = new byte[(int)Math.Min(waveformBytes, 4096)];
-                var count = await waveform.ReadAsync(head, ct).ConfigureAwait(false);
-                var start = Encoding.ASCII.GetString(head, 0, count);
+                byte[] head = new byte[(int)Math.Min(waveformBytes, 4096)];
+                int count = await waveform.ReadAsync(head, ct).ConfigureAwait(false);
+                string start = Encoding.ASCII.GetString(head, 0, count);
                 if (!start.Contains("$end", StringComparison.Ordinal) ||
                     !(start.Contains("$date", StringComparison.Ordinal) ||
                       start.Contains("$version", StringComparison.Ordinal) ||
@@ -286,7 +286,7 @@ public sealed class WaveformViewerAdapter(
     private static FileStream OpenLocalReadOnly(string path, long maxBytes)
     {
         RejectReparseComponents(path);
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+        FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is <= 0 || stream.Length > maxBytes)
         {
@@ -316,11 +316,11 @@ public sealed class WaveformViewerAdapter(
 
     private static void RejectReparseComponents(string path)
     {
-        var root = Path.GetPathRoot(path)!;
+        string root = Path.GetPathRoot(path)!;
         if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Reparse-point root denied.");
-        var current = root;
-        foreach (var component in path[root.Length..].Split(
+        string current = root;
+        foreach (string component in path[root.Length..].Split(
                      [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
                      StringSplitOptions.None))
         {
@@ -359,7 +359,7 @@ public sealed class WaveformViewerAdapter(
     private static string Bound(string? text)
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
-        var length = Math.Min(text.Length, MaxDiagnosticChars);
+        int length = Math.Min(text.Length, MaxDiagnosticChars);
         return new string(text.AsSpan(0, length).ToArray().Select(c =>
             char.IsControl(c) ? ' ' : c).ToArray());
     }

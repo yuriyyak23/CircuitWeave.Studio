@@ -440,7 +440,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             string extension = svg ? ".svg" : ".csv";
             try
             {
-                var owner = ReactorApp.PrimaryWindow?.NativeWindow ??
+                Window owner = ReactorApp.PrimaryWindow?.NativeWindow ??
                     throw new InvalidOperationException("Main window is unavailable.");
                 FileSavePicker picker = new(owner.AppWindow.Id)
                 {
@@ -668,7 +668,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         void SelectClock()
         {
             if (!IsCurrentCapture()) return;
-            var candidate = PreviewClockSelection.Capture(session, revision, model,
+            PreviewClockSelection? candidate = PreviewClockSelection.Capture(session, revision, model,
                 artifact, active?.HierarchicalName, Props.Stale);
             if (candidate is not null) setClockSelection(candidate);
         }

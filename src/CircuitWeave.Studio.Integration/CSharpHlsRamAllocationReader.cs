@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Globalization;
+using System.Collections.ObjectModel;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -13,7 +14,7 @@ public sealed record StudioRamStagedPolicy(int? WritePorts, StudioRamRegisteredO
     public static StudioRamStagedPolicy? Parse(string? selection)
     {
         if (selection is null || !selection.StartsWith("v1-", StringComparison.Ordinal)) return null;
-        var tail = selection[3..];
+        string tail = selection[3..];
         int? writes = null;
         if (tail is ['r', '1', 'w', >= '1' and <= '4', ..])
         {
@@ -113,7 +114,7 @@ public static class CSharpHlsRamAllocationReader
         string requestSha256, string snapshotSha256, string hwirSha256, string? rtlSha256, string? approvedOpcode,
         StudioRamLoopWitness loop, JsonElement module, JsonElement completion)
     {
-        var architecture = ParsePlan(allocationBytes, lineageBytes, requestSha256, snapshotSha256,
+        StudioRamArchitecture architecture = ParsePlan(allocationBytes, lineageBytes, requestSha256, snapshotSha256,
             hwirSha256, rtlSha256, approvedOpcode, bindHardware: true);
         BindHardware(architecture, loop, module, completion);
         return architecture;
@@ -127,10 +128,10 @@ public static class CSharpHlsRamAllocationReader
             !Digest(requestSha256) || !Digest(snapshotSha256) || !Digest(hwirSha256) ||
             rtlSha256 is not null && !Digest(rtlSha256) || approvedOpcode is { Length: > 64 })
             throw new InvalidDataException("Invalid RAM allocation artifact bounds or pins.");
-        using var allocationDoc = JsonDocument.Parse(allocationBytes, Options);
-        using var lineageDoc = JsonDocument.Parse(lineageBytes, Options);
-        var a = allocationDoc.RootElement;
-        var l = lineageDoc.RootElement;
+        using JsonDocument allocationDoc = JsonDocument.Parse(allocationBytes, Options);
+        using JsonDocument lineageDoc = JsonDocument.Parse(lineageBytes, Options);
+        JsonElement a = allocationDoc.RootElement;
+        JsonElement l = lineageDoc.RootElement;
         RequireObject(a, "Invalid RAM allocation artifact.");
         RequireObject(l, "Invalid RAM architecture lineage.");
         bool staged = StudioRamStagedPolicy.Parse(approvedOpcode) is not null;
@@ -162,7 +163,7 @@ public static class CSharpHlsRamAllocationReader
         string lineageBir = RequiredDigest(Text(l, "ramBirSha256"));
         string? opcode = allocation.GetProperty("opcode").GetString();
         string? sharedOpcode = metrics.GetProperty("sharedOpcode").GetString();
-        var capacity = StudioRamChannelCapacity.Parse(opcode);
+        StudioRamChannelCapacity? capacity = StudioRamChannelCapacity.Parse(opcode);
         string strategy = Text(l, "strategy") ?? throw new InvalidDataException("Missing RAM strategy.");
         if (!Same(bir, lineageBir) || !Same(RequiredDigest(Text(metrics, "birSha256")), bir) ||
             !Same(RequiredDigest(Text(metrics, "hwirSha256")), hwirSha256) ||
@@ -171,17 +172,17 @@ public static class CSharpHlsRamAllocationReader
             strategy != (staged ? "StagedFsm" : opcode is null ? "DedicatedFsm" : "TemporalSharing"))
             throw new InvalidDataException("RAM allocation identity or strategy is inconsistent.");
 
-        var control = Array(allocation, "phases", 64).Select(p => { Fields(p, ["phase", "block", "trueTarget", "falseTarget"]); return new StudioRamControlPhase(
+        StudioRamControlPhase[] control = Array(allocation, "phases", 64).Select(p => { Fields(p, ["phase", "block", "trueTarget", "falseTarget"]); return new StudioRamControlPhase(
             Positive(p, "phase"), RequiredText(p, "block", 512), OptionalText(p, "trueTarget", 512),
             OptionalText(p, "falseTarget", 512)); }).ToArray();
-        var phases = System.Array.AsReadOnly(control.Select(p => p.Phase).ToArray());
-        var blocks = control.Select(p => p.Block).ToHashSet(StringComparer.Ordinal);
+        ReadOnlyCollection<int> phases = System.Array.AsReadOnly(control.Select(p => p.Phase).ToArray());
+        HashSet<string> blocks = control.Select(p => p.Block).ToHashSet(StringComparer.Ordinal);
         if (phases.Count < 2 || !phases.SequenceEqual(Enumerable.Range(1, phases.Count)) || blocks.Count != phases.Count ||
             control.Any(p => p.TrueTarget is not null && !blocks.Contains(p.TrueTarget) ||
                 p.FalseTarget is not null && !blocks.Contains(p.FalseTarget)))
             throw new InvalidDataException("RAM allocation control phases or branch targets are inconsistent.");
-        var banks = new List<StudioRamRegisterBank>();
-        foreach (var row in Array(allocation, "banks", 4))
+        List<StudioRamRegisterBank> banks = new List<StudioRamRegisterBank>();
+        foreach (JsonElement row in Array(allocation, "banks", 4))
         {
             Fields(row, ["target", "ordinal", "elements"]);
             string target = RequiredText(row, "target", 512);
@@ -195,19 +196,19 @@ public static class CSharpHlsRamAllocationReader
             banks.Select(x => x.Target).Distinct(StringComparer.Ordinal).Count() != banks.Count)
             throw new InvalidDataException("RAM allocation banks are empty or duplicated.");
 
-        var units = new List<StudioRamSharedUnit>();
-        foreach (var row in Array(allocation, "units", 4096))
+        List<StudioRamSharedUnit> units = new List<StudioRamSharedUnit>();
+        foreach (JsonElement row in Array(allocation, "units", 4096))
         {
             Fields(row, ["id", "width", "signed", "uses"], ["opcode", "timing"]);
             string id = RequiredText(row, "id", 512);
             int width = Positive(row, "width");
             bool signed = Bool(row, "signed");
             string? unitOpcode = Text(row, "opcode") ?? (staged ? RegisteredOpcode(StudioRamStagedPolicy.Parse(approvedOpcode)!) : opcode);
-            StudioRamUnitTiming? timing = row.TryGetProperty("timing", out var t) && t.ValueKind != JsonValueKind.Null
+            StudioRamUnitTiming? timing = row.TryGetProperty("timing", out JsonElement t) && t.ValueKind != JsonValueKind.Null
                 ? new(Positive(t, "resultLatency"), Positive(t, "occupancy"), Positive(t, "issueInterval")) : null;
             if (timing is not null) Fields(t, ["resultLatency", "occupancy", "issueInterval"]);
-            var uses = new List<StudioRamUnitUse>();
-            foreach (var use in Array(row, "uses", 4096))
+            List<StudioRamUnitUse> uses = new List<StudioRamUnitUse>();
+            foreach (JsonElement use in Array(row, "uses", 4096))
             {
                 Fields(use, ["result", "originalNode", "phase", "left", "right", "leftMux", "rightMux", "consumers"],
                     staged && bindHardware ? ["issueOffset", "readyAfter"] : null);
@@ -220,7 +221,7 @@ public static class CSharpHlsRamAllocationReader
                 int phase = PositiveOrZero(use, "phase");
                 string original = RequiredText(use, "originalNode", 512);
                 if (!phases.Contains(phase)) throw new InvalidDataException("Unknown RAM phase.");
-                var consumer = Array(use, "consumers", 4096).Select(x => BoundedString(x, 512)).ToArray();
+                string[] consumer = Array(use, "consumers", 4096).Select(x => BoundedString(x, 512)).ToArray();
                 // Launch windows are compiler serialized alongside each multi-cycle use.
                 uses.Add(new(result, original, phase, RequiredText(use, "left", 512), RequiredText(use, "right", 512),
                     OptionalText(use, "leftMux", 512), OptionalText(use, "rightMux", 512), System.Array.AsReadOnly(consumer))
@@ -250,38 +251,38 @@ public static class CSharpHlsRamAllocationReader
             _ when opcode == "add,mul" || capacity is not null => unit.Opcode is "add" or "mul" && unit.Timing is null,
             _ => unit.Opcode == opcode && unit.Timing is null
         };
-        var pools = ReadChannelPools(a, units, capacity);
-        var plan = new StudioRamAllocation(bir, opcode, phases, banks.AsReadOnly(), units.AsReadOnly())
+        IReadOnlyList<StudioRamChannelPool>? pools = ReadChannelPools(a, units, capacity);
+        StudioRamAllocation plan = new StudioRamAllocation(bir, opcode, phases, banks.AsReadOnly(), units.AsReadOnly())
         {
             ChannelCapacity = capacity, ChannelPools = pools, UnitReservations = ReadReservations(a, units),
             ControlPhases = System.Array.AsReadOnly(control)
         };
 
-        var metricsModel = new StudioRamMetrics(bir, hwirSha256, sharedOpcode,
+        StudioRamMetrics metricsModel = new StudioRamMetrics(bir, hwirSha256, sharedOpcode,
             NonNegative(metrics, "operations"), NonNegative(metrics, "sharedUnits"),
             NonNegative(metrics, "operandMuxes"), NonNegative(metrics, "registers"));
         if (metricsModel.SharedUnits != units.Count || (opcode is null && metricsModel.SharedUnits != 0) ||
             opcode is not null && (!staged || RegisteredOpcode(StudioRamStagedPolicy.Parse(approvedOpcode)!) is not null) && metricsModel.SharedUnits == 0)
             throw new InvalidDataException("RAM allocation units disagree with architecture metrics.");
 
-        var launches = units.Where(unit => unit.Timing is not null).SelectMany(unit => unit.Uses)
+        Dictionary<int, int> launches = units.Where(unit => unit.Timing is not null).SelectMany(unit => unit.Uses)
             .Select(use => use.Phase).Distinct().Order().Select((phase, index) => (phase, index))
             .ToDictionary(item => item.phase, item => phases.Count + 1 + 3 * item.index);
-        var memorySchedule = ReadMemorySchedule(allocation, staged, phases);
+        StudioRamMemorySchedule? memorySchedule = ReadMemorySchedule(allocation, staged, phases);
         if (memorySchedule?.WritePorts != (staged ? StudioRamStagedPolicy.Parse(approvedOpcode)?.WritePorts : null))
             throw new InvalidDataException("RAM memory policy differs from the approved selection.");
-        var stageOffsets = new int[phases.Count + 1];
-        var readCycles = new int[phases.Count + 1];
-        var usesByResult = new Dictionary<string, StudioRamUnitUse>(StringComparer.Ordinal);
-        foreach (var unit in units)
-            foreach (var use in unit.Uses)
+        int[] stageOffsets = new int[phases.Count + 1];
+        int[] readCycles = new int[phases.Count + 1];
+        Dictionary<string, StudioRamUnitUse> usesByResult = new Dictionary<string, StudioRamUnitUse>(StringComparer.Ordinal);
+        foreach (StudioRamSharedUnit unit in units)
+            foreach (StudioRamUnitUse use in unit.Uses)
             {
                 if (!usesByResult.TryAdd(use.Result, use))
                     throw new InvalidDataException("Duplicate RAM allocation result.");
                 stageOffsets[use.Phase] = Math.Max(stageOffsets[use.Phase], use.IssueOffset + (unit.Timing?.ResultLatency ?? 0));
             }
         if (memorySchedule is not null)
-            foreach (var access in memorySchedule.Accesses.Where(a => a.OutputVersion is null))
+            foreach (StudioRamScheduledAccess? access in memorySchedule.Accesses.Where(a => a.OutputVersion is null))
                 readCycles[access.Phase] = Math.Max(readCycles[access.Phase], access.Cycle + 1);
         for (int i = 1; i <= phases.Count; i++) stageOffsets[i] += readCycles[i];
         if (phases.Count + stageOffsets.Sum() > 128)
@@ -298,21 +299,21 @@ public static class CSharpHlsRamAllocationReader
                     memorySchedule.Accesses.Select(a => (a.Phase, a.Order)).Distinct().Order()))
                 throw new InvalidDataException("RAM memory schedule violates physical bank reservations.");
         }
-        var multi = new List<StudioRamMultiCycleUnit>();
-        foreach (var row in Array(a, "multiCycleUnits", 4096))
+        List<StudioRamMultiCycleUnit> multi = new List<StudioRamMultiCycleUnit>();
+        foreach (JsonElement row in Array(a, "multiCycleUnits", 4096))
         {
             Fields(row, ["id", "timing", "resultRegister", "uses"], staged ? ["opcode"] : null);
             string id = RequiredText(row, "id", 512);
-            var timing = row.GetProperty("timing");
+            JsonElement timing = row.GetProperty("timing");
             Fields(timing, ["resultLatency", "occupancy", "issueInterval"]);
             if (staged && !units.Any(u => u.Id == id && u.Opcode == row.GetProperty("opcode").GetString()))
                 throw new InvalidDataException("Registered unit opcode differs from the allocation.");
-            var unitTiming = new StudioRamUnitTiming(Positive(timing, "resultLatency"), Positive(timing, "occupancy"), Positive(timing, "issueInterval"));
+            StudioRamUnitTiming unitTiming = new StudioRamUnitTiming(Positive(timing, "resultLatency"), Positive(timing, "occupancy"), Positive(timing, "issueInterval"));
             string resultRegister = RequiredText(row, "resultRegister", 512);
-            var uses = Array(row, "uses", 4096).Select(use => { Fields(use, staged ? ["result", "launch", "issue", "capture", "commit"] : ["result", "launch", "low", "high", "commit"]); return new StudioRamMultiCycleUse(
+            StudioRamMultiCycleUse[] uses = Array(row, "uses", 4096).Select(use => { Fields(use, staged ? ["result", "launch", "issue", "capture", "commit"] : ["result", "launch", "low", "high", "commit"]); return new StudioRamMultiCycleUse(
                 RequiredText(use, "result", 512), PositiveOrZero(use, "launch"), PositiveOrZero(use, staged ? "issue" : "low"),
                 PositiveOrZero(use, staged ? "capture" : "high"), PositiveOrZero(use, "commit")); }).ToArray();
-            if (uses.Length == 0 || uses.Any(x => staged ? !usesByResult.TryGetValue(x.Result, out var bound) ||
+            if (uses.Length == 0 || uses.Any(x => staged ? !usesByResult.TryGetValue(x.Result, out StudioRamUnitUse? bound) ||
                 bound.Phase != x.Commit || !phases.Contains(x.Commit) ||
                 x.Launch != phases.Count + 1 + stageOffsets.Take(x.Commit).Sum() ||
                 x.Low != x.Launch + readCycles[x.Commit] + bound.IssueOffset || x.High != x.Low + unitTiming.ResultLatency - 1 :
@@ -328,27 +329,27 @@ public static class CSharpHlsRamAllocationReader
                 u.Uses.Select(use => use.Result).Order(StringComparer.Ordinal).SequenceEqual(
                     x.Uses.Select(use => use.Result).Order(StringComparer.Ordinal), StringComparer.Ordinal))))
             throw new InvalidDataException("Multi-cycle RAM records do not match allocation units.");
-        var timedUnits = units.Where(x => x.Timing is not null).Select(x => x.Id).Order(StringComparer.Ordinal);
+        IOrderedEnumerable<string> timedUnits = units.Where(x => x.Timing is not null).Select(x => x.Id).Order(StringComparer.Ordinal);
         if (!timedUnits.SequenceEqual(multi.Select(x => x.Id).Order(StringComparer.Ordinal), StringComparer.Ordinal))
             throw new InvalidDataException("RAM multi-cycle records are incomplete.");
         if (staged)
         {
             // Validate Core's issued windows. A witness may name an indirect
             // dependency through memory, so it need not be a direct operand.
-            var windows = multi.SelectMany(unit => unit.Uses).ToDictionary(x => x.Result, StringComparer.Ordinal);
-            foreach (var window in windows.Values)
+            Dictionary<string, StudioRamMultiCycleUse> windows = multi.SelectMany(unit => unit.Uses).ToDictionary(x => x.Result, StringComparer.Ordinal);
+            foreach (StudioRamMultiCycleUse? window in windows.Values)
             {
-                var use = usesByResult[window.Result];
+                StudioRamUnitUse use = usesByResult[window.Result];
                 if (use.ReadyAfter is { } predecessor)
                 {
-                    if (!windows.TryGetValue(predecessor, out var producer) || producer.Commit != window.Commit ||
+                    if (!windows.TryGetValue(predecessor, out StudioRamMultiCycleUse? producer) || producer.Commit != window.Commit ||
                         producer.High + 1 != window.Low ||
                         use.IssueOffset != window.Low - window.Launch - readCycles[window.Commit])
                         throw new InvalidDataException("RAM issue differs from the producer readiness witness.");
                 }
                 else if (use.IssueOffset != 0)
                     throw new InvalidDataException("RAM delayed issue has no producer readiness witness.");                foreach (string operand in new[] { use.Left, use.Right })
-                    if (windows.TryGetValue(operand, out var input) && input.Commit == window.Commit && input.High >= window.Low)
+                    if (windows.TryGetValue(operand, out StudioRamMultiCycleUse? input) && input.Commit == window.Commit && input.High >= window.Low)
                         throw new InvalidDataException("Registered RAM operand is unavailable at issue.");
             }
         }
@@ -370,11 +371,11 @@ public static class CSharpHlsRamAllocationReader
 
     private static StudioRamExecutionMap? ReadExecutionMap(JsonElement artifact)
     {
-        if (!artifact.TryGetProperty("executionMap", out var map)) return null;
+        if (!artifact.TryGetProperty("executionMap", out JsonElement map)) return null;
         Fields(map, ["schema", "phases", "maximumEnabledEdges", "clock", "enable", "resetDominatesHold"]);
-        foreach (var row in Array(map, "phases", 129))
+        foreach (JsonElement row in Array(map, "phases", 129))
             Fields(row, ["phase", "block", "action", "nextPhase"]);
-        var phases = Array(map, "phases", 129).Select(p => new StudioRamExecutionPhase(
+        StudioRamExecutionPhase[] phases = Array(map, "phases", 129).Select(p => new StudioRamExecutionPhase(
             PositiveOrZero(p, "phase"), OptionalText(p, "block", 512), RequiredText(p, "action", 64),
             p.GetProperty("nextPhase").ValueKind == JsonValueKind.Null ? null : Positive(p, "nextPhase"))).ToArray();
         if (Text(map, "schema") != "circuitweave.ram-execution-map/v1" || !Bool(map, "resetDominatesHold") ||
@@ -387,26 +388,26 @@ public static class CSharpHlsRamAllocationReader
 
     private static StudioRamMemorySchedule? ReadMemorySchedule(JsonElement allocation, bool staged, IReadOnlyList<int> phases)
     {
-        if (!allocation.TryGetProperty("memorySchedule", out var schedule) || schedule.ValueKind == JsonValueKind.Null) return null;
+        if (!allocation.TryGetProperty("memorySchedule", out JsonElement schedule) || schedule.ValueKind == JsonValueKind.Null) return null;
         if (!staged) throw new InvalidDataException("Unexpected legacy RAM memory schedule.");
         Fields(schedule, ["policy", "accesses", "dependencies"]);
         Fields(schedule.GetProperty("policy"), ["writePorts"]);
         int ports = Positive(schedule.GetProperty("policy"), "writePorts");
         if (ports > 4) throw new InvalidDataException("Invalid RAM write port count.");
-        var accesses = Array(schedule, "accesses", 512).Select(a => { Fields(a, ["bank", "region", "phase", "order", "address", "data", "guard", "inputVersion", "outputVersion", "cycle", "lane"]); return new StudioRamScheduledAccess(
+        StudioRamScheduledAccess[] accesses = Array(schedule, "accesses", 512).Select(a => { Fields(a, ["bank", "region", "phase", "order", "address", "data", "guard", "inputVersion", "outputVersion", "cycle", "lane"]); return new StudioRamScheduledAccess(
             PositiveOrZero(a, "bank"), RequiredText(a, "region", 512), Positive(a, "phase"), PositiveOrZero(a, "order"),
             RequiredText(a, "address", 512), RequiredText(a, "data", 512), OptionalText(a, "guard", 512),
             PositiveOrZero(a, "inputVersion"), a.GetProperty("outputVersion").ValueKind == JsonValueKind.Null ? null : PositiveOrZero(a, "outputVersion"),
             PositiveOrZero(a, "cycle"), PositiveOrZero(a, "lane")); }).ToArray();
-        var dependencies = Array(schedule, "dependencies", 16384).Select(d => { Fields(d, ["from", "to", "hazard", "acrossIteration"]); return new StudioRamMemoryDependency(
+        StudioRamMemoryDependency[] dependencies = Array(schedule, "dependencies", 16384).Select(d => { Fields(d, ["from", "to", "hazard", "acrossIteration"]); return new StudioRamMemoryDependency(
             PositiveOrZero(d, "from"), PositiveOrZero(d, "to"), PositiveOrZero(d, "hazard"), Bool(d, "acrossIteration")); }).ToArray();
-        var regions = new Dictionary<int, string>();
-        var reads = new Dictionary<(int Phase, int Bank), int>();
-        var writes = new Dictionary<(int Phase, int Bank), int>();
+        Dictionary<int, string> regions = new Dictionary<int, string>();
+        Dictionary<(int Phase, int Bank), int> reads = new Dictionary<(int Phase, int Bank), int>();
+        Dictionary<(int Phase, int Bank), int> writes = new Dictionary<(int Phase, int Bank), int>();
         (int Phase, int Order) previous = (0, -1);
-        foreach (var a in accesses)
+        foreach (StudioRamScheduledAccess? a in accesses)
         {
-            var key = (a.Phase, a.Bank);
+            (int Phase, int Bank) key = (a.Phase, a.Bank);
             if (previous.CompareTo((a.Phase, a.Order)) >= 0 || a.Cycle >= 128 || !phases.Contains(a.Phase) ||
                 a.Lane >= ports || !regions.TryAdd(a.Bank, a.Region) && regions[a.Bank] != a.Region ||
                 (a.OutputVersion is null ? a.Lane != 0 || a.Cycle < reads.GetValueOrDefault(key)
@@ -417,9 +418,9 @@ public static class CSharpHlsRamAllocationReader
             else writes[key] = a.Lane + 1;
         }
         (int From, int To, bool Carried) lastEdge = (-1, -1, false);
-        foreach (var d in dependencies)
+        foreach (StudioRamMemoryDependency? d in dependencies)
         {
-            var edge = (d.From, d.To, d.AcrossIteration);
+            (int From, int To, bool AcrossIteration) edge = (d.From, d.To, d.AcrossIteration);
             if (lastEdge.CompareTo(edge) >= 0)
                 throw new InvalidDataException("Duplicate or unordered RAM dependency.");
             lastEdge = edge;
@@ -446,18 +447,18 @@ public static class CSharpHlsRamAllocationReader
         if (!artifact.TryGetProperty("unitReservations", out _)) return null;
         if (!artifact.TryGetProperty("executionMap", out _) || !artifact.TryGetProperty("channelPools", out _))
             throw new InvalidDataException("RAM reservation evidence requires the execution map and channel pools.");
-        var rows = Array(artifact, "unitReservations", 4096).ToArray();
+        JsonElement[] rows = Array(artifact, "unitReservations", 4096).ToArray();
         if (rows.Length != units.Count)
             throw new InvalidDataException("RAM reservations differ from the functional unit inventory.");
-        var reservations = new StudioRamUnitReservation[rows.Length];
+        StudioRamUnitReservation[] reservations = new StudioRamUnitReservation[rows.Length];
         for (int i = 0; i < rows.Length; i++)
         {
-            var row = rows[i];
-            var unit = units[i];
-            var timing = row.GetProperty("timing");
+            JsonElement row = rows[i];
+            StudioRamSharedUnit unit = units[i];
+            JsonElement timing = row.GetProperty("timing");
             Fields(row, ["unitId", "capacity", "timing", "structuralMinimumIntraTransactionIssueGapEnabledEdges"]);
             Fields(timing, ["resultLatency", "occupancy", "issueInterval"]);
-            var reservation = new StudioRamUnitReservation(RequiredText(row, "unitId", 512),
+            StudioRamUnitReservation reservation = new StudioRamUnitReservation(RequiredText(row, "unitId", 512),
                 Positive(row, "capacity"), new(NonNegative(timing, "resultLatency"),
                     Positive(timing, "occupancy"), Positive(timing, "issueInterval")),
                 row.GetProperty("structuralMinimumIntraTransactionIssueGapEnabledEdges").ValueKind == JsonValueKind.Null
@@ -480,16 +481,16 @@ public static class CSharpHlsRamAllocationReader
             if (capacity is not null) throw new InvalidDataException("Capacity-controlled RAM requires a channel pool inventory.");
             return null;
         }
-        var rows = Array(artifact, "channelPools", 4096).ToArray();
-        var groups = units.GroupBy(u => (u.Opcode, u.Width, u.Signed)).ToArray();
+        JsonElement[] rows = Array(artifact, "channelPools", 4096).ToArray();
+        IGrouping<(string? Opcode, int Width, bool Signed), StudioRamSharedUnit>[] groups = units.GroupBy(u => (u.Opcode, u.Width, u.Signed)).ToArray();
         if (rows.Length != groups.Length || capacity is not null && rows.Length != 2)
             throw new InvalidDataException("RAM channel pool inventory differs from the allocation.");
-        var pools = new List<StudioRamChannelPool>(rows.Length);
+        List<StudioRamChannelPool> pools = new List<StudioRamChannelPool>(rows.Length);
         for (int i = 0; i < rows.Length; i++)
         {
-            var row = rows[i];
+            JsonElement row = rows[i];
             Fields(row, ["opcode", "width", "signed", "capacity", "peakConcurrentIssues", "channelIds"]);
-            var group = groups[i];
+            IGrouping<(string? Opcode, int Width, bool Signed), StudioRamSharedUnit> group = groups[i];
             string opcode = RequiredText(row, "opcode", 64);
             int width = Positive(row, "width"), channelCount = Positive(row, "capacity");
             bool signed = Bool(row, "signed");
@@ -509,25 +510,25 @@ public static class CSharpHlsRamAllocationReader
     public static void BindHardware(StudioRamArchitecture architecture, StudioRamLoopWitness loop,
         JsonElement module, JsonElement completion)
     {
-        var nodes = module.GetProperty("nodes").EnumerateArray()
+        Dictionary<string, JsonElement> nodes = module.GetProperty("nodes").EnumerateArray()
             .ToDictionary(n => RequiredText(n, "id", 1024), StringComparer.Ordinal);
-        JsonElement Node(string id, string kind) => nodes.TryGetValue(id, out var node) && Text(node, "kind") == kind
+        JsonElement Node(string id, string kind) => nodes.TryGetValue(id, out JsonElement node) && Text(node, "kind") == kind
             ? node : throw new InvalidDataException("RAM witness references a missing or incompatible " + kind + " node.");
         // Core RamControlBinding returns the actual guard. Inclusive comparisons
         // invert a reversed signed comparison, descending loops reverse it again.
-        var guard = Node(loop.CompareNode, "op");
+        JsonElement guard = Node(loop.CompareNode, "op");
         bool inclusive = Text(guard, "opcode") == "not";
         if (inclusive)
         {
-            var operands = guard.GetProperty("operands");
+            JsonElement operands = guard.GetProperty("operands");
             if (operands.GetArrayLength() != 1) throw new InvalidDataException("Invalid RAM comparison inversion.");
             guard = Node(BoundedString(operands[0], 1024), "op");
         }
         bool descending = loop.Induction is { Stride: < 0 };
-        var comparison = guard.GetProperty("operands");
-        var increment = Node(loop.IncrementNode, "op");
-        var counter = Node(loop.InductionRegister, "register").GetProperty("type");
-        var metrics = architecture.Metrics;
+        JsonElement comparison = guard.GetProperty("operands");
+        JsonElement increment = Node(loop.IncrementNode, "op");
+        JsonElement counter = Node(loop.InductionRegister, "register").GetProperty("type");
+        StudioRamMetrics metrics = architecture.Metrics;
         if (loop.Clock != Text(completion, "clockDomain") || loop.Enable != Text(completion, "enableSignal") ||
             Text(guard, "opcode") != "lt_signed" || comparison.GetArrayLength() != 2 ||
             !comparison[inclusive ^ descending ? 1 : 0].ValueEquals(loop.InductionRegister) ||
@@ -544,38 +545,38 @@ public static class CSharpHlsRamAllocationReader
         if (architecture.Allocation.Banks.Sum(b => (long)b.Elements) !=
             nodes.Keys.Count(id => id.StartsWith("cw_mem_", StringComparison.Ordinal)))
             throw new InvalidDataException("RAM bank inventory differs from pinned HWIR.");
-        foreach (var bank in architecture.Allocation.Banks)
+        foreach (StudioRamRegisterBank bank in architecture.Allocation.Banks)
             for (int i = 0; i < bank.Elements; i++)
                 if (Positive(Node($"cw_mem_{bank.Ordinal}_{i}", "register").GetProperty("type"), "width") != 8)
                     throw new InvalidDataException("RAM bank width differs from the supported byte profile.");
         if (architecture.MemorySchedule is { } schedule)
         {
-            var captures = schedule.Accesses.Where(a => a.OutputVersion is null).ToArray();
+            StudioRamScheduledAccess[] captures = schedule.Accesses.Where(a => a.OutputVersion is null).ToArray();
             if (loop.ExecutionMap is not { } execution ||
                 nodes.Keys.Count(id => id.StartsWith("cw_read_", StringComparison.Ordinal)) != captures.Length)
                 throw new InvalidDataException("Registered memory reads differ from the execution map.");
-            foreach (var access in captures)
+            foreach (StudioRamScheduledAccess? access in captures)
             {
                 string id = $"cw_read_{access.Phase}_{access.Order}";
-                var register = Node(id, "register");
-                var hold = Node(RequiredText(register, "nextValue", 1024), "mux");
+                JsonElement register = Node(id, "register");
+                JsonElement hold = Node(RequiredText(register, "nextValue", 1024), "mux");
                 string block = architecture.Allocation.ControlPhases.Single(p => p.Phase == access.Phase).Block;
-                var launch = execution.Phases.FirstOrDefault(p => p.Block == block && p.Action == "CaptureMemoryRead");
+                StudioRamExecutionPhase? launch = execution.Phases.FirstOrDefault(p => p.Block == block && p.Action == "CaptureMemoryRead");
                 if (launch is null || Positive(register.GetProperty("type"), "width") != 8 ||
                     Text(hold, "whenFalse") != id || Text(hold, "condition") != $"cw_pc_{launch.Phase + access.Cycle}")
                     throw new InvalidDataException("Registered RAM read differs from its reserved bank cycle.");
             }
         }
-        var timed = architecture.MultiCycleUnits.ToDictionary(u => u.Id, StringComparer.Ordinal);
-        var muxes = new HashSet<string>(StringComparer.Ordinal);
-        var results = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var unit in architecture.Allocation.Units)
+        Dictionary<string, StudioRamMultiCycleUnit> timed = architecture.MultiCycleUnits.ToDictionary(u => u.Id, StringComparer.Ordinal);
+        HashSet<string> muxes = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> results = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StudioRamSharedUnit unit in architecture.Allocation.Units)
         {
-            var op = Node(unit.Id, "op");
+            JsonElement op = Node(unit.Id, "op");
             if (Text(op, "opcode") != unit.Opcode || Positive(op.GetProperty("resultType"), "width") != unit.Width)
                 throw new InvalidDataException("RAM functional unit differs from pinned HWIR.");
             JsonElement type = op.GetProperty("resultType");
-            if (timed.TryGetValue(unit.Id, out var cycle))
+            if (timed.TryGetValue(unit.Id, out StudioRamMultiCycleUnit? cycle))
             {
                 if (cycle.ResultRegister != unit.Id.Replace("shared_fu", unit.Timing?.ResultLatency == 2 ? "reg_result" : "mul_result", StringComparison.Ordinal))
                     throw new InvalidDataException("Unexpected multiplier result register.");
@@ -583,7 +584,7 @@ public static class CSharpHlsRamAllocationReader
             }
             if (Positive(type, "width") != unit.Width || Text(type, "signedness") != (unit.Signed ? "Signed" : "Unsigned"))
                 throw new InvalidDataException("RAM unit result type differs from pinned HWIR.");
-            var windows = cycle?.Uses.ToDictionary(w => w.Result, StringComparer.Ordinal);
+            Dictionary<string, StudioRamMultiCycleUse>? windows = cycle?.Uses.ToDictionary(w => w.Result, StringComparer.Ordinal);
             if (unit.Uses.Count == 1)
             {
                 if (cycle is not { Uses.Count: 1 } || cycle.Uses[0].Result != unit.Uses[0].Result ||
@@ -593,8 +594,8 @@ public static class CSharpHlsRamAllocationReader
             }
             for (int i = 0; i < unit.Uses.Count; i++)
             {
-                var use = unit.Uses[i];
-                var window = windows?[use.Result];
+                StudioRamUnitUse use = unit.Uses[i];
+                StudioRamMultiCycleUse? window = windows?[use.Result];
                 if (!results.Add(use.Result) || window is not null && window.Commit != use.Phase)
                     throw new InvalidDataException("RAM use has a duplicate result or different commit phase.");
                 if (i == 0 && use.LeftMux is null && use.RightMux is null) continue;
@@ -616,7 +617,7 @@ public static class CSharpHlsRamAllocationReader
     private static void BindRegisteredLane(StudioRamSharedUnit unit, StudioRamMultiCycleUnit cycle,
         StudioRamExecutionMap map, IReadOnlyDictionary<string, JsonElement> nodes, Func<string, string, JsonElement> node)
     {
-        var window = cycle.Uses[0];
+        StudioRamMultiCycleUse window = cycle.Uses[0];
         bool split = cycle.Timing.ResultLatency == 3;
         int issue = split ? window.Launch : window.Low;
         string prefix = unit.Id.Replace("shared_fu", split ? "mul_stage" : "reg_stage", StringComparison.Ordinal) + "_";
@@ -630,8 +631,8 @@ public static class CSharpHlsRamAllocationReader
                 Text(type, "signedness") == (unit.Signed && (!split || output) ? "Signed" : "Unsigned"));
         string Capture(string id, int phase)
         {
-            var register = node(id, "register");
-            var hold = node(RequiredText(register, "nextValue", 1024), "mux");
+            JsonElement register = node(id, "register");
+            JsonElement hold = node(RequiredText(register, "nextValue", 1024), "mux");
             CheckType(register.GetProperty("type"), id == cycle.ResultRegister);
             CheckType(hold.GetProperty("resultType"), id == cycle.ResultRegister);
             Require(Text(register, "clock") == map.Clock && Text(register, "enable") == map.Enable &&
@@ -643,19 +644,19 @@ public static class CSharpHlsRamAllocationReader
         }
         void Operation(string id, string opcode, params string[] operands)
         {
-            var op = node(id, "op");
+            JsonElement op = node(id, "op");
             CheckType(op.GetProperty("resultType"), id == prefix + "result_bits");
             Require(Text(op, "opcode") == opcode && Array(op, "operands", 2)
                 .Select(x => x.GetString()).SequenceEqual(operands, StringComparer.Ordinal));
         }
-        foreach (var input in new[] { lhs, rhs })
+        foreach (string? input in new[] { lhs, rhs })
         {
             string source = Capture(input, issue);
             if (split)
             {
                 Require(source == input + "_bits");
-                var cast = node(source, "op");
-                var operands = cast.GetProperty("operands");
+                JsonElement cast = node(source, "op");
+                JsonElement operands = cast.GetProperty("operands");
                 Require(operands.ValueKind == JsonValueKind.Array && operands.GetArrayLength() == 1);
                 string wire = BoundedString(operands[0], 1024);
                 Operation(source, "bitcast", wire);
@@ -673,13 +674,13 @@ public static class CSharpHlsRamAllocationReader
         }
         string slice = prefix + "slice", partial = prefix + "partial", shift = prefix + "shift";
         Operation(unit.Id, "mul", lhs, slice);
-        var selector = node(slice, "mux");
+        JsonElement selector = node(slice, "mux");
         CheckType(selector.GetProperty("resultType"));
         Require(Text(selector, "condition") == $"cw_pc_{window.High}" &&
             Text(selector, "whenFalse") == prefix + "low_bits" && Text(selector, "whenTrue") == prefix + "high_bits" &&
             Capture(partial, window.Low) == unit.Id && result == prefix + "result_bits");
-        var amount = node(shift, "const");
-        var mask = node(prefix + "mask", "const");
+        JsonElement amount = node(shift, "const");
+        JsonElement mask = node(prefix + "mask", "const");
         CheckType(mask.GetProperty("type"));
         int half = unit.Width / 2;
         Require(Positive(amount.GetProperty("type"), "width") == 32 &&
@@ -695,7 +696,7 @@ public static class CSharpHlsRamAllocationReader
     private static void Fields(JsonElement row, string[] required, string[]? optional = null)
     {
         if (row.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected RAM object.");
-        var names = row.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> names = row.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         if (!required.All(names.Contains) || names.Any(n => !required.Contains(n, StringComparer.Ordinal) &&
             !(optional?.Contains(n, StringComparer.Ordinal) ?? false)))
             throw new InvalidDataException("Missing or unknown RAM artifact field.");
@@ -704,20 +705,20 @@ public static class CSharpHlsRamAllocationReader
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
     private static string RequiredDigest(string? value) => Digest(value) ? value! : throw new InvalidDataException("Invalid RAM digest.");
     private static string? OptionalDigest(JsonElement row, string name) =>
-        !row.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null ? null :
+        !row.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null ? null :
         RequiredDigest(value.ValueKind == JsonValueKind.String ? value.GetString() : null);
     private static bool Same(string? x, string? y) => x is not null && y is not null && StringComparer.OrdinalIgnoreCase.Equals(x, y);
     private static bool NullableSame(string? x, string? y) => x is null ? y is null : Same(x, y);
     private static void RequireObject(JsonElement x, string message) { if (x.ValueKind != JsonValueKind.Object) throw new InvalidDataException(message); }
-    private static string? Text(JsonElement x, string name) => x.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+    private static string? Text(JsonElement x, string name) => x.TryGetProperty(name, out JsonElement p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
     private static string RequiredText(JsonElement x, string name, int limit) => Text(x, name) is { Length: > 0 } s && s.Length <= limit && !s.Any(char.IsControl) ? s : throw new InvalidDataException("Invalid RAM field " + name + ".");
-    private static string? OptionalText(JsonElement x, string name, int limit) => !x.TryGetProperty(name, out var p) || p.ValueKind == JsonValueKind.Null ? null : BoundedString(p, limit);
+    private static string? OptionalText(JsonElement x, string name, int limit) => !x.TryGetProperty(name, out JsonElement p) || p.ValueKind == JsonValueKind.Null ? null : BoundedString(p, limit);
     private static string BoundedString(JsonElement x, int limit) => x.ValueKind == JsonValueKind.String && x.GetString() is { Length: > 0 } s && s.Length <= limit && !s.Any(char.IsControl) ? s : throw new InvalidDataException("Invalid RAM string.");
-    private static bool Bool(JsonElement x, string name) => x.TryGetProperty(name, out var p) && (p.ValueKind == JsonValueKind.True || p.ValueKind == JsonValueKind.False) ? p.GetBoolean() : throw new InvalidDataException("Invalid RAM boolean.");
-    private static int Positive(JsonElement x, string name) => x.TryGetProperty(name, out var p) && p.TryGetInt32(out int n) && n > 0 ? n : throw new InvalidDataException("Invalid RAM integer " + name + ".");
-    private static int PositiveOrZero(JsonElement x, string name) => x.TryGetProperty(name, out var p) && p.TryGetInt32(out int n) && n >= 0 ? n : throw new InvalidDataException("Invalid RAM integer " + name + ".");
+    private static bool Bool(JsonElement x, string name) => x.TryGetProperty(name, out JsonElement p) && (p.ValueKind == JsonValueKind.True || p.ValueKind == JsonValueKind.False) ? p.GetBoolean() : throw new InvalidDataException("Invalid RAM boolean.");
+    private static int Positive(JsonElement x, string name) => x.TryGetProperty(name, out JsonElement p) && p.TryGetInt32(out int n) && n > 0 ? n : throw new InvalidDataException("Invalid RAM integer " + name + ".");
+    private static int PositiveOrZero(JsonElement x, string name) => x.TryGetProperty(name, out JsonElement p) && p.TryGetInt32(out int n) && n >= 0 ? n : throw new InvalidDataException("Invalid RAM integer " + name + ".");
     private static int NonNegative(JsonElement x, string name) => PositiveOrZero(x, name);
-    private static IEnumerable<JsonElement> Array(JsonElement x, string name, int max) => x.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Array && p.GetArrayLength() <= max ? p.EnumerateArray() : throw new InvalidDataException("Invalid RAM array " + name + ".");
+    private static IEnumerable<JsonElement> Array(JsonElement x, string name, int max) => x.TryGetProperty(name, out JsonElement p) && p.ValueKind == JsonValueKind.Array && p.GetArrayLength() <= max ? p.EnumerateArray() : throw new InvalidDataException("Invalid RAM array " + name + ".");
 }
 
 public sealed record StudioRamScheduledAccess(int Bank, string Region, int Phase, int Order, string Address,

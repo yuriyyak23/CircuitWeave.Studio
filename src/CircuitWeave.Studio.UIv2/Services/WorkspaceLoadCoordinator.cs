@@ -63,11 +63,11 @@ internal sealed record WorkspaceLoadResult
         // artifact changes. Compare observed actual identities, not filenames
         // or UI labels alone. No claim is made for absent observations.
         if (accepted.Artifacts.Count != observed.Artifacts.Count) return true;
-        var remaining = new Dictionary<string, StudioArtifactInspection>(accepted.Artifacts.Count, StringComparer.Ordinal);
-        foreach (var item in accepted.Artifacts)
+        Dictionary<string, StudioArtifactInspection> remaining = new Dictionary<string, StudioArtifactInspection>(accepted.Artifacts.Count, StringComparer.Ordinal);
+        foreach (StudioArtifactInspection item in accepted.Artifacts)
             if (!remaining.TryAdd(item.Artifact.Id, item)) return true;
-        foreach (var item in observed.Artifacts)
-            if (!remaining.Remove(item.Artifact.Id, out var original) ||
+        foreach (StudioArtifactInspection item in observed.Artifacts)
+            if (!remaining.Remove(item.Artifact.Id, out StudioArtifactInspection? original) ||
                 original.Artifact.Kind != item.Artifact.Kind || original.Artifact.RelativePath != item.Artifact.RelativePath ||
                 original.ActualSize != item.ActualSize ||
                 !string.Equals(original.ActualSha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
@@ -245,10 +245,10 @@ internal sealed class WorkspaceLoadCoordinator(
                     return WorkspaceLoadResult.Refused("RAM publication must be inside its saved variant package.");
                 if (expectedPin is { } recordSha)
                 {
-                    var previouslyAdmittedRam = request.ExpectedRamVariant?.Design;
+                    StudioCompiledDesign? previouslyAdmittedRam = request.ExpectedRamVariant?.Design;
                     if (pinnedReload && request.ReloadFrom?.DesignCatalog is { DefaultDesign: { } previousKey } previousCatalog)
                         previouslyAdmittedRam = previousCatalog.Find(previousKey);
-                    var bind = previouslyAdmittedRam is { PinnedRamComparison: null } && bindPinnedRamWithoutRetainedComparison is not null
+                    Func<StudioWorkspaceSession, string, string, CancellationToken, Task<StudioWorkspaceSession>> bind = previouslyAdmittedRam is { PinnedRamComparison: null } && bindPinnedRamWithoutRetainedComparison is not null
                         ? bindPinnedRamWithoutRetainedComparison : bindPinnedRam!;
                     session = await bind(session, ramRecord, recordSha, token).ConfigureAwait(false);
                 }
@@ -335,7 +335,7 @@ internal sealed class WorkspaceLoadCoordinator(
             }
             if (selectedRoot is not null)
             {
-                var selection = await CSharpHlsRootSelection.SelectAsync(session, selectedRoot, token)
+                StudioLoadResult<StudioWorkspaceSession> selection = await CSharpHlsRootSelection.SelectAsync(session, selectedRoot, token)
                     .ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!selection.Success || selection.Value is null)
@@ -357,7 +357,7 @@ internal sealed class WorkspaceLoadCoordinator(
             if (unchanged && request.ReloadNode is { } id &&
                 request.ReloadFrom?.SelectedCSharpHlsRootId == session.SelectedCSharpHlsRootId)
             {
-                foreach (var candidate in session.Graph.Nodes)
+                foreach (StudioGraphNode candidate in session.Graph.Nodes)
                 {
                     token.ThrowIfCancellationRequested();
                     if (candidate.Id != id) continue;

@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Integrations;
 
 namespace CircuitWeave.Studio.UIv2.Tooling;
@@ -60,7 +61,7 @@ internal sealed record ToolInventoryCoverage(int Rows, int PinnedRows, int Match
 {
     internal static ToolInventoryCoverage From(IReadOnlyList<ToolCatalogRow> rows)
     {
-        var current = rows.Where(row => row.Readiness != ToolReadiness.Stale && row.Pin is not null).ToArray();
+        ToolCatalogRow[] current = rows.Where(row => row.Readiness != ToolReadiness.Stale && row.Pin is not null).ToArray();
         int matched = current.Count(row => row.Outcome == ToolExecutableOutcome.Matched);
         int notRun = current.Count(row => row.Outcome == ToolExecutableOutcome.NotRun);
         return new(rows.Count, current.Length, matched, current.Length - matched - notRun, notRun,
@@ -81,7 +82,7 @@ internal static class ToolWslInventory
 {
     internal static IReadOnlyList<ToolWslDeclaration> From(ToolProfileSnapshot snapshot)
     {
-        var profile = snapshot.CurrentSettings?.Profile;
+        ExternalToolProfile? profile = snapshot.CurrentSettings?.Profile;
         ToolWslDeclaration Absent(string id, string name) => new(id, name,
             profile is null ? ToolWslDeclarationState.NoCurrentProfile : ToolWslDeclarationState.NotDeclared,
             null, null, null, null, null, null, null);
@@ -117,7 +118,7 @@ internal static class ToolCatalogProjection
 
     internal static IReadOnlyList<ToolCatalogRow> Build(ToolProfileSnapshot snapshot)
     {
-        var pins = snapshot.Pins.GroupBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, ToolProfileRow[]> pins = snapshot.Pins.GroupBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
         HashSet<string> consumed = new(StringComparer.OrdinalIgnoreCase);
         List<ToolCatalogRow> rows = [];
@@ -128,14 +129,14 @@ internal static class ToolCatalogProjection
         {
             consumed.Add(id);
             string key = (route is null ? "profile:" : "catalog:" + route.Id + ":") + id.ToLowerInvariant();
-            if (pins.TryGetValue(id, out var matches))
+            if (pins.TryGetValue(id, out ToolProfileRow[]? matches))
             {
                 if (matches.Length != 1)
                 {
                     rows.Add(new(key, route, id, null, ToolReadiness.Blocked, "TOOL_PIN_AMBIGUOUS"));
                     return;
                 }
-                var pin = matches[0];
+                ToolProfileRow pin = matches[0];
                 rows.Add(new(key, route, pin.Id, pin, stale ? ToolReadiness.Stale : pin.Readiness,
                     stale ? "TOOL_PIN_STALE" : pin.ReasonCode));
                 return;
@@ -184,7 +185,7 @@ internal static class ToolCatalogProjection
             snapshot.Pins.Count(row => string.Equals(row.Id, pin.Id, StringComparison.OrdinalIgnoreCase)) != 1 ||
             !snapshot.Pins.Any(row => ReferenceEquals(row, pin)))
             return false;
-        var entries = profile.Tools.Where(entry =>
+        ExternalToolProfileEntry[] entries = profile.Tools.Where(entry =>
             string.Equals(entry.Id, pin.Id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         return entries.Length == 1 && string.Equals(entries[0].Id, pin.Id, StringComparison.Ordinal) &&
             string.Equals(entries[0].ExecutablePath, pin.ExecutablePath, StringComparison.Ordinal) &&

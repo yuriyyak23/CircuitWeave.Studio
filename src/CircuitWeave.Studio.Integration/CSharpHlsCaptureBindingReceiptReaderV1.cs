@@ -63,7 +63,7 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
 
         try
         {
-            var r = JsonSerializer.Deserialize<StudioCSharpHlsCaptureBindingReceiptV1>(frozen, Wire)
+            StudioCSharpHlsCaptureBindingReceiptV1 r = JsonSerializer.Deserialize<StudioCSharpHlsCaptureBindingReceiptV1>(frozen, Wire)
                 ?? throw new InvalidDataException("Capture binding receipt is empty.");
             if (r.Schema != Schema || r.RunId is not { Length: 32 } || !r.RunId.All(Uri.IsHexDigit) ||
                 !Identity(r.BuildRunId, 128) || !Identity(r.NodeKey, 512) ||
@@ -128,9 +128,9 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
         if (Text(root, "captureSha256") != expected.CaptureSha256 || Text(root, "configuration") != expected.Configuration ||
             Text(snapshot, "projectSha256") != expected.ProjectSha256 || Text(snapshot, "targetFramework") != expected.TargetFramework)
             throw new InvalidDataException("Capture binding request project/configuration/TFM mismatch.");
-        var toolchain = root.GetProperty("toolchain").Deserialize<Toolchain>(Wire)
+        Toolchain toolchain = root.GetProperty("toolchain").Deserialize<Toolchain>(Wire)
             ?? throw new InvalidDataException("Capture binding request toolchain is missing.");
-        var sourceIdentity = root.GetProperty("sourceIdentity").Deserialize<SourceIdentity>(Wire)
+        SourceIdentity sourceIdentity = root.GetProperty("sourceIdentity").Deserialize<SourceIdentity>(Wire)
             ?? throw new InvalidDataException("Capture binding request source identity is missing.");
         if (toolchain.SdkVersion != expected.SdkVersion || !Identity(toolchain.LanguageVersion, 64) ||
             !Identity(toolchain.RoslynVersion, 64) || !Identity(toolchain.BackendId, 64) ||
@@ -142,8 +142,8 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
 
         // Match HB snapshot and Core's independent check without serializing an
         // additional potentially large byte array. Default typed properties are PascalCase.
-        using var sha = SHA256.Create();
-        using var sink = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write);
+        using SHA256 sha = SHA256.Create();
+        using CryptoStream sink = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write);
         JsonSerializer.Serialize(sink, new
         {
             domain = SnapshotDomain, schema, profile, configuration = expected.Configuration,
@@ -157,7 +157,7 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
 
     private static ReadOnlyMemory<byte> ExtractScalar(ReadOnlyMemory<byte> bytes, string pin)
     {
-        var parts = CSharpHlsTransitionEnvelopeBytes.Read(bytes);
+        (ReadOnlyMemory<byte> Scalar, ReadOnlyMemory<byte> Contract, string ScalarSha256) parts = CSharpHlsTransitionEnvelopeBytes.Read(bytes);
         if (parts.ScalarSha256 != pin)
             throw new InvalidDataException("Explicit transition scalar pin differs from capture receipt.");
         return parts.Scalar;

@@ -17,16 +17,16 @@ internal static class CSharpHlsElasticStore
         if (entry.Bytes.Length is < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes ||
             Convert.ToHexStringLower(SHA256.HashData(entry.Bytes.Span)) != entry.Sha256)
             throw new InvalidDataException("Elastic checkpoint address mismatch.");
-        using var outer = JsonDocument.Parse(entry.Bytes, Strict);
-        var root = outer.RootElement;
+        using JsonDocument outer = JsonDocument.Parse(entry.Bytes, Strict);
+        JsonElement root = outer.RootElement;
         if (!root.GetProperty("Schema").ValueEquals("circuitweave.compiler-stage-manifest/v1") ||
             root.GetProperty("Graph").GetProperty("Keys").GetArrayLength() != 7)
             throw new InvalidDataException("Expected a Core Elastic stage manifest.");
-        var payload = root.GetProperty("Payload").GetBytesFromBase64();
+        byte[] payload = root.GetProperty("Payload").GetBytesFromBase64();
         token.ThrowIfCancellationRequested();
         if (!root.GetProperty("PayloadSha256").ValueEquals(Convert.ToHexStringLower(SHA256.HashData(payload))))
             throw new InvalidDataException("Elastic payload digest mismatch.");
-        using var inner = JsonDocument.Parse(payload, Strict);
+        using JsonDocument inner = JsonDocument.Parse(payload, Strict);
         if (!inner.RootElement.GetProperty("Schema").ValueEquals("circuitweave.elastic-checkpoint/v1") ||
             inner.RootElement.GetProperty("CoreCheckpointSha256").GetString() is not { Length: 64 } pin ||
             !pin.All(char.IsAsciiHexDigitLower) || pin == entry.Sha256)
@@ -42,8 +42,8 @@ internal static class CSharpHlsElasticStore
         token.ThrowIfCancellationRequested();
         if (result.Elastic is not { RtlParent: { } rtlParent } elastic)
             throw new InvalidDataException("Missing retained Elastic result or RTL parent.");
-        using var envelope = OpenPayload(checkpoint);
-        using var parentPayload = OpenPayload(parent);
+        using JsonDocument envelope = OpenPayload(checkpoint);
+        using JsonDocument parentPayload = OpenPayload(parent);
         JsonElement saved = envelope.RootElement;
         JsonElement core = parentPayload.RootElement;
         if (!saved.GetProperty("Schema").ValueEquals("circuitweave.elastic-checkpoint/v1") ||
@@ -65,22 +65,22 @@ internal static class CSharpHlsElasticStore
         else
         {
             // Replay emits a new invocation but preserves the rest of the handshake.
-            using var retained = JsonDocument.Parse(retainedSidecar, Strict);
-            using var reported = JsonDocument.Parse(elastic.Handshake, Strict);
+            using JsonDocument retained = JsonDocument.Parse(retainedSidecar, Strict);
+            using JsonDocument reported = JsonDocument.Parse(elastic.Handshake, Strict);
             JsonElement prior = retained.RootElement;
             JsonElement current = reported.RootElement;
             Guid original = prior.GetProperty("invocation").GetGuid();
             if (original == Guid.Empty || original == result.Invocation ||
                 prior.EnumerateObject().Count() != current.EnumerateObject().Count() ||
                 prior.EnumerateObject().Any(field => field.Name != "invocation" &&
-                    (!current.TryGetProperty(field.Name, out var value) || !JsonElement.DeepEquals(field.Value, value))))
+                    (!current.TryGetProperty(field.Name, out JsonElement value) || !JsonElement.DeepEquals(field.Value, value))))
                 throw new InvalidDataException("Elastic replay changed the retained handshake or invocation.");
         }
         token.ThrowIfCancellationRequested();
 
         static JsonDocument OpenPayload(ReadOnlyMemory<byte> manifest)
         {
-            using var document = JsonDocument.Parse(manifest, Strict);
+            using JsonDocument document = JsonDocument.Parse(manifest, Strict);
             return JsonDocument.Parse(document.RootElement.GetProperty("Payload").GetBytesFromBase64(), Strict);
         }
         static string Hash(JsonElement artifact) => Convert.ToHexStringLower(SHA256.HashData(artifact.GetBytesFromBase64()));
@@ -92,8 +92,8 @@ internal static class CSharpHlsElasticStore
         token.ThrowIfCancellationRequested();
         if (pin is not { Length: 64 } || !pin.All(char.IsAsciiHexDigitLower))
             throw new InvalidDataException("Invalid Core stage address.");
-        using var tree = StudioSecureFileTree.Open(stageStoreRoot);
-        await using var file = tree.OpenRegularRead(pin + ".cw-stage");
+        using StudioSecureFileTree tree = StudioSecureFileTree.Open(stageStoreRoot);
+        await using FileStream file = tree.OpenRegularRead(pin + ".cw-stage");
         long length = file.Length;
         if (length is < 1 or > CSharpHlsProducerHost.MaximumStageCheckpointBytes)
             throw new InvalidDataException("Core stage entry exceeds its byte budget.");
@@ -102,9 +102,9 @@ internal static class CSharpHlsElasticStore
         if (file.ReadByte() != -1 || Convert.ToHexStringLower(SHA256.HashData(bytes)) != pin)
             throw new InvalidDataException("Core stage entry differs from its address.");
         token.ThrowIfCancellationRequested();
-        using var doc = JsonDocument.Parse(bytes, Strict);
-        var root = doc.RootElement;
-        var keys = root.GetProperty("Graph").GetProperty("Keys");
+        using JsonDocument doc = JsonDocument.Parse(bytes, Strict);
+        JsonElement root = doc.RootElement;
+        JsonElement keys = root.GetProperty("Graph").GetProperty("Keys");
         if (!root.GetProperty("Schema").ValueEquals("circuitweave.compiler-stage-manifest/v1") ||
             keys.GetArrayLength() != expected.Count ||
             !root.GetProperty("PayloadSha256").ValueEquals(Convert.ToHexStringLower(
@@ -112,7 +112,7 @@ internal static class CSharpHlsElasticStore
             throw new InvalidDataException("Stage envelope differs from the Core result.");
         for (int i = 0; i < expected.Count; i++)
         {
-            var key = keys[i];
+            JsonElement key = keys[i];
             if (key.GetProperty("Step").GetInt32() != (expected[i].Stage == "Elastic" ? 7 : i) ||
                 !key.GetProperty("Digest").ValueEquals(expected[i].Sha256) ||
                 !key.GetProperty("Dependencies").EnumerateArray().Select(d => d.GetString()).SequenceEqual(expected[i].Dependencies))

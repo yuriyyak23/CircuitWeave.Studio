@@ -63,8 +63,8 @@ public static class Intel8080DraftReceiptValidator
         JsonElement[] declared = d.GetProperty("Files").EnumerateArray().ToArray();
         JsonElement[] observed = r.GetProperty("inputs").EnumerateArray().ToArray();
         if (declared.Length != 7 || observed.Length != 7) throw new InvalidDataException("Draft input count differs.");
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string[] requiredSources = ["Bus.cs", "Cpu.cs", "Flags.cs", "Memory.cs", "Ops.cs", "Registers.cs", "Utils.cs"];
         foreach (JsonElement file in declared)
         {

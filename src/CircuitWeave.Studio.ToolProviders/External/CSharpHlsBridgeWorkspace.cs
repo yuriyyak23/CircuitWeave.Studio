@@ -25,7 +25,7 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
     public static byte[] EncodeSelection(ScalarResumeRequest request, CancellationToken token)
     {
         byte[] schedule = ValidateSelection(request, token);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.scalar-resume-input/v1",
             request.RequestSha256, request.SemanticStageSha256, request.BirStageSha256,
@@ -64,19 +64,19 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
             throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Schedule bytes changed or differ from the approved pin.");
         try
         {
-            using var document = JsonDocument.Parse(approvedBytes, new JsonDocumentOptions
+            using JsonDocument document = JsonDocument.Parse(approvedBytes, new JsonDocumentOptions
                 { MaxDepth = 12, AllowDuplicateProperties = false });
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schema", out var schema) ||
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schema", out JsonElement schema) ||
                 schema.ValueKind != JsonValueKind.String ||
                 schema.GetString() is not ("circuitweave.schedule-constraints/v1" or "circuitweave.retained-schedule/v1"))
                 throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Expected a supported fixed schedule schema.");
-            if (!root.TryGetProperty("requestSha256", out var pin) || pin.ValueKind != JsonValueKind.String ||
+            if (!root.TryGetProperty("requestSha256", out JsonElement pin) || pin.ValueKind != JsonValueKind.String ||
                 !pin.ValueEquals(request.RequestSha256))
                 throw new BridgeRetentionException(BridgeRetentionStatus.Untrusted, "Pinned schedule belongs to a different request.");
             if (!HasScheduleRows(root, "timing", 128) || !HasScheduleRows(root, "resources", 32))
                 throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Fixed schedule timing or resource inventory is missing or exceeds the Core bounds.");
-            bool hasCertificate = root.TryGetProperty("certificate", out var certificate) && certificate.ValueKind == JsonValueKind.Object;
+            bool hasCertificate = root.TryGetProperty("certificate", out JsonElement certificate) && certificate.ValueKind == JsonValueKind.Object;
             if (schema.ValueEquals("circuitweave.retained-schedule/v1") ?
                 !hasCertificate || !HasScheduleRows(certificate, "assignments", 128) :
                 certificate.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
@@ -90,7 +90,7 @@ public sealed record ScalarResumeRoute(ScalarResumeRouteState State, string Reas
         return approvedBytes;
 
         static bool HasScheduleRows(JsonElement owner, string name, int maximum) =>
-            owner.TryGetProperty(name, out var rows) && rows.ValueKind == JsonValueKind.Array &&
+            owner.TryGetProperty(name, out JsonElement rows) && rows.ValueKind == JsonValueKind.Array &&
             rows.GetArrayLength() > 0 && rows.GetArrayLength() <= maximum &&
             rows.EnumerateArray().All(row => row.ValueKind == JsonValueKind.Object);
     }
@@ -183,8 +183,8 @@ public static partial class CSharpHlsProducerHost
             token.ThrowIfCancellationRequested();
             try
             {
-                var session = RequireBridge();
-                using var deployment = session.AcquireDeployment(token);
+                IBridgeVariantSession session = RequireBridge();
+                using IDisposable? deployment = session.AcquireDeployment(token);
                 token.ThrowIfCancellationRequested();
                 return operation(session);
             }
@@ -233,7 +233,7 @@ public static partial class CSharpHlsProducerHost
     {
         get
         {
-            var route = TransitionStageRoute;
+            (ScalarResumeRouteState State, string Reason) route = TransitionStageRoute;
             return $"Blocked · {route.State} · {route.Reason}";
         }
     }
@@ -278,7 +278,7 @@ public static partial class CSharpHlsProducerHost
         if (producer.Distribution != system.Distribution || !OperatingSystem.IsWindows() ||
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64)
             throw new BridgeRetentionException(BridgeRetentionStatus.Incompatible, "Reopen requires the pinned Windows x64 WSL host.");
-        var restored = await WithBridgeAsync(session => session.ReopenApproved(token), token).ConfigureAwait(false);
+        (byte[] Bytes, string Capture, string Request) restored = await WithBridgeAsync(session => session.ReopenApproved(token), token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return await PrepareFrozenAsync(producer, system, restored.Bytes, token, null, null, null, null,
             restored.Capture, restored.Request, requestedMode).ConfigureAwait(false);
@@ -363,7 +363,7 @@ public static partial class CSharpHlsProducerHost
     public static async Task RetainObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
         CSharpHlsProducerRunPreview approved, CancellationToken token)
     {
-        using var lease = await LeaseObservedProjectAsync(capture, approved, token).ConfigureAwait(false);
+        using ObservedLease lease = await LeaseObservedProjectAsync(capture, approved, token).ConfigureAwait(false);
     }
 
     public static Task<ObservedLease> LeaseObservedProjectAsync(CSharpHlsProjectCaptureRun capture,
@@ -378,7 +378,7 @@ public static partial class CSharpHlsProducerHost
             capture.CaptureBytes.LongLength != capture.HostReceipt.CaptureBytes || capture.CaptureBytes.Length == 0 ||
             capture.CaptureSha256 != capture.HostReceipt.CaptureSha256)
             throw new BridgeRetentionException(BridgeStatus, "No approved graph observations for this capture.");
-        var frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+        CSharpHlsProjectCaptureRun frozen = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
         string request = approved.RequestSha256.ToLowerInvariant();
         return WithBridgeAsync(session => previous is null
             ? session.RetainObserved(frozen, request, token)

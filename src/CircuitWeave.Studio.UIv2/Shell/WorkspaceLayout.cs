@@ -9,6 +9,7 @@ using Windows.UI.Core;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
+using Windows.Foundation;
 
 namespace CircuitWeave.Studio.UIv2.Shell;
 
@@ -32,7 +33,7 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
         double Coordinate(PointerRoutedEventArgs args)
         {
             // Root coordinates are DIPs and stay fixed while the divider moves.
-            var position = args.GetCurrentPoint(null).Position;
+            Point position = args.GetCurrentPoint(null).Position;
             return pane == UiLayoutPane.Output ? position.Y : position.X;
         }
 

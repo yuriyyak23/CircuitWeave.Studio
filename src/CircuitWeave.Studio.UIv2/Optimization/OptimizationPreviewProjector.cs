@@ -105,17 +105,17 @@ public static class OptimizationPreviewProjector
             (session.MlirPreviews?.Count ?? 0) > MaxDecodedPreviews)
             return Refuse("OverBudget: publication inventory or decoded preview count exceeds the review limit.");
 
-        var declared = new Dictionary<string, StudioArtifactReference?>(StringComparer.Ordinal);
-        var inspected = new Dictionary<string, StudioArtifactInspection?>(StringComparer.Ordinal);
-        var mlirIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in session.Project.Artifacts)
+        Dictionary<string, StudioArtifactReference?> declared = new Dictionary<string, StudioArtifactReference?>(StringComparer.Ordinal);
+        Dictionary<string, StudioArtifactInspection?> inspected = new Dictionary<string, StudioArtifactInspection?>(StringComparer.Ordinal);
+        HashSet<string> mlirIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StudioArtifactReference item in session.Project.Artifacts)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(item.Id)) return Refuse("Invalid manifest artifact ID.");
             if (!declared.TryAdd(item.Id, item)) declared[item.Id] = null;
             if (item.Kind == StudioArtifactKind.Mlir) mlirIds.Add(item.Id);
         }
-        foreach (var item in session.Artifacts)
+        foreach (StudioArtifactInspection item in session.Artifacts)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(item.Artifact.Id)) return Refuse("Invalid inspection artifact ID.");
@@ -126,18 +126,18 @@ public static class OptimizationPreviewProjector
             return Refuse("OverBudget: MLIR catalog exceeds the review limit; no prefix selected.", mlirIds.Count);
 
         List<OptimizationArtifactCapture> artifacts = [];
-        foreach (var id in mlirIds.OrderBy(x => x, StringComparer.Ordinal))
+        foreach (string? id in mlirIds.OrderBy(x => x, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!declared.TryGetValue(id, out var reference) || reference is null ||
-                !inspected.TryGetValue(id, out var inspection) || inspection is null ||
+            if (!declared.TryGetValue(id, out StudioArtifactReference? reference) || reference is null ||
+                !inspected.TryGetValue(id, out StudioArtifactInspection? inspection) || inspection is null ||
                 reference.Kind != StudioArtifactKind.Mlir || inspection.Artifact != reference)
                 return Refuse("Ambiguous, missing or mismatched MLIR manifest / inspection identity.", mlirIds.Count);
             artifacts.Add(new(id, inspection.AbsolutePath, inspection.ActualSha256,
                 inspection.ActualSize, inspection.HasDeclaredDigest, reference.Sha256, reference.ByteLength));
         }
         List<OptimizationPreviewCapture> previews = [];
-        foreach (var preview in session.MlirPreviews ?? [])
+        foreach (StudioMlirPreview preview in session.MlirPreviews ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!mlirIds.Contains(preview.ArtifactId))

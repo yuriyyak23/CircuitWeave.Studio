@@ -32,24 +32,24 @@ public sealed class PeakRdlDumpInspection
     public async Task<PeakRdlDumpObservation> LoadAsync(string path, CancellationToken token = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        var bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(path, token);
-        var text = Utf8.GetString(bytes);
+        byte[] bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(path, token);
+        string text = Utf8.GetString(bytes);
         if (text.Contains('\0')) throw new InvalidDataException("NUL is not valid in a PeakRDL dump.");
-        var rows = new List<PeakRdlRegisterObservation>();
+        List<PeakRdlRegisterObservation> rows = new List<PeakRdlRegisterObservation>();
         List<PeakRdlFieldObservation>? fields = null;
         string? currentName = null;
         ulong start = 0, end = 0;
-        var fieldCount = 0;
+        int fieldCount = 0;
         void Finish()
         {
             if (currentName is not null) rows.Add(new(currentName, start, end, Array.AsReadOnly(fields!.ToArray())));
         }
-        foreach (var raw in text.Split('\n'))
+        foreach (string raw in text.Split('\n'))
         {
             token.ThrowIfCancellationRequested();
-            var line = raw.TrimEnd('\r');
+            string line = raw.TrimEnd('\r');
             if (line.Length == 0) continue;
-            var match = Register.Match(line);
+            Match match = Register.Match(line);
             if (match.Success)
             {
                 Finish();
@@ -62,34 +62,34 @@ public sealed class PeakRdlDumpInspection
             }
             match = Field.Match(line);
             if (!match.Success || fields is null) throw new InvalidDataException("Unsupported or malformed PeakRDL dump line.");
-            var high = uint.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-            var low = uint.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+            uint high = uint.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+            uint low = uint.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
             if (high < low || ++fieldCount > 16384 || fields.Count >= 256)
                 throw new InvalidDataException("Invalid bit range or field limit exceeded.");
             fields.Add(new(match.Groups[3].Value, high, low));
         }
         Finish();
         if (rows.Count == 0) throw new InvalidDataException("No register rows found.");
-        var duplicatePaths = rows.Count - rows.Select(row => row.Path).Distinct(StringComparer.Ordinal).Count();
-        var overlapCount = 0;
+        int duplicatePaths = rows.Count - rows.Select(row => row.Path).Distinct(StringComparer.Ordinal).Count();
+        int overlapCount = 0;
         ulong furthestEnd = 0;
-        var first = true;
-        foreach (var row in rows.OrderBy(row => row.Start).ThenBy(row => row.End))
+        bool first = true;
+        foreach (PeakRdlRegisterObservation? row in rows.OrderBy(row => row.Start).ThenBy(row => row.End))
         {
             token.ThrowIfCancellationRequested();
             if (!first && row.Start <= furthestEnd) overlapCount++;
             if (first || row.End > furthestEnd) furthestEnd = row.End;
             first = false;
         }
-        var duplicateFieldCount = 0;
-        var overlappingFieldCount = 0;
-        foreach (var row in rows)
+        int duplicateFieldCount = 0;
+        int overlappingFieldCount = 0;
+        foreach (PeakRdlRegisterObservation row in rows)
         {
             token.ThrowIfCancellationRequested();
-            var names = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
             uint furthestFieldHigh = 0;
-            var firstField = true;
-            foreach (var field in row.Fields.OrderBy(field => field.Low).ThenBy(field => field.High))
+            bool firstField = true;
+            foreach (PeakRdlFieldObservation? field in row.Fields.OrderBy(field => field.Low).ThenBy(field => field.High))
             {
                 token.ThrowIfCancellationRequested();
                 if (!names.Add(field.Name)) duplicateFieldCount++;
@@ -98,7 +98,7 @@ public sealed class PeakRdlDumpInspection
                 firstField = false;
             }
         }
-        var observation = new PeakRdlDumpObservation(path, Convert.ToHexString(SHA256.HashData(bytes)), Array.AsReadOnly(rows.ToArray()))
+        PeakRdlDumpObservation observation = new PeakRdlDumpObservation(path, Convert.ToHexString(SHA256.HashData(bytes)), Array.AsReadOnly(rows.ToArray()))
         {
             DuplicatePathCount = duplicatePaths,
             OverlappingRangeCount = overlapCount,
@@ -113,7 +113,7 @@ public sealed class PeakRdlDumpInspection
     {
         ArgumentNullException.ThrowIfNull(observation);
         byte[] expectedDigest = ParseObservationDigest(observation.Sha256);
-        var bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(observation.Path, token);
+        byte[] bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(observation.Path, token);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), expectedDigest))
             throw new InvalidDataException("STALE: PeakRDL dump changed.");
     }

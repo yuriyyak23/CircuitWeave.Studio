@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Security.Cryptography;
+using System.Collections.ObjectModel;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -110,7 +111,7 @@ public static class CSharpHlsRunPolicyCompatibility
         appliedRun = null;
         ArgumentNullException.ThrowIfNull(pins);
         if (bytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes ||
-            !TryReadRequestBoundPair(sessionBytes, resultBytes, pins.Mode, requestPins, out var pair, out _) ||
+            !TryReadRequestBoundPair(sessionBytes, resultBytes, pins.Mode, requestPins, out StudioRunPolicyPair? pair, out _) ||
             pair is null || requestPins.RequestSha256 != pins.RequestSha256 ||
             pair.Session.SnapshotSha256 != pins.SnapshotSha256 || pair.Session.RunId != pins.RunId ||
             pair.Session.ProducerId != pins.ProducerId || pair.Session.SemanticProfile != pins.SemanticProfile ||
@@ -179,7 +180,7 @@ public static class CSharpHlsRunPolicyCompatibility
             pair.Stages.Any(stage => stage.Outcome is not (StudioRunPolicyStageOutcome.Passed or StudioRunPolicyStageOutcome.NotRun)))
             return false;
 
-        var session = pair.Session;
+        StudioCSharpHlsRunPolicySession session = pair.Session;
         byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.csharp-hls-policy-decision/v1",
@@ -363,16 +364,16 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             value.GetProperty(name).GetString() is { Length: 64 } pin && pin.All(char.IsAsciiHexDigitLower)
                 ? pin : throw new InvalidDataException("Invalid policy refusal digest.");
 
-        if (envelope.ValueKind == JsonValueKind.Object && envelope.TryGetProperty("schema", out var v3Schema) &&
+        if (envelope.ValueKind == JsonValueKind.Object && envelope.TryGetProperty("schema", out JsonElement v3Schema) &&
             v3Schema.ValueEquals("circuitweave.csharp-hls-policy-refusal/v3"))
             return ReadV3(envelope, expectedRequest, image, source);
-        if (envelope.ValueKind != JsonValueKind.Object || !envelope.TryGetProperty("schema", out var schema) ||
+        if (envelope.ValueKind != JsonValueKind.Object || !envelope.TryGetProperty("schema", out JsonElement schema) ||
             schema.ValueKind != JsonValueKind.String ||
             schema.GetString() is not ("circuitweave.csharp-hls-policy-refusal/v1" or "circuitweave.csharp-hls-policy-refusal/v2"))
             throw new InvalidDataException("Unsupported policy refusal schema.");
         bool v2 = schema.ValueEquals("circuitweave.csharp-hls-policy-refusal/v2");
         if (v2) Fields(envelope, "schema", "attempt", "sessionSha256", "attemptSha256", "selection", "refusal");
-        var refusal = v2 ? envelope.GetProperty("refusal") : envelope;
+        JsonElement refusal = v2 ? envelope.GetProperty("refusal") : envelope;
         Fields(refusal, "schema", "status", "code", "requestedMode", "effectiveMode", "reasonCode",
             "runId", "requestSha256", "snapshotSha256", "producerId", "semanticProfile", "policySha256",
             "checks", "publication", "verification");
@@ -388,7 +389,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             refusal.GetProperty("semanticProfile").GetString() is not { Length: > 0 and <= 256 } profile ||
             profile != profile.Trim())
             throw new InvalidDataException("Policy refusal differs from the producer or request.");
-        var mode = refusal.GetProperty("requestedMode").GetString() switch
+        StudioCSharpHlsValidationMode mode = refusal.GetProperty("requestedMode").GetString() switch
         {
             "Prototype" => StudioCSharpHlsValidationMode.Prototype,
             "Engineering" => StudioCSharpHlsValidationMode.Engineering,
@@ -398,8 +399,8 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         string reason = PublicationBlocker(mode);
         if (!refusal.GetProperty("reasonCode").ValueEquals(reason))
             throw new InvalidDataException("Unexpected policy refusal reason.");
-        var checks = refusal.GetProperty("checks");
-        var rows = new SortedDictionary<string, string>(StringComparer.Ordinal)
+        JsonElement checks = refusal.GetProperty("checks");
+        SortedDictionary<string, string> rows = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["byte-identity"] = "Integrity", ["compile-inputs"] = "RequiredInput",
             ["hwir-legality"] = "Semantic", ["isolation"] = "Isolation",
@@ -409,9 +410,9 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         if (mode == StudioCSharpHlsValidationMode.Qualification) rows.Add("independent-qualification", "Qualification");
         if (checks.GetArrayLength() != rows.Count) throw new InvalidDataException("Incomplete policy checks.");
         int index = 0;
-        foreach (var (id, category) in rows)
+        foreach ((string? id, string? category) in rows)
         {
-            var row = checks[index++];
+            JsonElement row = checks[index++];
             Fields(row, "id", "reason", "outcome");
             if (!row.GetProperty("id").ValueEquals(id) || !row.GetProperty("reason").ValueEquals(category) ||
                 !row.GetProperty("outcome").ValueEquals(id == "request-sha256" ? "Passed" : "NotRun"))
@@ -420,14 +421,14 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         // v1/v2 carry only the digest. Reconstruct Core's canonical wire
         // representation from validated fields, without evaluating policy.
         RequireDecisionDigest(refusal, rows.Keys.Where(id => id != "request-sha256"), policy);
-        var parsedChecks = Array.AsReadOnly(checks.EnumerateArray().Select(row => new StudioRunPolicyCheck(
+        ReadOnlyCollection<StudioRunPolicyCheck> parsedChecks = Array.AsReadOnly(checks.EnumerateArray().Select(row => new StudioRunPolicyCheck(
             row.GetProperty("id").GetString()!,
             Enum.Parse<StudioRunPolicyReason>(row.GetProperty("reason").GetString()!),
             Enum.Parse<StudioRunPolicyCheckOutcome>(row.GetProperty("outcome").GetString()!))).ToArray());
         if (!v2) return new(mode, reason, request, snapshot, null, null, null) { PolicySha256 = policy, Checks = parsedChecks };
         string session = Digest(envelope, "sessionSha256"), pin = Digest(envelope, "attemptSha256");
         Guid attempt = envelope.GetProperty("attempt").GetGuid();
-        var selection = envelope.GetProperty("selection");
+        JsonElement selection = envelope.GetProperty("selection");
         string[] keys = ["architecture", "unit", "temporalUnit", "operatorBudget", "maximumEdges", "maximumII",
             "resume", "resumeSchedule", "forwarding", "packedState", "prototypeProfile", "prototypeRun",
             "schedule", "format", "terminal"];
@@ -449,7 +450,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
 
     private static void RequireDecisionDigest(JsonElement refusal, IEnumerable<string> required, string expected)
     {
-        var canonical = JsonSerializer.SerializeToUtf8Bytes(new
+        byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.csharp-hls-policy-decision/v1",
             mode = refusal.GetProperty("requestedMode").GetString(),
@@ -511,7 +512,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             policy = Pin(e, "policySha256"), session = Pin(e, "sessionSha256"),
             attemptPin = Pin(e, "attemptSha256"), resultPin = Pin(e, "resultSha256");
         string profile = Text(e, "semanticProfile"), producer = Text(e, "producerId"), run = Text(e, "runId");
-        var mode = Text(e, "requestedMode") switch
+        StudioCSharpHlsValidationMode mode = Text(e, "requestedMode") switch
         {
             "Prototype" => StudioCSharpHlsValidationMode.Prototype,
             "Engineering" => StudioCSharpHlsValidationMode.Engineering,
@@ -529,7 +530,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
                 .Any(key => e.GetProperty(key).ValueKind != JsonValueKind.Null) ||
             e.GetProperty("independentReceipts").GetArrayLength() != 0)
             throw new InvalidDataException("Unsupported policy v3 disposition or identity.");
-        var selection = e.GetProperty("selection");
+        JsonElement selection = e.GetProperty("selection");
         string[] keys = ["architecture", "unit", "temporalUnit", "operatorBudget", "maximumEdges", "maximumII",
             "resume", "resumeSchedule", "forwarding", "packedState", "prototypeProfile", "prototypeRun",
             "schedule", "format", "terminal"];
@@ -547,8 +548,8 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         if (Hash(attemptBytes) != attemptPin) throw new InvalidDataException("Policy attempt digest mismatch.");
         byte[] resultBytes = Decode(e, "canonicalResultBase64");
         if (Hash(resultBytes) != resultPin) throw new InvalidDataException("Policy result digest mismatch.");
-        using var result = JsonDocument.Parse(resultBytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-        var r = result.RootElement;
+        using JsonDocument result = JsonDocument.Parse(resultBytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        JsonElement r = result.RootElement;
         Fields(r, "schema", "attemptSha256", "policySha256", "status", "code", "reasonCode", "requestedMode",
             "effectiveMode", "publication", "verification", "manifestSha256");
         if (Text(r, "schema") != "circuitweave.csharp-hls-policy-result/v1" || Pin(r, "attemptSha256") != attemptPin ||
@@ -560,8 +561,8 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             throw new InvalidDataException("Policy result differs from refusal.");
         byte[] decisionBytes = Decode(e, "canonicalDecisionBase64");
         if (Hash(decisionBytes) != policy) throw new InvalidDataException("Policy decision digest mismatch.");
-        using var decision = JsonDocument.Parse(decisionBytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
-        var d = decision.RootElement;
+        using JsonDocument decision = JsonDocument.Parse(decisionBytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+        JsonElement d = decision.RootElement;
         Fields(d, "schema", "mode", "RunId", "SnapshotSha256", "ProducerId", "SemanticProfile", "required", "checks");
         if (Text(d, "schema") != "circuitweave.csharp-hls-policy-decision/v1" || Text(d, "mode") != mode.ToString() ||
             Text(d, "RunId") != run || Text(d, "SnapshotSha256") != snapshot ||
@@ -573,29 +574,29 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             StudioCSharpHlsValidationMode.Engineering => ["compile-inputs", "byte-identity", "isolation", "root-ownership", "hwir-legality", "engineering-session-lock"],
             _ => ["compile-inputs", "byte-identity", "isolation", "root-ownership", "hwir-legality", "engineering-session-lock", "independent-qualification"]
         };
-        var reportedRequired = d.GetProperty("required").EnumerateArray().Select(x => x.GetString()).ToArray();
+        string?[] reportedRequired = d.GetProperty("required").EnumerateArray().Select(x => x.GetString()).ToArray();
         if (!reportedRequired.SequenceEqual(required.Order(StringComparer.Ordinal)))
             throw new InvalidDataException("Policy required checks differ from the wire contract.");
-        var canonicalChecks = d.GetProperty("checks");
-        var wireChecks = e.GetProperty("checks");
+        JsonElement canonicalChecks = d.GetProperty("checks");
+        JsonElement wireChecks = e.GetProperty("checks");
         if (canonicalChecks.ValueKind != JsonValueKind.Array || wireChecks.ValueKind != JsonValueKind.Array ||
             canonicalChecks.GetArrayLength() > 128 || wireChecks.GetArrayLength() > 128 ||
             canonicalChecks.GetArrayLength() != wireChecks.GetArrayLength())
             throw new InvalidDataException("Policy check arrays differ.");
         for (int i = 0; i < wireChecks.GetArrayLength(); i++)
         {
-            var a = canonicalChecks[i]; var b = wireChecks[i];
+            JsonElement a = canonicalChecks[i]; JsonElement b = wireChecks[i];
             Fields(a, "Id", "reason", "outcome");
             Fields(b, "id", "reason", "outcome");
             if (Text(a, "Id") != Text(b, "id") || Text(a, "reason") != Text(b, "reason") ||
                 Text(a, "outcome") != Text(b, "outcome"))
                 throw new InvalidDataException("Policy check arrays differ.");
         }
-        var checks = e.GetProperty("checks");
+        JsonElement checks = e.GetProperty("checks");
         if (checks.ValueKind != JsonValueKind.Array || checks.GetArrayLength() > 128)
             throw new InvalidDataException("Invalid policy checks.");
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var check in checks.EnumerateArray())
+        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement check in checks.EnumerateArray())
         {
             Fields(check, "id", "reason", "outcome");
             string id = Text(check, "id"), category = Text(check, "reason"), outcome = Text(check, "outcome");
@@ -615,12 +616,12 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
         if (!ids.SetEquals(required.Concat(["request-sha256", "typed-semantics", "process-isolation", "independent-provenance"])))
             throw new InvalidDataException("Unexpected policy refusal check inventory.");
         RequireDecisionDigest(e, required, policy);
-        var stages = e.GetProperty("stageResults");
+        JsonElement stages = e.GetProperty("stageResults");
         string[] stageIds = ["Semantic", "Bir", "Architecture", "Schedule", "Hwir", "Rtl"];
         if (stages.ValueKind != JsonValueKind.Array || stages.GetArrayLength() != stageIds.Length)
             throw new InvalidDataException("Invalid policy stages.");
         int n = 0;
-        foreach (var stage in stages.EnumerateArray())
+        foreach (JsonElement stage in stages.EnumerateArray())
         {
             Fields(stage, "id", "outcome");
             if (Text(stage, "id") != stageIds[n++] || Text(stage, "outcome") != "NotRun")
@@ -632,7 +633,7 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
             StudioCSharpHlsValidationMode.Engineering => ["ExecutionIsolationReceiptUnavailable", "SessionLockUnavailable"],
             _ => ["ExecutionIsolationReceiptUnavailable", "SessionLockUnavailable", "IndependentQualificationEvidenceUnavailable"]
         };
-        var missingElement = e.GetProperty("missingAuthorities");
+        JsonElement missingElement = e.GetProperty("missingAuthorities");
         if (missingElement.ValueKind != JsonValueKind.Array || missingElement.GetArrayLength() != expectedMissing.Length)
             throw new InvalidDataException("Unexpected missing authority count.");
         string[] missing = missingElement.EnumerateArray().Select(x => x.GetString()!).ToArray();

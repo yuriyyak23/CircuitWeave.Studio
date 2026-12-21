@@ -92,7 +92,7 @@ public static class EvidenceMetadataExplorer
 
         try
         {
-            using var document = JsonDocument.Parse(utf8Json, new JsonDocumentOptions
+            using JsonDocument document = JsonDocument.Parse(utf8Json, new JsonDocumentOptions
             {
                 MaxDepth = MaxJsonDepth,
                 AllowTrailingCommas = false,
@@ -100,7 +100,7 @@ public static class EvidenceMetadataExplorer
             });
             cancellationToken.ThrowIfCancellationRequested();
             ValidateTree(document.RootElement, cancellationToken);
-            var root = document.RootElement;
+            JsonElement root = document.RootElement;
             RequireObject(root, "report");
             AllowOnly(root, "schemaVersion", "reportId", "declaredStatus", "createdUtc",
                 "scope", "provenance", "toolchain", "claimedSignature");
@@ -109,7 +109,7 @@ public static class EvidenceMetadataExplorer
                 return Empty(EvidenceDisposition.Blocked, "UnknownSchema",
                     "Unsupported or missing evidence metadata schema.", true);
 
-            var issues = new List<EvidenceAuditDiagnostic>();
+            List<EvidenceAuditDiagnostic> issues = new List<EvidenceAuditDiagnostic>();
             string? reportId = Text(root, "reportId");
             string? claim = Text(root, "declaredStatus");
             DateTimeOffset? created = Date(root, "createdUtc");
@@ -137,7 +137,7 @@ public static class EvidenceMetadataExplorer
                 AllowOnly(provenance.Value, "sourceDigest", "bindingsLockDigest",
                     "hwirDigest", "rtlDigest", "targetDigest", "toolchainDigest", "evidenceDigest");
 
-            var anchors = new Dictionary<string, string?>(StringComparer.Ordinal)
+            Dictionary<string, string?> anchors = new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 ["source"] = context.SourceDigest,
                 ["bindingsLock"] = context.BindingsLockDigest,
@@ -147,8 +147,8 @@ public static class EvidenceMetadataExplorer
                 ["toolchain"] = context.ToolchainDigest,
                 ["evidence"] = context.EvidenceDigest
             };
-            var nodes = new List<EvidenceProvenanceNode>(Chain.Length);
-            foreach (var (id, label, jsonName) in Chain)
+            List<EvidenceProvenanceNode> nodes = new List<EvidenceProvenanceNode>(Chain.Length);
+            foreach ((string? id, string? label, string? jsonName) in Chain)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string? declared = provenance.HasValue ? Text(provenance.Value, jsonName) : null;
@@ -231,8 +231,8 @@ public static class EvidenceMetadataExplorer
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
-        using var buffer = new MemoryStream();
-        var chunk = new byte[8192];
+        using MemoryStream buffer = new MemoryStream();
+        byte[] chunk = new byte[8192];
         try
         {
             while (true)
@@ -260,20 +260,20 @@ public static class EvidenceMetadataExplorer
             Add(issues, "MissingScope", "Exact verification scope is missing.");
             return new(null, null, null, null, Array.Empty<string>(), null, null);
         }
-        var item = value.Value;
+        JsonElement item = value.Value;
         AllowOnly(item, "design", "target", "smtContext", "oracle", "properties", "cycleStart", "cycleEnd");
         string? design = Text(item, "design"), target = Text(item, "target");
         string? smt = Text(item, "smtContext"), oracle = Text(item, "oracle");
         long? start = Integer(item, "cycleStart"), end = Integer(item, "cycleEnd");
-        var properties = new List<string>();
-        if (item.TryGetProperty("properties", out var list) && list.ValueKind != JsonValueKind.Null)
+        List<string> properties = new List<string>();
+        if (item.TryGetProperty("properties", out JsonElement list) && list.ValueKind != JsonValueKind.Null)
         {
             if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > 128)
                 throw new JsonException("Invalid properties");
-            foreach (var element in list.EnumerateArray())
+            foreach (JsonElement element in list.EnumerateArray())
             {
                 if (element.ValueKind != JsonValueKind.String) throw new JsonException("Invalid property");
-                var name = element.GetString()!;
+                string name = element.GetString()!;
                 if (string.IsNullOrWhiteSpace(name) || properties.Contains(name, StringComparer.Ordinal))
                     throw new JsonException("Empty or repeated property");
                 properties.Add(name);
@@ -323,7 +323,7 @@ public static class EvidenceMetadataExplorer
     private static EvidenceInspectionResult Empty(
         EvidenceDisposition disposition, string code, string message, bool blocks)
     {
-        var nodes = Chain.Select(x => new EvidenceProvenanceNode(
+        EvidenceProvenanceNode[] nodes = Chain.Select(x => new EvidenceProvenanceNode(
             x.Id, x.Label, null, null, EvidenceNodeState.Missing)).ToArray();
         return new(disposition, StudioDocumentTrust.Untrusted,
             null, null, null, null, null,
@@ -338,8 +338,8 @@ public static class EvidenceMetadataExplorer
         if (depth > MaxJsonDepth) throw new JsonException("Too deep");
         if (element.ValueKind == JsonValueKind.Object)
         {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in element.EnumerateObject())
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
             {
                 if (property.Name.Length > 128 || !names.Add(property.Name))
                     throw new JsonException("Duplicate or oversized property");
@@ -348,7 +348,7 @@ public static class EvidenceMetadataExplorer
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
-            foreach (var child in element.EnumerateArray()) ValidateTree(child, token, depth + 1);
+            foreach (JsonElement child in element.EnumerateArray()) ValidateTree(child, token, depth + 1);
         }
         else if (element.ValueKind == JsonValueKind.String && element.GetString()!.Length > 4096)
             throw new JsonException("Oversized string");
@@ -356,7 +356,7 @@ public static class EvidenceMetadataExplorer
 
     private static JsonElement? Object(JsonElement element, string name)
     {
-        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        if (!element.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
             return null;
         RequireObject(value, name);
         return value;
@@ -369,14 +369,14 @@ public static class EvidenceMetadataExplorer
 
     private static void AllowOnly(JsonElement value, params string[] allowed)
     {
-        foreach (var property in value.EnumerateObject())
+        foreach (JsonProperty property in value.EnumerateObject())
             if (!allowed.Contains(property.Name, StringComparer.Ordinal))
                 throw new JsonException("Unknown property");
     }
 
     private static string? Text(JsonElement element, string name)
     {
-        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        if (!element.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
             return null;
         if (value.ValueKind != JsonValueKind.String) throw new JsonException("Expected string");
         return value.GetString();
@@ -384,7 +384,7 @@ public static class EvidenceMetadataExplorer
 
     private static long? Integer(JsonElement element, string name)
     {
-        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        if (!element.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
             return null;
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long n))
             throw new JsonException("Expected signed 64-bit integer");
@@ -393,10 +393,10 @@ public static class EvidenceMetadataExplorer
 
     private static DateTimeOffset? Date(JsonElement element, string name)
     {
-        var text = Text(element, name);
+        string? text = Text(element, name);
         if (text is null) return null;
         if (!DateTimeOffset.TryParseExact(text, UtcTimestampFormats, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset parsed))
             throw new JsonException("Expected ISO-8601 UTC timestamp with a trailing Z");
         return parsed;
     }

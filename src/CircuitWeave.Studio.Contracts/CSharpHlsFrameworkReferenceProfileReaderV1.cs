@@ -99,7 +99,7 @@ public static class CSharpHlsFrameworkReferenceProfileReaderV1
             throw new InvalidDataException("frameworkReferenceProfile differs from the pinned NETStandard.Library 2.0.3 closure.");
 
         JsonElement references = RequiredArray(node, "metadataReferences");
-        var rows = new List<(string Path, string Sha256, byte[] Bytes)>();
+        List<(string Path, string Sha256, byte[] Bytes)> rows = new List<(string Path, string Sha256, byte[] Bytes)>();
         long totalBytes = 0;
         foreach (JsonElement reference in references.EnumerateArray())
         {

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace CircuitWeave.Studio.UIv2.Rtl;
 
 /// <summary>Display-only abbreviation of long absolute paths inside lexical comments.
@@ -6,7 +8,7 @@ internal static class RtlCommentPathDisplay
 {
     internal static string CompactComment(string comment)
     {
-        var output = new System.Text.StringBuilder(comment.Length);
+        StringBuilder output = new System.Text.StringBuilder(comment.Length);
         int start = 0;
         while (start < comment.Length)
         {

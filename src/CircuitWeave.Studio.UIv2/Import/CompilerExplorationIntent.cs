@@ -34,7 +34,7 @@ internal abstract record CompilerExplorationIntent
 
         internal static RankedRam ForReview(StudioRamStructuralReportV3 report, string first)
         {
-            var objectives = report.Pareto.Objectives;
+            ImmutableArray<string> objectives = report.Pareto.Objectives;
             if (!objectives.Contains(first, StringComparer.Ordinal))
                 throw new InvalidDataException("Priority is absent from the admitted Core objectives.");
             return new(new(report.RequestedSelections, report.Budget, report.MaximumEnabledEdges,

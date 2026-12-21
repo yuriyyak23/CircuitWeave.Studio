@@ -163,7 +163,7 @@ public static class RtlWorkspaceProjection
         if (stale) return "Stale · prior snapshot retained.";
         if (session.SelectedCSharpHlsRootId is null)
             return "Publication-wide inspection · no explicit Core root selected.";
-        var root = SelectedRoot(session);
+        StudioCSharpHlsRoot? root = SelectedRoot(session);
         if (root is null || root.Status != "CandidateHwirPublished")
             return "Blocked · selected root absent, ambiguous or not published.";
         if (root.RtlStatus is "NotRun" or "Refused")
@@ -179,7 +179,7 @@ public static class RtlWorkspaceProjection
         // file read), using the caller's accepted revision, and compare the
         // complete bounded document, including its identity, size and text.
         // Never use a cached document to assert another root's availability.
-        var expected = From(session, acceptedRevision);
+        IReadOnlyList<RtlArtifactDocument> expected = From(session, acceptedRevision);
         if (expected.Count != 1 || !expected[0].CanDisplay || expected[0] != documents[0])
             return "Unavailable · selected root RTL identity or preview not established.";
         return "CandidateOnly · selected root RTL bytes · " +
@@ -195,10 +195,10 @@ public static class RtlWorkspaceProjection
         if (root is null) return RtlHwirObservation.Unscoped;
         if (string.IsNullOrWhiteSpace(root.HwirArtifactId) || !IsSha256(root.HwirSha256))
             return RtlHwirObservation.Unavailable;
-        var matches = session.Artifacts.Where(item => item.Artifact.Id == root.HwirArtifactId)
+        StudioArtifactInspection[] matches = session.Artifacts.Where(item => item.Artifact.Id == root.HwirArtifactId)
             .Take(2).ToArray();
         if (matches.Length != 1) return RtlHwirObservation.Unavailable;
-        var item = matches[0];
+        StudioArtifactInspection item = matches[0];
         if (item.Artifact.Kind != StudioArtifactKind.HardwareIr ||
             session.Project.Artifacts.Count(a => a.Id == root.HwirArtifactId) != 1 ||
             !session.Project.Artifacts.Contains(item.Artifact) ||
@@ -215,7 +215,7 @@ public static class RtlWorkspaceProjection
         if (string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId) ||
             session.SelectedCSharpHlsRootId.Length > 128)
             return null;
-        var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
+        StudioCSharpHlsRoot[]? roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
             root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
         return roots is { Length: 1 } ? roots[0] : null;
     }

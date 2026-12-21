@@ -334,10 +334,10 @@ public sealed record OptimizationDocumentTabs(
     {
         if (Open.Count > MaxOpen || documents.Count > OptimizationPreviewProjector.MaxArtifacts)
             return Empty;
-        var open = Open.Where(k => Resolve(k, documents, projectId, revision) is not null)
+        OptimizationViewerKey[] open = Open.Where(k => Resolve(k, documents, projectId, revision) is not null)
             .Distinct().ToArray();
-        var active = Active is { } a && open.Contains(a) ? a : null;
-        var peer = active is not null && Comparison is { } c &&
+        OptimizationViewerKey? active = Active is { } a && open.Contains(a) ? a : null;
+        OptimizationViewerKey? peer = active is not null && Comparison is { } c &&
             Comparable(active, c, documents) ? c : null;
         return new(open, active, peer);
     }
@@ -346,7 +346,7 @@ public sealed record OptimizationDocumentTabs(
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
         if (Resolve(key, documents) is null) return this;
-        var reconciled = Reconcile(documents, key.ProjectId, key.AcceptedRevision);
+        OptimizationDocumentTabs reconciled = Reconcile(documents, key.ProjectId, key.AcceptedRevision);
         List<OptimizationViewerKey> open = reconciled.Open.ToList();
         if (!open.Contains(key))
         {
@@ -377,10 +377,10 @@ public sealed record OptimizationDocumentTabs(
     public OptimizationDocumentTabs Close(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
-        var reconciled = Reconcile(documents, key.ProjectId, key.AcceptedRevision);
-        var open = reconciled.Open.Where(k => k != key).ToArray();
-        var active = reconciled.Active == key ? open.LastOrDefault() : reconciled.Active;
-        var peer = active is not null && reconciled.Comparison is { } c &&
+        OptimizationDocumentTabs reconciled = Reconcile(documents, key.ProjectId, key.AcceptedRevision);
+        OptimizationViewerKey[] open = reconciled.Open.Where(k => k != key).ToArray();
+        OptimizationViewerKey? active = reconciled.Active == key ? open.LastOrDefault() : reconciled.Active;
+        OptimizationViewerKey? peer = active is not null && reconciled.Comparison is { } c &&
             c != key && Comparable(active, c, documents) ? c : null;
         return new(open, active, peer);
     }

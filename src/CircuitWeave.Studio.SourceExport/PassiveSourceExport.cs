@@ -8,6 +8,7 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace CircuitWeave.Studio.SourceExport;
 
@@ -113,7 +114,7 @@ public static class PassiveSourceExport
             {
                 token.ThrowIfCancellationRequested();
                 if (++entries > 20000) throw new InvalidDataException("Directory inventory budget exceeded.");
-                var attr = File.GetAttributes(entry);
+                FileAttributes attr = File.GetAttributes(entry);
                 if ((attr & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("Linked inventory entry refused: " + entry);
                 if ((attr & FileAttributes.Directory) != 0)
@@ -154,10 +155,10 @@ public static class PassiveSourceExport
         int total = 0;
         Input Capture(string path)
         {
-            if (inputs.TryGetValue(path, out var existing)) return existing;
+            if (inputs.TryGetValue(path, out Input? existing)) return existing;
             if (!scope.Contains(path)) throw new WorkspaceScopeException(full, path, path, scope.ApprovedRoots);
             if (inputs.Count >= MaxInputs) throw new InvalidDataException("Input budget exceeded.");
-            var input = Read(path, token);
+            Input input = Read(path, token);
             total = checked(total + input.Bytes.Length);
             if (total > MaxTotal) throw new InvalidDataException("Input byte budget exceeded.");
             inputs.Add(path, input);
@@ -172,7 +173,7 @@ public static class PassiveSourceExport
         if (ext == ".csproj") queue.Enqueue(full);
         else if (ext == ".slnx")
         {
-            foreach (var node in Xml(Capture(full)).Descendants().Where(e => e.Name.LocalName == "Project"))
+            foreach (XElement? node in Xml(Capture(full)).Descendants().Where(e => e.Name.LocalName == "Project"))
             {
                 string? path = (string?)node.Attribute("Path");
                 if (path is not null && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
@@ -183,7 +184,7 @@ public static class PassiveSourceExport
         {
             foreach (string line in Decode(Capture(full)).Split('\n'))
             {
-                var m = Regex.Match(line, "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"[^\"]+\"\\s*,\\s*\"([^\"]+\\.csproj)\"",
+                Match m = Regex.Match(line, "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"[^\"]+\"\\s*,\\s*\"([^\"]+\\.csproj)\"",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
                 if (m.Success) queue.Enqueue(Resolve(scope, full, entryDirectory, m.Groups[1].Value));
             }
@@ -197,15 +198,15 @@ public static class PassiveSourceExport
             token.ThrowIfCancellationRequested();
             if (projects.ContainsKey(path)) continue;
             if (projects.Count >= 32) throw new InvalidDataException("Project budget exceeded.");
-            var xml = Xml(Capture(path));
+            XElement xml = Xml(Capture(path));
             if (xml.Name.LocalName != "Project") throw new InvalidDataException("Invalid project XML.");
             string directory = Path.GetDirectoryName(path)!;
             string name = Path.GetFileNameWithoutExtension(path);
-            var assemblyNames = xml.Descendants().Where(e => e.Name.LocalName == "AssemblyName").ToArray();
+            XElement[] assemblyNames = xml.Descendants().Where(e => e.Name.LocalName == "AssemblyName").ToArray();
             if (assemblyNames.Length > 0)
                 diagnostics.Add(Relative(root, path) + ": explicit AssemblyName not evaluated; using provisional project name.");
             if (!names.Add(name)) throw new InvalidDataException("Ambiguous provisional assembly names.");
-            var references = xml.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
+            string[] references = xml.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
                 .Select(e => Resolve(scope, path, directory, (string?)e.Attribute("Include") ??
                     throw new InvalidDataException("Missing ProjectReference Include."))).Distinct(Paths).ToArray();
             foreach (string reference in references) queue.Enqueue(reference);
@@ -213,7 +214,7 @@ public static class PassiveSourceExport
             foreach (string source in SourceFiles(directory, token).Order(StringComparer.Ordinal))
             {
                 Input bytes = Capture(source);
-                var tree = CSharpSyntaxTree.ParseText(Decode(bytes), new CSharpParseOptions(LanguageVersion.Latest),
+                SyntaxTree tree = CSharpSyntaxTree.ParseText(Decode(bytes), new CSharpParseOptions(LanguageVersion.Latest),
                     path: Relative(root, source), cancellationToken: token);
                 trees.Add(tree);
                 syntaxInputs.Add(tree, bytes);
@@ -221,7 +222,7 @@ public static class PassiveSourceExport
             projects.Add(path, new(path, name, references, trees.ToArray()));
         }
         if (projects.Count == 0) throw new InvalidDataException("No C# projects discovered.");
-        var platform = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+        PortableExecutableReference[] platform = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) ||
                 Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
@@ -231,7 +232,7 @@ public static class PassiveSourceExport
         CSharpCompilation Build(string path)
         {
             token.ThrowIfCancellationRequested();
-            if (compilations.TryGetValue(path, out var result)) return result;
+            if (compilations.TryGetValue(path, out CSharpCompilation? result)) return result;
             if (!visiting.Add(path)) throw new InvalidDataException("Project reference cycle.");
             Project project = projects[path];
             result = CSharpCompilation.Create(project.Name, project.Trees,
@@ -243,22 +244,22 @@ public static class PassiveSourceExport
         }
         List<Unit> units = new List<Unit>();
         Dictionary<string, SourceType> types = new Dictionary<string, SourceType>(StringComparer.Ordinal);
-        foreach (var project in projects.Values.OrderBy(p => p.Path, StringComparer.Ordinal))
+        foreach (Project? project in projects.Values.OrderBy(p => p.Path, StringComparer.Ordinal))
         {
-            var compilation = Build(project.Path);
-            foreach (var d in compilation.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error).Take(30))
+            CSharpCompilation compilation = Build(project.Path);
+            foreach (Diagnostic? d in compilation.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error).Take(30))
                 diagnostics.Add(project.Name + ": " + d.Id + " " + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
-            foreach (var tree in project.Trees)
+            foreach (SyntaxTree tree in project.Trees)
             {
-                var model = compilation.GetSemanticModel(tree);
-                var declarations = ImmutableArray.CreateBuilder<Declaration>();
-                foreach (var node in TopTypes((CompilationUnitSyntax)tree.GetRoot(token)))
+                SemanticModel model = compilation.GetSemanticModel(tree);
+                ImmutableArray<Declaration>.Builder declarations = ImmutableArray.CreateBuilder<Declaration>();
+                foreach (MemberDeclarationSyntax node in TopTypes((CompilationUnitSyntax)tree.GetRoot(token)))
                 {
                     if (model.GetDeclaredSymbol(node, token) is not INamedTypeSymbol type)
                         throw new InvalidDataException("Unresolved type declaration.");
                     string id = Id(type);
                     string location = tree.FilePath + ":" + node.SpanStart + "+" + node.Span.Length;
-                    if (types.TryGetValue(id, out var previous))
+                    if (types.TryGetValue(id, out SourceType? previous))
                     {
                         if (type.DeclaringSyntaxReferences.Length < 2)
                             throw new InvalidDataException("Ambiguous type identity: " + id);
@@ -273,10 +274,10 @@ public static class PassiveSourceExport
             }
         }
         HashSet<Dependency> edges = new HashSet<Dependency>();
-        foreach (var unit in units)
+        foreach (Unit unit in units)
         {
-            var model = compilations[unit.Project].GetSemanticModel(unit.Tree);
-            foreach (var declaration in unit.Declarations)
+            SemanticModel model = compilations[unit.Project].GetSemanticModel(unit.Tree);
+            foreach (Declaration declaration in unit.Declarations)
             {
                 void AddType(ITypeSymbol? type)
                 {
@@ -285,13 +286,13 @@ public static class PassiveSourceExport
                     if (type is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error) return;
                     string id = Id(named);
                     if (id != declaration.Id && types.ContainsKey(id)) edges.Add(new(declaration.Id, id));
-                    foreach (var argument in named.TypeArguments) AddType(argument);
+                    foreach (ITypeSymbol argument in named.TypeArguments) AddType(argument);
                 }
-                foreach (var node in declaration.Node.DescendantNodesAndSelf())
+                foreach (SyntaxNode node in declaration.Node.DescendantNodesAndSelf())
                 {
                     token.ThrowIfCancellationRequested();
                     if (node is not (ExpressionSyntax or AttributeSyntax or ConstructorInitializerSyntax)) continue;
-                    var symbol = model.GetSymbolInfo(node, token).Symbol;
+                    ISymbol? symbol = model.GetSymbolInfo(node, token).Symbol;
                     if (symbol is IAliasSymbol alias) symbol = alias.Target;
                     if (symbol is IMethodSymbol method) symbol = method.ReducedFrom ?? method;
                     AddType(symbol as ITypeSymbol ?? symbol?.ContainingType);
@@ -313,20 +314,20 @@ public static class PassiveSourceExport
             throw new InvalidDataException("Select known source types.");
         HashSet<string> closure = roots.ToHashSet(StringComparer.Ordinal);
         Queue<string> pending = new Queue<string>(roots);
-        var outgoing = snapshot.Edges.ToLookup(e => e.From, StringComparer.Ordinal);
+        ILookup<string, Dependency> outgoing = snapshot.Edges.ToLookup(e => e.From, StringComparer.Ordinal);
         while (pending.TryDequeue(out string? current))
         {
             token.ThrowIfCancellationRequested();
-            foreach (var edge in outgoing[current]) if (closure.Add(edge.To)) pending.Enqueue(edge.To);
+            foreach (Dependency? edge in outgoing[current]) if (closure.Add(edge.To)) pending.Enqueue(edge.To);
         }
         HashSet<string> activeProjects = snapshot.Units.Where(u => u.Declarations.Any(d => closure.Contains(d.Id)))
             .Select(u => u.Project).ToHashSet(Paths);
-        var files = ImmutableArray.CreateBuilder<ExportFile>();
-        var contents = ImmutableArray.CreateBuilder<ImmutableArray<byte>>();
-        foreach (var unit in snapshot.Units.OrderBy(u => u.Tree.FilePath, StringComparer.Ordinal))
+        ImmutableArray<ExportFile>.Builder files = ImmutableArray.CreateBuilder<ExportFile>();
+        ImmutableArray<ImmutableArray<byte>>.Builder contents = ImmutableArray.CreateBuilder<ImmutableArray<byte>>();
+        foreach (Unit? unit in snapshot.Units.OrderBy(u => u.Tree.FilePath, StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            var selected = unit.Declarations.Where(d => closure.Contains(d.Id)).ToArray();
+            Declaration[] selected = unit.Declarations.Where(d => closure.Contains(d.Id)).ToArray();
             CompilationUnitSyntax syntax = (CompilationUnitSyntax)unit.Tree.GetRoot(token);
             bool globalUsings = syntax.Usings.Any(u => u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword));
             if (selected.Length == 0 && (!globalUsings || !activeProjects.Contains(unit.Project))) continue;
@@ -334,14 +335,14 @@ public static class PassiveSourceExport
                     t.IsKind(SyntaxKind.IfDirectiveTrivia) || t.IsKind(SyntaxKind.ElifDirectiveTrivia) ||
                     t.IsKind(SyntaxKind.ElseDirectiveTrivia)))
                 throw new InvalidDataException("Conditional compilation requires a captured Csc profile: " + unit.Tree.FilePath);
-            var remove = unit.Declarations.Where(d => !closure.Contains(d.Id)).Select(d => d.Node).ToArray();
+            MemberDeclarationSyntax[] remove = unit.Declarations.Where(d => !closure.Contains(d.Id)).Select(d => d.Node).ToArray();
             if (syntax.Members.Any(m => m is GlobalStatementSyntax))
                 throw new InvalidDataException("Top-level statements in export source are not supported.");
             ImmutableArray<byte> bytes = unit.Input.Bytes;
             if (remove.Length > 0)
             {
                 if (syntax.ContainsDirectives) throw new InvalidDataException("Mixed-type file with directives cannot be safely extracted: " + unit.Tree.FilePath);
-                var pruned = syntax.RemoveNodes(remove, SyntaxRemoveOptions.KeepExteriorTrivia)
+                CompilationUnitSyntax pruned = syntax.RemoveNodes(remove, SyntaxRemoveOptions.KeepExteriorTrivia)
                     ?? throw new InvalidDataException("Extraction failed.");
                 string text = pruned.ToFullString();
                 if (CSharpSyntaxTree.ParseText(text).GetDiagnostics(token).Any(d => d.Severity == DiagnosticSeverity.Error))
@@ -383,7 +384,7 @@ public static class PassiveSourceExport
         ArgumentNullException.ThrowIfNull(plan);
         static Intel8080DraftPreflight Refuse(string reason) => new(false, reason, null, []);
         string[] names = ["Bus.cs", "Cpu.cs", "Flags.cs", "Memory.cs", "Ops.cs", "Registers.cs", "Utils.cs"];
-        var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["Ops.cs"] = "B8EC21F18890DF180B9C9CBDDB54F6BFF48CBF0F47759156EF04463C1414B44A",
             ["Flags.cs"] = "1074EB1636B4ED44BD55689516AD3CC1B00C7B18F106EF7ACFFF55D33F7239FD",
@@ -391,8 +392,8 @@ public static class PassiveSourceExport
         };
         if (plan.Preview.Files.Length != names.Length || plan.Contents.Length != names.Length)
             return Refuse("Select the seven complete Intel 8080 source files; no files may be omitted or added.");
-        var inputs = new List<Intel8080DraftInput>();
-        foreach (var (file, index) in plan.Preview.Files.Select((file, index) => (file, index)))
+        List<Intel8080DraftInput> inputs = new List<Intel8080DraftInput>();
+        foreach ((ExportFile? file, int index) in plan.Preview.Files.Select((file, index) => (file, index)))
         {
             string name = Path.GetFileName(file.Source.Replace('/', Path.DirectorySeparatorChar));
             if (!names.Contains(name, StringComparer.OrdinalIgnoreCase) ||
@@ -418,7 +419,7 @@ public static class PassiveSourceExport
         Intel8080DraftPreflight check = InspectIntel8080Add(plan);
         if (!check.Eligible) throw new InvalidDataException(check.Reason);
         if (projection.Length is < 1 or > 1024 * 1024) throw new InvalidDataException("Bridge projection exceeds its input bound.");
-        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        Dictionary<string, byte[]> result = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
             ["draft/export-manifest.json"] = Manifest(plan), ["add-behavior-projection.json"] = projection.ToArray()
         };
@@ -466,7 +467,7 @@ public static class PassiveSourceExport
         void CheckDestination() => ValidateDestination(plan.Snapshot.Scope, parent, acceptedProjectPath);
         void VerifyInputs()
         {
-            foreach (var input in plan.Snapshot.Inputs)
+            foreach (Input input in plan.Snapshot.Inputs)
             {
                 token.ThrowIfCancellationRequested();
                 string digest;
@@ -499,7 +500,7 @@ public static class PassiveSourceExport
             }
             for (int i = 0; i < plan.Preview.Files.Length; i++)
             {
-                var file = plan.Preview.Files[i];
+                ExportFile file = plan.Preview.Files[i];
                 Write(file.Target, plan.Contents[i].AsSpan());
                 if (Read(Path.Combine(stage, file.Target), token).Digest != file.ExportSha256)
                     throw new IOException("Output verification failed.");
@@ -514,13 +515,13 @@ public static class PassiveSourceExport
                 path = Path.Combine(final, file.Target), sha256 = file.ExportSha256.ToLowerInvariant(),
                 length = file.Bytes, bytes = plan.Contents[index].ToArray(), file.Project
             }).ToArray();
-            var symbols = new List<object>();
+            List<object> symbols = new List<object>();
             foreach (var file in files)
             {
                 token.ThrowIfCancellationRequested();
                 string text = Utf8.GetString(file.bytes).TrimStart('\uFEFF');
-                var tree = CSharpSyntaxTree.ParseText(text, cancellationToken: token);
-                foreach (var declaration in TopTypes((CompilationUnitSyntax)tree.GetRoot(token)))
+                SyntaxTree tree = CSharpSyntaxTree.ParseText(text, cancellationToken: token);
+                foreach (MemberDeclarationSyntax declaration in TopTypes((CompilationUnitSyntax)tree.GetRoot(token)))
                 {
                     string? name = declaration switch
                     {
@@ -532,7 +533,7 @@ public static class PassiveSourceExport
                     string ns = string.Join(".", declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
                         .Reverse().Select(n => n.Name.ToString()));
                     string symbol = "global::" + (ns.Length == 0 ? "" : ns + ".") + name;
-                    var pos = declaration.GetLocation().GetLineSpan().StartLinePosition;
+                    LinePosition pos = declaration.GetLocation().GetLineSpan().StartLinePosition;
                     symbols.Add(new { symbol, assembly = Path.GetFileNameWithoutExtension(file.Project),
                         kind = declaration.Kind().ToString(), declarations = new[] { new {
                             location = new { file = file.path, startLine = pos.Line + 1, startColumn = pos.Character + 1 },

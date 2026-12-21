@@ -21,7 +21,7 @@ internal static class SavedScheduledVariants
         token.ThrowIfCancellationRequested();
 
         List<StudioSavedScheduledVariant> entries = [];
-        var currentDesigns = CurrentDesigns(current);
+        IReadOnlyList<StudioCompiledDesign> currentDesigns = CurrentDesigns(current);
         if (currentDesigns.Count == 0) return [];
         foreach (StudioCompiledDesign design in currentDesigns)
             entries.Add(new(current.ProjectPath, design, true));

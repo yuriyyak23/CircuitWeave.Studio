@@ -10,10 +10,10 @@ public static class CSharpHlsProjectReuseRefusalReader
     public static CSharpHlsProjectReuseRefusal Read(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 65536) throw new InvalidDataException("Invalid reuse response size.");
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
-        var root = doc.RootElement;
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
+        JsonElement root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid reuse response.");
-        var fields = root.EnumerateObject().Select(p => p.Name).ToArray();
+        string[] fields = root.EnumerateObject().Select(p => p.Name).ToArray();
         string[] required = ["schema", "status", "code", "reasonCode", "hasFreshCscEvidence", "publication", "verification"];
         if (fields.Length != required.Length || !fields.ToHashSet(StringComparer.Ordinal).SetEquals(required) ||
             root.GetProperty("schema").GetString() != "circuitweave.project-reuse-refusal/v1" ||

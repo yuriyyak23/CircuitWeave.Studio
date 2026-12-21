@@ -58,7 +58,7 @@ internal static class CSharpHlsScalarMappingV3
         Require(sha256.Length == 64 && sha256.All(char.IsAsciiHexDigitLower) &&
             Hash(Encoding.UTF8.GetBytes(composition.GetRawText())) == sha256 &&
             Hash(Encoding.UTF8.GetBytes(canonicalHwir.GetRawText())) == hwirSha256);
-        var observed = ReadV4(composition, sha256, request, snapshot, bir,
+        FixedMappingObservation? observed = ReadV4(composition, sha256, request, snapshot, bir,
             new[] { "", "", architectureStageSha256, scheduleStageSha256 }, approvedRoots);
         Require(observed is not null && observed.ReportedHwirSha256 == hwirSha256 &&
             observed.ReportedInstancePathId is not null);
@@ -66,22 +66,22 @@ internal static class CSharpHlsScalarMappingV3
         Require(canonicalHwir.GetProperty("domain").ValueEquals("CircuitWeave/HWIR/canonical/v1") &&
             canonicalHwir.GetProperty("schemaVersion").ValueEquals("hwir/v0.1"));
         string? top = canonicalHwir.GetProperty("topModule").GetString();
-        var modules = canonicalHwir.GetProperty("modules");
+        JsonElement modules = canonicalHwir.GetProperty("modules");
         Require(!string.IsNullOrWhiteSpace(top) && modules.GetArrayLength() == 1);
-        var module = modules[0];
+        JsonElement module = modules[0];
         Require(module.GetProperty("id").ValueEquals(top!) && module.GetProperty("instances").GetArrayLength() == 0);
-        var nodes = module.GetProperty("nodes").EnumerateArray().ToDictionary(
+        Dictionary<string, JsonElement> nodes = module.GetProperty("nodes").EnumerateArray().ToDictionary(
             n => n.GetProperty("id").GetString()!, StringComparer.Ordinal);
-        foreach (var row in observed!.Rows)
-            Require(row.PhysicalNodeId is { } id && nodes.TryGetValue(id, out var node) &&
+        foreach (FixedMappingRow row in observed!.Rows)
+            Require(row.PhysicalNodeId is { } id && nodes.TryGetValue(id, out JsonElement node) &&
                 node.GetProperty("kind").GetString() is "op" or "mux" or "romRead");
-        var ports = module.GetProperty("ports").EnumerateArray().ToDictionary(
+        Dictionary<string, JsonElement> ports = module.GetProperty("ports").EnumerateArray().ToDictionary(
             p => p.GetProperty("name").GetString()!, StringComparer.Ordinal);
-        foreach (var output in observed.RootOutputs)
-            Require(ports.TryGetValue(output.Port, out var port) && port.GetProperty("direction").ValueEquals("Output") &&
-                nodes.TryGetValue(output.Driver, out var driver) && driver.GetProperty("kind").ValueEquals("drive") &&
+        foreach (FixedMappingRootOutput output in observed.RootOutputs)
+            Require(ports.TryGetValue(output.Port, out JsonElement port) && port.GetProperty("direction").ValueEquals("Output") &&
+                nodes.TryGetValue(output.Driver, out JsonElement driver) && driver.GetProperty("kind").ValueEquals("drive") &&
                 driver.GetProperty("outputPort").ValueEquals(output.Port) && driver.GetProperty("value").ValueEquals(output.Signal) &&
-                nodes.TryGetValue(output.Signal, out var register) && register.GetProperty("kind").ValueEquals("register"));
+                nodes.TryGetValue(output.Signal, out JsonElement register) && register.GetProperty("kind").ValueEquals("register"));
         string pathId = "instance-path:" + Hash(JsonSerializer.SerializeToUtf8Bytes(new[] { top }));
         Require(pathId == observed.ReportedInstancePathId);
         return observed with { MaterializedInstancePathId = pathId, MaterializedHwirSha256 = hwirSha256 };
@@ -118,13 +118,13 @@ internal static class CSharpHlsScalarMappingV3
         }
         static string Text(JsonElement row, string name)
         {
-            var value = row.GetProperty(name).GetString();
+            string? value = row.GetProperty(name).GetString();
             return value is { Length: > 0 and <= 256 } && value.Trim() == value && !value.Any(char.IsControl)
                 ? value : throw new InvalidDataException("Invalid fixed mapping field " + name);
         }
         static string Pin(JsonElement row, string name)
         {
-            var value = Text(row, name);
+            string value = Text(row, name);
             Require(value.Length == 64 && value.All(char.IsAsciiHexDigitLower));
             return value;
         }
@@ -141,8 +141,8 @@ internal static class CSharpHlsScalarMappingV3
         string? hwirPin = null, pathPin = null;
         if (v4)
         {
-            var hwir = composition.GetProperty("hwirSha256");
-            var path = composition.GetProperty("instancePathId");
+            JsonElement hwir = composition.GetProperty("hwirSha256");
+            JsonElement path = composition.GetProperty("instancePathId");
             Require((hwir.ValueKind == JsonValueKind.Null) == (path.ValueKind == JsonValueKind.Null));
             if (hwir.ValueKind != JsonValueKind.Null)
             {
@@ -156,84 +156,84 @@ internal static class CSharpHlsScalarMappingV3
         Require(Text(composition, "scope") == "StandaloneScalarRoots" &&
             Pin(composition, "requestSha256") == request && Pin(composition, "snapshotSha256") == snapshot &&
             Pin(composition, "birSha256") == bir);
-        var certificate = composition.GetProperty("certificate");
+        JsonElement certificate = composition.GetProperty("certificate");
         Fields(certificate, "problemDigest", "assignments");
         string certificatePin = Pin(composition, "certificateSha256");
         Require(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(certificate.GetRawText()))) == certificatePin);
-        var bindings = composition.GetProperty("bindings");
+        JsonElement bindings = composition.GetProperty("bindings");
         Fields(bindings, "architectureStageSha256", "scheduleStageSha256", "problemDigest", "latencyEnabledEdges",
             "initiationIntervalEnabledEdges", "clock", "reset", "enable", "dedicatedForwarding", "operations",
             "dependencies", "forwarding", "outputValues");
         Require(keys.Count >= 4 && Pin(bindings, "architectureStageSha256") == keys[2] &&
             Pin(bindings, "scheduleStageSha256") == keys[3] &&
             Pin(certificate, "problemDigest") == Pin(bindings, "problemDigest"));
-        var operations = bindings.GetProperty("operations").EnumerateArray()
+        Dictionary<string, JsonElement> operations = bindings.GetProperty("operations").EnumerateArray()
             .ToDictionary(op => Text(op, "operationId"), StringComparer.Ordinal);
-        var assignments = certificate.GetProperty("assignments").EnumerateArray()
+        Dictionary<string, JsonElement> assignments = certificate.GetProperty("assignments").EnumerateArray()
             .ToDictionary(a => Text(a, "operationId"), StringComparer.Ordinal);
         Require(assignments.Count == operations.Count);
-        var roots = composition.GetProperty("roots");
-        var mappings = composition.GetProperty("mappings");
+        JsonElement roots = composition.GetProperty("roots");
+        JsonElement mappings = composition.GetProperty("mappings");
         Require(roots.GetArrayLength() is >= 1 and <= 16 &&
             (approvedRoots is null || roots.GetArrayLength() == approvedRoots.Count) &&
             mappings.GetArrayLength() == roots.EnumerateArray().Sum(root => root.GetProperty("operations").GetArrayLength()));
-        var seenRoots = new HashSet<string>(StringComparer.Ordinal);
-        var seenPorts = new HashSet<string>(StringComparer.Ordinal);
-        var seenDrivers = new HashSet<string>(StringComparer.Ordinal);
-        var outputValues = bindings.GetProperty("outputValues");
+        HashSet<string> seenRoots = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenPorts = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenDrivers = new HashSet<string>(StringComparer.Ordinal);
+        JsonElement outputValues = bindings.GetProperty("outputValues");
         Require(outputValues.GetArrayLength() == roots.GetArrayLength());
         int pipelineLatency = bindings.GetProperty("latencyEnabledEdges").GetInt32();
         Require(pipelineLatency is >= 1 and <= 64);
-        var forwarding = bindings.GetProperty("forwarding").EnumerateArray()
+        Dictionary<string, JsonElement> forwarding = bindings.GetProperty("forwarding").EnumerateArray()
             .ToDictionary(r => Text(r, "id"), StringComparer.Ordinal);
-        var seenNodes = new HashSet<(string, string)>();
-        var seenOperations = new HashSet<string>(StringComparer.Ordinal);
-        var arms = new Dictionary<string, (string Selector, bool Side, string Result)>(StringComparer.Ordinal);
-        foreach (var unit in composition.GetProperty("conditionalUnits").EnumerateArray())
+        HashSet<(string, string)> seenNodes = new HashSet<(string, string)>();
+        HashSet<string> seenOperations = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, (string Selector, bool Side, string Result)> arms = new Dictionary<string, (string Selector, bool Side, string Result)>(StringComparer.Ordinal);
+        foreach (JsonElement unit in composition.GetProperty("conditionalUnits").EnumerateArray())
         {
             string selector = Text(unit, "selectorValue"), result = Text(unit, "resultValue");
             Require(arms.TryAdd(Text(unit, "trueValue"), (selector, true, result)) &&
                 arms.TryAdd(Text(unit, "falseValue"), (selector, false, result)));
         }
-        var rows = new List<FixedMappingRow>();
-        var rootOutputs = new List<FixedMappingRootOutput>();
+        List<FixedMappingRow> rows = new List<FixedMappingRow>();
+        List<FixedMappingRootOutput> rootOutputs = new List<FixedMappingRootOutput>();
         int rootIndex = 0;
-        foreach (var root in roots.EnumerateArray())
+        foreach (JsonElement root in roots.EnumerateArray())
         {
-            var rootInterface = root.GetProperty("interface");
+            JsonElement rootInterface = root.GetProperty("interface");
             string rootId = Text(rootInterface, "rootId");
             string port = Text(rootInterface.GetProperty("output"), "name");
             string driver = Text(root, "outputDriver"), signal = Text(root, "outputSignal");
             // FixedPipelinePlan forwards every output to the common commit edge.
             // Shared forwarding can legitimately give several roots the same signal.
             Require(seenPorts.Add(port) && seenDrivers.Add(driver) &&
-                signal == outputValues[rootIndex].GetString() && forwarding.TryGetValue(signal, out var outputRegister) &&
+                signal == outputValues[rootIndex].GetString() && forwarding.TryGetValue(signal, out JsonElement outputRegister) &&
                 outputRegister.GetProperty("boundary").GetInt32() == pipelineLatency - 1);
             rootOutputs.Add(new(port, driver, signal));
             FixedMappingSourcePin? expected = approvedRoots?[rootIndex];
             Require((expected is null || rootId == expected.RootId) && seenRoots.Add(rootId));
             string scope = roots.GetArrayLength() == 1 ? "" : FormattableString.Invariant($"res{rootIndex}_");
             rootIndex++;
-            foreach (var op in root.GetProperty("operations").EnumerateArray())
+            foreach (JsonElement op in root.GetProperty("operations").EnumerateArray())
             {
                 Require(rows.Count < mappings.GetArrayLength());
                 string scheduled = Text(op, "scheduledOperationId"), source = Text(op, "sourceOperationId");
                 seenOperations.Add(scheduled);
                 Require(seenNodes.Add((rootId, source)));
-                var bound = operations[scheduled];
-                var assignment = assignments[scheduled];
-                var unit = bound.GetProperty("unit");
-                var issue = bound.GetProperty("issue");
+                JsonElement bound = operations[scheduled];
+                JsonElement assignment = assignments[scheduled];
+                JsonElement unit = bound.GetProperty("unit");
+                JsonElement issue = bound.GetProperty("issue");
                 string sourceValue = scope + Text(op, "sourceValueId");
-                var selector = op.GetProperty("selector");
-                var selectedWhen = op.GetProperty("selectedWhen");
-                if (arms.Remove(sourceValue, out var arm))
+                JsonElement selector = op.GetProperty("selector");
+                JsonElement selectedWhen = op.GetProperty("selectedWhen");
+                if (arms.Remove(sourceValue, out (string Selector, bool Side, string Result) arm))
                     Require(selector.ValueKind == JsonValueKind.String && Text(op, "selector") == arm.Selector &&
                         selectedWhen.GetBoolean() == arm.Side && Text(bound, "logicalValue") == arm.Result);
                 else
                     Require(selector.ValueKind == JsonValueKind.Null && selectedWhen.ValueKind == JsonValueKind.Null &&
                         Text(bound, "logicalValue") == sourceValue);
-                var mapping = mappings[rows.Count];
+                JsonElement mapping = mappings[rows.Count];
                 string[] rowFields = ["instancePathId", "logicalNodeId", "sourceOrigin", "physicalResourceId", "portId",
                     "backingId", "memoryVersionId", "selectionId", "timingUnit", "startCycle", "latencyCycles",
                     "occupancyCycles", "issueIntervalCycles"];
@@ -244,7 +244,7 @@ internal static class CSharpHlsScalarMappingV3
                     : Text(mapping, "instancePathId") == rootId) && Text(mapping, "selectionId") == rootId &&
                     Text(mapping, "logicalNodeId") == source && physicalNode == Text(op, "physicalNode") &&
                     Text(issue, "operationId") == scheduled && JsonElement.DeepEquals(issue, assignment));
-                var origin = mapping.GetProperty("sourceOrigin");
+                JsonElement origin = mapping.GetProperty("sourceOrigin");
                 Fields(origin, "fileId", "spanStart", "spanLength", "sourceSha256");
                 string file = Text(origin, "fileId"), sourcePin = Pin(origin, "sourceSha256");
                 int span = origin.GetProperty("spanStart").GetInt32(), length = origin.GetProperty("spanLength").GetInt32();
@@ -284,19 +284,19 @@ internal static class CSharpHlsScalarMappingV3
         {
             // A shared physical node must have one direct, independently issued representative.
             // Every alias must agree with that representative's actual timing and certified class.
-            var all = bindings.GetProperty("operations").EnumerateArray().ToArray();
-            var byLogical = all.ToDictionary(op => Text(op, "logicalValue"), StringComparer.Ordinal);
-            var slots = new HashSet<(string Resource, int Instance)>();
-            foreach (var op in all)
+            JsonElement[] all = bindings.GetProperty("operations").EnumerateArray().ToArray();
+            Dictionary<string, JsonElement> byLogical = all.ToDictionary(op => Text(op, "logicalValue"), StringComparer.Ordinal);
+            HashSet<(string Resource, int Instance)> slots = new HashSet<(string Resource, int Instance)>();
+            foreach (JsonElement op in all)
             {
                 string logical = Text(op, "logicalValue"), physical = Text(op, "physicalNode");
-                var issue = op.GetProperty("issue");
-                var unit = op.GetProperty("unit");
-                Require(byLogical.TryGetValue(physical, out var rep) && Text(rep, "physicalNode") == physical);
-                var repIssue = rep.GetProperty("issue");
-                var repUnit = rep.GetProperty("unit");
-                var assignment = assignments[Text(op, "operationId")];
-                var repAssignment = assignments[Text(rep, "operationId")];
+                JsonElement issue = op.GetProperty("issue");
+                JsonElement unit = op.GetProperty("unit");
+                Require(byLogical.TryGetValue(physical, out JsonElement rep) && Text(rep, "physicalNode") == physical);
+                JsonElement repIssue = rep.GetProperty("issue");
+                JsonElement repUnit = rep.GetProperty("unit");
+                JsonElement assignment = assignments[Text(op, "operationId")];
+                JsonElement repAssignment = assignments[Text(rep, "operationId")];
                 int certifiedInstance = assignment.GetProperty("resourceInstance").GetInt32();
                 Require(JsonElement.DeepEquals(unit, repUnit) &&
                     issue.GetProperty("startCycle").GetInt32() == repIssue.GetProperty("startCycle").GetInt32() &&

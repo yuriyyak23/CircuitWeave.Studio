@@ -83,7 +83,7 @@ public static class CSharpHlsBackendFailureReader
             List<string> summary = [];
             foreach (JsonElement item in diagnostics.EnumerateArray())
             {
-                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("Message", out var field) ||
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("Message", out JsonElement field) ||
                     field.ValueKind != JsonValueKind.String || field.GetString() is not { Length: <= 512 } message)
                     return null;
                 summary.Add(message);
@@ -106,9 +106,9 @@ public static class CSharpHlsBackendFailureReader
         if (value.ValueKind != JsonValueKind.Object ||
             !ExactFields(value, new HashSet<string>(["schema", "bir", "architecture", "hwir", "artifactId", "artifactSha256"], StringComparer.Ordinal)) ||
             !Text(value, "schema", 64, out string schema) || schema != PartialSchema ||
-            !ReadStage(value, "bir", "Bir", out var bir) ||
-            !ReadStage(value, "architecture", "Architecture", out var architecture) ||
-            !ReadStage(value, "hwir", "Hwir", out var hwir) ||
+            !ReadStage(value, "bir", "Bir", out StudioCSharpHlsPartialStage? bir) ||
+            !ReadStage(value, "architecture", "Architecture", out StudioCSharpHlsPartialStage? architecture) ||
+            !ReadStage(value, "hwir", "Hwir", out StudioCSharpHlsPartialStage? hwir) ||
             !Text(value, "artifactId", 64, out string artifactId) || artifactId != "transition-design" ||
             !Text(value, "artifactSha256", 64, out string artifactSha) || !Digest(artifactSha)) return false;
         if (Fixed(bir!.CheckpointSha256, architecture!.CheckpointSha256) ||

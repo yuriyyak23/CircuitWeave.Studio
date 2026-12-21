@@ -124,7 +124,7 @@ public sealed record ComparisonInventory(
                 b.AppendLine("Stage artifact observations only; execution NotRun / not assessed by comparison.")
                     .AppendLine("| Stage | Scope | State | Exact artifact count | Single artifact ID | Raw SHA-256 | Bytes |")
                     .AppendLine("| --- | --- | --- | ---: | --- | --- | ---: |");
-                foreach (var row in s.StageObservations)
+                foreach (ComparisonStageObservation row in s.StageObservations)
                     b.AppendLine("| " + Safe(row.Stage) + " | " + Safe(row.Scope) + " | " +
                         Safe(row.State) + " | " + Count(row.ArtifactCount) + " | " +
                         Safe(row.ArtifactId) + " | " + Safe(row.RawSha256) + " | " +
@@ -215,21 +215,21 @@ public static class ComparisonProjection
     private static IReadOnlyList<ComparisonStageObservation> ObserveStages(
         StudioWorkspaceSession session, HwirGraphCapture? graph, CancellationToken token)
     {
-        var declared = new Dictionary<string, StudioArtifactReference?>(StringComparer.Ordinal);
-        var inspected = new Dictionary<string, StudioArtifactInspection?>(StringComparer.Ordinal);
-        foreach (var item in session.Project.Artifacts)
+        Dictionary<string, StudioArtifactReference?> declared = new Dictionary<string, StudioArtifactReference?>(StringComparer.Ordinal);
+        Dictionary<string, StudioArtifactInspection?> inspected = new Dictionary<string, StudioArtifactInspection?>(StringComparer.Ordinal);
+        foreach (StudioArtifactReference item in session.Project.Artifacts)
         {
             token.ThrowIfCancellationRequested();
             if (!declared.TryAdd(item.Id, item)) declared[item.Id] = null;
         }
-        foreach (var item in session.Artifacts)
+        foreach (StudioArtifactInspection item in session.Artifacts)
         {
             token.ThrowIfCancellationRequested();
             if (!inspected.TryAdd(item.Artifact.Id, item)) inspected[item.Artifact.Id] = null;
         }
         StudioArtifactInspection? ExactId(string id) =>
-            declared.TryGetValue(id, out var reference) && reference is not null &&
-            inspected.TryGetValue(id, out var item) && item is not null &&
+            declared.TryGetValue(id, out StudioArtifactReference? reference) && reference is not null &&
+            inspected.TryGetValue(id, out StudioArtifactInspection? item) && item is not null &&
             item.Artifact == reference && Exact(item) ? item : null;
 
         const string publication = "Publication-wide only";
@@ -243,13 +243,13 @@ public static class ComparisonProjection
         {
             // Include declarations without matching inspections as well as inspections
             // without declarations. Neither may be silently dropped from the count.
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var item in session.Project.Artifacts)
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (StudioArtifactReference item in session.Project.Artifacts)
             {
                 token.ThrowIfCancellationRequested();
                 if (kinds.Contains(item.Kind)) ids.Add(item.Id);
             }
-            foreach (var item in session.Artifacts)
+            foreach (StudioArtifactInspection item in session.Artifacts)
             {
                 token.ThrowIfCancellationRequested();
                 if (kinds.Contains(item.Artifact.Kind)) ids.Add(item.Artifact.Id);
@@ -259,7 +259,7 @@ public static class ComparisonProjection
             foreach (string id in ids)
             {
                 token.ThrowIfCancellationRequested();
-                var item = ExactId(id);
+                StudioArtifactInspection? item = ExactId(id);
                 if (item is null || !kinds.Contains(item.Artifact.Kind))
                     return new(stage, publication, "Ambiguous or unpinned artifact", null);
                 single = item;
@@ -270,7 +270,7 @@ public static class ComparisonProjection
         }
 
         string graphScope = explicitRoot ? selected : publication;
-        var hwir = graph is not null && ExactId(graph.ArtifactId) is { } graphItem
+        ComparisonStageObservation hwir = graph is not null && ExactId(graph.ArtifactId) is { } graphItem
             ? Single("HWIR", graphScope, graphItem)
             : new ComparisonStageObservation("HWIR", graphScope, unknown, null);
 
@@ -279,11 +279,11 @@ public static class ComparisonProjection
             rtl = Inventory("RTL", StudioArtifactKind.SystemVerilog);
         else
         {
-            var roots = session.CSharpHlsDesignIndex?.Roots.Where(r =>
+            StudioCSharpHlsRoot[]? roots = session.CSharpHlsDesignIndex?.Roots.Where(r =>
                 r.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
-            var root = roots is { Length: 1 } && graph?.SelectedRootId == session.SelectedCSharpHlsRootId
+            StudioCSharpHlsRoot? root = roots is { Length: 1 } && graph?.SelectedRootId == session.SelectedCSharpHlsRootId
                 ? roots[0] : null;
-            var item = root?.RtlArtifactId is { } id ? ExactId(id) : null;
+            StudioArtifactInspection? item = root?.RtlArtifactId is { } id ? ExactId(id) : null;
             rtl = root?.RtlStatus == "CandidateOnly" && item is not null &&
                 item.Artifact.Kind == StudioArtifactKind.SystemVerilog && item.ActualSize > 0 &&
                 string.Equals(root.RtlSha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase)
@@ -324,7 +324,7 @@ public static class ComparisonProjection
                 RawManifestSha256 = Sha(s.ProjectManifestSha256) ? s.ProjectManifestSha256 : null
             };
 
-        var (capture, reason) = HwirGraphCapture.Inspect(s, side.AcceptedRevision);
+        (HwirGraphCapture? capture, string? reason) = HwirGraphCapture.Inspect(s, side.AcceptedRevision);
         List<ComparisonArtifactRow> rows = [];
         int notDigestBound = 0;
         foreach (StudioArtifactInspection artifact in s.Artifacts)

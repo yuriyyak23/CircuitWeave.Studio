@@ -37,6 +37,9 @@ using ContentDialogResult = Microsoft.UI.Xaml.Controls.ContentDialogResult;
 using RadioButtons = Microsoft.UI.Xaml.Controls.RadioButtons;
 using StackPanel = Microsoft.UI.Xaml.Controls.StackPanel;
 using TextBox = Microsoft.UI.Xaml.Controls.TextBox;
+using Microsoft.Windows.Storage.Pickers;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 
 namespace CircuitWeave.Studio.UIv2.Application;
 
@@ -153,9 +156,9 @@ internal sealed class StudioRoot : Component
         (ComparisonInventory? compareInventory, Action<ComparisonInventory?>? setCompareInventory) =
             UseState<ComparisonInventory?>(null);
         (bool comparisonBusy, Action<bool>? setComparisonBusy) = UseState(false);
-        var (variantDiscovery, setVariantDiscovery) =
+        ((StudioWorkspaceSession Session, IReadOnlyList<StudioSavedScheduledVariant> Entries, string Status)? variantDiscovery, Action<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedScheduledVariant> Entries, string Status)?>? setVariantDiscovery) =
             UseState<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedScheduledVariant> Entries, string Status)?>(null);
-        var (ramDiscovery, setRamDiscovery) =
+        ((StudioWorkspaceSession Session, IReadOnlyList<StudioSavedRamVariant> Entries, string Status, bool Busy)? ramDiscovery, Action<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedRamVariant> Entries, string Status, bool Busy)?>? setRamDiscovery) =
             UseState<(StudioWorkspaceSession Session, IReadOnlyList<StudioSavedRamVariant> Entries, string Status, bool Busy)?>(null);
         (bool previewComparison, Action<bool>? setPreviewComparison) = UseState(false);
         (string comparisonStatus, Action<string>? setComparisonStatus) =
@@ -239,10 +242,10 @@ internal sealed class StudioRoot : Component
             if (!CanUseCurrentPublication() || workspace is null ||
                 RamCatalogPage.TargetSubject(workspace) != subject ||
                 ReactorApp.PrimaryWindow?.NativeWindow is not { } owner) return;
-            using var owned = _rootOperations.TryEnter("inspect-ram-target", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("inspect-ram-target", exclusive: true);
             if (owned is null) return;
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
-            var token = cancellation.Token;
+            using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
+            CancellationToken token = cancellation.Token;
             bool Current() => !token.IsCancellationRequested && CanUseCurrentPublication() &&
                 RamCatalogPage.TargetSubject(workspace) == subject;
             try
@@ -252,7 +255,7 @@ internal sealed class StudioRoot : Component
                     return;
                 string package = Path.GetDirectoryName(Path.GetDirectoryName(workspace.ProjectPath)!)!;
                 string record = Path.Combine(package, "variant.cw-ram");
-                var saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, design, token), token);
+                CSharpHlsSavedRamVariant saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, design, token), token);
                 if (!Current()) return;
                 if (saved is not { PhysicalPins: { } savedPhysical, PinnedComparison: { } savedComparison } ||
                     StudioRamTargetSubject.FromPinnedComparison(savedPhysical, savedComparison) != subject)
@@ -262,20 +265,20 @@ internal sealed class StudioRoot : Component
                     setMessage("RAM target review unavailable · the saved publication has no exact candidate pin.");
                     return;
                 }
-                var choices = CurrentRamChoices().Where(choice => choice.RecordPath is not null &&
+                StudioSavedRamVariant[] choices = CurrentRamChoices().Where(choice => choice.RecordPath is not null &&
                     choice.Design.Key != design.Key && CompiledDesignCatalog.CanCompareRam(design, choice.Design) &&
                     RamCatalogPage.PinnedTargetSubject(choice.Design) is { } otherSubject &&
                     !subject.HasSameImplementation(otherSubject)).ToArray();
                 async Task<(StudioRamTargetSubject Subject, StudioRamCandidateReviewPin Pin)?> ChooseComparisonAsync()
                 {
-                    var choice = await HardwareSourceExportDialog.SelectRamTargetComparisonAsync(owner, choices, token);
+                    StudioSavedRamVariant? choice = await HardwareSourceExportDialog.SelectRamTargetComparisonAsync(owner, choices, token);
                     if (choice?.RecordPath is not { } path || !Current()) return null;
-                    var other = await Task.Run(() => SavedRamVariants.RevalidateAsync(path, choice.Design, token), token);
+                    CSharpHlsSavedRamVariant other = await Task.Run(() => SavedRamVariants.RevalidateAsync(path, choice.Design, token), token);
                     if (!Current()) return null;
                     if (other is not { PhysicalPins: { } physical, PinnedComparison: { } comparison,
                         CandidateReviewPin: { } pin })
                         throw new InvalidDataException("The selected RAM package has no pinned candidate review identity.");
-                    var otherSubject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+                    StudioRamTargetSubject otherSubject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
                     if (otherSubject != RamCatalogPage.PinnedTargetSubject(choice.Design))
                         throw new InvalidDataException("The selected RAM package differs from the admitted review subject.");
                     if (subject.HasSameImplementation(otherSubject))
@@ -301,11 +304,11 @@ internal sealed class StudioRoot : Component
         async Task DiscoverRamVariantsAsync(bool chooseFolder)
         {
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
-            using var owned = _rootOperations.TryEnter("saved-ram-variants", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("saved-ram-variants", exclusive: true);
             if (owned is null) return;
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
-            var token = cancellation.Token;
-            var previous = ramDiscovery is { Busy: false } discovery && ReferenceEquals(discovery.Session, current)
+            using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, _ramPublicationLifetime.Token);
+            CancellationToken token = cancellation.Token;
+            IReadOnlyList<StudioSavedRamVariant> previous = ramDiscovery is { Busy: false } discovery && ReferenceEquals(discovery.Session, current)
                 ? discovery.Entries : [];
             bool discoveryStarted = false;
             bool delivered = false;
@@ -317,7 +320,7 @@ internal sealed class StudioRoot : Component
                 if (directory is null || token.IsCancellationRequested || !CanUseCurrentPublication()) return;
                 discoveryStarted = true;
                 setRamDiscovery((current, previous, "Checking saved RAM packages…", true));
-                var found = await Task.Run(() => SavedRamVariants.DiscoverAsync(current, directory,
+                (IReadOnlyList<StudioSavedRamVariant> Entries, string Status) found = await Task.Run(() => SavedRamVariants.DiscoverAsync(current, directory,
                     _gateway.OpenAsync, token), token);
                 if (!token.IsCancellationRequested && CanUseCurrentPublication())
                 {
@@ -360,15 +363,15 @@ internal sealed class StudioRoot : Component
             string? record = variant.RecordPath;
             if (record is null || (variant.Design.Key != key || variant.Design.RamRecordSha256 != current.RamRecordSha256)
                 && !CurrentRamChoices().Contains(variant)) return;
-            var comparison = CurrentRamChoices().Where(entry =>
+            StudioSavedRamVariant[] comparison = CurrentRamChoices().Where(entry =>
                 CompiledDesignCatalog.CanCompareRam(current, entry.Design)).ToArray();
-            using var owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("resume-ram-variant", exclusive: true);
             if (owned is null) return;
             if (_gates.BeginAdmission() is not { } producerTicket) return;
-            var operationLifetime = _ramPublicationLifetime;
-            var publicationSession = _corePublicationSession;
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token, producerTicket.Token);
-            var token = cancellation.Token;
+            CancellationTokenSource operationLifetime = _ramPublicationLifetime;
+            CSharpHlsPublicationSession publicationSession = _corePublicationSession;
+            using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, operationLifetime.Token, producerTicket.Token);
+            CancellationToken token = cancellation.Token;
             SavedWritebackObservation? requestedWritebackReplay = null;
             async Task ReportPartialAsync(string message, IReadOnlyList<CSharpHlsPartialRamStage> stages,
                 StudioRamWritebackStage? writeback = null)
@@ -386,19 +389,19 @@ internal sealed class StudioRoot : Component
             }
             try
             {
-                var mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
+                StudioCSharpHlsValidationMode? mode = RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode);
                 CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(mode);
                 string samples = Path.GetDirectoryName(RepositorySamplePath) ??
                     throw new InvalidDataException("Core host profiles are unavailable.");
-                var window = ReactorApp.PrimaryWindow?.NativeWindow ??
+                Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
                     throw new InvalidOperationException("Studio window is unavailable.");
-                var saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, variant.Design, token), token);
+                CSharpHlsSavedRamVariant saved = await Task.Run(() => SavedRamVariants.RevalidateAsync(record, variant.Design, token), token);
                 if (!CanUseCurrentPublication()) return;
                 bool publishSavedFolded = false;
                 if (saved.FoldedParentReportSha256 is not null)
                 {
-                    var foldedRoutes = new RadioButtons { Items = { "Resume", "Publish and export folded RTL", "Recheck export" }, SelectedIndex = 0 };
-                    var foldedRoute = new ContentDialog
+                    RadioButtons foldedRoutes = new RadioButtons { Items = { "Resume", "Publish and export folded RTL", "Recheck export" }, SelectedIndex = 0 };
+                    ContentDialog foldedRoute = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Saved folded RAM candidate", Content = foldedRoutes,
@@ -419,41 +422,41 @@ internal sealed class StudioRoot : Component
 
                 async Task RecheckFoldedPublicationAsync()
                 {
-                    var exportPicker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
-                    var exportFolder = await exportPicker.PickSingleFolderAsync();
+                    FolderPicker exportPicker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
+                    PickFolderResult? exportFolder = await exportPicker.PickSingleFolderAsync();
                     if (exportFolder is null || !CanUseCurrentPublication()) return;
-                    var exportPin = new TextBox { Header = "Expected folded export SHA-256", MaxLength = 64 };
-                    var confirmExport = new ContentDialog
+                    TextBox exportPin = new TextBox { Header = "Expected folded export SHA-256", MaxLength = 64 };
+                    ContentDialog confirmExport = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Recheck folded RAM publication", Content = exportPin,
                         PrimaryButtonText = "Verify", CloseButtonText = "Cancel"
                     };
-                    using var cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => confirmExport.Hide()));
+                    using CancellationTokenRegistration cancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => confirmExport.Hide()));
                     if (await confirmExport.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
                     string expectedExport = exportPin.Text.Trim().ToLowerInvariant();
                     if (expectedExport.Length != 64 || !expectedExport.All(char.IsAsciiHexDigitLower) ||
                         saved.RecordSha256 is not { Length: 64 } parentRecordPin)
                         throw new InvalidDataException("Valid folded export and parent record SHA-256 pins are required.");
-                    var foldedReceipt = await CSharpHlsProducerHost.ReopenFoldedPublicationAsync(
+                    CSharpHlsFoldedPublicationReceipt foldedReceipt = await CSharpHlsProducerHost.ReopenFoldedPublicationAsync(
                         exportFolder.Path, expectedExport, record, parentRecordPin, token);
                     if (!CanUseCurrentPublication()) return;
                     setMessage($"Folded publication rechecked · invocation {foldedReceipt.CompilerInvocation:D} · " +
                         $"HWIR {foldedReceipt.HwirSha256} · RTL {foldedReceipt.RtlSha256} · " +
                         $"candidate {foldedReceipt.CandidateSha256} · manifest {foldedReceipt.ManifestSha256} · EvidenceUnavailable · NotRun");
-                    var reviewPrompt = new ContentDialog
+                    ContentDialog reviewPrompt = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Folded publication rechecked", Content = $"Candidate {foldedReceipt.CandidateSha256}",
                         PrimaryButtonText = "Inspect target measurements…", CloseButtonText = "Close"
                     };
-                    using (var promptCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => reviewPrompt.Hide())))
+                    using (CancellationTokenRegistration promptCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => reviewPrompt.Hide())))
                     {
                         if (await reviewPrompt.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
                     }
                     async Task<string?> PickReviewJsonAsync()
                     {
-                        var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                        FileOpenPicker picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
                         picker.FileTypeFilter.Add(".json");
                         return (await picker.PickSingleFileAsync())?.Path;
                     }
@@ -469,46 +472,46 @@ internal sealed class StudioRoot : Component
                     {
                         string? reviewPath = await PickReviewJsonAsync();
                         if (reviewPath is null || !CanUseCurrentPublication()) return null;
-                        var reviewSha = new TextBox { Header = "Original review SHA-256", MaxLength = 64 };
-                        var constraintsSha = new TextBox { Header = "Target constraints SHA-256", MaxLength = 64 };
-                        var contextSha = new TextBox { Header = "Common measurement context SHA-256", MaxLength = 64,
+                        TextBox reviewSha = new TextBox { Header = "Original review SHA-256", MaxLength = 64 };
+                        TextBox constraintsSha = new TextBox { Header = "Target constraints SHA-256", MaxLength = 64 };
+                        TextBox contextSha = new TextBox { Header = "Common measurement context SHA-256", MaxLength = 64,
                                 Text = commonContext ?? "", IsReadOnly = commonContext is not null };
-                        var pinDialog = new ContentDialog
+                        ContentDialog pinDialog = new ContentDialog
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                             Title = label,
                             Content = new StackPanel { Spacing = 6, Children = { reviewSha, constraintsSha, contextSha } },
                             PrimaryButtonText = "Select binding", CloseButtonText = "Cancel"
                         };
-                        using (var pinCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => pinDialog.Hide())))
+                        using (CancellationTokenRegistration pinCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => pinDialog.Hide())))
                             if (await pinDialog.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return null;
                         string reviewPin = ReadReviewPin(reviewSha.Text);
                         string targetPin = ReadReviewPin(constraintsSha.Text);
                         string contextPin = commonContext ?? ReadReviewPin(contextSha.Text);
                         string? bindingPath = await PickReviewJsonAsync();
                         if (bindingPath is null || !CanUseCurrentPublication()) return null;
-                        var manifestPrompt = new ContentDialog
+                        ContentDialog manifestPrompt = new ContentDialog
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                             Title = "Select original EDA manifest", PrimaryButtonText = "Select file", CloseButtonText = "Cancel"
                         };
-                        using (var manifestCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => manifestPrompt.Hide())))
+                        using (CancellationTokenRegistration manifestCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => manifestPrompt.Hide())))
                             if (await manifestPrompt.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return null;
                         string? manifestPath = await PickReviewJsonAsync();
                         if (manifestPath is null || !CanUseCurrentPublication()) return null;
-                        var artifactsPicker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                        FileOpenPicker artifactsPicker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
                         artifactsPicker.FileTypeFilter.Add("*");
-                        var artifactFiles = await artifactsPicker.PickMultipleFilesAsync();
+                        IReadOnlyList<PickFileResult>? artifactFiles = await artifactsPicker.PickMultipleFilesAsync();
                         if (artifactFiles is null || artifactFiles.Count == 0 || !CanUseCurrentPublication()) return null;
                         return (reviewPath, reviewPin, targetPin, contextPin, bindingPath, manifestPath, artifactFiles.Select(file => file.Path).ToArray());
                     }
-                    var firstInputs = await PickReviewInputsAsync("Pin original target review", null);
+                    (string Review, string ReviewPin, string Constraints, string Context, string Binding, string Manifest, string[] Artifacts)? firstInputs = await PickReviewInputsAsync("Pin original target review", null);
                     if (firstInputs is not { } first || !CanUseCurrentPublication()) return;
                     string contextPin = first.Context;
-                    var targetReview = await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(foldedReceipt,
+                    RamTargetReviewV1 targetReview = await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(foldedReceipt,
                         first.Review, first.ReviewPin, first.Constraints, contextPin, first.Binding, first.Manifest, first.Artifacts, token);
                     if (!CanUseCurrentPublication()) return;
-                    var compareChoices = CurrentRamChoices().Append(variant).Where(choice => choice.RecordPath is not null &&
+                    StudioSavedRamVariant[] compareChoices = CurrentRamChoices().Append(variant).Where(choice => choice.RecordPath is not null &&
                         choice.Design.RamRecordSha256 is not null && CompiledDesignCatalog.CanCompareRam(variant.Design, choice.Design) &&
                         (choice.Design.RamFoldedParentReportSha256 is not null ||
                          RamCatalogPage.PinnedTargetSubject(choice.Design) is { } ordinary &&
@@ -517,7 +520,7 @@ internal sealed class StudioRoot : Component
                     string reviewText = $"Diagnostic target review · {targetReview.Status} · {targetReview.Verification}\n" +
                         $"Compiler invocation {foldedReceipt.CompilerInvocation:D}\nReview {targetReview.ReviewSha256}\n" +
                         string.Join("\n", targetReview.Measurements.Select(metric => $"{metric.Name} · {metric.Value} {metric.Unit}"));
-                    var measurementsDialog = new ContentDialog
+                    ContentDialog measurementsDialog = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Target measurements · diagnostic only",
@@ -526,43 +529,43 @@ internal sealed class StudioRoot : Component
                         PrimaryButtonText = compareChoices.Length > 0 ? "Compare with saved candidate…" : "",
                         CloseButtonText = "Close"
                     };
-                    using (var measurementsCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => measurementsDialog.Hide())))
+                    using (CancellationTokenRegistration measurementsCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => measurementsDialog.Hide())))
                         if (await measurementsDialog.ShowAsync() != ContentDialogResult.Primary ||
                             !CanUseCurrentPublication() || compareChoices.Length == 0) return;
-                    var candidateChoices = new Microsoft.UI.Xaml.Controls.ComboBox();
-                    foreach (var choice in compareChoices)
+                    Microsoft.UI.Xaml.Controls.ComboBox candidateChoices = new Microsoft.UI.Xaml.Controls.ComboBox();
+                    foreach (StudioSavedRamVariant? choice in compareChoices)
                         candidateChoices.Items.Add($"{choice.Design.RamPhysicalPins?.Selection ?? choice.Design.RootId} · {choice.Design.Key.ManifestSha256}");
                     candidateChoices.SelectedIndex = 0;
-                    var chooseCandidate = new ContentDialog
+                    ContentDialog chooseCandidate = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Select second saved RAM candidate", Content = candidateChoices,
                         PrimaryButtonText = "Continue", CloseButtonText = "Cancel"
                     };
-                    using (var candidateCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => chooseCandidate.Hide())))
+                    using (CancellationTokenRegistration candidateCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => chooseCandidate.Hide())))
                         if (await chooseCandidate.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
                     int selectedIndex = candidateChoices.SelectedIndex;
                     if (selectedIndex < 0 || selectedIndex >= compareChoices.Length) return;
-                    var secondVariant = compareChoices[selectedIndex];
+                    StudioSavedRamVariant secondVariant = compareChoices[selectedIndex];
                     string secondRecord = secondVariant.RecordPath!;
-                    var secondSaved = await Task.Run(() => SavedRamVariants.RevalidateAsync(secondRecord, secondVariant.Design, token), token);
+                    CSharpHlsSavedRamVariant secondSaved = await Task.Run(() => SavedRamVariants.RevalidateAsync(secondRecord, secondVariant.Design, token), token);
                     if (!CanUseCurrentPublication() || secondSaved.RecordSha256 is not { Length: 64 } secondRecordPin) return;
                     CSharpHlsFoldedPublicationReceipt? secondFolded = null;
                     StudioRamTargetSubject? secondSubject = null;
                     StudioRamCandidateReviewPin? secondCandidatePin = secondSaved.CandidateReviewPin;
                     if (secondSaved.FoldedParentReportSha256 is not null)
                     {
-                        var secondExportPicker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
-                        var secondExportFolder = await secondExportPicker.PickSingleFolderAsync();
+                        FolderPicker secondExportPicker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
+                        PickFolderResult? secondExportFolder = await secondExportPicker.PickSingleFolderAsync();
                         if (secondExportFolder is null || !CanUseCurrentPublication()) return;
-                        var secondExportPinInput = new TextBox { Header = "Second folded export SHA-256", MaxLength = 64 };
-                        var secondExportDialog = new ContentDialog
+                        TextBox secondExportPinInput = new TextBox { Header = "Second folded export SHA-256", MaxLength = 64 };
+                        ContentDialog secondExportDialog = new ContentDialog
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                             Title = "Pin second folded export", Content = secondExportPinInput,
                             PrimaryButtonText = "Recheck", CloseButtonText = "Cancel"
                         };
-                        using (var secondExportCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => secondExportDialog.Hide())))
+                        using (CancellationTokenRegistration secondExportCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => secondExportDialog.Hide())))
                             if (await secondExportDialog.ShowAsync() != ContentDialogResult.Primary || !CanUseCurrentPublication()) return;
                         string secondExportPin = ReadReviewPin(secondExportPinInput.Text);
                         secondFolded = await CSharpHlsProducerHost.ReopenFoldedPublicationAsync(
@@ -582,9 +585,9 @@ internal sealed class StudioRoot : Component
                     if ((secondFolded?.HwirSha256 ?? secondSubject!.Physical.HwirSha256,
                         secondFolded?.RtlSha256 ?? secondSubject!.RtlSha256) == (foldedReceipt.HwirSha256, foldedReceipt.RtlSha256))
                         throw new InvalidDataException("Choose a different HWIR or RTL implementation for comparison.");
-                    var secondInputs = await PickReviewInputsAsync("Pin second target review", contextPin);
+                    (string Review, string ReviewPin, string Constraints, string Context, string Binding, string Manifest, string[] Artifacts)? secondInputs = await PickReviewInputsAsync("Pin second target review", contextPin);
                     if (secondInputs is not { } second || !CanUseCurrentPublication()) return;
-                    var secondReview = secondFolded is { } foldedSecond
+                    RamTargetReviewV1 secondReview = secondFolded is { } foldedSecond
                         ? await CSharpHlsProducerHost.ReadFoldedTargetReviewAsync(foldedSecond,
                             second.Review, second.ReviewPin, second.Constraints, contextPin,
                             second.Binding, second.Manifest, second.Artifacts, token)
@@ -592,7 +595,7 @@ internal sealed class StudioRoot : Component
                             second.Review, second.ReviewPin, second.Constraints, contextPin,
                             second.Binding, second.Manifest, second.Artifacts, token);
                     if (!CanUseCurrentPublication()) return;
-                    var comparisonDialog = new ContentDialog
+                    ContentDialog comparisonDialog = new ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "RAM observations · diagnostic only",
@@ -606,32 +609,32 @@ internal sealed class StudioRoot : Component
                         },
                         CloseButtonText = "Close"
                     };
-                    using var comparisonCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => comparisonDialog.Hide()));
+                    using CancellationTokenRegistration comparisonCancel = token.Register(() => window.DispatcherQueue.TryEnqueue(() => comparisonDialog.Hide()));
                     await comparisonDialog.ShowAsync();
                 }
-                var retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
+                (ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint)? retained = await CSharpHlsProducerHost.TryReadRetainedRamResumeInputsAsync(record, saved, token);
                 if (!CanUseCurrentPublication()) return;
                 if (retained is null)
                 {
-                    var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+                    FileOpenPicker picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
                     picker.FileTypeFilter.Add(".cw-stage");
                     string? checkpointPath = (await picker.PickSingleFileAsync())?.Path;
                     if (checkpointPath is null || !CanUseCurrentPublication()) return;
                     retained = await CSharpHlsProducerHost.ReadRamResumeInputsAsync(record, saved, checkpointPath, token);
                 }
-                var inputs = retained.Value;
+                (ReadOnlyMemory<byte> Request, CSharpHlsStageCheckpoint Checkpoint) inputs = retained.Value;
                 (CSharpHlsStopStage? Stop, string? Certificate, string? Format) writeback = (null, null, null);
                 string? writebackHwir = null;
                 bool dedicatedFullBir = CSharpHlsProducerHost.CanResumeSavedDedicatedFullBirWriteback(saved);
                 bool sharedWriteback = CSharpHlsProducerHost.CanResumeSavedSharedWriteback(saved);
                 bool sharedHeaderFusion = CSharpHlsProducerHost.CanResumeSavedSharedHeaderFusionWriteback(saved);
-                var reportedFolded = CSharpHlsProducerHost.TryReadSavedFoldedAlternative(saved);
+                StudioRamFoldedAlternativeV1? reportedFolded = CSharpHlsProducerHost.TryReadSavedFoldedAlternative(saved);
                 if (!publishSavedFolded && (dedicatedFullBir || sharedWriteback))
                 {
-                    var previous = _savedWritebackRetry is { } retry && retry.Record == saved.RecordSha256
+                    SavedWritebackObservation? previous = _savedWritebackRetry is { } retry && retry.Record == saved.RecordSha256
                         ? retry
                         : _savedWritebackObservation is { } cached && cached.Record == saved.RecordSha256 ? cached : null;
-                    var choice = await HardwareSourceExportDialog.SelectSavedWritebackAsync(window, dedicatedFullBir, sharedHeaderFusion,
+                    (bool Accepted, CSharpHlsStopStage? Stop, string? Certificate, string? Hwir, string? Format, string? Mapping) choice = await HardwareSourceExportDialog.SelectSavedWritebackAsync(window, dedicatedFullBir, sharedHeaderFusion,
                         previous?.Certificate, previous?.Hwir, previous?.Rtl, previous?.Format, token,
                         previous?.MemoryMappingSha256, reportedFolded);
                     if (!choice.Accepted || !CanUseCurrentPublication()) return;
@@ -656,20 +659,20 @@ internal sealed class StudioRoot : Component
                         ? await HardwareSourceExportDialog.SelectRamResumePolicyAsync(window, saved.Architecture.SharedOpcode, token)
                         : (true, saved.Architecture.SharedOpcode, null, null, true, null);
                 if (!requested.Accepted || !CanUseCurrentPublication()) return;
-                var local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
-                var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
-                var host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+                CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(samples, "csharp-hls-producer.local.json"), token);
+                ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(samples, "external-tools.local.json"), token);
+                YosysWslRuntimeProfile host = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
                 string structuralFormat = requested.Intent is not null &&
                     local.RamStructuralFormat is not (StudioRamPortLineage.Format or StudioRamStructuralV5.Format or
                         StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2)
                     ? StudioRamStructuralCapabilities.V3 : local.RamStructuralFormat;
-                var profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
+                CSharpHlsProducerRuntimeProfile profile = local.ToRuntimeProfile() with { EnableStageCheckpoints = true,
                     RamStructuralFormat = structuralFormat };
                 bool exactReportedFolded = reportedFolded is { } retainedAlternative &&
                     writeback.Format == (retainedAlternative.Selection == "dedicated" ? "ram-writeback-v7" : "ram-writeback-v9") &&
                     writeback.Certificate == retainedAlternative.CertificateSha256 && writebackHwir == retainedAlternative.LoweredHwirSha256 &&
                     requestedWritebackReplay?.MemoryMappingSha256 == retainedAlternative.MappingSha256;
-                var intent = publishSavedFolded
+                CSharpHlsMemoryBirInput intent = publishSavedFolded
                     ? await CSharpHlsProducerHost.ResumeSavedFoldedPublicationAsync(record, saved, token)
                     : exactReportedFolded && writeback.Stop is { } reportedStop
                     ? await Task.Run(() => CSharpHlsProducerHost.ResumeSavedFoldedAlternativeAsync(record, saved, reportedStop, token), token)
@@ -698,7 +701,7 @@ internal sealed class StudioRoot : Component
                 StudioRamStructuralReport.Variant? selectedRow = null;
                 StudioRamFoldedAlternativeV1? selectedFolded = null;
                 CSharpHlsStopStage? foldedStop = null;
-                var dispatcher = window.DispatcherQueue;
+                DispatcherQueue dispatcher = window.DispatcherQueue;
                 Task<bool> ApproveRamAsync(CSharpHlsProducerRunPreview preview) =>
                     HardwareSourceExportDialog.DispatchAsync(dispatcher, token, async () =>
                 {
@@ -711,7 +714,7 @@ internal sealed class StudioRoot : Component
                         !string.Equals(preview.FirtoolRuntimeIdentitySha256, saved.Receipt.FirtoolRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(preview.ProducerIdentitySha256, saved.Receipt.ProducerIdentitySha256, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("The saved variant requires its pinned Core producer.");
-                    var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                    ContentDialog dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
                     {
                         XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                         Title = "Resume RAM compilation",
@@ -736,13 +739,13 @@ internal sealed class StudioRoot : Component
                                     $"Check Core capabilities and explore HWIR including base policies · budget {(intent.Intent?.Budget ?? intent.Budget)?.Argument() ?? "none"} · no publication")
                         } }
                     };
-                    using var cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
+                    using CancellationTokenRegistration cancel = token.Register(() => dispatcher.TryEnqueue(() => dialog.Hide()));
                     return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary &&
                         !token.IsCancellationRequested && CanUseCurrentPublication();
                 });
                 if (intent.Search is not null || intent.Intent is not null)
                 {
-                    using var cooperativeStop = new CancellationTokenSource();
+                    using CancellationTokenSource cooperativeStop = new CancellationTokenSource();
                     bool searching = true;
                     void ClearStop()
                     {
@@ -792,7 +795,7 @@ internal sealed class StudioRoot : Component
                         (foldedProgress.IsPartial || cooperativeStop.IsCancellationRequested))
                     {
                         setMessage($"Folded RAM · {foldedProgress.Status} · {foldedProgress.CompletedCount}/{foldedProgress.TotalCount} alternatives · Publication NotRun");
-                        var progressDialog = new ContentDialog
+                        ContentDialog progressDialog = new ContentDialog
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                             Title = "Folded RAM search progress",
@@ -800,7 +803,7 @@ internal sealed class StudioRoot : Component
                                 IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360 },
                             CloseButtonText = "Close"
                         };
-                        using var closeProgress = token.Register(() => dispatcher.TryEnqueue(() => progressDialog.Hide()));
+                        using CancellationTokenRegistration closeProgress = token.Register(() => dispatcher.TryEnqueue(() => progressDialog.Hide()));
                         await progressDialog.ShowAsync();
                         return;
                     }
@@ -814,7 +817,7 @@ internal sealed class StudioRoot : Component
                         throw new InvalidDataException("Core retained a different RAM selection. Review the search again.");
                     if (exploration.CanResumeFolded && exploration.FoldedSearch?.Alternatives.Single(row => row.Selection == plan.Row.Selection) is { } alternative)
                     {
-                        var route = await HardwareSourceExportDialog.DispatchAsync(dispatcher, token,
+                        (bool Accepted, CSharpHlsStopStage? Stop, bool PublishReview) route = await HardwareSourceExportDialog.DispatchAsync(dispatcher, token,
                             () => HardwareSourceExportDialog.SelectFoldedReplayAsync(window, alternative, token));
                         if (!route.Accepted || !CanUseCurrentPublication()) return;
                         foldedStop = route.Stop;
@@ -822,16 +825,16 @@ internal sealed class StudioRoot : Component
                     }
                     intent = foldedStop is { } target ? exploration.ResumeFolded(inputs.Checkpoint, target) : exploration.Resume(inputs.Checkpoint);
                 }
-                var runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
+                (CSharpHlsStageObservation? Stage, CSharpHlsProducerRun? Run) runResult = await CSharpHlsBuildCoordinator.RunMemoryAsync(profile, host, inputs.Request,
                     intent, ApproveRamAsync, token, mode);
-                await using var run = runResult.Run;
+                await using CSharpHlsProducerRun? run = runResult.Run;
                 token.ThrowIfCancellationRequested();
                 if (publishSavedFolded)
                 {
                     if (!CanUseCurrentPublication() || run is null) return;
-                    var folded = run.FoldedPublication ?? throw new InvalidDataException("Missing verified folded publication.");
-                    var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
-                    var folder = await picker.PickSingleFolderAsync();
+                    CSharpHlsFoldedPublicationReceipt folded = run.FoldedPublication ?? throw new InvalidDataException("Missing verified folded publication.");
+                    FolderPicker picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id);
+                    PickFolderResult? folder = await picker.PickSingleFolderAsync();
                     if (folder is null || !CanUseCurrentPublication()) return;
                     string foldedDestination = Path.Combine(folder.Path, "folded-" + folded.ManifestSha256);
                     string exportPin = await CSharpHlsProducerHost.ExportFoldedPublicationAsync(foldedDestination, run, token);
@@ -876,7 +879,7 @@ internal sealed class StudioRoot : Component
                         observation.HwirSha256, retainedRtl, observation.MemoryMappingSha256);
                     if (_savedWritebackRetry is { } completedRetry && completedRetry.Record == observedRecordSha)
                         _savedWritebackRetry = null;
-                    var certificate = observation.Certificate;
+                    StudioRamWritebackCertificate certificate = observation.Certificate;
                     string schedule = $"II {certificate.InitiationInterval} enabled edges" +
                         (observation.Format is "ram-writeback-v6" or "ram-writeback-v7" or "ram-writeback-v8" or "ram-writeback-v9"
                             ? $" (parent II {certificate.InitiationInterval + 1})" : "") +
@@ -1073,7 +1076,7 @@ internal sealed class StudioRoot : Component
                 catalog.Find(key) is not { } current ||
                 !CompiledDesignCatalog.CanCompareRam(current, variant.Design))
                 return;
-            var compatible = CurrentRamChoices().Where(entry => CompiledDesignCatalog.CanCompareRam(current, entry.Design)).ToArray();
+            StudioSavedRamVariant[] compatible = CurrentRamChoices().Where(entry => CompiledDesignCatalog.CanCompareRam(current, entry.Design)).ToArray();
             if (compatible.Contains(variant))
                 await OpenAsync(new(path, ExpectedRamVariant: variant), retainedRamVariants: compatible);
         }
@@ -1081,13 +1084,13 @@ internal sealed class StudioRoot : Component
         async Task DiscoverScheduledVariantsAsync()
         {
             if (!CanUseCurrentPublication() || workspace is not { } current) return;
-            using var owned = _rootOperations.TryEnter("saved-scheduled-variants", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("saved-scheduled-variants", exclusive: true);
             if (owned is null) return;
             setVariantDiscovery((current, [], "Checking saved publications…"));
             try
             {
                 IReadOnlyList<string> indexed = await ScheduledPublicationReopenStore.ReadSavedPathsAsync(owned.Token);
-                var paths = preferences.Recent.Concat(indexed).Distinct(StringComparer.OrdinalIgnoreCase)
+                string[] paths = preferences.Recent.Concat(indexed).Distinct(StringComparer.OrdinalIgnoreCase)
                     .Take(SavedScheduledVariants.MaximumPublicationPaths).ToArray();
                 IReadOnlyList<StudioSavedScheduledVariant> entries = await SavedScheduledVariants.DiscoverAsync(
                     current, paths, _gateway.OpenAsync, owned.Token);
@@ -1114,7 +1117,7 @@ internal sealed class StudioRoot : Component
                 _closing || _acceptedWorkspace.IsStale || _acceptedWorkspace.Session is not { } accepted ||
                 accepted.DesignCatalog?.Find(variant.Design.Key) is not { } selected)
                 return;
-            var entries = discovery.Entries.Select(entry => entry.Design.Key == selected.Key
+            StudioSavedScheduledVariant[] entries = discovery.Entries.Select(entry => entry.Design.Key == selected.Key
                 ? entry with { Design = selected, IsCurrent = true }
                 : entry with { IsCurrent = false }).ToArray();
             setVariantDiscovery((accepted, entries, $"{entries.Length} compatible variants"));
@@ -1161,9 +1164,9 @@ internal sealed class StudioRoot : Component
 
         void RetireRamOperations()
         {
-            using var retiredRam = _ramPublicationLifetime;
+            using CancellationTokenSource retiredRam = _ramPublicationLifetime;
             _ramPublicationLifetime = new();
-            var retiredSession = _corePublicationSession;
+            CSharpHlsPublicationSession retiredSession = _corePublicationSession;
             _corePublicationSession = new();
             TransitionCleanup(retiredRam.Cancel);
             TransitionCleanup(retiredSession.Dispose);
@@ -1235,7 +1238,7 @@ internal sealed class StudioRoot : Component
             {
                 ManifestWatchIdentity identity = new(workspace,
                     workspace.Project.ProjectId, docs.Revision, workspace.ProjectPath);
-                var watchedRamFiles = new List<string>();
+                List<string> watchedRamFiles = new List<string>();
                 if (workspace.DesignCatalog is { DefaultDesign: { } ramKey } ramCatalog &&
                     ramCatalog.Find(ramKey) is { RamRecordSha256: not null, RamArchitecture: not null } ramDesign)
                 {
@@ -1344,7 +1347,7 @@ internal sealed class StudioRoot : Component
             if (finish)
             {
                 UiUserPreferences current = _settings.Current;
-                var completion = _settings.Commit(wizardDraft!, SettingsCurrent,
+                SettingsCommitCompletion? completion = _settings.Commit(wizardDraft!, SettingsCurrent,
                     closeAfterSave, out string reason);
                 if (completion is null)
                 {
@@ -1364,7 +1367,7 @@ internal sealed class StudioRoot : Component
         }
         async Task PickSetupPathAsync(string kind)
         {
-            using var owned = _rootOperations.TryEnter("PickSetupPathAsync", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("PickSetupPathAsync", exclusive: true);
             if (owned is null) return;
             UiUserPreferences? expected = wizardDraft;
             if (expected is null || !DocumentsCurrent() || !_setupPathViewActive) return;
@@ -1396,7 +1399,7 @@ internal sealed class StudioRoot : Component
 
         async Task InspectSetupAsync()
         {
-            using var owned = _rootOperations.TryEnter("InspectSetupAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("InspectSetupAsync");
             if (owned is null) return;
             if (wizardDraft is not { } selected || !DocumentsCurrent() || !_setupPathViewActive)
                 return;
@@ -1415,7 +1418,7 @@ internal sealed class StudioRoot : Component
         }
         async Task OpenSetupInstructionsAsync()
         {
-            using var owned = _rootOperations.TryEnter("OpenSetupInstructionsAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("OpenSetupInstructionsAsync");
             if (owned is null) return;
             try
             {
@@ -1677,7 +1680,7 @@ internal sealed class StudioRoot : Component
             StudioWorkspaceSession expectedSession, long expectedRevision,
             string manifestId, string? lockId)
         {
-            using var owned = _rootOperations.TryEnter("SelectBindingArtifactsAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("SelectBindingArtifactsAsync");
             if (owned is null) return;
             if (!CanUseCurrentPublication() || bindingChoiceBusy ||
                 !ReferenceEquals(workspace, expectedSession) ||
@@ -1752,14 +1755,14 @@ internal sealed class StudioRoot : Component
 
         async Task ShowHardwareImportAsync()
         {
-            using var owned = _rootOperations.TryEnter("hardware-import", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("hardware-import", exclusive: true);
             if (owned is null || !DocumentsCurrent() || _rootOperations.CleanupUnconfirmed) return;
             if (_suspendSelection || _gates.BeginAdmission() is not { } producerTicket) return;
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, producerTicket.Token);
+            using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(owned.Token, producerTicket.Token);
             _hardwareImportLifetime = lifetime;
             // Keep-snapshot mode can deliver several explicitly approved runs
             // from one dialog. Advance only after this owner committed a run.
-            var dialogIdentity = _acceptedWorkspace.Identity;
+            AcceptedWorkspaceIdentity<StudioWorkspaceSession> dialogIdentity = _acceptedWorkspace.Identity;
             async Task<bool> DeliverAsync(WorkspaceLoadRequest request, CancellationToken token,
                 Func<CancellationToken, Task>? retain = null)
             {
@@ -1831,7 +1834,7 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseTemplateSourceAsync()
         {
-            using var owned = _rootOperations.TryEnter("template", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("template", exclusive: true);
             if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate || import.Busy) return;
             OperationTicket ticket;
@@ -1864,7 +1867,7 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseTemplateDestinationAsync()
         {
-            using var owned = _rootOperations.TryEnter("template", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("template", exclusive: true);
             if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate || import.Busy ||
                 !import.ManuallyReady || import.Scan is null ||
@@ -1901,7 +1904,7 @@ internal sealed class StudioRoot : Component
 
         async Task CreateTemplateAsync()
         {
-            using var owned = _rootOperations.TryEnter("template", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("template", exclusive: true);
             if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate ||
                 import.Busy || import.Step != ImportTemplateStep.Destination ||
@@ -1910,7 +1913,7 @@ internal sealed class StudioRoot : Component
             OperationTicket ticket;
             try { ticket = _gates.Template.Begin(); }
             catch (ObjectDisposedException) { return; }
-            var expectedSession = workspace;
+            StudioWorkspaceSession? expectedSession = workspace;
             long expectedRevision = docs.Revision;
             ImportTemplateScan scan = import.Scan;
             ImportTemplatePlan plan = import.Plan;
@@ -1964,7 +1967,7 @@ internal sealed class StudioRoot : Component
 
         async Task OpenComparisonAsync(string candidate)
         {
-            using var owned = _rootOperations.TryEnter("OpenComparisonAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("OpenComparisonAsync");
             if (owned is null) return;
             if (pair.Primary is null || comparisonBusy || !DocumentsCurrent()) return;
             OperationTicket ticket;
@@ -1974,9 +1977,9 @@ internal sealed class StudioRoot : Component
             setComparisonStatus("Independently validating secondary publication…");
             try
             {
-                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
-                var token = lifetime.Token;
-                var admitted = await CreateLoadCoordinator().PrepareAsync(new(candidate),
+                using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
+                CancellationToken token = lifetime.Token;
+                WorkspaceLoadResult admitted = await CreateLoadCoordinator().PrepareAsync(new(candidate),
                     _acceptedWorkspace.Documents, [], token);
                 if (!_gates.Comparison.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
                 if (admitted.Prepared is not { Session: { } secondary })
@@ -1990,7 +1993,7 @@ internal sealed class StudioRoot : Component
                 ComparisonInventory next = await Task.Run(() => ComparisonProjection.Build(
                     new ComparisonScope(candidatePair.Primary!, candidatePair.Secondary!),
                     token), token);
-                using var heldSecondary = await PublicationCommitLease.AcquireAsync(secondary, token);
+                using PublicationCommitLease heldSecondary = await PublicationCommitLease.AcquireAsync(secondary, token);
                 if (!_gates.Comparison.IsCurrent(ticket) || !DocumentsCurrent() || token.IsCancellationRequested) return;
                 heldSecondary.Claim(secondary, token);
                 setComparePair(candidatePair);
@@ -2013,7 +2016,7 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseComparisonAsync()
         {
-            using var owned = _rootOperations.TryEnter("BrowseComparisonAsync", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("BrowseComparisonAsync", exclusive: true);
             if (owned is null) return;
             if (pair.Primary is null || comparisonBusy) return;
             try
@@ -2081,10 +2084,10 @@ internal sealed class StudioRoot : Component
             Func<CancellationToken, Task>? retain = null,
             AcceptedWorkspaceIdentity<StudioWorkspaceSession>? dialogOwner = null)
         {
-            using var owned = _rootOperations.TryEnter("OpenAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("OpenAsync");
             if (owned is null) return false;
             if (_closing || externalCancellationToken.IsCancellationRequested) return false;
-            var expectedIdentity = _acceptedWorkspace.Identity;
+            AcceptedWorkspaceIdentity<StudioWorkspaceSession> expectedIdentity = _acceptedWorkspace.Identity;
             if (dialogOwner is { } owner
                 ? producer is null || !owner.Matches(expectedIdentity.Session, expectedIdentity.Revision)
                 : !DocumentsCurrent()) return false;
@@ -2131,7 +2134,7 @@ internal sealed class StudioRoot : Component
                 setMessage("Inspecting publication and validating artifact bytes…");
                 // Retain A's watcher, tools, bindings, tabs and selections
                 // during preparation. Pending state blocks new incompatible launches.
-                var coordinator = CreateLoadCoordinator();
+                WorkspaceLoadCoordinator coordinator = CreateLoadCoordinator();
                 WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
                     _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
                 observedPublication = outcome.ObservedPublication;
@@ -2155,7 +2158,7 @@ internal sealed class StudioRoot : Component
                         "Publication revalidation failed · " + ex.Message, accepted.ProjectPath, accepted)
                         .AtDelivery(OwnsLoad(), loadToken));
                 }
-                using var heldPublication = commitLease;
+                using PublicationCommitLease heldPublication = commitLease;
                 // Keep cancellation cleanup armed through the last asynchronous handoff.
                 if (!OwnsLoad() || loadToken.IsCancellationRequested)
                     return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
@@ -2183,7 +2186,7 @@ internal sealed class StudioRoot : Component
 
                 if (retain is not null)
                 {
-                    var beforeRetention = _acceptedWorkspace;
+                    AcceptedWorkspaceState beforeRetention = _acceptedWorkspace;
                     await retain(loadToken);
                     if (!OwnsLoad() || loadToken.IsCancellationRequested)
                         return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
@@ -2210,7 +2213,7 @@ internal sealed class StudioRoot : Component
                         if (_openedRamVariants.Count > 8) _openedRamVariants.RemoveAt(8);
                         if (retainedRamVariants is not null)
                         {
-                            var entries = _openedRamVariants.Take(1).Concat(retainedRamVariants)
+                            StudioSavedRamVariant[] entries = _openedRamVariants.Take(1).Concat(retainedRamVariants)
                                 .Where(entry => CompiledDesignCatalog.CanCompareRam(ramDesign, entry.Design))
                                 .DistinctBy(entry => entry.Design.PhysicalVariant).Take(SavedRamVariants.MaximumChoices).ToArray();
                             setRamDiscovery((accepted, entries, $"{entries.Length} compatible RAM variants.", false));
@@ -2283,7 +2286,7 @@ internal sealed class StudioRoot : Component
 
         async Task LoadToolsAsync(string? selectedProfile)
         {
-            using var owned = _rootOperations.TryEnter("LoadToolsAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("LoadToolsAsync");
             if (owned is null || _closing) return;
             InvalidatePublicationToolState();
             OperationTicket ticket;
@@ -2537,13 +2540,13 @@ internal sealed class StudioRoot : Component
                 if (!string.Equals(verified.Sha256, input.Sha256, StringComparison.OrdinalIgnoreCase) ||
                     verified.ByteLength != input.Size)
                     throw new InvalidDataException("Secure RTL snapshot no longer matches the accepted candidate.");
-                var openRoad = new OpenRoadWslPhysicalRun();
+                OpenRoadWslPhysicalRun openRoad = new OpenRoadWslPhysicalRun();
                 if (expectedWorkspace.DesignCatalog is { DefaultDesign: { } key } catalog &&
                     catalog.Find(key) is { RamPhysicalPins: { } physical, PinnedRamComparison: { } comparison } design &&
                     design.Rtl is { PinStatus: StudioCatalogArtifactPinStatus.Pinned } rtl &&
                     rtl.ArtifactId == artifactId && design.ModuleName == top)
                 {
-                    var subject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+                    StudioRamTargetSubject subject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
                     if (!string.Equals(rtl.RawSha256, subject.RtlSha256, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(verified.Sha256, subject.RtlSha256, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Secure RTL snapshot differs from the pinned RAM target subject.");
@@ -2552,7 +2555,7 @@ internal sealed class StudioRoot : Component
                     {
                         string package = Path.GetDirectoryName(projectDirectory)
                             ?? throw new InvalidDataException("Saved RAM package directory is unavailable.");
-                        var saved = await SavedRamVariants.RevalidateAsync(Path.Combine(package, "variant.cw-ram"), design, token);
+                        CSharpHlsSavedRamVariant saved = await SavedRamVariants.RevalidateAsync(Path.Combine(package, "variant.cw-ram"), design, token);
                         if (saved.CandidateReviewPin is not null)
                         {
                             if (saved.PhysicalPins is not { } savedPhysical || saved.PinnedComparison is not { } savedComparison ||
@@ -2703,15 +2706,15 @@ internal sealed class StudioRoot : Component
                 tools.Readiness != ToolReadiness.Configured) return;
             ToolProfileSnapshot expected = tools;
             // Reuse the exact bounded plan admission even for the old single action.
-            var single = PassiveToolInspectionPlan.Create(expected, id);
+            PassiveToolInspectionPlan? single = PassiveToolInspectionPlan.Create(expected, id);
             if (single is null) return;
-            var pin = single.Entries[0];
+            ExternalToolProfileEntry pin = single.Entries[0];
             setBatchStatus(null);
             // Keep the existing pin-inspection invalidation of RTL actions.
             _toolOperations.Cancel(ToolOperationKind.VeribleLint, OperationCancelReason.ContextChanged);
             _toolOperations.Cancel(ToolOperationKind.Iverilog, OperationCancelReason.ContextChanged);
             PublishToolOperations();
-            var delivery = await RunToolAsync(ToolOperationKind.InspectPin, id,
+            ToolOperationDelivery<DeclaredExecutableObservation> delivery = await RunToolAsync(ToolOperationKind.InspectPin, id,
                 token => DeclaredExecutableInspector.InspectPinnedAsync(pin.ExecutablePath, pin.ExecutableSha256, token),
                 _ => ToolRunStatus.CompletedUnqualified, InspectionCurrent);
             if (!delivery.Current || !InspectionCurrent()) return;
@@ -2745,7 +2748,7 @@ internal sealed class StudioRoot : Component
         async Task InspectAllToolsAsync(bool automatic = false)
         {
             if (!CanCheckAll() || (automatic && !CanAutoCheck())) return;
-            var plan = _toolCenter.TryBeginBatch(toolProfileEpoch, tools,
+            PassiveToolInspectionPlan? plan = _toolCenter.TryBeginBatch(toolProfileEpoch, tools,
                 ToolCenterVisible(_acceptedWorkspace.Documents), automatic);
             if (plan is null) return;
             bool OwnsPlan() => !_closing && _toolCenter.OwnsBatch(toolProfileEpoch, plan);
@@ -2759,7 +2762,7 @@ internal sealed class StudioRoot : Component
                 }
                 PublishToolOperations();
                 setBatchStatus($"{(automatic ? "Automatic passive check" : "Passive check")}: 0/{plan.Entries.Count} reported");
-                var progress = new InlineProgress<PassiveToolInspectionProgress>(update =>
+                InlineProgress<PassiveToolInspectionProgress> progress = new InlineProgress<PassiveToolInspectionProgress>(update =>
                 {
                     // Optional presentation only; a rejected dispatch does not
                     // release ownership or publish a result from a worker thread.
@@ -2771,7 +2774,7 @@ internal sealed class StudioRoot : Component
                         setBatchStatus($"Passive check: {reported}/{plan.Entries.Count} reported");
                     });
                 });
-                var delivery = await RunToolAsync(ToolOperationKind.InspectPin, "All configured pins",
+                ToolOperationDelivery<PassiveToolInspectionResult> delivery = await RunToolAsync(ToolOperationKind.InspectPin, "All configured pins",
                     token => PassiveToolInspectionBatch.RunAsync(plan, progress, token),
                     result => result.Cancelled ? ToolRunStatus.Cancelled : ToolRunStatus.CompletedUnqualified,
                     OwnsPlan);
@@ -2810,7 +2813,7 @@ internal sealed class StudioRoot : Component
                 !string.Equals(id, NextpnrIce40VersionProbe.ProviderId, StringComparison.OrdinalIgnoreCase) ||
                 tools.CurrentSettings?.Profile is not { NextpnrIce40Runtime: not null } profile)
                 return;
-            var delivery = await RunToolAsync(ToolOperationKind.InspectVersion, id, async token =>
+            ToolOperationDelivery<NextpnrIce40VersionProbeReceipt> delivery = await RunToolAsync(ToolOperationKind.InspectVersion, id, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
@@ -2850,7 +2853,7 @@ internal sealed class StudioRoot : Component
 
             if (!CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.Graphviz))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<GraphvizLayoutResult>(ToolOperationKind.Graphviz, graph.SnapshotId, async token =>
+            ToolOperationDelivery<GraphvizLayoutResult> delivery = await RunToolAsync<GraphvizLayoutResult>(ToolOperationKind.Graphviz, graph.SnapshotId, async token =>
             {
                 // This path is reachable only from the explicit “Run Graphviz once” button.
                 ExternalToolHostSession host = ExternalToolHostSession.Create(
@@ -2867,7 +2870,7 @@ internal sealed class StudioRoot : Component
 
         static bool MatchesWaveform(StudioWorkspaceSession session, string path, string digest)
         {
-            var artifact = WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, session.Timeline);
+            StudioArtifactInspection? artifact = WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, session.Timeline);
             return artifact is not null && Evidence.EvidenceMatrixProjector.IsPinned(artifact) &&
                 Evidence.EvidenceMatrixProjector.IsManifestMember(session, artifact) &&
                 string.Equals(path, artifact.AbsolutePath, StringComparison.OrdinalIgnoreCase) &&
@@ -2887,7 +2890,7 @@ internal sealed class StudioRoot : Component
                 return Blocked("Blocked: current publication and inspected GTKWave pin are required.");
             if (!CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWavePreview))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWavePreview, expectedSha, async token =>
+            ToolOperationDelivery<ViewerOpenResult> delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWavePreview, expectedSha, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
@@ -2914,7 +2917,7 @@ internal sealed class StudioRoot : Component
                 return Blocked("Blocked: the preview no longer matches the current publication and inspected GTKWave pin.");
             if (_viewerJobs.CleanupUnconfirmed || !CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWaveOpen))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWaveOpen, preview.WaveformSha256, async token =>
+            ToolOperationDelivery<ViewerOpenResult> delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWaveOpen, preview.WaveformSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory), viewerJobs: _viewerJobs);
@@ -2952,7 +2955,7 @@ internal sealed class StudioRoot : Component
                 return Blocked("Blocked: local Verible profile is no longer current.");
             if (!CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.VeribleLint))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<VeribleLintResult>(ToolOperationKind.VeribleLint, input.ArtifactSha256, async token =>
+            ToolOperationDelivery<VeribleLintResult> delivery = await RunToolAsync<VeribleLintResult>(ToolOperationKind.VeribleLint, input.ArtifactSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
@@ -2989,7 +2992,7 @@ internal sealed class StudioRoot : Component
                 return Blocked("Blocked: local Verible profile is no longer current.");
             if (!CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.VeribleFormat))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<VeribleFormatResult>(ToolOperationKind.VeribleFormat, input.ArtifactSha256, async token =>
+            ToolOperationDelivery<VeribleFormatResult> delivery = await RunToolAsync<VeribleFormatResult>(ToolOperationKind.VeribleFormat, input.ArtifactSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
@@ -3024,7 +3027,7 @@ internal sealed class StudioRoot : Component
             if (profile is null) return Blocked("Blocked: local Icarus profile is no longer current.");
             if (!CanUseCurrentPublication() || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.Iverilog))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<IverilogSyntaxCheckResult>(ToolOperationKind.Iverilog, input.ArtifactSha256, async token =>
+            ToolOperationDelivery<IverilogSyntaxCheckResult> delivery = await RunToolAsync<IverilogSyntaxCheckResult>(ToolOperationKind.Iverilog, input.ArtifactSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
@@ -3041,7 +3044,7 @@ internal sealed class StudioRoot : Component
         async Task<string?> SaveGraphvizSvgAsync(string svgMarkup,
             StudioWorkspaceSession expectedWorkspace, long expectedRevision)
         {
-            using var owned = _rootOperations.TryEnter("SaveGraphvizSvgAsync", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("SaveGraphvizSvgAsync", exclusive: true);
             if (owned is null) return "Save refused: Studio is closing or a save is pending.";
             if (!CanUseCurrentPublication() || !ReferenceEquals(workspace, expectedWorkspace) ||
                 docs.Revision != expectedRevision)
@@ -3070,13 +3073,13 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseToolsAsync()
         {
-            using var owned = _rootOperations.TryEnter("BrowseToolsAsync", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("BrowseToolsAsync", exclusive: true);
             if (owned is null) return;
             try
             {
                 string? chosen = await ProjectPicker.PickToolProfileAsync();
                 if (chosen is null || owned.Token.IsCancellationRequested || !DocumentsCurrent()) return;
-                var selection = _settings.SelectProfile(chosen,
+                SettingsProfileSelection? selection = _settings.SelectProfile(chosen,
                     () => !_closing && !owned.Token.IsCancellationRequested && DocumentsCurrent());
                 if (selection is null)
                 {
@@ -3115,7 +3118,7 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseAsync()
         {
-            using var owned = _rootOperations.TryEnter("BrowseAsync", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("BrowseAsync", exclusive: true);
             if (owned is null || _suspendSelection || !DocumentsCurrent() ||
                 _gates.BeginAdmission() is not { } ticket) return;
             try
@@ -3133,14 +3136,14 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseSolutionAsync(bool save)
         {
-            using var owned = _rootOperations.TryEnter("BrowseSolutionAsync", exclusive: true);
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("BrowseSolutionAsync", exclusive: true);
             if (owned is null || _suspendSelection || !DocumentsCurrent()) return;
             OperationTicket? ticket = save ? null : _gates.BeginAdmission();
             if (!save && ticket is null) return;
             try
             {
                 if (save && (workspace is null || !CanUseCurrentPublication())) return;
-                var solution = save ? StudioSolutionFile.Create(workspace!.ProjectPath,
+                StudioSolutionFile? solution = save ? StudioSolutionFile.Create(workspace!.ProjectPath,
                     sourceEditor?.LocalCSharpInputs ?? [], docs) : null;
                 string? chosen = await ProjectPicker.PickStudioSolutionAsync(save,
                     save ? "Studio solution" : "Studio");
@@ -3176,7 +3179,7 @@ internal sealed class StudioRoot : Component
         void Refresh()
         {
             if (path is null || _suspendSelection || !DocumentsCurrent()) return;
-            var catalog = _acceptedWorkspace.Session?.DesignCatalog;
+            CompiledDesignCatalog? catalog = _acceptedWorkspace.Session?.DesignCatalog;
             string? recordPin = catalog?.DefaultDesign is { } key ? catalog.Find(key)?.RamRecordSha256 : null;
             _ = OpenAsync(new(path, WorkspaceOpenKind.Reload, ExpectedProjectId: workspace?.Project.ProjectId,
                 ExpectedRamRecordSha256: recordPin, ReloadFrom: workspace, ReloadNode: selectedNode));
@@ -3239,8 +3242,8 @@ internal sealed class StudioRoot : Component
             // AppWindow close is cancellable: keep the UI dispatcher alive while
             // tracked root/dialog/tool tasks return and the provider-owned viewer
             // monitor reports its scoped cleanup outcome.
-            var nativeWindow = ReactorApp.PrimaryWindow?.NativeWindow;
-            var appWindow = nativeWindow?.AppWindow;
+            Window? nativeWindow = ReactorApp.PrimaryWindow?.NativeWindow;
+            AppWindow? appWindow = nativeWindow?.AppWindow;
             bool allowClose = false;
             bool closeEffectRetired = false;
             async void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
@@ -3369,13 +3372,13 @@ internal sealed class StudioRoot : Component
         async Task SelectCSharpHlsRootAsync(string rootId, string? scheduledNodeId = null,
             StudioCSharpHlsRoot? hwirEndpoint = null, StudioCSharpHlsRoot? rtlEndpoint = null)
         {
-            using var owned = _rootOperations.TryEnter("SelectCSharpHlsRootAsync");
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("SelectCSharpHlsRootAsync");
             if (owned is null) return;
             StudioWorkspaceSession? current = workspace;
             if (current?.CSharpHlsDesignIndex is null || !CanUseCurrentPublication()) return;
             if (_gates.BeginAdmission() is not { } ticket) return;
-            using var selection = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
-            var selectionToken = selection.Token;
+            using CancellationTokenSource selection = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
+            CancellationToken selectionToken = selection.Token;
             _suspendSelection = true;
             setBusy(true);
             setMessage("Validating selected Core C# HLS root artifacts…");
@@ -3398,7 +3401,7 @@ internal sealed class StudioRoot : Component
                     }
                     throw;
                 }
-                using var heldRoot = rootLease;
+                using PublicationCommitLease heldRoot = rootLease;
                 if (selectionToken.IsCancellationRequested || !_gates.Load.IsCurrent(ticket) || !DocumentsCurrent()) return;
                 // The lease above revalidated every byte. Navigating within
                 // this root can share its immutable graph and RTL projection.
@@ -3448,13 +3451,13 @@ internal sealed class StudioRoot : Component
                         !ReferenceEquals(current.CSharpHlsDesignIndex.Roots.SingleOrDefault(r => r.RootId == rootId), rtlEndpoint))
                         return;
                     StudioWorkspaceSession candidate = selected.Value;
-                    var artifact = candidate.Artifacts.SingleOrDefault(item =>
+                    StudioArtifactInspection? artifact = candidate.Artifacts.SingleOrDefault(item =>
                         item.Artifact.Id == rtlId && item.Artifact.Kind == StudioArtifactKind.SystemVerilog);
-                    var key = artifact is null ? null : ArtifactDocumentIdentity.Capture(candidate, rootDocuments.Revision, artifact);
-                    var rtl = RtlWorkspaceProjection.From(candidate, rootDocuments.Revision).SingleOrDefault(item =>
+                    ArtifactDocumentIdentity? key = artifact is null ? null : ArtifactDocumentIdentity.Capture(candidate, rootDocuments.Revision, artifact);
+                    RtlArtifactDocument? rtl = RtlWorkspaceProjection.From(candidate, rootDocuments.Revision).SingleOrDefault(item =>
                         item.Identity.HasExactIdentity(candidate.Project.ProjectId, rootDocuments.Revision, rtlId,
                             rtlEndpoint.RtlSha256 ?? string.Empty, "Code"));
-                    var text = rtl?.CanDisplay == true ? RtlTextProjection.Create(rtl.Text) : null;
+                    RtlTextProjection? text = rtl?.CanDisplay == true ? RtlTextProjection.Create(rtl.Text) : null;
                     if (key is null || text is null || location.RtlLine < 1 || location.RtlLine > text.Lines.Count ||
                         location.RtlColumn < 1 || location.RtlColumn > text.Lines[location.RtlLine - 1].Text.Length)
                     {

@@ -10,7 +10,7 @@ internal static class CSharpHlsTransitionEnvelopeBytes
     internal static (ReadOnlyMemory<byte> Scalar, ReadOnlyMemory<byte> Contract, string ScalarSha256) Read(
         ReadOnlyMemory<byte> bytes)
     {
-        var reader = new Utf8JsonReader(bytes.Span, new JsonReaderOptions { MaxDepth = 17 });
+        Utf8JsonReader reader = new Utf8JsonReader(bytes.Span, new JsonReaderOptions { MaxDepth = 17 });
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject ||
             !Next(ref reader, "schemaVersion") || reader.TokenType != JsonTokenType.String ||
             !reader.ValueTextEquals(Schema) || !Next(ref reader, "transition") ||

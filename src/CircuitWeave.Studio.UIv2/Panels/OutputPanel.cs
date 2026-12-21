@@ -111,7 +111,7 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
                     await _scanGate.WaitAsync(token).ConfigureAwait(false);
                     try
                     {
-                        var diagnostics = request.Session.Diagnostics;
+                        IReadOnlyList<string> diagnostics = request.Session.Diagnostics;
                         index = request.Index ?? DiagnosticPresentation.BuildIndex(diagnostics, request.Query, token);
                         page = DiagnosticPresentation.ReadPage(diagnostics, index, request.Page, token);
                     }
@@ -175,7 +175,7 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
         {
             if (!ResultCurrent() || request is null || result?.Page is not { } page ||
                 !page.Rows.Any(candidate => ReferenceEquals(candidate, row))) return;
-            var diagnostics = request.Session.Diagnostics;
+            IReadOnlyList<string> diagnostics = request.Session.Diagnostics;
             if (row.Index < 0 || row.Index >= diagnostics.Count) return;
             // Small bounded in-memory detail, no file access or inferred source link.
             setDetail(new Detail(request, row.Index,

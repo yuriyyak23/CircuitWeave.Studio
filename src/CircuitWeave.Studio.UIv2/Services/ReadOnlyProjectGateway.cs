@@ -23,14 +23,14 @@ internal sealed class PreparedScalarPublication
     public static async Task<PreparedScalarPublication> CaptureAsync(CSharpHlsProducerRun run, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var receipt = run.ProducerReceipt;
-        var host = run.HostReceipt;
+        ReadOnlyMemory<byte> receipt = run.ProducerReceipt;
+        CSharpHlsHostReceipt host = run.HostReceipt;
         if (!host.MatchesResponse(run.ProducerResponse.Span) ||
             receipt.Length is < 1 or > CSharpHlsProducerReceiptReader.MaximumBytes ||
             run.AtomicReceiptSha256 is not { Length: 64 } ||
             run.ProducerResponse.Length is < 1 or > CSharpHlsProducerHost.MaximumOutputBytesPerStream)
             throw new InvalidDataException("Scalar Host receipt, outcome or response digest differs from the approved run.");
-        var loaded = await new ReadOnlyProjectGateway().OpenPinnedAsync(
+        StudioLoadResult<StudioWorkspaceSession> loaded = await new ReadOnlyProjectGateway().OpenPinnedAsync(
             run.PublicationPath, host.ManifestSha256, token).ConfigureAwait(false);
         if (!loaded.Success || loaded.Value is not { } session)
             throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
@@ -40,7 +40,7 @@ internal sealed class PreparedScalarPublication
             !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
             !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
             throw new InvalidDataException("Core publication requires Sources, HWIR and RTL in one snapshot.");
-        var parsed = CSharpHlsProducerReceiptReader.Read(receipt, host.RequestSha256, session,
+        StudioCSharpHlsProducerReceipt parsed = CSharpHlsProducerReceiptReader.Read(receipt, host.RequestSha256, session,
             host.ProducerImageSha256, host.ProducerSourceSnapshotSha256, run.AtomicReceiptSha256);
         if (!string.Equals(host.ManifestSha256, parsed.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
             session.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root => root.RootId == parsed.DefaultRootId)
@@ -85,7 +85,7 @@ internal sealed class ReadOnlyProjectGateway
 
     internal ReadOnlyProjectGateway()
     {
-        var loader = new StudioWorkspaceLoader();
+        StudioWorkspaceLoader loader = new StudioWorkspaceLoader();
         _open = (path, token) => Task.Run(() => loader.OpenAsync(path, token), token);
     }
 
@@ -107,7 +107,7 @@ internal sealed class ReadOnlyProjectGateway
     {
         RequireManifestPath(path);
         token.ThrowIfCancellationRequested();
-        var loader = new StudioWorkspaceLoader();
+        StudioWorkspaceLoader loader = new StudioWorkspaceLoader();
         return Task.Run(() => loader.OpenPinnedAsync(path, expectedManifestSha256, token), token);
     }
 

@@ -10,6 +10,8 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
+using Microsoft.UI.Reactor.Input;
+using Microsoft.UI.Xaml.Controls;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
@@ -37,7 +39,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
 {
     private static string ScheduleMetrics(StudioCompiledDesign design, StudioCompiledDesign? current)
     {
-        var changes = current is null || current.Key == design.Key
+        IReadOnlyList<StudioStructuralMetric> changes = current is null || current.Key == design.Key
             ? [] : StudioCompiledDesign.CompareStructural(current, design);
         string values = $"Structural · latency {design.LatencyCycles?.ToString() ?? "—"} cycles · II {design.InitiationIntervalCycles?.ToString() ?? "—"}";
         return changes.Count == 0 ? values : values + " · " +
@@ -59,8 +61,8 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
 
     public override Element Render()
     {
-        var overviewFocusRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Button>();
-        var overviewRootRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.ScrollViewer>();
+        ElementRef<Button> overviewFocusRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Button>();
+        ElementRef<ScrollViewer> overviewRootRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.ScrollViewer>();
         bool isWindowActive = UseIsActive();
         string focusIdentity = $"{Props.Session?.Project.ProjectId ?? "no-project"}:{Props.Revision}";
         UseEffect(() =>
@@ -96,7 +98,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
 
             bool EnsureInputListeners()
             {
-                var xamlRoot = overviewRootRef.Current?.XamlRoot ?? overviewFocusRef.Current?.XamlRoot;
+                XamlRoot? xamlRoot = overviewRootRef.Current?.XamlRoot ?? overviewFocusRef.Current?.XamlRoot;
                 if (xamlRoot?.Content is not Microsoft.UI.Xaml.UIElement root) return false;
                 if (ReferenceEquals(inputRoot, root)) return true;
                 if (inputRoot is not null)
@@ -211,7 +213,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
         string T(string text) => OverviewUiStrings.Translate(text, Props.Language);
         string L(string en, string ru) => UiStrings.Label(en, ru, Props.Language);
         IReadOnlyList<string> recent = OverviewRecentHints.Project(Props.RecentPublications);
-        var (pages, setPages) = UseState((Revision: -1L, Offsets: new Dictionary<string, int>(StringComparer.Ordinal)));
+        ((long Revision, Dictionary<string, int> Offsets) pages, Action<(long Revision, Dictionary<string, int> Offsets)>? setPages) = UseState((Revision: -1L, Offsets: new Dictionary<string, int>(StringComparer.Ordinal)));
         Element Page<TItem>(string key, IReadOnlyList<TItem> items, Func<TItem, Element> render, int size = 24)
         {
             int offset = pages.Revision == revision ? pages.Offsets.GetValueOrDefault(key) : 0;
@@ -219,7 +221,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
             int end = Math.Min(items.Count, offset + size);
             void Move(int next)
             {
-                var offsets = pages.Revision == revision
+                Dictionary<string, int> offsets = pages.Revision == revision
                     ? new Dictionary<string, int>(pages.Offsets, StringComparer.Ordinal)
                     : new Dictionary<string, int>(StringComparer.Ordinal);
                 offsets[key] = next;
@@ -578,7 +580,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                                                 ? T("Dedicated forwarding") : T("Streaming forwarding")).FontSize(11),
                                             ForEach(variantLineage.ResourceCapacities.OrderBy(item => item.Key), item =>
                                         {
-                                            var assigned = variantLineage.ResourceAssignments
+                                            global::CircuitWeave.Studio.Integration.StudioScheduleResourceAssignment[] assigned = variantLineage.ResourceAssignments
                                                 .Where(assignment => assignment.ResourceId == item.Key).ToArray();
                                             int instances = assigned.Select(assignment => assignment.InstanceId).Distinct().Count();
                                             return TextBlock(item.Key + " · " + T("assigned instances") + " " + instances +

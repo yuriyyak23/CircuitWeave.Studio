@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.Integration;
 using System.Text.Json;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
@@ -45,8 +46,8 @@ internal sealed class CSharpHlsProjectCaptureDraft
     {
         token.ThrowIfCancellationRequested();
         if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("Select an absolute input path.");
-        using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
-        await using var stream = tree.OpenRegularRead(Path.GetFileName(path));
+        using StudioSecureFileTree tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
+        await using FileStream stream = tree.OpenRegularRead(Path.GetFileName(path));
         long length = stream.Length;
         if (length < 1 || length > maximum)
             throw new InvalidDataException($"Input must contain 1 to {maximum} bytes.");
@@ -239,7 +240,7 @@ internal static class CSharpHlsBuildCoordinator
         internal CSharpHlsProducerHost.ObservedLease? ForReplay(ReadOnlyMemory<byte> context,
             CSharpHlsProjectCaptureHostReceipt expected)
         {
-            var digest = System.Security.Cryptography.SHA256.HashData(context.Span);
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(context.Span);
             lock (gate)
             {
                 if (!ReferenceEquals(frozen?.HostReceipt, expected))
@@ -250,8 +251,8 @@ internal static class CSharpHlsBuildCoordinator
 
         internal void Retain(CSharpHlsProjectCaptureRun capture, ReadOnlyMemory<byte> context, long ticket, CancellationToken token)
         {
-            var next = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
-            var pin = System.Security.Cryptography.SHA256.HashData(context.Span);
+            CSharpHlsProjectCaptureRun next = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+            byte[] pin = System.Security.Cryptography.SHA256.HashData(context.Span);
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
@@ -311,20 +312,20 @@ internal static class CSharpHlsBuildCoordinator
                 ticket = generation;
                 capture = frozen ?? throw new InvalidDataException("No project snapshot is retained.");
             }
-            var receipt = capture.HostReceipt;
+            CSharpHlsProjectCaptureHostReceipt receipt = capture.HostReceipt;
             if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)),
                     Path.TrimEndingDirectorySeparator(receipt.ProjectSourceRoot), StringComparison.OrdinalIgnoreCase) ||
                 project != receipt.ProjectRelativePath || framework != receipt.TargetFramework ||
                 configuration != receipt.Configuration || capture.CaptureBytes.LongLength != receipt.CaptureBytes ||
                 !string.Equals(capture.CaptureSha256, receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Select the retained project and configuration or request a fresh capture.");
-            var runtime = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(profile, token).ConfigureAwait(false);
+            CSharpHlsCaptureRuntimeSnapshot runtime = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(profile, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!string.Equals(runtime.IdentitySha256, receipt.CaptureRuntimeIdentitySha256, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(capture.CaptureBytes)),
                     receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained capture or SDK runtime identity changed.");
-            var reopened = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
+            CSharpHlsProjectCaptureRun reopened = capture with { CaptureBytes = capture.CaptureBytes.ToArray() };
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
@@ -473,7 +474,7 @@ internal static class CSharpHlsBuildCoordinator
         }
         if (reuseSnapshot && snapshot?.ForReplay(semanticContext, capture.HostReceipt) is { } retained)
         {
-            await using var preview = await retained.PrepareAsync(producerProfile, hostProfile,
+            await using CSharpHlsProducerRunPreview preview = await retained.PrepareAsync(producerProfile, hostProfile,
                 capture.HostReceipt, scheduled, cancellationToken, requestedMode).ConfigureAwait(false);
             return await RunAfterApprovalAsync(preview, approveProducer, cancellationToken, run).ConfigureAwait(false);
         }
@@ -492,7 +493,7 @@ internal static class CSharpHlsBuildCoordinator
         CancellationToken cooperativeStop = default, Action? cooperativeStopAvailable = null)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
-        await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
+        await using CSharpHlsProducerRunPreview preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
             producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent, requestedMode: requestedMode), token).ConfigureAwait(false);
         return await RunAfterApprovalAsync(preview, approve, token,
             (run, grant, ct) => CSharpHlsProducerHost.ExploreRamAsync(run, grant, cancellationToken: ct,
@@ -508,11 +509,11 @@ internal static class CSharpHlsBuildCoordinator
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(intent);
-        await using var preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
+        await using CSharpHlsProducerRunPreview preview = await Task.Run(() => CSharpHlsProducerHost.PrepareAsync(
             producerProfile, hostProfile, request, token, captureReceipt, memoryBir: intent, requestedMode: requestedMode), token).ConfigureAwait(false);
         if (preview.StopAfter is not null)
             return (await RunAfterApprovalAsync(preview, approve, token, RunStageAsync), null);
-        var candidate = await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync);
+        CSharpHlsProducerRun? candidate = await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync);
         if (candidate is null) return (null, null);
         try
         {
@@ -535,7 +536,7 @@ internal static class CSharpHlsBuildCoordinator
         StudioCSharpHlsValidationMode? requestedMode)
     {
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
-        await using var preview = await CSharpHlsProducerHost.PrepareReopenedAsync(producer, host, token, requestedMode).ConfigureAwait(false);
+        await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareReopenedAsync(producer, host, token, requestedMode).ConfigureAwait(false);
         if (preview.ClockedProfile is not null || preview.IsDirectPacked)
             throw new InvalidDataException("This HardwareBridge reopen command accepts scalar publications only.");
         return await RunAfterApprovalAsync(preview, approve, token, RunPublicationAsync).ConfigureAwait(false);
@@ -566,7 +567,7 @@ internal static class CSharpHlsBuildCoordinator
         bool accepted = await approve(preview).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!accepted) return null;
-        var result = await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);
+        TResult result = await run(preview, preview.ApproveOnce(), cancellationToken).ConfigureAwait(false);
         if (cancellationToken.IsCancellationRequested)
         {
             if (result is IAsyncDisposable owned) await owned.DisposeAsync().ConfigureAwait(false);

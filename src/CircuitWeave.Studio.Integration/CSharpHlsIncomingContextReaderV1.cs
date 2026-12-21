@@ -66,18 +66,18 @@ public static class CSharpHlsIncomingContextReaderV1
             Match(Text(request.GetProperty("toolchain"), "sdkVersion"), expected.SdkVersion);
             string profile = Text(request, "profileId");
             Match(profile, expected.ProfileId);
-            var captured = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(capture, requireNonemptyEdge: true);
-            var requested = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(request, requireNonemptyEdge: false);
+            IReadOnlyList<CSharpHlsIncomingProjectEdgeV1> captured = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(capture, requireNonemptyEdge: true);
+            IReadOnlyList<CSharpHlsIncomingProjectEdgeV1> requested = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(request, requireNonemptyEdge: false);
             ValidateSnapshot(capture, expected);
             ValidateSnapshot(request, expected);
             if (captured.Count != requested.Count)
                 throw new InvalidDataException("Incoming project graph size differs between capture and request.");
             // Compare by exact project identity rather than relying on traversal
             // order; parent identity and ordered typed property rows must match.
-            var byId = captured.ToDictionary(row => row.ProjectId, StringComparer.Ordinal);
-            foreach (var edge in requested)
+            Dictionary<string, CSharpHlsIncomingProjectEdgeV1> byId = captured.ToDictionary(row => row.ProjectId, StringComparer.Ordinal);
+            foreach (CSharpHlsIncomingProjectEdgeV1 edge in requested)
             {
-                if (!byId.TryGetValue(edge.ProjectId, out var other) ||
+                if (!byId.TryGetValue(edge.ProjectId, out CSharpHlsIncomingProjectEdgeV1? other) ||
                     edge.ParentProjectId != other.ParentProjectId || edge.ProjectSha256 != other.ProjectSha256 ||
                     edge.TargetFramework != other.TargetFramework || !edge.RemovedProperties.SequenceEqual(other.RemovedProperties, StringComparer.Ordinal) ||
                     !edge.Properties.SequenceEqual(other.Properties))

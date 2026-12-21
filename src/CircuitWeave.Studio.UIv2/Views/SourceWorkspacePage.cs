@@ -76,10 +76,10 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         void setNotice(string value) => Save(editor with { Notice = T(value) });
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
-        var (actionsOpen, setActionsOpen) = UseState(false);
-        var (showProjects, setShowProjects) = UseState(false);
-        var (compactOutlineSelected, setCompactOutlineSelected) = UseState(false);
-        var (viewportWidth, setViewportWidth) = UseState(1000d);
+        (bool actionsOpen, Action<bool>? setActionsOpen) = UseState(false);
+        (bool showProjects, Action<bool>? setShowProjects) = UseState(false);
+        (bool compactOutlineSelected, Action<bool>? setCompactOutlineSelected) = UseState(false);
+        (double viewportWidth, Action<double>? setViewportWidth) = UseState(1000d);
         bool compactViewport = SourceWorkspaceLayoutProjection.IsCompact(viewportWidth);
         double outlineWidth = SourceWorkspaceLayoutProjection.ClampOutlineWidth(
             editor.OutlineWidthDip, viewportWidth);
@@ -93,12 +93,12 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 current.OutlineWidthDip, desired, viewportWidth, out double width))
                 Props.SaveEditorState(current with { OutlineWidthDip = width });
         }
-        var (projectNotice, setProjectNoticeState) = UseState("");
+        (string? projectNotice, Action<string>? setProjectNoticeState) = UseState("");
         void setProjectNotice(string value) => setProjectNoticeState(T(value));
-        var (projectQuery, setProjectQuery) = UseState("");
-        var (theme, setTheme) = UseState<ElementTheme?>(null);
-        var (syntax, setSyntax) = UseState<(SourceDocumentModel? Document, CSharpSyntaxColors? Colors)>((null, null));
-        var (dependencyBrowse, setDependencyBrowse) =
+        (string? projectQuery, Action<string>? setProjectQuery) = UseState("");
+        (ElementTheme? theme, Action<ElementTheme?>? setTheme) = UseState<ElementTheme?>(null);
+        ((SourceDocumentModel? Document, CSharpSyntaxColors? Colors) syntax, Action<(SourceDocumentModel? Document, CSharpSyntaxColors? Colors)>? setSyntax) = UseState<(SourceDocumentModel? Document, CSharpSyntaxColors? Colors)>((null, null));
+        ((SourceSymbolFacts? Facts, string Query, int Page) dependencyBrowse, Action<(SourceSymbolFacts? Facts, string Query, int Page)>? setDependencyBrowse) =
             UseState<(SourceSymbolFacts? Facts, string Query, int Page)>((null, "", 0));
 
         SourceWorkspaceIndex index = UseMemo(() =>
@@ -188,7 +188,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             document, codeSearch);
         SourceWorkspaceSelection? selection = selected is null ? null :
             SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
-        var endpoint = UseMemo(() => SourceHwirJump.ExactEndpoint(Props.Session, selection, Props.Revision, Props.Stale),
+        StudioCSharpHlsRoot? endpoint = UseMemo(() => SourceHwirJump.ExactEndpoint(Props.Session, selection, Props.Revision, Props.Stale),
             Props.Session, selected?.Key ?? string.Empty, Props.Revision, Props.Stale);
         string block = SourceHwirJump.BlockReason(Props.Session, selection,
             Props.Revision, Props.Stale);
@@ -202,7 +202,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         bool sameFacts = ReferenceEquals(facts, dependencyBrowse.Facts);
         string dependencyQuery = sameFacts ? dependencyBrowse.Query : "";
         int dependencyPage = sameFacts ? dependencyBrowse.Page : 0;
-        var matchingDependencies = UseMemo(
+        IReadOnlyList<StudioObservedDependency> matchingDependencies = UseMemo(
             () => facts.FilterDependencies(dependencyQuery), facts, dependencyQuery);
         int dependencyPages = (matchingDependencies.Count + SourceSymbolFacts.DependenciesPerPage - 1) /
             SourceSymbolFacts.DependenciesPerPage;
@@ -227,7 +227,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             });
         }
 
-        var selectionSession = Props.Session;
+        StudioWorkspaceSession selectionSession = Props.Session;
         long selectionRevision = Props.Revision;
         void Select(SourceOutlineEntry entry)
         {
@@ -396,7 +396,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         {
             if (_pickingInput || Props.Stale || editor.LocalCSharpInputs.Count >= MaxLocalInputs)
                 return;
-            var session = Props.Session;
+            StudioWorkspaceSession session = Props.Session;
             long revision = Props.Revision;
             long generation = _inputGeneration;
             _pickingInput = true;
@@ -567,7 +567,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                             .Background("Transparent")
                             .AutomationName(T("Expand or collapse ") + UiSafetyPolicy.Preview(node.Label, 90))
                         : TextBlock("").Width(24);
-                    var item = Button(
+                    ButtonElement item = Button(
                         HStack(7,
                             TextBlock(glyph).FontFamily("Segoe Fluent Icons").FontSize(13),
                             TextBlock(UiSafetyPolicy.Preview(label, 220) + state +
@@ -1001,7 +1001,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
     {
         string label = SourceUiStrings.Translate("Read-only decoded captured C# line ", language) + line.Number +
             (line.Partial ? " partial suffix hidden" : "");
-        var spans = theme is ElementTheme.Light or ElementTheme.Dark ? colors?.ForLine(line) : null;
+        IReadOnlyList<SourceSyntaxSpan>? spans = theme is ElementTheme.Light or ElementTheme.Dark ? colors?.ForLine(line) : null;
         if (spans is not { Count: > 0 })
             return TextBlock(line.Text.Length == 0 ? " " : line.Text)
                 .FontFamily("Cascadia Mono").FontSize(fontSize)
@@ -1010,7 +1010,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         List<RichTextInline> runs = [];
         int cursor = 0;
         bool dark = theme == ElementTheme.Dark;
-        foreach (var span in spans)
+        foreach (SourceSyntaxSpan span in spans)
         {
             if (cursor < span.Span.Start) runs.Add(Run(line.Text[cursor..span.Span.Start]));
             cursor = span.Span.End;

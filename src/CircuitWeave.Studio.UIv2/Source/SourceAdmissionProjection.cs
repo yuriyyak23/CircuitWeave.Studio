@@ -16,7 +16,7 @@ internal static class SourceAdmissionProjection
     internal static IReadOnlyList<SourceAdmissionRow> BuildForSession(
         StudioWorkspaceSession? session, bool stale)
     {
-        var rows = Build(session?.SourceInventory, stale).ToList();
+        List<SourceAdmissionRow> rows = Build(session?.SourceInventory, stale).ToList();
         void Add(string label, string? value) => rows.Add(new(label,
             string.IsNullOrWhiteSpace(value) ? "Not published" : value));
 
@@ -34,8 +34,8 @@ internal static class SourceAdmissionProjection
 
         // Do not display a receipt from a different publication or select a default
         // root when the current root is absent or ambiguous.
-        var receipt = session.CSharpHlsProducerReceipt;
-        var index = session.CSharpHlsDesignIndex;
+        StudioCSharpHlsProducerReceipt? receipt = session.CSharpHlsProducerReceipt;
+        StudioCSharpHlsDesignIndex? index = session.CSharpHlsDesignIndex;
         if (receipt is null || index is null ||
             !SameDigest(receipt.ManifestSha256, session.ProjectManifestSha256) ||
             !SameDigest(receipt.SnapshotSha256, index.SnapshotSha256) ||
@@ -56,7 +56,7 @@ internal static class SourceAdmissionProjection
         Add("Configuration (receipt)", receipt.Configuration);
         Add("Semantic profile (receipt)", receipt.ProfileId);
         Add("Execution model", "Not established by this receipt projection");
-        var selected = index.Roots.Where(root => !string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId) &&
+        StudioCSharpHlsRoot[] selected = index.Roots.Where(root => !string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId) &&
             root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
         if (selected.Length != 1)
         {
@@ -64,7 +64,7 @@ internal static class SourceAdmissionProjection
             return rows.AsReadOnly();
         }
 
-        var root = selected[0];
+        StudioCSharpHlsRoot root = selected[0];
         Add("Selected design root", root.RootId);
         Add("Root status (producer)", root.Status is "CandidateHwirPublished" or "NeedsContract" or "Refused"
             ? root.Status : "Unknown / unsupported");
@@ -89,7 +89,7 @@ internal static class SourceAdmissionProjection
         // Inspected HWIR bytes alone do not identify the currently imported graph.
         // Reuse the HWIR view's bounded structural consistency check. Revision 0
         // is local to this inspection; no revision-bearing capture escapes here.
-        var graphCapture = hwirInspected ? HwirGraphCapture.Inspect(session, 0).Capture : null;
+        HwirGraphCapture? graphCapture = hwirInspected ? HwirGraphCapture.Inspect(session, 0).Capture : null;
         Add("HWIR graph top ID", !hwirInspected ? null : graphCapture is null
             ? "Unavailable · selected-root graph identity not established"
             : graphCapture.Graph.TopModuleId);
@@ -120,7 +120,7 @@ internal static class SourceAdmissionProjection
     {
         void Add(string label, string value) => rows.Add(new(label, value));
         static string Number(int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var inventory = session.SourceInventory;
+        StudioSourceInventory? inventory = session.SourceInventory;
         Add("Capture input facts", inventory is null
             ? "Not published · no admitted source inventory"
             : "Retained producer inventory · not compiler consumption or fresh capture");
@@ -147,7 +147,7 @@ internal static class SourceAdmissionProjection
         Add("Generator output identities", inventory?.GeneratedSourceFiles?.Count is int generated && generated is > 0 and <= 5000
             ? Number(generated) + " listed · not actual generator consumption or closure"
             : "Not established · absent/empty inventory is not signed zero-output");
-        var provenance = inventory?.GeneratedSourceProvenance;
+        StudioGeneratedSourceProvenance? provenance = inventory?.GeneratedSourceProvenance;
         bool generatorReport = inventory?.GeneratedSourceFiles?.Count is > 0 and <= 5000 &&
             provenance?.Status == "opt-in-unqualified" && IsHex(provenance.Sha256, 64) &&
             IsHex(provenance.ManifestSha256, 64);
@@ -160,7 +160,7 @@ internal static class SourceAdmissionProjection
 
         // Bridge origin is a distinct, retained candidate context, never a
         // substitute for missing compiler inputs or a fresh source revision.
-        var bridge = session.BridgeProvenance;
+        StudioBridgeProvenance? bridge = session.BridgeProvenance;
         bool captured = bridge?.SourceKind == "capturedWorkingTree" &&
             IsHex(bridge.BaseCommit, 40) &&
             SameDigest(bridge.SourceCaptureSha256, inventory?.SourceCaptureSha256) &&
@@ -189,7 +189,7 @@ internal static class SourceAdmissionProjection
         inspected = false;
         if (string.IsNullOrWhiteSpace(id) || !IsHex(digest, 64))
             return "Unavailable · missing or invalid published artifact pins";
-        var matches = session.Artifacts.Where(item => item.Artifact.Id == id).Take(2).ToArray();
+        StudioArtifactInspection[] matches = session.Artifacts.Where(item => item.Artifact.Id == id).Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Artifact.Kind != expectedKind ||
             session.Project.Artifacts.Count(item => item.Id == id) != 1 ||
             !session.Project.Artifacts.Contains(matches[0].Artifact) ||

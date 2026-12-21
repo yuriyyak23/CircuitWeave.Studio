@@ -72,7 +72,7 @@ public sealed class OpenStaWslRuntimeSnapshot
         }
         string computed = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())));
         if (!computed.Equals(profile.IdentitySha256, StringComparison.OrdinalIgnoreCase) ||
-            !expected.TryGetValue("usr/bin/sta", out var sta) || sta.Sha256 != ExpectedExecutableSha256 ||
+            !expected.TryGetValue("usr/bin/sta", out (long Length, string Sha256) sta) || sta.Sha256 != ExpectedExecutableSha256 ||
             !expected.ContainsKey("usr/bin/prlimit") ||
             !expected.ContainsKey("usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2") ||
             !expected.ContainsKey("usr/lib/x86_64-linux-gnu/libc.so.6") ||

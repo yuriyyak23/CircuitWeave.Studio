@@ -30,7 +30,7 @@ public sealed record StudioRamIntent(ImmutableArray<string> Policies, StudioRamB
                 p is not ("dedicated" or "add,mul" or "mul3")) ||
             Budget is { Add: < 0 } or { Mul: < 0 } || MaximumEnabledEdges is <= 0 || MaximumInitiationInterval is <= 0)
             throw new InvalidDataException("Invalid explicit RAM intent.");
-        var tail = Policies.Skip(3).ToArray();
+        string[] tail = Policies.Skip(3).ToArray();
         if (!tail.SequenceEqual(tail.Where(p => StudioRamChannelCapacity.Parse(p) is not null).Concat(tail.Where(p => StudioRamStagedPolicy.Parse(p) is not null))))
             throw new InvalidDataException("RAM channels must precede staged policies.");
     }
@@ -58,12 +58,15 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
     internal static void ValidateRow(StudioRamStructuralReport.Row row, StudioRamStructuralReport.LoopWitness loop,
         IReadOnlyList<StudioRamStructuralReport.Bank> banks)
     {
-        var policy = StudioRamStagedPolicy.Parse(row.Selection);
+        StudioRamStagedPolicy? policy = StudioRamStagedPolicy.Parse(row.Selection);
         if (!(row.Metrics is { Operations: >= 0, Registers: >= 0, SharedUnits: >= 0, OperandMuxes: >= 0 } &&
             row.Metrics.BirSha256 == loop.BirSha256 && row.Metrics.HwirSha256 is { Length: 64 } hwir &&
             hwir.All(char.IsAsciiHexDigitLower) &&
             row.Metrics.SharedOpcode == (row.Selection == "dedicated" ? null : row.Selection) &&
             row.HwirNodes > 0 && row.Muxes >= 0 &&
+            row.PhysicalOperators is { Add: >= 0, Mul: >= 0 } &&
+            row.HwirNodes >= (long)row.Metrics.Operations + row.Metrics.Registers + row.Muxes &&
+            row.Metrics.Operations >= (long)row.PhysicalOperators.Add + row.PhysicalOperators.Mul &&
             row.Timing is { TimingKind: 0, LaunchPolicy: 0, CompletionProtocol: 0, StallPolicy: 0,
                 CompletionPort: "out_valid", MinimumEnabledEdges: > 0 } &&
             !string.IsNullOrWhiteSpace(row.Timing.ClockPort) && !string.IsNullOrWhiteSpace(row.Timing.EnablePort) &&
@@ -86,7 +89,7 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
     }
 
     public StudioRamDisposition Disposition() =>
-        Enum.TryParse<StudioRamDisposition>(Status, false, out var value) &&
+        Enum.TryParse<StudioRamDisposition>(Status, false, out StudioRamDisposition value) &&
         value != StudioRamDisposition.LegacyNoCandidate && value.ToString() == Status && Enum.IsDefined(value)
             ? value : throw new InvalidDataException("Unknown structural v3 disposition.");
 
@@ -94,7 +97,7 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
         StudioRamIntent intent, int exitCode)
     {
         intent.Validate();
-        var r = StudioRamStructuralReport.Decode<StudioRamStructuralReportV3>(bytes, 8388608);
+        StudioRamStructuralReportV3 r = StudioRamStructuralReport.Decode<StudioRamStructuralReportV3>(bytes, 8388608);
         static bool Pin(string? s) => s is { Length: 64 } && s.All(char.IsAsciiHexDigitLower);
         static void Require(bool ok)
         {
@@ -120,27 +123,27 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
                     memory.All(m => m is not null))) &&
             r.Rejected.All(item => item is not null));
         StudioRamStructuralReport.ValidateLayout(r.Loop, r.Banks, r.Fields);
-        var pending = intent.Policies.Select((selection, ordinal) => (selection, ordinal))
+        Dictionary<string, int> pending = intent.Policies.Select((selection, ordinal) => (selection, ordinal))
             .ToDictionary(item => item.selection, item => item.ordinal, StringComparer.Ordinal);
         int previous = -1;
-        foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
+        foreach ((StudioRamStructuralReport.Variant? v, StudioRamStructuralReport.Row? row) in r.Variants.Zip(r.StructuralRows))
         {
-            previous = ConsumeInOrder(v.Selection, previous);
+            previous = ConsumeInOrder(pending, v.Selection, previous);
             ValidateRow(row, r.Loop, r.Banks);
             Require(StudioRamStructuralReport.ValidVariant(v, checkpoint, r.BirSha256) &&
                 v.LogicalMaximumEnabledEdges == r.Loop.MaximumEnabledEdges &&
                 row.Timing.MaximumEnabledEdges == v.PhysicalMaximumEnabledEdges &&
                 row.Selection == v.Selection &&
                 Pin(v.ArchitectureCheckpointSha256) && Pin(v.HwirCheckpointSha256) && Pin(v.HwirSha256) &&
-                v.Metrics == row.Metrics && row.PhysicalOperators is { Add: >= 0, Mul: >= 0 } &&
+                v.Metrics == row.Metrics &&
                 (intent.Budget is null || intent.Budget.Allows(row.PhysicalOperators)) &&
                 (intent.MaximumEnabledEdges is null || row.Timing.MaximumEnabledEdges <= intent.MaximumEnabledEdges) &&
                 (intent.MaximumInitiationInterval is null || row.DeclaredInitiationIntervalCeilingEnabledEdges <= intent.MaximumInitiationInterval));
         }
         previous = -1;
-        foreach (var rejection in r.Rejected)
+        foreach (StudioRamRefusalV3 rejection in r.Rejected)
         {
-            previous = ConsumeInOrder(rejection.Selection, previous);
+            previous = ConsumeInOrder(pending, rejection.Selection, previous);
             Require(!string.IsNullOrWhiteSpace(rejection.Reason));
             Require(rejection.ReasonCode switch
             {
@@ -159,7 +162,7 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
                 _ => false
             });
         }
-        var codes = r.Rejected.Select(x => x.ReasonCode).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        string[] codes = r.Rejected.Select(x => x.ReasonCode).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         string status = !r.Variants.IsEmpty ? "CandidateFound" : codes.Contains("searchExhausted") ? "SearchExhausted" :
             codes.Length > 1 ? "MixedRejections" : codes.SingleOrDefault() switch
             {
@@ -167,7 +170,7 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
                 "channelUnavailable" => "ChannelUnavailable", "plannedMinimumExceeded" => "LowerBoundExceeded",
                 "hwirBudgetExceeded" => "MeasuredBudgetExceeded", _ => "SearchExhausted"
             };
-        var objectives = new StudioRamStructuralReport.Metric[] { new("hwirNodes","nodes"), new("operations","operations"),
+        StudioRamStructuralReport.Metric[] objectives = new StudioRamStructuralReport.Metric[] { new("hwirNodes","nodes"), new("operations","operations"),
             new("registers","registers"), new("muxes","muxes"), new("maximumEnabledEdges","enabledEdges"),
             new("declaredInitiationIntervalCeilingEnabledEdges","enabledEdges") };
         Require(pending.Count == 0 && r.Status == status && r.ReasonCodes.SequenceEqual(codes) &&
@@ -176,27 +179,49 @@ public sealed record StudioRamStructuralReportV3(string Schema, string Status, I
             r.Pareto.Selections.Distinct(StringComparer.Ordinal).Count() == r.Pareto.Selections.Length &&
             r.Pareto.Selections.All(s => r.Variants.Any(v => v.Selection == s)) &&
             r.Pareto.Selections.IsEmpty == r.Variants.IsEmpty);
-        static int[] Costs(StudioRamStructuralReport.Row row) => [row.HwirNodes, row.Metrics.Operations,
-            row.Metrics.Registers, row.Muxes, row.Timing.MaximumEnabledEdges,
-            row.DeclaredInitiationIntervalCeilingEnabledEdges];
-        static bool Dominates(int[] x, int[] y) => x.Zip(y).All(p => p.First <= p.Second) && x.Zip(y).Any(p => p.First < p.Second);
-        var costs = r.StructuralRows.Select(Costs).ToArray();
-        var expectedFront = r.StructuralRows.Where((_, i) => !costs.Any(other => Dominates(other, costs[i])))
-            .Select(row => row.Selection);
-        Require(r.Pareto.Selections.SequenceEqual(expectedFront) &&
+        Require(MatchesFront(r.StructuralRows, r.Pareto.Selections) &&
             (r.Compiler is null || r.Compiler is { Extractions: >= 0, FreshPlans: >= 0, PlanRevalidations: >= 0,
                 Materializations: >= 0, ReplayMaterializations: >= 0, EnvelopeDecodes: >= 0, ReusedEnvelopeDecodes: >= 0 }) &&
             r.Store is { ManifestOpens: >= 0, ManifestBytesRead: >= 0, LocalWrites: >= 0, LocalBytesWritten: >= 0,
                 IntegrityValidations: >= 0, IndexedQueries: >= 0, RetainedReads: >= 0, DiscoveredEntries: >= 0 });
         return r;
+    }
 
-        int ConsumeInOrder(string selection, int previousOrdinal)
+    internal static int ConsumeInOrder(Dictionary<string, int> pending, string selection, int previousOrdinal)
+    {
+        if (string.IsNullOrEmpty(selection) || !pending.Remove(selection, out int ordinal) ||
+            ordinal <= previousOrdinal)
+            throw new InvalidDataException("RAM selection inventory differs from the approved order.");
+        return ordinal;
+    }
+
+    internal static int[] StructuralCosts(StudioRamStructuralReport.Row row) =>
+        [row.HwirNodes, row.Metrics.Operations, row.Metrics.Registers, row.Muxes,
+            row.Timing.MaximumEnabledEdges, row.DeclaredInitiationIntervalCeilingEnabledEdges];
+
+    // Both live and reopened inventories are bounded to 259 validated rows.
+    internal static bool MatchesFront(IReadOnlyList<StudioRamStructuralReport.Row> rows,
+        ImmutableArray<string> selections)
+    {
+        if (selections.IsDefault || selections.Length > rows.Count || rows.Count > 259) return false;
+        static bool Dominates(int[] x, int[] y)
         {
-            if (string.IsNullOrEmpty(selection) || !pending.Remove(selection, out int ordinal) ||
-                ordinal <= previousOrdinal)
-                throw new InvalidDataException("RAM v3 selection inventory differs from the approved order.");
-            return ordinal;
+            bool better = false;
+            for (int i = 0; i < x.Length; i++)
+            {
+                if (x[i] > y[i]) return false;
+                better |= x[i] < y[i];
+            }
+            return better;
         }
+        int[][] costs = rows.Select(StructuralCosts).ToArray();
+        int next = 0;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (costs.Any(other => Dominates(other, costs[i]))) continue;
+            if (next >= selections.Length || selections[next++] != rows[i].Selection) return false;
+        }
+        return next == selections.Length;
     }
 }
 
@@ -247,7 +272,7 @@ public sealed class StudioRamStructuralCapabilitiesV3
     public static StudioRamStructuralCapabilitiesV3 Read(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid RAM capabilities size.");
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
         if (!JsonElement.DeepEquals(doc.RootElement, Contract))
             throw new InvalidDataException("Unsupported RAM v3 capabilities.");
         return new();

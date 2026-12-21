@@ -61,7 +61,7 @@ public static class CommandPaletteIndex
     public static StudioCommandId? FirstEnabledVisibleCommand(IReadOnlyList<StudioCommandId> commands,
         bool hasProject, bool loading)
     {
-        foreach (var command in commands.Take(VisibleResultLimit))
+        foreach (StudioCommandId command in commands.Take(VisibleResultLimit))
             if (IsPresentationEnabled(command, hasProject, loading)) return command;
         return null;
     }

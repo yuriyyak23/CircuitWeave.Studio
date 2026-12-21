@@ -56,7 +56,7 @@ internal sealed class SyntaxThemeObserver
     {
         if (_observation is not null) return;
 
-        var observation = new Observation(this, element);
+        Observation observation = new Observation(this, element);
         Volatile.Write(ref _observation, observation);
         element.ActualThemeChanged += observation.ThemeChanged;
 
@@ -72,7 +72,7 @@ internal sealed class SyntaxThemeObserver
             {
                 // Some Windows sessions cannot register the WinRT event.
                 // Keep one bounded dispatcher timer for the loaded lifetime.
-                var timer = observation.Queue.CreateTimer();
+                DispatcherQueueTimer timer = observation.Queue.CreateTimer();
                 observation.ContrastTimer = timer;
                 timer.Interval = TimeSpan.FromSeconds(1);
                 timer.Tick += observation.TimerTick;

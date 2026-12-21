@@ -151,7 +151,7 @@ public sealed class StudioWorkspaceLoader
                     declaredTotal += declared;
                 }
             }
-            await using var admittedPointer = await HoldManifestAsync(tree, fullPath, manifestPin, cancellationToken)
+            await using FileStream admittedPointer = await HoldManifestAsync(tree, fullPath, manifestPin, cancellationToken)
                 .ConfigureAwait(false);
             pinnedRoot = Directory.CreateTempSubdirectory("cwstudio-readonly-").FullName;
             List<StudioArtifactInspection> inspections = new List<StudioArtifactInspection>();
@@ -310,7 +310,7 @@ public sealed class StudioWorkspaceLoader
             CSharpHlsDesignIndexReader.CapturedIndex? capturedIndex = null;
             if (inspections.Any(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId))
             {
-                var indexInspection = inspections.Single(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId);
+                StudioArtifactInspection indexInspection = inspections.Single(x => x.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId);
                 if (!indexInspection.HasDeclaredDigest || indexInspection.Artifact.ByteLength != indexInspection.ActualSize)
                     return new(null, "Design index requires a manifest byte pin.");
                 byte[] indexBytes = await ReadBoundedAsync(pinnedFiles[indexInspection.Artifact.Id],
@@ -328,7 +328,7 @@ public sealed class StudioWorkspaceLoader
                 inspections.FirstOrDefault(a => a.Artifact.Id == previewGraphId &&
                                                 a.Artifact.Kind == StudioArtifactKind.HardwareIr);
             string? pinnedHwir = hwirArtifact is null ? null : pinnedFiles[hwirArtifact.Artifact.Id];
-            var structuralGraphs = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.StructuralGraph ||
+            StudioArtifactInspection[] structuralGraphs = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.StructuralGraph ||
                 a.Artifact.Id == StudioStructuralGraphCapability.ArtifactId ||
                 a.Artifact.MediaType == StudioStructuralGraphCapability.MediaType).ToArray();
             if (structuralGraphs.Length > 1 || structuralGraphs.Length == 1 &&
@@ -340,8 +340,8 @@ public sealed class StudioWorkspaceLoader
             StudioGraphSnapshot graph;
             if (hwirArtifact is null)
             {
-                var localInventory = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.SourceInventory).ToArray();
-                var localSources = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.CapturedSources).ToArray();
+                StudioArtifactInspection[] localInventory = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.SourceInventory).ToArray();
+                StudioArtifactInspection[] localSources = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.CapturedSources).ToArray();
                 if (previewGraphId is not null || inspections.Count != 2 || localInventory.Length != 1 ||
                     localSources.Length != 1 || !localInventory[0].HasDeclaredDigest || !localSources[0].HasDeclaredDigest ||
                     localInventory[0].Artifact.ByteLength is null || localSources[0].Artifact.ByteLength is null ||
@@ -353,7 +353,7 @@ public sealed class StudioWorkspaceLoader
             }
             else if (structuralGraphs.Length == 1)
             {
-                var structural = structuralGraphs[0];
+                StudioArtifactInspection structural = structuralGraphs[0];
                 if (!structural.HasDeclaredDigest || structural.Artifact.ByteLength != structural.ActualSize ||
                     !hwirArtifact.HasDeclaredDigest || hwirArtifact.Artifact.ByteLength != hwirArtifact.ActualSize)
                     return new(null, "Structural graph and HWIR require declared byte pins.");
@@ -364,14 +364,14 @@ public sealed class StudioWorkspaceLoader
                     !string.Equals(Convert.ToHexString(SHA256.HashData(hwirBytes)), hwirArtifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
                     return new(null, "Structural graph or HWIR changed after capture.");
                 graph = StudioJson.DeserializeStrict<StudioGraphSnapshot>(graphBytes, cancellationToken);
-                using var hwirDocument = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions { MaxDepth = 64 });
+                using JsonDocument hwirDocument = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions { MaxDepth = 64 });
                 RejectDuplicateSourceMapProperties(hwirDocument.RootElement, cancellationToken);
-                var hwirRoot = hwirDocument.RootElement;
+                JsonElement hwirRoot = hwirDocument.RootElement;
                 string? top = hwirRoot.ValueKind == JsonValueKind.Object &&
-                    hwirRoot.TryGetProperty("topModule", out var topElement) && topElement.ValueKind == JsonValueKind.String
+                    hwirRoot.TryGetProperty("topModule", out JsonElement topElement) && topElement.ValueKind == JsonValueKind.String
                     ? topElement.GetString() : null;
-                var provenance = graph.Provenance;
-                if (string.IsNullOrWhiteSpace(top) || !hwirRoot.TryGetProperty("schemaVersion", out var schema) ||
+                StudioProvenance? provenance = graph.Provenance;
+                if (string.IsNullOrWhiteSpace(top) || !hwirRoot.TryGetProperty("schemaVersion", out JsonElement schema) ||
                     schema.ValueKind != JsonValueKind.String || !schema.ValueEquals("hwir/v0.1") ||
                     graph.TopModuleId != "module:" + top || graph.SnapshotId != project.ProjectId ||
                     graph.Trust != StudioDocumentTrust.StructuralOnly || provenance is null ||
@@ -386,7 +386,7 @@ public sealed class StudioWorkspaceLoader
                 {
                     if (string.Equals(provenance.HwirDigest, hwirArtifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!hwirRoot.TryGetProperty("domain", out var directDomain) ||
+                        if (!hwirRoot.TryGetProperty("domain", out JsonElement directDomain) ||
                             directDomain.ValueKind != JsonValueKind.String || !directDomain.ValueEquals("CircuitWeave/HWIR/canonical/v1"))
                             return new(null, "Hierarchy requires canonical HWIR.");
                         declaredClockAndReset = StudioHierarchyValidator.Validate(graph, hwirRoot, cancellationToken);
@@ -398,22 +398,22 @@ public sealed class StudioWorkspaceLoader
                         // Reopen the exact indexed bytes before admitting hierarchy.
                         if (capturedIndex?.HasDefaultRootArtifactPin(provenance.HwirDigest) != true)
                             return new(null, "Hierarchy has no exact canonical HWIR pin.");
-                        var candidates = inspections.Where(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr &&
+                        StudioArtifactInspection[] candidates = inspections.Where(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr &&
                             string.Equals(item.ActualSha256, provenance.HwirDigest, StringComparison.OrdinalIgnoreCase) &&
                             item.HasDeclaredDigest && item.Artifact.ByteLength == item.ActualSize).ToArray();
                         if (candidates.Length != 1)
                             return new(null, "Hierarchy canonical HWIR artifact is ambiguous.");
-                        var canonical = candidates[0];
+                        StudioArtifactInspection canonical = candidates[0];
                         byte[] canonicalBytes = await ReadBoundedAsync(pinnedFiles[canonical.Artifact.Id],
                             (int)StudioSecureArtifactReader.HardMaximumBytes, cancellationToken).ConfigureAwait(false);
                         if (canonicalBytes.LongLength != canonical.ActualSize ||
                             !string.Equals(Convert.ToHexString(SHA256.HashData(canonicalBytes)), provenance.HwirDigest,
                                 StringComparison.OrdinalIgnoreCase))
                             return new(null, "Hierarchy canonical HWIR changed after capture.");
-                        using var canonicalDocument = JsonDocument.Parse(canonicalBytes, new JsonDocumentOptions
+                        using JsonDocument canonicalDocument = JsonDocument.Parse(canonicalBytes, new JsonDocumentOptions
                             { MaxDepth = 64, AllowDuplicateProperties = false });
-                        var canonicalRoot = canonicalDocument.RootElement;
-                        if (!canonicalRoot.TryGetProperty("domain", out var domain) ||
+                        JsonElement canonicalRoot = canonicalDocument.RootElement;
+                        if (!canonicalRoot.TryGetProperty("domain", out JsonElement domain) ||
                             domain.ValueKind != JsonValueKind.String || !domain.ValueEquals("CircuitWeave/HWIR/canonical/v1"))
                             return new(null, "Hierarchy requires canonical HWIR.");
                         declaredClockAndReset = StudioHierarchyValidator.Validate(graph, canonicalRoot, cancellationToken);
@@ -446,7 +446,7 @@ public sealed class StudioWorkspaceLoader
                 return new(null, "Synthetic ALU experiment identity/top does not match the imported project graph.");
 
             StudioImportedSourceMap? sourceMap = null;
-            var sourceMaps = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.SourceMap).Take(2).ToArray();
+            StudioArtifactInspection[] sourceMaps = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.SourceMap).Take(2).ToArray();
             if (sourceMaps.Length > 1)
                 return new(null, "Ambiguous source maps. A unique source-map artifact is required for graph navigation.");
             StudioArtifactInspection? source = sourceMaps.SingleOrDefault();
@@ -477,13 +477,13 @@ public sealed class StudioWorkspaceLoader
                     return new(null, "Duplicate source-map node identity.");
                 if (graph.SchemaVersion == StudioContractVersions.GraphV2)
                 {
-                    var nodes = graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
-                    foreach (var mapping in sourceMap.Mappings)
+                    Dictionary<string, StudioGraphNode> nodes = graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+                    foreach (StudioImportedSourceMapping mapping in sourceMap.Mappings)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         string? hwirNode = mapping.GraphNodeId.StartsWith("hwir:", StringComparison.Ordinal)
                             ? mapping.GraphNodeId[5..] : null;
-                        if (!nodes.TryGetValue(mapping.GraphNodeId, out var node) || node.Source != mapping.Source ||
+                        if (!nodes.TryGetValue(mapping.GraphNodeId, out StudioGraphNode? node) || node.Source != mapping.Source ||
                             node.Properties?.GetValueOrDefault("assembly") != mapping.Assembly ||
                             node.Properties?.GetValueOrDefault("sourceIdentityDigest") != mapping.SourceIdentityDigest ||
                             node.Properties?.GetValueOrDefault("sourceRole") != mapping.Role || mapping.HwirNodeId != hwirNode)
@@ -740,7 +740,7 @@ public sealed class StudioWorkspaceLoader
 
             StudioSignalCatalog? signals = null;
             StudioVcdTimeline? timeline = null;
-            var traces = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.VcdWaveform).Take(2).ToArray();
+            StudioArtifactInspection[] traces = inspections.Where(a => a.Artifact.Kind == StudioArtifactKind.VcdWaveform).Take(2).ToArray();
             StudioArtifactInspection? waveform = traces.Length == 1 ? traces[0] : null;
             if (waveform is not null)
             {
@@ -1740,7 +1740,7 @@ public sealed class StudioWorkspaceLoader
         {
             if (element.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException(label + " must be a JSON object.");
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonProperty property in element.EnumerateObject())
                 if (!expected.Contains(property.Name) || !seen.Add(property.Name))
                     throw new InvalidDataException(label + " contains an unknown or duplicate field: " + property.Name);
@@ -1778,7 +1778,7 @@ public sealed class StudioWorkspaceLoader
         if (!root.TryGetProperty("artifacts", out JsonElement artifactRows) ||
             artifactRows.ValueKind != JsonValueKind.Array || artifactRows.GetArrayLength() != 12)
             throw new InvalidDataException("Experiment manifest must declare exactly 12 artifact pins.");
-        var inspectedByPath = new Dictionary<string, StudioArtifactInspection>(StringComparer.Ordinal);
+        Dictionary<string, StudioArtifactInspection> inspectedByPath = new Dictionary<string, StudioArtifactInspection>(StringComparer.Ordinal);
         foreach (StudioArtifactInspection inspection in inspections)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1787,7 +1787,7 @@ public sealed class StudioWorkspaceLoader
                 throw new InvalidDataException("Project contains duplicate normalized artifact paths.");
         }
 
-        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenPaths = new HashSet<string>(StringComparer.Ordinal);
         List<string> artifactPaths = new List<string>(12);
         foreach (JsonElement row in artifactRows.EnumerateArray())
         {
@@ -2419,7 +2419,7 @@ public sealed class StudioWorkspaceLoader
     private static async Task AssertPointerUnchangedAsync(
         StudioSecureFileTree tree, string path, byte[] first, CancellationToken token)
     {
-        await using var pointer = tree.OpenRegularRead(Path.GetFileName(path));
+        await using FileStream pointer = tree.OpenRegularRead(Path.GetFileName(path));
         if (pointer.Length != first.Length) throw new InvalidDataException("Manifest changed during import (size mismatch). Retry stable publication.");
         byte[] current = new byte[first.Length];
         await pointer.ReadExactlyAsync(current, token).ConfigureAwait(false);
@@ -2437,7 +2437,7 @@ public sealed class StudioWorkspaceLoader
         string path, string? manifestPin, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var pointer = tree.OpenRegularRead(Path.GetFileName(path));
+        FileStream pointer = tree.OpenRegularRead(Path.GetFileName(path));
         try
         {
             long length = pointer.Length;

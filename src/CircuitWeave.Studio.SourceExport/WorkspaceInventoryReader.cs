@@ -84,13 +84,13 @@ public static class WorkspaceInventoryReader
             {
                 case ".csproj": queue.Enqueue(entry); break;
                 case ".slnx":
-                    foreach (var node in ReadXml(entry).Descendants().Where(x => x.Name.LocalName == "Project"))
+                    foreach (XElement? node in ReadXml(entry).Descendants().Where(x => x.Name.LocalName == "Project"))
                         if ((string?)node.Attribute("Path") is { } path && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) AddReference(entry, path);
                     break;
                 case ".sln":
                     foreach (string line in ReadText(entry).Split('\n'))
                     {
-                        var match = Regex.Match(line, "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"[^\"]+\"\\s*,\\s*\"([^\"]+\\.csproj)\"", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                        Match match = Regex.Match(line, "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"[^\"]+\"\\s*,\\s*\"([^\"]+\\.csproj)\"", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
                         if (match.Success) AddReference(entry, match.Groups[1].Value);
                     }
                     break;
@@ -107,9 +107,9 @@ public static class WorkspaceInventoryReader
             if (!Guard(project, project, project)) continue;
             try
             {
-                var xml = ReadXml(project);
+                XElement xml = ReadXml(project);
                 if (xml.Name.LocalName != "Project") throw new InvalidDataException("Invalid project XML.");
-                foreach (var reference in xml.Descendants().Where(x => x.Name.LocalName == "ProjectReference"))
+                foreach (XElement? reference in xml.Descendants().Where(x => x.Name.LocalName == "ProjectReference"))
                 {
                     if (reference.AncestorsAndSelf().Any(x => x.Attribute("Condition") is not null))
                         Issue("CWSE2004", project, (string?)reference.Attribute("Include") ?? "", "", "Conditional reference not evaluated; shown as advisory.");
@@ -126,7 +126,7 @@ public static class WorkspaceInventoryReader
                     {
                         token.ThrowIfCancellationRequested();
                         if (++entries > MaxEntries) throw new InvalidDataException("Directory inventory budget exceeded.");
-                        var attr = File.GetAttributes(child);
+                        FileAttributes attr = File.GetAttributes(child);
                         if ((attr & FileAttributes.ReparsePoint) != 0)
                         { Issue("CWSE1002", project, child, child, "Linked inventory entry was skipped."); continue; }
                         if ((attr & FileAttributes.Directory) != 0)
@@ -157,16 +157,16 @@ public static class SourceSelection
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(files);
-        var paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        StringComparer paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         Dictionary<string, HashSet<string>> selected = new Dictionary<string, HashSet<string>>(paths);
-        foreach (var (project, source) in files)
+        foreach ((string? project, string? source) in files)
         {
             string projectPath = Path.GetFullPath(project);
-            if (!selected.TryGetValue(projectPath, out var sources))
+            if (!selected.TryGetValue(projectPath, out HashSet<string>? sources))
                 selected.Add(projectPath, sources = new HashSet<string>(paths));
             sources.Add(Path.GetFullPath(source));
         }
-        return snapshot.Units.Where(u => selected.TryGetValue(u.Project, out var sources) && sources.Contains(u.Input.Path))
+        return snapshot.Units.Where(u => selected.TryGetValue(u.Project, out HashSet<string>? sources) && sources.Contains(u.Input.Path))
             .SelectMany(u => u.Declarations).Select(d => d.Id).Distinct(StringComparer.Ordinal)
             .OrderBy(x => x, StringComparer.Ordinal).ToImmutableArray();
     }

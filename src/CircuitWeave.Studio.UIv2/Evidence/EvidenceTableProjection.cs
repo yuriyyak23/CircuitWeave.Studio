@@ -196,7 +196,7 @@ public static class EvidenceTableProjection
         {
             index = new();
             if (string.IsNullOrWhiteSpace(snapshot.ProjectId)) return false;
-            var artifactViews = new HashSet<(string ArtifactId, string ViewKind)>();
+            HashSet<(string ArtifactId, string ViewKind)> artifactViews = new HashSet<(string ArtifactId, string ViewKind)>();
             foreach (EvidenceMatrixRow row in snapshot.Rows)
             {
                 if (row.Identity is not { } identity)
@@ -231,7 +231,7 @@ public static class EvidenceTableProjection
             return true;
         }
 
-        if (!TryIndex(left, out var a) || !TryIndex(right, out var b))
+        if (!TryIndex(left, out Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow>? a) || !TryIndex(right, out Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow>? b))
             return new(0, 0, 0, sameProject, sameProject && left.Revision == right.Revision,
                 "Comparison unavailable: at least one evidence inventory has ambiguous, invalid " +
                 "or unbound report identity. Missing or identical reports cannot be established.")
@@ -239,7 +239,7 @@ public static class EvidenceTableProjection
 
         int exact = sameProject ? a.Keys.Intersect(b.Keys).Count() : 0;
         List<EvidenceReportDelta> changes = new();
-        var changedFields = new SortedSet<string>(StringComparer.Ordinal);
+        SortedSet<string> changedFields = new SortedSet<string>(StringComparer.Ordinal);
         if (sameProject)
             foreach (((string ProjectId, string ArtifactId, string Digest, string ViewKind) key, EvidenceMatrixRow before) in a)
             {

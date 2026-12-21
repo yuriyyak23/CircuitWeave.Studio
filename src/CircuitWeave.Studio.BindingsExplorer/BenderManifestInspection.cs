@@ -15,18 +15,18 @@ public sealed class BenderManifestInspection
     {
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("Select a local Bender file.", nameof(path));
-        var name = Path.GetFileName(path);
+        string name = Path.GetFileName(path);
         if (!name.Equals("Bender.yml", StringComparison.OrdinalIgnoreCase) &&
             !name.Equals("Bender.yaml", StringComparison.OrdinalIgnoreCase) &&
             !name.Equals("Bender.lock", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Select a local Bender.yml, Bender.yaml or Bender.lock file.");
-        var bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(path, token);
-        var text = Utf8.GetString(bytes);
+        byte[] bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(path, token);
+        string text = Utf8.GetString(bytes);
         if (IpBindingExampleInspection.UnsafeDisplayText(text))
             throw new InvalidDataException("Unsupported control or bidirectional formatting character in Bender text.");
-        var length = Math.Min(text.Length, PreviewLimit);
+        int length = Math.Min(text.Length, PreviewLimit);
         if (length < text.Length && length > 0 && char.IsHighSurrogate(text[length - 1])) length--;
-        var observation = new BenderManifestObservation(path, Convert.ToHexString(SHA256.HashData(bytes)),
+        BenderManifestObservation observation = new BenderManifestObservation(path, Convert.ToHexString(SHA256.HashData(bytes)),
             text[..length], length < text.Length);
         await RequireCurrentAsync(observation, token);
         return observation;
@@ -43,7 +43,7 @@ public sealed class BenderManifestInspection
         catch (FormatException ex)
         { throw new InvalidDataException("Bender observation digest is invalid.", ex); }
 
-        var bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(observation.Path, token);
+        byte[] bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(observation.Path, token);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), expectedDigest))
             throw new InvalidDataException("STALE: Bender file changed.");
     }

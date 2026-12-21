@@ -7,6 +7,10 @@ using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.Integration;
+using Microsoft.Win32.SafeHandles;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -266,7 +270,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         }
         if (seen.Contains("useScheduledStudioGraph"))
         {
-            var value = root.GetProperty("useScheduledStudioGraph");
+            JsonElement value = root.GetProperty("useScheduledStudioGraph");
             if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
                 value.GetBoolean() && profile.StudioGraphFormat != StudioStructuralGraphCapability.GraphSchemaV2)
                 throw new InvalidDataException("Scheduled Studio graph requires graph v2.");
@@ -274,7 +278,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         }
         if (seen.Contains("useRamStudioGraph"))
         {
-            var value = root.GetProperty("useRamStudioGraph");
+            JsonElement value = root.GetProperty("useRamStudioGraph");
             if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
                 value.GetBoolean() && profile.StudioGraphFormat != StudioStructuralGraphCapability.GraphSchemaV2)
                 throw new InvalidDataException("RAM Studio graph requires graph v2.");
@@ -282,7 +286,7 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         }
         if (seen.Contains("useInterruptedRamPrefix"))
         {
-            var value = root.GetProperty("useInterruptedRamPrefix");
+            JsonElement value = root.GetProperty("useInterruptedRamPrefix");
             if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 throw new InvalidDataException("Local C# HLS interrupted RAM prefix option must be boolean.");
             profile = profile with { UseInterruptedRamPrefix = value.GetBoolean() };
@@ -469,7 +473,7 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
         if (delivery.Channel == "private-file/v2")
             return empty.Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase);
         if (delivery.Channel != "stderr/v1") return false;
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(Encoding.ASCII.GetBytes(header));
         hash.AppendData(response);
         return Convert.ToHexString(hash.GetHashAndReset()).Equals(StandardErrorSha256, StringComparison.OrdinalIgnoreCase);
@@ -821,7 +825,7 @@ public static partial class CSharpHlsProducerHost
         if (frozenRequest.Length is < 1 or > MaximumRequestBytes)
             throw new InvalidDataException("Invalid Core request length.");
         string requestSha;
-        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        using (IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
         {
             const int chunk = 256 * 1024;
             for (int offset = 0; offset < frozenRequest.Length; offset += chunk)
@@ -834,7 +838,7 @@ public static partial class CSharpHlsProducerHost
         if (expectedRequestSha256 is not null && !EqualDigest(requestSha, expectedRequestSha256))
             throw new InvalidDataException("HardwareBridge returned a different scalar request.");
         cancellationToken.ThrowIfCancellationRequested();
-        var inspected = InspectRequest(frozenRequest, profile, expectedCaptureSha256);
+        (byte[] Semantic, string? Profile, bool RequiresAttestation) inspected = InspectRequest(frozenRequest, profile, expectedCaptureSha256);
         if (memoryBir?.RankedPriorities is not null || memoryBir?.RankedBaseline is not null)
         {
             if (memoryBir is not { RankedBaseline.ReportV3: { } prior, RankedPriorities: { Length: > 0 and <= 512 } order,
@@ -844,7 +848,7 @@ public static partial class CSharpHlsProducerHost
                 prior.MaximumEnabledEdges != searchIntent.MaximumEnabledEdges ||
                 prior.MaximumInitiationInterval != searchIntent.MaximumInitiationInterval)
                 throw new InvalidDataException("Ranked search requires the original v3 request, BIR and bounds.");
-            var names = order.Split(',');
+            string[] names = order.Split(',');
             if (names.Length > 6 || names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
                 names.Any(n => !prior.Pareto.Objectives.Contains(n) || !n.All(char.IsAsciiLetter)))
                 throw new InvalidDataException("Invalid ordered Core priorities.");
@@ -971,7 +975,7 @@ public static partial class CSharpHlsProducerHost
                 if (portLineage && expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
                     EqualDigest(origin.RequestSha256, requestSha))
                     expectedSnapshot = origin.SnapshotSha256;
-                var inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot)!;
+                RamBirPins inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot)!;
                 if (portLineage && !inspectedBir.HasBoundSemanticSnapshot)
                     throw new InvalidDataException("RAM port lineage or interrupted prefix requires a BIR bound to the saved semantic snapshot.");
                 if (inspectedBir.SemanticSnapshotSha256 is not null)
@@ -997,7 +1001,7 @@ public static partial class CSharpHlsProducerHost
             string pin = Convert.ToHexString(SHA256.HashData(frozenSchedule)).ToLowerInvariant();
             if (!string.Equals(pin, scheduled.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Retained schedule differs from the selected input.");
-            using var scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            using JsonDocument scheduleDocument = JsonDocument.Parse(frozenSchedule, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             if (scheduled.ScalarV2 && (scheduled.StopAfter is null || scheduled.Elastic is not null ||
                 scheduled.TemporalEdges is not null || scheduled.CompareForwarding || scheduled.RetainSchedule ||
                 scheduled.ResumeSchedule is not null || !profile.EnableStageCheckpoints))
@@ -1018,14 +1022,14 @@ public static partial class CSharpHlsProducerHost
                 if (scheduled.Elastic is not { Persistent: true } || scheduled.ResumeCheckpoint is not null ||
                     replay.Bytes.Length is < 1 or > MaximumStageCheckpointBytes)
                     throw new InvalidDataException("Choose exactly one bounded elastic replay entry.");
-                var entry = replay.Bytes.ToArray();
-                var frozen = new CSharpHlsStageCheckpoint(replay.Sha256, entry);
-                var parentPin = CSharpHlsElasticStore.ParentAddress(frozen, cancellationToken);
+                byte[] entry = replay.Bytes.ToArray();
+                CSharpHlsStageCheckpoint frozen = new CSharpHlsStageCheckpoint(replay.Sha256, entry);
+                string parentPin = CSharpHlsElasticStore.ParentAddress(frozen, cancellationToken);
                 if (replay.Sha256 != scheduled.Elastic.ReplaySha256 ||
                     scheduled.ElasticParent is not { Bytes.Length: > 0 and <= MaximumStageCheckpointBytes } parent ||
                     parent.Sha256 != parentPin)
                     throw new InvalidDataException("Elastic replay addresses do not match the selected checkpoint.");
-                var parentBytes = parent.Bytes.ToArray();
+                byte[] parentBytes = parent.Bytes.ToArray();
                 if (Convert.ToHexStringLower(SHA256.HashData(parentBytes)) != parentPin)
                     throw new InvalidDataException("Elastic RTL parent digest mismatch.");
                 scheduled = scheduled with { ElasticReplay = frozen, ElasticParent = new(parentPin, parentBytes) };
@@ -1049,12 +1053,12 @@ public static partial class CSharpHlsProducerHost
                     scheduled.ResumeCheckpoint is not null || profile.EnableStageCheckpoints)
                     throw new InvalidDataException("Temporal exploration requires a scalar interface schedule and no stage store.");
                 RequireScheduleConstraints(scheduleDocument.RootElement);
-                var constraints = scheduleDocument.RootElement;
+                JsonElement constraints = scheduleDocument.RootElement;
                 if (constraints.GetProperty("periodPicoseconds").GetInt32() != 0 ||
                     constraints.GetProperty("timing").GetArrayLength() != 0 ||
                     constraints.GetProperty("resources").GetArrayLength() != 0 ||
-                    constraints.TryGetProperty("additionalResults", out var extra) && extra.ValueKind != JsonValueKind.Null ||
-                    constraints.TryGetProperty("dedicatedForwarding", out var forwarding) && forwarding.ValueKind != JsonValueKind.False)
+                    constraints.TryGetProperty("additionalResults", out JsonElement extra) && extra.ValueKind != JsonValueKind.Null ||
+                    constraints.TryGetProperty("dedicatedForwarding", out JsonElement forwarding) && forwarding.ValueKind != JsonValueKind.False)
                     throw new InvalidDataException("Temporal search requires interface-only constraints with zero period and empty timing/resources.");
             }
             if (!string.Equals(scheduleDocument.RootElement.GetProperty("requestSha256").GetString(),
@@ -1150,7 +1154,7 @@ public static partial class CSharpHlsProducerHost
             previewDigest = HashText($"{previewDigest}\nram-allocation-v1\n{memoryBir.SharedOpcode ?? "dedicated"}");
             if (memoryBir.Intent is { } explicitIntent)
             {
-                var contract = StudioRamStructuralCapabilities.ForFormat(profile.RamStructuralFormat is StudioRamPortLineage.Format or StudioRamStructuralV5.Format or StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2
+                StudioRamStructuralCapabilities contract = StudioRamStructuralCapabilities.ForFormat(profile.RamStructuralFormat is StudioRamPortLineage.Format or StudioRamStructuralV5.Format or StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2
                     ? "ram-structural-v3" : profile.RamStructuralFormat);
                 if (profile.RamStructuralFormat == "ram-structural-v4")
                     previewDigest = HashText($"{previewDigest}\nram-structural-v4\ncircuitweave.ram-structural-capabilities/v4");
@@ -1171,7 +1175,7 @@ public static partial class CSharpHlsProducerHost
             }
             if (memoryBir.Search is { } ranges)
             {
-                var contract = StudioRamStructuralCapabilities.ForFormat(profile.RamStructuralFormat);
+                StudioRamStructuralCapabilities contract = StudioRamStructuralCapabilities.ForFormat(profile.RamStructuralFormat);
                 previewDigest = HashText($"{previewDigest}\n{contract.ResultFormat}\n{contract.ContractSha256()}\n{ranges.Argument()}\n{memoryBir.Budget?.Argument() ?? "unbounded"}");
             }
             if (memoryBir.PhysicalPlan is { } plan)
@@ -1464,8 +1468,8 @@ public static partial class CSharpHlsProducerHost
             using JsonDocument response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             JsonElement root = response.RootElement;
             if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
-                !root.TryGetProperty("output", out var output) || output.GetString() != "/output/request.json" ||
-                !root.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.String ||
+                !root.TryGetProperty("output", out JsonElement output) || output.GetString() != "/output/request.json" ||
+                !root.TryGetProperty("schemaVersion", out JsonElement schema) || schema.ValueKind != JsonValueKind.String ||
                 !root.TryGetProperty("status", out JsonElement status) || status.GetString() != "Ready" || !root.TryGetProperty("code", out JsonElement code) ||
                 code.GetString() != "CWHLS2000" || !root.TryGetProperty("requestSha256", out JsonElement shaValue) ||
                 shaValue.ValueKind != JsonValueKind.String || shaValue.GetString() is not { Length: 64 } requestSha ||
@@ -1474,7 +1478,7 @@ public static partial class CSharpHlsProducerHost
             byte[] requestBytes = await ReadBoundedFileAsync(outputPath, MaximumRequestBytes, cancellationToken).ConfigureAwait(false);
             if (!EqualDigest(Convert.ToHexString(SHA256.HashData(requestBytes)), requestSha))
                 throw new InvalidDataException("Core semantic request bytes do not match the factory's returned SHA-256.");
-            var header = new Utf8JsonReader(requestBytes);
+            Utf8JsonReader header = new Utf8JsonReader(requestBytes);
             if (!header.Read() || header.TokenType != JsonTokenType.StartObject || !header.Read() ||
                 !header.ValueTextEquals("schemaVersion") || !header.Read() || !header.ValueTextEquals(schema.GetString()!))
                 throw new InvalidDataException("Semantic request schema differs from its factory receipt.");
@@ -1738,17 +1742,17 @@ public static partial class CSharpHlsProducerHost
 
         public CSharpHlsMemoryBirInput Resume(CSharpHlsStageCheckpoint checkpoint)
         {
-            var plan = SelectedPlan ?? throw new InvalidOperationException("No retained physical plan was selected.");
+            RamPlan plan = SelectedPlan ?? throw new InvalidOperationException("No retained physical plan was selected.");
             return new(false, checkpoint) { SelectedPlan = plan, SharedOpcode = plan.Row.Metrics.SharedOpcode };
         }
 
         /// <summary>Prepare a separate approved execution of the selected folded candidate.</summary>
         public CSharpHlsMemoryBirInput ResumeFolded(CSharpHlsStageCheckpoint checkpoint, CSharpHlsStopStage stop)
         {
-            var plan = SelectedPlan ?? throw new InvalidOperationException("No folded RAM parent was selected.");
-            var folded = FoldedSearch ?? throw new InvalidOperationException("No folded search was admitted.");
-            var alternative = folded.Alternatives.Single(row => row.Selection == plan.Row.Selection);
-            var template = plan.FoldedWriteback ?? throw new InvalidOperationException("Selected parent has no folded candidate.");
+            RamPlan plan = SelectedPlan ?? throw new InvalidOperationException("No folded RAM parent was selected.");
+            StudioRamFoldedSearchV1 folded = FoldedSearch ?? throw new InvalidOperationException("No folded search was admitted.");
+            StudioRamFoldedAlternativeV1 alternative = folded.Alternatives.Single(row => row.Selection == plan.Row.Selection);
+            CSharpHlsRamWritebackInput template = plan.FoldedWriteback ?? throw new InvalidOperationException("Selected parent has no folded candidate.");
             if (stop is not (CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl) ||
                 alternative.Disposition != "CandidateOnly" || alternative.CertificateSha256 != template.CertificateSha256 ||
                 alternative.LoweredHwirSha256 != template.HwirSha256 || alternative.MappingSha256 != template.ApprovedMemoryMappingSha256 ||
@@ -1763,7 +1767,7 @@ public static partial class CSharpHlsProducerHost
 
         public CSharpHlsMemoryBirInput ResumeFoldedPublication(CSharpHlsStageCheckpoint checkpoint)
         {
-            var replay = ResumeFolded(checkpoint, CSharpHlsStopStage.Rtl);
+            CSharpHlsMemoryBirInput replay = ResumeFolded(checkpoint, CSharpHlsStopStage.Rtl);
             return replay with { Writeback = replay.Writeback! with { PublishFoldedRtl = true } };
         }
     }
@@ -1874,7 +1878,7 @@ public static partial class CSharpHlsProducerHost
                 {
                     if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(manifest.Span)), pin))
                         throw new InvalidDataException("Retained physical manifest changed before launch.");
-                    await using var stream = new FileStream(Path.Combine(stageStoreRoot, pin.ToLowerInvariant() + ".cw-stage"),
+                    await using FileStream stream = new FileStream(Path.Combine(stageStoreRoot, pin.ToLowerInvariant() + ".cw-stage"),
                         FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     await stream.WriteAsync(manifest, cancellationToken).ConfigureAwait(false);
                 }
@@ -1960,7 +1964,7 @@ public static partial class CSharpHlsProducerHost
             leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot,
                 runtimePins, cancellationToken).ConfigureAwait(false));
             await using FileStream requestLease = OpenReadLease(requestPath);
-            var ranking = preview.MemoryBir is { PublishRanking: true } publicationIntent
+            CSharpHlsMemoryBirInput? ranking = preview.MemoryBir is { PublishRanking: true } publicationIntent
                 ? publicationIntent : null;
             string reportPath = Path.Combine(inputRoot, "ranked-report.json");
             if (ranking is not null)
@@ -2128,10 +2132,10 @@ public static partial class CSharpHlsProducerHost
                 ["WINDIR"] = systemRoot,
                 ["PATH"] = Path.Combine(systemRoot, "System32")
             };
-            var writableOutputs = new List<string> { workspaceWsl };
+            List<string> writableOutputs = new List<string> { workspaceWsl };
             if (useStageStore) writableOutputs.Add(stageStoreWsl);
             if (useScheduleStore) writableOutputs.Add(outputWsl + "/schedules");
-            var runner = processRunner ?? new BoundedProcessRunner();
+            IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
             Task<ToolProcessResult> InvokeCoreAsync(IReadOnlyList<string> arguments, bool discovery,
                 TimeSpan? timeoutOverride = null, byte[]? responseKey = null) =>
                 WslCgroupProcessRunner.RunAsync(runner, wslExe, preview.Profile.Distribution,
@@ -2168,9 +2172,9 @@ public static partial class CSharpHlsProducerHost
                 string capability = ramGraph ? StudioStructuralGraphCapability.RamFormatV2 :
                     scheduledGraph ? StudioStructuralGraphCapability.ScheduledFormatV2 :
                     StudioStructuralGraphCapability.FormatForSchema(graphSchema);
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", capability]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -2185,9 +2189,9 @@ public static partial class CSharpHlsProducerHost
             }
             if (preview.Schedule?.FixedBindingV4 == true)
             {
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities", "--fixed-binding-format", "circuitweave.fixed-bindings/v4"]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated ||
                     !StudioArchitectureCapabilities.SupportsPublishedFixedBindingsV4(response.StandardOutput))
@@ -2196,9 +2200,9 @@ public static partial class CSharpHlsProducerHost
             }
             if (preview.MemoryBir?.PublishCandidateReviewPin == true)
             {
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities", "--ram-candidate-pin-format", "circuitweave.ram-candidate-review-pin/v1"]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated ||
                     !StudioArchitectureCapabilities.SupportsRamCandidateReviewPinV1(response.StandardOutput))
@@ -2209,18 +2213,18 @@ public static partial class CSharpHlsProducerHost
             {
                 if (writebackCapability.PublishFoldedRtl)
                 {
-                    var foldedProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    List<string> foldedProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                     foldedProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", FoldedPublicationFormat]);
-                    var foldedResponse = await InvokeCoreAsync(foldedProbe, true).ConfigureAwait(false);
+                    ToolProcessResult foldedResponse = await InvokeCoreAsync(foldedProbe, true).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (foldedResponse.ExitCode != 0 || foldedResponse.OutputTruncated)
                         throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                             "Pinned Core did not advertise final folded publication.");
                     ValidateFoldedPublicationCapability(foldedResponse.StandardOutput);
                 }
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", writebackCapability.Format]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -2240,19 +2244,19 @@ public static partial class CSharpHlsProducerHost
                 else CSharpHlsRamWritebackReader.ReadCapabilities(response.StandardOutput, writebackCapability.BirBoundSchedule);
                 if (writebackCapability.HwirSha256 is not null)
                 {
-                    var hwirProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    List<string> hwirProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                     hwirProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format",
                         "ram-writeback-replay-hwir-" + writebackCapability.ReplayHwirVersion]);
-                    var hwirResponse = await InvokeCoreAsync(hwirProbe, true).ConfigureAwait(false);
+                    ToolProcessResult hwirResponse = await InvokeCoreAsync(hwirProbe, true).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (hwirResponse.ExitCode != 0 || hwirResponse.OutputTruncated)
                         throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                             "Pinned Core does not support exact HWIR replay. No fallback was attempted.");
                     try
                     {
-                        using var json = JsonDocument.Parse(hwirResponse.StandardOutput,
+                        using JsonDocument json = JsonDocument.Parse(hwirResponse.StandardOutput,
                             new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
-                        var root = json.RootElement;
+                        JsonElement root = json.RootElement;
                         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
                             root.GetProperty("schema").GetString() !=
                                 "circuitweave.ram-writeback-replay-hwir-capabilities/" + writebackCapability.ReplayHwirVersion ||
@@ -2270,10 +2274,10 @@ public static partial class CSharpHlsProducerHost
                 }
                 if (writebackCapability.ApprovedMemoryMappingSha256 is { } mapping)
                 {
-                    var probeMapping = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    List<string> probeMapping = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                     probeMapping.AddRange(["csharp-hls", "ram-capabilities", "--result-format",
                         writebackCapability.Format + "-replay-mapping-pin"]);
-                    var mappingResponse = await InvokeCoreAsync(probeMapping, true).ConfigureAwait(false);
+                    ToolProcessResult mappingResponse = await InvokeCoreAsync(probeMapping, true).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     RequireWritebackMappingPinCapability(mappingResponse, writebackCapability.Format);
                     guestArgs.AddRange(["--writeback-memory-mapping-sha256", mapping]);
@@ -2281,14 +2285,14 @@ public static partial class CSharpHlsProducerHost
             }
             if (preview.BoundMemorySnapshotSha256 is not null)
             {
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "memory-bir-snapshot-v1"]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "The pinned producer did not advertise snapshot-bound memory BIR.");
-                using var capabilities = JsonDocument.Parse(response.StandardOutput,
+                using JsonDocument capabilities = JsonDocument.Parse(response.StandardOutput,
                     new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
                 if (!JsonElement.DeepEquals(capabilities.RootElement, JsonSerializer.SerializeToElement(new
                 {
@@ -2305,9 +2309,9 @@ public static partial class CSharpHlsProducerHost
             {
                 string format = preview.Schedule.ScalarV2 ? preview.Schedule.ScalarStageFormat :
                     preview.Schedule.Elastic!.Persistent ? "elastic-v2" : "elastic-v1";
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", format]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated || !(format switch
                     {
@@ -2322,9 +2326,9 @@ public static partial class CSharpHlsProducerHost
             }
             if (ranking is not null)
             {
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities", "--result-format", StudioRankedPublication.Format]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -2336,7 +2340,7 @@ public static partial class CSharpHlsProducerHost
                         "Incompatible ranked publication capability. No fallback was attempted.");
                 }
                 probe[^1] = StudioRankedPublication.PointerCasCapabilityFormat;
-                var pointerCas = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult pointerCas = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (pointerCas.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -2356,13 +2360,13 @@ public static partial class CSharpHlsProducerHost
             }
             if (preview.ArchitectureSearch)
             {
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "architecture-capabilities"]);
-                var response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.ExitCode != 0 || response.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability, "Architecture capability probe failed.");
-                var limits = architectureLimits = StudioArchitectureCapabilities.ReadLimits(response.StandardOutput);
+                StudioArchitectureCapabilities.Limits limits = architectureLimits = StudioArchitectureCapabilities.ReadLimits(response.StandardOutput);
                 if (preview.Schedule?.TemporalEdges is { } temporal &&
                     (temporal < limits.TemporalMinimumEnabledEdges || temporal > limits.TemporalMaximumEnabledEdges))
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -2375,11 +2379,11 @@ public static partial class CSharpHlsProducerHost
             if (preview.MemoryBir?.Search is not null || preview.MemoryBir?.Intent is not null ||
                 preview.MemoryBir?.PhysicalPlan?.PublicationFormat == "ram-compilation-v2")
             {
-                var requiredContract = preview.StructuralContract ?? StudioRamStructuralCapabilities.ForFormat("ram-structural-v3");
+                StudioRamStructuralCapabilities requiredContract = preview.StructuralContract ?? StudioRamStructuralCapabilities.ForFormat("ram-structural-v3");
                 // Probe the very same leased image, without mounting the request or writable stage store.
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", requiredContract.ResultFormat]);
-                var capabilities = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult capabilities = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (capabilities.ExitCode != 0)
                     throw new CSharpHlsHostException(capabilities.ExitCode switch
@@ -2392,8 +2396,8 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Truncated RAM capability response.");
                 if (requiredContract.ResultFormat == "ram-structural-v3")
                 {
-                    var v3 = StudioRamStructuralCapabilitiesV3.Read(capabilities.StandardOutput);
-                    var policies = preview.MemoryBir?.Intent?.Policies ?? System.Collections.Immutable.ImmutableArray<string>.Empty;
+                    StudioRamStructuralCapabilitiesV3 v3 = StudioRamStructuralCapabilitiesV3.Read(capabilities.StandardOutput);
+                    ImmutableArray<string> policies = preview.MemoryBir?.Intent?.Policies ?? System.Collections.Immutable.ImmutableArray<string>.Empty;
                     if (policies.Length > v3.MaximumSelections ||
                         policies.Any(p => StudioRamStagedPolicy.Parse(p) is not null && !v3.StagedPolicies.Contains(p)) ||
                         preview.MemoryBir?.PhysicalPlan is { PublicationFormat: "ram-compilation-v2" } exact &&
@@ -2414,11 +2418,11 @@ public static partial class CSharpHlsProducerHost
                 {
                     if (preview.BoundMemorySnapshotSha256 is null)
                         throw new InvalidDataException("RAM port lineage requires a bound semantic snapshot.");
-                    var lineageProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                    List<string> lineageProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                     lineageProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format",
                         preview.Profile.RamStructuralFormat is StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2
                             ? StudioRamStructuralV5.Format : preview.Profile.RamStructuralFormat]);
-                    var lineageCapability = await InvokeCoreAsync(lineageProbe, true).ConfigureAwait(false);
+                    ToolProcessResult lineageCapability = await InvokeCoreAsync(lineageProbe, true).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (lineageCapability.ExitCode != 0 || lineageCapability.OutputTruncated)
                         throw new InvalidDataException("RAM port lineage capability probe failed.");
@@ -2428,18 +2432,18 @@ public static partial class CSharpHlsProducerHost
                         StudioRamPortLineage.ValidateCapability(lineageCapability.StandardOutput);
                     if (preview.Profile.RamStructuralFormat is StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2)
                     {
-                        var foldedProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                        List<string> foldedProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                         foldedProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", preview.Profile.RamStructuralFormat]);
-                        var foldedCapability = await InvokeCoreAsync(foldedProbe, true).ConfigureAwait(false);
+                        ToolProcessResult foldedCapability = await InvokeCoreAsync(foldedProbe, true).ConfigureAwait(false);
                         cancellationToken.ThrowIfCancellationRequested();
                         if (foldedCapability.ExitCode != 0 || foldedCapability.OutputTruncated)
                             throw new InvalidDataException("Folded RAM capability probe failed.");
                         StudioRamFoldedSearchV1.ValidateCapability(foldedCapability.StandardOutput, foldedV2);
                         if (foldedV2)
                         {
-                            var cancelProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                            List<string> cancelProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                             cancelProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "ram-folded-search-cancellation-v1"]);
-                            var cancelCapability = await InvokeCoreAsync(cancelProbe, true).ConfigureAwait(false);
+                            ToolProcessResult cancelCapability = await InvokeCoreAsync(cancelProbe, true).ConfigureAwait(false);
                             cancellationToken.ThrowIfCancellationRequested();
                             if (cancelCapability.ExitCode == 0)
                             {
@@ -2450,9 +2454,9 @@ public static partial class CSharpHlsProducerHost
                             }
                             if (foldedCancellation && cooperativeStop.CanBeCanceled)
                             {
-                                var stopProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                                List<string> stopProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                                 stopProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "ram-folded-search-stop-file-v1"]);
-                                var stopCapability = await InvokeCoreAsync(stopProbe, true).ConfigureAwait(false);
+                                ToolProcessResult stopCapability = await InvokeCoreAsync(stopProbe, true).ConfigureAwait(false);
                                 cancellationToken.ThrowIfCancellationRequested();
                                 if (stopCapability.ExitCode == 0)
                                 {
@@ -2474,10 +2478,10 @@ public static partial class CSharpHlsProducerHost
                     !EqualDigest(InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: expectedSnapshot)!.SemanticSnapshotSha256 ?? "", expectedSnapshot))
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                         "Interrupted RAM prefixes require the original BIR pinned to the approved semantic snapshot.");
-                var prefixProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> prefixProbe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 prefixProbe.AddRange(["csharp-hls", "ram-capabilities", "--result-format",
                     prefixIncludesSchedule ? "ram-structural-prefix-v2" : "ram-structural-prefix-v1"]);
-                var prefixResponse = await InvokeCoreAsync(prefixProbe, true).ConfigureAwait(false);
+                ToolProcessResult prefixResponse = await InvokeCoreAsync(prefixProbe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (prefixResponse.ExitCode != 0 || prefixResponse.OutputTruncated)
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
@@ -2494,9 +2498,9 @@ public static partial class CSharpHlsProducerHost
             {
                 // Older producers ignore the delivery environment. Never pass them
                 // a secret on stdin that a child compiler could inherit.
-                var probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
+                List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
                 probe.AddRange(["csharp-hls", "produce", "--committed-response-capability"]);
-                var capability = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                ToolProcessResult capability = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (capability.StartedAndRunning || capability.ExitCode != 0 || capability.OutputTruncated ||
                     capability.StandardError.Length != 0 ||
@@ -2506,7 +2510,7 @@ public static partial class CSharpHlsProducerHost
             }
             guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
                 ["--ro-bind", inputWsl, "/input", "--bind", outputWsl, "/output"]);
-            var searchElapsed = System.Diagnostics.Stopwatch.StartNew();
+            Stopwatch searchElapsed = System.Diagnostics.Stopwatch.StartNew();
             ToolProcessResult process;
             TimeSpan? prefixProcessTimeout = null;
             if (prefixEnabled)
@@ -2521,7 +2525,7 @@ public static partial class CSharpHlsProducerHost
                 prefixProcessTimeout = TimeSpan.FromMilliseconds((long)deterministicBudgetMs + reserveMs);
             }
             string? deliveryChallenge = null;
-            using var deliveryKey = willPublish && preview.Profile.UseDeliveryPipe ? new DeliveryKey() : null;
+            using DeliveryKey? deliveryKey = willPublish && preview.Profile.UseDeliveryPipe ? new DeliveryKey() : null;
             string recoveryRoot = Path.Combine(publicationRoot, "recovery");
             if (willPublish)
             {
@@ -2539,7 +2543,7 @@ public static partial class CSharpHlsProducerHost
                 guestArgs.InsertRange(guestArgs.IndexOf("--setenv"),
                     ["--setenv", "CW_COMMITTED_RESPONSE_V2", "pipe-v1"]);
             }
-            using var recoveryLease = deliveryKey is null ? null : PinnedRuntimeLease.HoldStageRoot(recoveryRoot);
+            using SafeFileHandle? recoveryLease = deliveryKey is null ? null : PinnedRuntimeLease.HoldStageRoot(recoveryRoot);
             if (willPublish && preview.PublicationSession is not null)
                 pendingAttempt = new(preview, approval);
             try
@@ -2550,7 +2554,7 @@ public static partial class CSharpHlsProducerHost
                     process = await InvokeCoreAsync(guestArgs, false, prefixProcessTimeout, deliveryKey?.Bytes).ConfigureAwait(false);
                 else
                 {
-                    using var stopDirectory = PinnedRuntimeLease.HoldStageRoot(publicationRoot);
+                    using SafeFileHandle stopDirectory = PinnedRuntimeLease.HoldStageRoot(publicationRoot);
                     string stopPath = Path.Combine(publicationRoot, "ram-stop-request");
                     guestArgs.AddRange(["--ram-cooperative-stop-file", "/output/ram-stop-request"]);
                     Exception? markerError = null;
@@ -2558,7 +2562,7 @@ public static partial class CSharpHlsProducerHost
                     {
                         try
                         {
-                            using var marker = new FileStream(stopPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                            using FileStream marker = new FileStream(stopPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                         }
                         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                         {
@@ -2579,38 +2583,51 @@ public static partial class CSharpHlsProducerHost
             }
             // Freeze the runner's response before classification or hashing.
             process = process with { StandardOutput = process.StandardOutput.ToArray(), StandardError = process.StandardError.ToArray() };
-            string? recoveredManifest = null;
+            string? confirmedManifest = null;
             string? originalStdoutPin = null;
             int? stdoutPrefixBytes = null;
             string? recoveryChannel = null;
             if (deliveryChallenge is not null && process.ExitCode == 0 && !process.StartedAndRunning &&
-                !process.OutputTruncated && (process.StandardOutput.Length == 0 ||
-                    deliveryKey is not null && process.StandardOutput[^1] != (byte)'\n'))
+                !process.OutputTruncated && (process.StandardOutput.Length == 0 || deliveryKey is not null))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 bool legacy = deliveryKey is null;
+                bool incomplete = process.StandardOutput.Length == 0 || process.StandardOutput[^1] != (byte)'\n';
+                bool ready = false;
                 if (!legacy)
                 {
-                    var entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
-                    if (entries.Length != 1 || Path.GetFileName(entries[0]) != "committed.v2" ||
-                        process.StandardError.Length != 0)
+                    string[] entries = Directory.EnumerateFileSystemEntries(recoveryRoot).Take(2).ToArray();
+                    string? entry = entries.Length == 1 ? Path.GetFileName(entries[0]) : null;
+                    ready = entry == "committed.v2";
+                    if (entries.Length > 1 || entries.Length == 1 && !ready && entry != "committed.pending" ||
+                        incomplete && (!ready || process.StandardError.Length != 0))
                         throw new InvalidDataException("Unexpected Core recovery output.");
                 }
-                var recovered = legacy
-                    ? ReadCommittedResponse(process.StandardError, deliveryChallenge, requestSha)
-                    : await ReadCommittedFileAsync(recoveryRoot, deliveryKey!.Bytes, deliveryChallenge, requestSha,
-                        cancellationToken).ConfigureAwait(false);
-                if (process.StandardOutput.Length > 0)
+                // A failed mirror write can leave just the pending file. A ready
+                // frame, however, must agree with even a complete primary response.
+                if (legacy || ready)
                 {
-                    if (process.StandardOutput.Length >= recovered.Response.Length ||
-                        !recovered.Response.AsSpan().StartsWith(process.StandardOutput))
-                        throw new InvalidDataException("Partial stdout conflicts with the committed Core response.");
-                    stdoutPrefixBytes = process.StandardOutput.Length;
+                    (byte[] Response, string Manifest) recovered = legacy
+                        ? ReadCommittedResponse(process.StandardError, deliveryChallenge, requestSha)
+                        : await ReadCommittedFileAsync(recoveryRoot, deliveryKey!.Bytes, deliveryChallenge, requestSha,
+                            cancellationToken).ConfigureAwait(false);
+                    confirmedManifest = recovered.Manifest;
+                    if (!incomplete)
+                    {
+                        if (!recovered.Response.AsSpan().SequenceEqual(process.StandardOutput))
+                            throw new InvalidDataException("Stdout conflicts with the committed Core response.");
+                    }
+                    else
+                    {
+                        if (process.StandardOutput.Length >= recovered.Response.Length ||
+                            !recovered.Response.AsSpan().StartsWith(process.StandardOutput))
+                            throw new InvalidDataException("Partial stdout conflicts with the committed Core response.");
+                        if (process.StandardOutput.Length > 0) stdoutPrefixBytes = process.StandardOutput.Length;
+                        recoveryChannel = legacy ? "stderr/v1" : "private-file/v2";
+                        originalStdoutPin = process.CapturedStdoutSha256;
+                        process = process with { StandardOutput = recovered.Response };
+                    }
                 }
-                recoveryChannel = legacy ? "stderr/v1" : "private-file/v2";
-                recoveredManifest = recovered.Manifest;
-                originalStdoutPin = process.CapturedStdoutSha256;
-                process = process with { StandardOutput = recovered.Response };
             }
             // An uncertain commit takes precedence over cancellation and ordinary refusals
             // in either stream. Preserve the private handoff even if delivery was canceled.
@@ -2630,11 +2647,11 @@ public static partial class CSharpHlsProducerHost
             {
                 if (Directory.EnumerateFileSystemEntries(Path.Combine(publicationRoot, "workspace")).Any())
                     throw new InvalidDataException("Interrupted RAM search wrote a publication.");
-                var prefixInput = preview.MemoryBir!;
-                var prefixBir = prefixInput.ResumeCheckpoint!;
+                CSharpHlsMemoryBirInput prefixInput = preview.MemoryBir!;
+                CSharpHlsStageCheckpoint prefixBir = prefixInput.ResumeCheckpoint!;
                 string snapshot = preview.BoundMemorySnapshotSha256!;
-                var inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot)!;
-                var prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
+                RamBirPins inspectedBir = InspectRamBir(prefixBir.Bytes, expectedSemanticSnapshotSha256: snapshot)!;
+                StudioRamSearchPrefixV1 prefix = StudioRamSearchPrefixV1.Read(process.StandardOutput, requestSha.ToLowerInvariant(),
                     snapshot, prefixBir.Sha256.ToLowerInvariant(), inspectedBir.BoundarySha256,
                     prefixInput.Intent!, process.ExitCode, prefixIncludesSchedule);
                 if (prefix.Rows.Length > 0)
@@ -2643,14 +2660,14 @@ public static partial class CSharpHlsProducerHost
                     if (remaining <= TimeSpan.Zero)
                         throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
                             "Approved RAM search time expired before interrupted prefix checkpoint verification.");
-                    using var verificationBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    using CancellationTokenSource verificationBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     verificationBudget.CancelAfter(remaining);
                     try
                     {
-                        foreach (var row in prefix.Rows)
+                        foreach (StudioRamSearchPrefixRowV1 row in prefix.Rows)
                         {
                             verificationBudget.Token.ThrowIfCancellationRequested();
-                            var lineage = await ReadRamLineageAsync(stageStoreRoot, prefix.BirCheckpointSha256,
+                            RamLineage lineage = await ReadRamLineageAsync(stageStoreRoot, prefix.BirCheckpointSha256,
                                 row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256,
                                 row.Selection == "dedicated" ? null : row.Selection, 64 * 1024 * 1024,
                                 verificationBudget.Token, expectedBir: prefix.BirSha256,
@@ -2659,7 +2676,7 @@ public static partial class CSharpHlsProducerHost
                                     ? new(row.Selection, row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256,
                                         row.HwirSha256, row.ScheduleSha256, row.RtlSha256)
                                     : null).ConfigureAwait(false);
-                            var checkedBir = InspectRamBir(lineage.BirManifest,
+                            RamBirPins checkedBir = InspectRamBir(lineage.BirManifest,
                                 expectedSemanticSnapshotSha256: snapshot)!;
                             if (!EqualDigest(checkedBir.BoundarySha256, prefix.BirSha256))
                                 throw new InvalidDataException("Interrupted RAM prefix checkpoint differs from the pinned BIR.");
@@ -2693,7 +2710,7 @@ public static partial class CSharpHlsProducerHost
                     }
                     catch (ScalarBackendFailure partial)
                     {
-                        var bytes = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, partial.Address,
+                        byte[] bytes = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, partial.Address,
                             partial.Keys, cancellationToken).ConfigureAwait(false);
                         throw new CSharpHlsHostException(CSharpHlsHostFailure.ProcessFailed, partial.Message, partial)
                             { PartialScalarHwir = new(partial.Address, bytes) };
@@ -2712,7 +2729,7 @@ public static partial class CSharpHlsProducerHost
                 RamPlan? exact = null;
                 if (preview.MemoryBir is { RankedBaseline: { ReportV3: { } baseline } origin } ranked)
                 {
-                    var decision = StudioRankedRamReader.Read(process.StandardOutput, process.ExitCode, requestSha,
+                    StudioRankedRamReader.Result decision = StudioRankedRamReader.Read(process.StandardOutput, process.ExitCode, requestSha,
                         baseline.SnapshotSha256, image, source, ranked.ResumeCheckpoint!.Sha256, ranked.Intent!,
                         ranked.RankedPriorities!, baseline);
                     report = decision.Summary;
@@ -2725,7 +2742,7 @@ public static partial class CSharpHlsProducerHost
                         {
                             try
                             {
-                                var lineage = await ReadRamLineageAsync(stageStoreRoot, winner.BirCheckpointSha256,
+                                RamLineage lineage = await ReadRamLineageAsync(stageStoreRoot, winner.BirCheckpointSha256,
                                     winner.ArchitectureCheckpointSha256, winner.HwirCheckpointSha256, winner.HwirSha256,
                                     winner.Metrics.SharedOpcode, 64 * 1024 * 1024, cancellationToken,
                                     expectedBir: winner.BirSha256).ConfigureAwait(false);
@@ -2799,7 +2816,7 @@ public static partial class CSharpHlsProducerHost
                 else
                     legacy = StudioRamStructuralReport.Read(process.StandardOutput, preview.RequestSha256, bir.Sha256,
                         intent.Search!, intent.Budget, process.ExitCode, negotiated);
-                var exploration = new RamExplorationRun(legacy, stdoutSha256, preview.ProducerImageSha256,
+                RamExplorationRun exploration = new RamExplorationRun(legacy, stdoutSha256, preview.ProducerImageSha256,
                     preview.ProducerSourceSnapshotSha256, producer.IdentitySha256, approval.Nonce)
                     { ReportV3 = current, Contract = negotiated, FoldedSearch = foldedSearch, SystemRuntime = preview.SystemIdentitySha256,
                         FirtoolRuntime = preview.FirtoolRuntimeIdentitySha256 };
@@ -2812,7 +2829,7 @@ public static partial class CSharpHlsProducerHost
                 if (current is { Variants.IsEmpty: false } && intent.Intent is { } approvedIntent)
                 {
                     TimeSpan timeBudget = intent.SearchTimeBudget ?? TimeSpan.FromSeconds(300);
-                    var comparison = await ReadVerifiedRamComparisonAsync(stageStoreRoot, current, approvedIntent,
+                    (StudioRamVariantComparisonV1 Value, string? IncompleteReason) comparison = await ReadVerifiedRamComparisonAsync(stageStoreRoot, current, approvedIntent,
                         negotiatedV3 ?? throw new InvalidDataException("RAM v3 capability was not confirmed."),
                         timeBudget - searchElapsed.Elapsed, cancellationToken, portLineage, structuralIdentity,
                         maximumVerifiedRows: foldedSearch is { IsPartial: true } ? foldedSearch.CompletedCount : null).ConfigureAwait(false);
@@ -2840,11 +2857,11 @@ public static partial class CSharpHlsProducerHost
                     cancellationToken.ThrowIfCancellationRequested();
                     if (exploration.Disposition != StudioRamDisposition.CandidateFound || !exploration.Variants.Contains(row))
                         throw new InvalidDataException("Selection is outside the approved search.");
-                    var physicalPins = new StudioRamPhysicalPins(row.Selection, row.BirSha256, row.BirCheckpointSha256,
+                    StudioRamPhysicalPins physicalPins = new StudioRamPhysicalPins(row.Selection, row.BirSha256, row.BirCheckpointSha256,
                         row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256);
-                    var selectedIdentity = structuralIdentity?.Rows.Single(item => item.Selection == row.Selection);
-                    var selectedMapping = portLineage?.Mappings.Single(m => m.SelectionId == row.Selection);
-                    var lineage = await ReadRamLineageAsync(stageStoreRoot, row.BirCheckpointSha256,
+                    StudioRamStructuralIdentityRow? selectedIdentity = structuralIdentity?.Rows.Single(item => item.Selection == row.Selection);
+                    StudioRamPortMapping? selectedMapping = portLineage?.Mappings.Single(m => m.SelectionId == row.Selection);
+                    RamLineage lineage = await ReadRamLineageAsync(stageStoreRoot, row.BirCheckpointSha256,
                         row.ArchitectureCheckpointSha256, row.HwirCheckpointSha256, row.HwirSha256,
                         row.Metrics.SharedOpcode, 64 * 1024 * 1024, cancellationToken, expectedBir: row.BirSha256,
                         portMapping: selectedMapping,
@@ -2856,7 +2873,7 @@ public static partial class CSharpHlsProducerHost
                         StudioRamVariantComparisonReaderV1.ProjectPinnedSelection(current, intent.Intent!,
                             physicalPins,
                             negotiatedV3 ?? throw new InvalidDataException("RAM v3 capability was not confirmed."));
-                    var retainedMapping = selectedMapping is { Disposition: "Mapped" } && comparison is not null
+                    StudioRetainedRamPortMapping? retainedMapping = selectedMapping is { Disposition: "Mapped" } && comparison is not null
                         ? StudioRetainedRamPortMapping.Create(exploration.RequestSha256.ToLowerInvariant(),
                             exploration.SnapshotSha256, physicalPins, intent.Intent!.IntentSha256(), stdoutSha256.ToLowerInvariant(), selectedMapping)
                         : null;
@@ -2947,7 +2964,7 @@ public static partial class CSharpHlsProducerHost
                     MemoryMappingAccesses = input.MemoryMappingAccesses };
             StudioRamWritebackStage? ReadWritebackBackendFailure(CSharpHlsRamWritebackInput input, PhysicalRamSelection parent)
             {
-                var pins = WritebackPins(input, parent);
+                StudioRamWritebackPins pins = WritebackPins(input, parent);
                 return input.SharedHeaderFusion && input.MemoryMappingAccesses is not null && input.SharedAllocation is { } sharedMapped
                     ? CSharpHlsRamWritebackReader.TryReadSharedHeaderFusionMappingBackendFailure(process.StandardError, pins, sharedMapped, cancellationToken)
                     : input.SharedHeaderFusion && input.SharedAllocation is { } sharedFolded
@@ -2980,8 +2997,8 @@ public static partial class CSharpHlsProducerHost
                 if (preview.MemoryBir is { Writeback: { } writebackStop, PhysicalPlan: { } parent,
                     ResumeCheckpoint: { } parentBir })
                 {
-                    var pins = WritebackPins(writebackStop, parent);
-                    var observed = writebackStop.SharedHeaderFusion && writebackStop.MemoryMappingAccesses is not null && writebackStop.SharedAllocation is { } sharedMapped
+                    StudioRamWritebackPins pins = WritebackPins(writebackStop, parent);
+                    StudioRamWritebackStage observed = writebackStop.SharedHeaderFusion && writebackStop.MemoryMappingAccesses is not null && writebackStop.SharedAllocation is { } sharedMapped
                         ? CSharpHlsRamWritebackReader.ReadSharedHeaderFusionMappingStage(process.StandardOutput, pins, sharedMapped, cancellationToken)
                         : writebackStop.SharedHeaderFusion && writebackStop.SharedAllocation is { } sharedFolded
                         ? CSharpHlsRamWritebackReader.ReadSharedHeaderFusionStage(process.StandardOutput, pins, sharedFolded, cancellationToken)
@@ -2995,7 +3012,7 @@ public static partial class CSharpHlsProducerHost
                             ? CSharpHlsRamWritebackReader.ReadSharedStage(process.StandardOutput, pins, shared, writebackStop.FullBirSchedule, cancellationToken)
                         : CSharpHlsRamWritebackReader.ReadStage(process.StandardOutput, pins, writebackStop.BirBoundSchedule);
                     RequireWritebackParent(writebackStop, observed);
-                    var keys = InspectRamBir(parentBir.Bytes, expectedSemanticSnapshotSha256: parent.SnapshotSha256)!.Keys;
+                    IReadOnlyList<CSharpHlsStageKey> keys = InspectRamBir(parentBir.Bytes, expectedSemanticSnapshotSha256: parent.SnapshotSha256)!.Keys;
                     cancellationToken.ThrowIfCancellationRequested();
                     return (null, new CSharpHlsStageObservation(requested, observed.Invocation, observed.RequestSha256,
                         observed.SnapshotSha256, keys[0].Sha256, keys[1].Sha256, null, observed.HwirSha256,
@@ -3019,17 +3036,17 @@ public static partial class CSharpHlsProducerHost
                         observed = CSharpHlsScalarStage.Observe(process.StandardOutput, preview, stdoutSha256, approval.Nonce);
                     else
                     {
-                        using var elasticDoc = JsonDocument.Parse(process.StandardOutput,
+                        using JsonDocument elasticDoc = JsonDocument.Parse(process.StandardOutput,
                             new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
                         observed = ReadPersistentElastic(elasticDoc.RootElement, preview.Schedule.Elastic!, preview, stdoutSha256, approval.Nonce);
                         string parentPin = elasticDoc.RootElement.GetProperty("coreCheckpointSha256").GetString()!;
-                        var parentBytes = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, parentPin,
+                        byte[] parentBytes = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, parentPin,
                             observed.StageKeys.Take(6).ToArray(), cancellationToken).ConfigureAwait(false);
                         observed = observed with { Elastic = observed.Elastic! with { RtlParent = new(parentPin, parentBytes) } };
                     }
-                    var address = observed.Elastic?.CheckpointSha256 ?? observed.CheckpointSha256 ??
+                    string address = observed.Elastic?.CheckpointSha256 ?? observed.CheckpointSha256 ??
                         throw new InvalidDataException("Missing retained stage address.");
-                    var entry = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, address, observed.StageKeys, cancellationToken).ConfigureAwait(false);
+                    byte[] entry = await CSharpHlsElasticStore.ReadAsync(stageStoreRoot, address, observed.StageKeys, cancellationToken).ConfigureAwait(false);
                     if (observed.Elastic?.RtlParent is { } retainedParent)
                         CSharpHlsElasticStore.RequireResult(observed, entry, retainedParent.Bytes, cancellationToken);
                     if ((preview.Schedule.ScalarMappingV3 || preview.Schedule.ScalarMappingV4) && observed.FixedMapping is not null &&
@@ -3039,11 +3056,11 @@ public static partial class CSharpHlsProducerHost
                     return (null, observed with { CheckpointSha256 = address, CheckpointBytes = entry, ProducerReport = process.StandardOutput,
                         ResumedCheckpointSha256 = preview.Schedule.Elastic?.ReplaySha256 ?? preview.ResumeCheckpointSha256 }, null);
                 }
-                using var report = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                var row = report.RootElement;
+                using JsonDocument report = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                JsonElement row = report.RootElement;
                 if (preview.Schedule?.Elastic is { } topology)
                 {
-                    var observation = ReadElastic(row, topology, preview, stdoutSha256, approval.Nonce);
+                    CSharpHlsStageObservation observation = ReadElastic(row, topology, preview, stdoutSha256, approval.Nonce);
                     cancellationToken.ThrowIfCancellationRequested();
                     return (null, observation, null);
                 }
@@ -3083,12 +3100,12 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
-                    var stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256)!;
+                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256)!;
                     if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot
                         ? !stored.HasBoundSemanticSnapshot || !EqualDigest(memorySnapshot, boundSnapshot)
                         : stored.SemanticSnapshotSha256 is not null)
                         throw new InvalidDataException("Memory BIR bytes differ from the approved snapshot contract.");
-                    var storedKeys = stored.Keys;
+                    IReadOnlyList<CSharpHlsStageKey> storedKeys = stored.Keys;
                     if (!storedKeys.Select(key => key.Sha256).SequenceEqual(memoryKeys.Select(key => key.Sha256),
                             StringComparer.OrdinalIgnoreCase))
                         throw new InvalidDataException("Memory BIR report differs from the retained checkpoint DAG.");
@@ -3111,10 +3128,10 @@ public static partial class CSharpHlsProducerHost
                 }
                 string Pin(string field) => row.GetProperty(field).GetString() is { Length: 64 } s && s.All(Uri.IsHexDigit)
                     ? s : throw new InvalidDataException("Invalid compiler stage pin.");
-                using var approvedRequest = JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                var approvedCompanion = approvedRequest.RootElement.GetProperty("companion");
+                using JsonDocument approvedRequest = JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                JsonElement approvedCompanion = approvedRequest.RootElement.GetProperty("companion");
                 byte[] stageCompanion = Convert.FromBase64String(approvedCompanion.GetProperty("base64").GetString()!);
-                using var companionDoc = JsonDocument.Parse(stageCompanion, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                using JsonDocument companionDoc = JsonDocument.Parse(stageCompanion, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
                 if (!EqualDigest(Pin("scheduleInputSha256"),preview.ScheduleSha256!) ||
                     !EqualDigest(Pin("producerImageSha256"),preview.ProducerImageSha256) ||
                     !EqualDigest(Pin("producerSourceSnapshotSha256"),preview.ProducerSourceSnapshotSha256) ||
@@ -3130,30 +3147,30 @@ public static partial class CSharpHlsProducerHost
                 string? Optional(string name, bool required) => required ? Pin(name) : row.GetProperty(name).ValueKind == JsonValueKind.Null
                     ? null : throw new InvalidDataException("Unrequested stage artifact.");
                 string? architectureId = Optional("architectureId", requested != CSharpHlsStopStage.Bir);
-                var stageKeys = ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"),
+                IReadOnlyList<CSharpHlsStageKey> stageKeys = ReadApprovedStageKeys(row.GetProperty("stages").GetProperty("keys"),
                     requested, architectureId);
-                using var selected = JsonDocument.Parse(preview.Schedule!.Bytes,new JsonDocumentOptions { AllowDuplicateProperties = false });
+                using JsonDocument selected = JsonDocument.Parse(preview.Schedule!.Bytes,new JsonDocumentOptions { AllowDuplicateProperties = false });
                 CSharpHlsScheduleEvidence? certificateEvidence = null;
                 if (requested is CSharpHlsStopStage.Schedule or CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl)
                 {
                     JsonElement returnedCertificate = row.GetProperty("certificate");
                     if (returnedCertificate.ValueKind != JsonValueKind.Object ||
                         (preview.ResumeCheckpoint is null && preview.Schedule.ResumeSchedule is null &&
-                         (!selected.RootElement.TryGetProperty("certificate", out var supplied) ||
+                         (!selected.RootElement.TryGetProperty("certificate", out JsonElement supplied) ||
                           supplied.ValueKind != JsonValueKind.Object || !JsonElement.DeepEquals(supplied, returnedCertificate))))
                         throw new InvalidDataException("Stage result did not use the approved schedule.");
                     certificateEvidence = ReadScheduleEvidence(returnedCertificate, JsonNamingPolicy.CamelCase);
                 }
                 else if (row.GetProperty("certificate").ValueKind != JsonValueKind.Null)
                     throw new InvalidDataException("Unexpected schedule claim before scheduling.");
-                bool dedicated = selected.RootElement.TryGetProperty("dedicatedForwarding",out var forward) && forward.GetBoolean();
+                bool dedicated = selected.RootElement.TryGetProperty("dedicatedForwarding",out JsonElement forward) && forward.GetBoolean();
                 int? registers = requested is CSharpHlsStopStage.Hwir or CSharpHlsStopStage.Rtl ? row.GetProperty("forwardingRegisters").GetInt32() : null;
                 if (row.GetProperty("dedicatedForwarding").GetBoolean() != dedicated || registers is < 0 or > 4096)
                     throw new InvalidDataException("Invalid primary forwarding allocation.");
                 CSharpHlsForwardingAlternative? alternative = null;
                 if (preview.Schedule.CompareForwarding)
                 {
-                    var other = row.GetProperty("alternative");
+                    JsonElement other = row.GetProperty("alternative");
                     string OtherPin(string key) => other.GetProperty(key).GetString() is { Length: 64 } s && s.All(Uri.IsHexDigit)
                         ? s : throw new InvalidDataException("Invalid alternative pin.");
                     alternative = new(other.GetProperty("invocation").GetGuid(),OtherPin("architectureId"),
@@ -3239,22 +3256,22 @@ public static partial class CSharpHlsProducerHost
             string? constraintsSha256 = null;
             string? guestPublication;
             CSharpHlsFoldedPublicationReceipt? foldedPublication = null;
-            using var approvedEnvelope = preview.Schedule is null && preview.ClockedProfile is null ? null :
+            using JsonDocument? approvedEnvelope = preview.Schedule is null && preview.ClockedProfile is null ? null :
                 JsonDocument.Parse(preview.RequestBytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             JsonElement approved = approvedEnvelope?.RootElement ?? default;
             if (preview.ClockedProfile == "hwp-clocked-sync-enable-v1")
                 approved = approved.GetProperty("request");
             byte[] companionBytes = approvedEnvelope is null ? [] : approved.GetProperty("companion").GetProperty("base64").GetBytesFromBase64();
-            using var companionDocument = approvedEnvelope is null ? null :
+            using JsonDocument? companionDocument = approvedEnvelope is null ? null :
                 JsonDocument.Parse(companionBytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             StudioRankedPublication? rankedResult = null;
             if (ranking is not null)
             {
-                using var outer = JsonDocument.Parse(process.StandardOutput, PartialStageJson);
+                using JsonDocument outer = JsonDocument.Parse(process.StandardOutput, PartialStageJson);
                 rankedResult = new StudioRankedPublication(outer.RootElement, ranking.RankedReport!);
             }
             byte[] compilationBytes = rankedResult?.Compilation ?? process.StandardOutput;
-            using var scalarResponse = approvedEnvelope is null ? ParseScalarCompilation(process.StandardOutput) : null;
+            using JsonDocument? scalarResponse = approvedEnvelope is null ? ParseScalarCompilation(process.StandardOutput) : null;
             if (preview.MemoryBir?.Writeback is { PublishFoldedRtl: true })
             {
                 guestPublication = "/output/workspace/studio.project.json";
@@ -3277,7 +3294,7 @@ public static partial class CSharpHlsProducerHost
                         ? new StudioRamPhysicalPins(selectedPhysical.Selection!, selectedPhysical.Metrics.BirSha256,
                             selectedPhysical.BirCheckpointSha256, selectedPhysical.ArchitectureCheckpointSha256,
                             selectedPhysical.HwirCheckpointSha256, selectedPhysical.HwirSha256) : null);
-                var result = managedCompilation.RootElement;
+                JsonElement result = managedCompilation.RootElement;
                 constraintsSha256 = ReadConstraintsDigest(result, preview.Schedule);
                 if (preview.Schedule?.ResumeCheckpoint is not null && preview.StopAfter is null &&
                     (constraintsSha256 is null || !EqualDigest(constraintsSha256, preview.ScheduleSha256!)))
@@ -3291,9 +3308,9 @@ public static partial class CSharpHlsProducerHost
                 Path.GetDirectoryName(manifestPath)!, cancellationToken).ConfigureAwait(false);
             OutputFile manifest = outputFiles.SingleOrDefault(file => file.RelativePath == "studio.project.json") ??
                 throw new InvalidDataException("Core producer did not publish studio.project.json.");
-            if (recoveredManifest is not null && !EqualDigest(recoveredManifest, manifest.Sha256))
-                throw new InvalidDataException("Recovered Core response differs from the installed manifest.");
-            using var publicationDocument = ParseInspectedManifest(outputFiles);
+            if (confirmedManifest is not null && !EqualDigest(confirmedManifest, manifest.Sha256))
+                throw new InvalidDataException("Committed Core response differs from the installed manifest.");
+            using JsonDocument publicationDocument = ParseInspectedManifest(outputFiles);
             if (preview.MemoryBir is { Writeback: { PublishFoldedRtl: true } finalReplay, PhysicalPlan: { } finalParent })
                 foldedPublication = await ReadFoldedPublicationAsync(process.StandardOutput, preview, finalReplay,
                     finalParent, approved, manifestPath, manifest, outputFiles, publicationDocument.RootElement,
@@ -3304,9 +3321,9 @@ public static partial class CSharpHlsProducerHost
                 preview.UsesRamStructuralGraph, cancellationToken).ConfigureAwait(false);
             if (scalarResponse is not null)
             {
-                var inventory = ValidateCompilationInventory(manifest, outputFiles, publicationDocument.RootElement, scalarResponse.RootElement);
-                var pointer = scalarResponse.RootElement.GetProperty("publicationEvidence");
-                if (!inventory.TryGetValue("csharp-hls-publication-evidence", out var sha) ||
+                Dictionary<string, string> inventory = ValidateCompilationInventory(manifest, outputFiles, publicationDocument.RootElement, scalarResponse.RootElement);
+                JsonElement pointer = scalarResponse.RootElement.GetProperty("publicationEvidence");
+                if (!inventory.TryGetValue("csharp-hls-publication-evidence", out string? sha) ||
                     !EqualDigest(sha, pointer.GetProperty("sha256").GetString()!))
                     throw new InvalidDataException("Scalar publication evidence differs from the inspected inventory.");
             }
@@ -3325,7 +3342,7 @@ public static partial class CSharpHlsProducerHost
                     preview.Schedule?.FixedBindingV4 == true, preview.MemoryBir?.PublishCandidateReviewPin == true).ConfigureAwait(false);
             if (foldedPublication is null && preview.MemoryBir?.PhysicalPlan is { } stagedPlan)
             {
-                var identity = preview.MemoryBir.StructuralIdentity;
+                StudioRamStructuralIdentityRow? identity = preview.MemoryBir.StructuralIdentity;
                 string? portSchedule = ValidateCheckpointAllocation(stagedPlan.ArchitectureManifest,
                     validatedEvidence?.Allocation, readPortScheduleIdentity: identity is not null);
                 if (identity is not null && portSchedule != identity.ScheduleSha256)
@@ -3347,7 +3364,7 @@ public static partial class CSharpHlsProducerHost
             if ((preview.MemoryBir?.RetainBir == true || preview.UsesRamStructuralGraph) &&
                 validatedEvidence is { Architecture: not null } ramEvidence)
             {
-                using var provenance = JsonDocument.Parse(ramEvidence.Provenance, PartialStageJson);
+                using JsonDocument provenance = JsonDocument.Parse(ramEvidence.Provenance, PartialStageJson);
                 string checkpoint = provenance.RootElement.GetProperty("memoryBirCheckpointSha256").GetString() ?? "";
                 if (checkpoint.Length != 64 || !checkpoint.All(char.IsAsciiHexDigitLower) ||
                     ramEvidence.Architecture.ArchitectureCheckpointSha256 is not { } architecturePin ||
@@ -3356,8 +3373,8 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Retained RAM result requires distinct BIR, Architecture and HWIR checkpoint pins.");
                 if (preview.UsesRamStructuralGraph)
                 {
-                    var architecture = ramEvidence.Architecture;
-                    var lineage = await ReadRamLineageAsync(stageStoreRoot, checkpoint, architecturePin, hwirPin,
+                    StudioRamArchitecture architecture = ramEvidence.Architecture;
+                    RamLineage lineage = await ReadRamLineageAsync(stageStoreRoot, checkpoint, architecturePin, hwirPin,
                         architecture.HwirSha256, architecture.SharedOpcode, 64 * 1024 * 1024, cancellationToken,
                         expectedBir: architecture.RamBirSha256, expectedSemanticSnapshot: architecture.SnapshotSha256,
                         identity: preview.MemoryBir?.StructuralIdentity).ConfigureAwait(false);
@@ -3395,7 +3412,7 @@ public static partial class CSharpHlsProducerHost
                     : preview.MemoryBir?.PhysicalPlan?.SnapshotSha256 ?? result.GetProperty("snapshotSha256").GetString()!;
                 byte[] provenanceBytes = validatedEvidence?.Provenance ??
                     throw new InvalidDataException("Validated transition provenance bytes are missing.");
-                var expectedTransition = new StudioCSharpHlsTransitionExpectedV1(transitionProfile,
+                StudioCSharpHlsTransitionExpectedV1 expectedTransition = new StudioCSharpHlsTransitionExpectedV1(transitionProfile,
                     preview.RequestSha256.ToLowerInvariant(), coreSnapshot, companion.GetProperty("sha256").GetString()!,
                     preview.ProducerImageSha256.ToLowerInvariant(), preview.ProducerSourceSnapshotSha256.ToLowerInvariant(),
                     approved.TryGetProperty("captureSha256", out JsonElement capture) && capture.ValueKind == JsonValueKind.String
@@ -3480,7 +3497,7 @@ public static partial class CSharpHlsProducerHost
             if (pendingAttempt is not null) pendingAttempt.ProposalSha256 = error.ProposedManifestSha256;
             // Read only the original private workspace. A matching pointer is
             // an observation, since the admitted result envelope is unavailable.
-            var (pointerState, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
+            (CSharpHlsPublicationPointerState pointerState, string? observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
             string status = pointerState == CSharpHlsPublicationPointerState.Absent ? "pointer absent" :
                 observed is null ? "pointer unavailable" : observed == error.ProposedManifestSha256
                 ? $"pointer matches proposal {observed}" : $"pointer differs from proposal · {observed}";
@@ -3505,7 +3522,7 @@ public static partial class CSharpHlsProducerHost
         {
             if (publicationInvoked)
             {
-                var (pointerState, observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
+                (CSharpHlsPublicationPointerState pointerState, string? observed) = await ObserveUnconfirmedManifestAsync(stageRoot).ConfigureAwait(false);
                 if (pointerState != CSharpHlsPublicationPointerState.Absent)
                 {
                     retainUncertainStage = true;
@@ -3520,7 +3537,7 @@ public static partial class CSharpHlsProducerHost
                 preview.MemoryBir?.PhysicalPlan is not { } selected || preview.ResumeCheckpoint is not { } bir)
                 throw;
             // Preserve only the earlier approved immutable inputs, never a failed publication's output.
-            var stages = Array.AsReadOnly(new CSharpHlsPartialRamStage[]
+            ReadOnlyCollection<CSharpHlsPartialRamStage> stages = Array.AsReadOnly(new CSharpHlsPartialRamStage[]
             {
                 new("BIR checkpoint", selected.BirCheckpointSha256, bir.Bytes),
                 new("Architecture checkpoint", selected.ArchitectureCheckpointSha256, selected.ArchitectureManifest),
@@ -3569,8 +3586,25 @@ public static partial class CSharpHlsProducerHost
     private static async Task<(byte[] Response, string Manifest)> ReadCommittedFileAsync(
         string directory, byte[] key, string challenge, string request, CancellationToken token)
     {
-        using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(directory);
-        await using var stream = tree.OpenRegularRead("committed.v2");
+        using StudioSecureFileTree tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(directory);
+        // A transient sharing violation must not discard the only authenticated
+        // response. Keep the directory handle and retry only the no-follow open.
+        FileStream opened;
+        for (int attempt = 0; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                opened = tree.OpenRegularRead("committed.v2");
+                break;
+            }
+            catch (IOException error) when (attempt < 3 && OperatingSystem.IsWindows() &&
+                error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 32 or 33 })
+            {
+                await Task.Delay(attempt switch { 0 => 50, 1 => 150, _ => 450 }, token).ConfigureAwait(false);
+            }
+        }
+        await using FileStream stream = opened;
         long length = stream.Length;
         const int macBytes = 32;
         if (length is <= macBytes or > MaximumOutputBytesPerStream + macBytes)
@@ -3602,7 +3636,7 @@ public static partial class CSharpHlsProducerHost
         if (!frame.StartsWith(Encoding.ASCII.GetBytes(prefix)) || frame[prefix.Length + 64] != (byte)' ')
             throw new InvalidDataException("Core recovery frame belongs to another request or attempt.");
         string manifest = Encoding.ASCII.GetString(frame.Slice(prefix.Length, 64));
-        var response = frame[header..];
+        ReadOnlySpan<byte> response = frame[header..];
         if (!manifest.All(char.IsAsciiHexDigitLower) ||
             !frame.Slice(prefix.Length + 65, 64).SequenceEqual(
                 Encoding.ASCII.GetBytes(Convert.ToHexStringLower(SHA256.HashData(response)))))
@@ -3613,12 +3647,12 @@ public static partial class CSharpHlsProducerHost
     internal static async Task<(CSharpHlsPublicationPointerState State, string? Sha256)> ObserveUnconfirmedManifestAsync(
         string stageRoot, CancellationToken token = default)
     {
-        using var recovery = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using CancellationTokenSource recovery = CancellationTokenSource.CreateLinkedTokenSource(token);
         recovery.CancelAfter(TimeSpan.FromSeconds(10));
         string workspace = Path.Combine(stageRoot, "publication", "workspace");
         try
         {
-            using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(workspace);
+            using StudioSecureFileTree tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(workspace);
             FileStream pointer;
             try
             {
@@ -3630,10 +3664,10 @@ public static partial class CSharpHlsProducerHost
                 // ERROR_FILE_NOT_FOUND inside the already-open workspace.
                 return (CSharpHlsPublicationPointerState.Absent, null);
             }
-            await using var stream = pointer;
+            await using FileStream stream = pointer;
             long length = stream.Length;
             if (length is < 1 or > 4L * 1024 * 1024) return (CSharpHlsPublicationPointerState.Unavailable, null);
-            var bytes = new byte[(int)length];
+            byte[] bytes = new byte[(int)length];
             await stream.ReadExactlyAsync(bytes, recovery.Token).ConfigureAwait(false);
             if (await stream.ReadAsync(bytes.AsMemory(0, 1), recovery.Token).ConfigureAwait(false) != 0 || stream.Length != length)
                 return (CSharpHlsPublicationPointerState.Unavailable, null);
@@ -3768,7 +3802,7 @@ public static partial class CSharpHlsProducerHost
         if (bytes.Length is < 1 or > MaximumStoredScheduleBytes ||
             key.Length != 64 || !key.All(char.IsAsciiHexDigitLower))
             throw new InvalidDataException("Expected a bounded schedule entry with a canonical stage key.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
         {
             MaxDepth = 12, AllowDuplicateProperties = false
         });
@@ -3791,8 +3825,8 @@ public static partial class CSharpHlsProducerHost
         JsonElement assignments = certificate.GetProperty(Name("Assignments"));
         if (assignments.ValueKind != JsonValueKind.Array || assignments.GetArrayLength() is < 1 or > 128)
             throw new InvalidDataException("Invalid schedule certificate assignment count.");
-        var result = new List<CSharpHlsScheduleAssignment>(assignments.GetArrayLength());
-        var operationIds = new HashSet<string>(StringComparer.Ordinal);
+        List<CSharpHlsScheduleAssignment> result = new List<CSharpHlsScheduleAssignment>(assignments.GetArrayLength());
+        HashSet<string> operationIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement row in assignments.EnumerateArray())
         {
             if (row.GetProperty(Name("OperationId")).GetString() is not { Length: > 0 } operation ||
@@ -3824,12 +3858,12 @@ public static partial class CSharpHlsProducerHost
             rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != count + (elastic ? 1 : 0))
             throw new InvalidDataException("Compiler stage graph differs from the requested terminal stage.");
 
-        var keys = new CSharpHlsStageKey[count];
-        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CSharpHlsStageKey[] keys = new CSharpHlsStageKey[count];
+        HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < count; index++)
         {
             JsonElement row = rows[index];
-            var step = row.GetProperty("step");
+            JsonElement step = row.GetProperty("step");
             if ((stringSteps ? !step.ValueEquals(index switch { 1 => "Bir", 4 => "Hwir", 5 => "Rtl", _ => names[index] }) : step.GetInt32() != index) ||
                 row.GetProperty("digest").GetString() is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit) || !unique.Add(digest))
                 throw new InvalidDataException("Unexpected or duplicate compiler stage key.");
@@ -3851,9 +3885,9 @@ public static partial class CSharpHlsProducerHost
         {
             if (response.OutputTruncated || response.StandardOutput.Length is < 1 or > 4096)
                 throw new InvalidDataException("Invalid RAM mapping replay capability size.");
-            using var document = JsonDocument.Parse(response.StandardOutput,
+            using JsonDocument document = JsonDocument.Parse(response.StandardOutput,
                 new JsonDocumentOptions { MaxDepth = 5, AllowDuplicateProperties = false });
-            var root = document.RootElement;
+            JsonElement root = document.RootElement;
             if (response.ExitCode == 0 && JsonElement.DeepEquals(root, JsonSerializer.SerializeToElement(new
             {
                 schema = "circuitweave.ram-writeback-mapping-pin-capabilities/v1",
@@ -3874,16 +3908,16 @@ public static partial class CSharpHlsProducerHost
         if (bytes.Length is < 1 or > CSharpHlsBackendFailureReader.MaximumBytes) return;
         try
         {
-            using var document = JsonDocument.Parse(bytes, PartialStageJson);
-            var root = document.RootElement;
+            using JsonDocument document = JsonDocument.Parse(bytes, PartialStageJson);
+            JsonElement root = document.RootElement;
             if (commitUnknownOnly && root.ValueKind == JsonValueKind.Object &&
                 root.EnumerateObject().Count() == 6 &&
-                root.TryGetProperty("status", out var unknownStatus) && unknownStatus.ValueKind == JsonValueKind.String &&
-                unknownStatus.ValueEquals("Refused") && root.TryGetProperty("code", out var unknownCode) &&
+                root.TryGetProperty("status", out JsonElement unknownStatus) && unknownStatus.ValueKind == JsonValueKind.String &&
+                unknownStatus.ValueEquals("Refused") && root.TryGetProperty("code", out JsonElement unknownCode) &&
                 unknownCode.ValueKind == JsonValueKind.String && unknownCode.ValueEquals("CWHLS2003") &&
-                root.TryGetProperty("publication", out var unknownPublication) &&
+                root.TryGetProperty("publication", out JsonElement unknownPublication) &&
                 unknownPublication.ValueKind == JsonValueKind.String && unknownPublication.ValueEquals("CommitUnknown") &&
-                root.TryGetProperty("message", out var unknownMessage) && unknownMessage.ValueKind == JsonValueKind.String)
+                root.TryGetProperty("message", out JsonElement unknownMessage) && unknownMessage.ValueKind == JsonValueKind.String)
             {
                 static string ReadManifestPin(JsonElement pin)
                 {
@@ -3892,8 +3926,8 @@ public static partial class CSharpHlsProducerHost
                         throw new InvalidDataException("Invalid CommitUnknown manifest pin.");
                     return value;
                 }
-                if (!root.TryGetProperty("proposedManifestSha256", out var proposed) ||
-                    !root.TryGetProperty("observedManifestSha256", out var observed))
+                if (!root.TryGetProperty("proposedManifestSha256", out JsonElement proposed) ||
+                    !root.TryGetProperty("observedManifestSha256", out JsonElement observed))
                     throw new InvalidDataException("Missing CommitUnknown manifest pins.");
                 string proposal = ReadManifestPin(proposed);
                 string? observation = observed.ValueKind == JsonValueKind.Null ? null : ReadManifestPin(observed);
@@ -3902,16 +3936,16 @@ public static partial class CSharpHlsProducerHost
                     { ProposedManifestSha256 = proposal, ObservedManifestSha256 = observation };
             }
             if (commitUnknownOnly) return;
-            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out var reuseSchema) &&
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out JsonElement reuseSchema) &&
                 reuseSchema.ValueKind == JsonValueKind.String && reuseSchema.ValueEquals("circuitweave.project-reuse-refusal/v1"))
             {
-                var refusal = CSharpHlsProjectReuseRefusalReader.Read(bytes);
+                CSharpHlsProjectReuseRefusal refusal = CSharpHlsProjectReuseRefusalReader.Read(bytes);
                 throw new CSharpHlsHostException(refusal.ReasonCode == "FreshRunRequired"
                     ? CSharpHlsHostFailure.FreshRunRequired : CSharpHlsHostFailure.ProjectCaptureRefused,
                     $"CWHLS3001 · {refusal.ReasonCode} · publication and verification NotRun. No fresh Csc evidence.");
             }
             if (preview is not null && root.ValueKind == JsonValueKind.Object &&
-                root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.String &&
+                root.TryGetProperty("schema", out JsonElement schema) && schema.ValueKind == JsonValueKind.String &&
                 schema.GetString()!.StartsWith("circuitweave.csharp-hls-policy-refusal/", StringComparison.Ordinal))
             {
                 StudioPolicyRefusal refusal;
@@ -3934,24 +3968,24 @@ public static partial class CSharpHlsProducerHost
                     { PolicyRefusal = refusal };
             }
             if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("schema", out _) ||
-                !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String) return;
-            string? reason = root.TryGetProperty("reasonCode", out var reasonCode) &&
+                !root.TryGetProperty("status", out JsonElement status) || status.ValueKind != JsonValueKind.String) return;
+            string? reason = root.TryGetProperty("reasonCode", out JsonElement reasonCode) &&
                 reasonCode.ValueKind == JsonValueKind.String ? reasonCode.GetString() : null;
             // Early Core preflight has no run/session binding. Never promote it
             // to StudioPolicyRefusal, even when the reported mode is recognized.
-            if (root.TryGetProperty("code", out var policyCode) && policyCode.ValueKind == JsonValueKind.String &&
+            if (root.TryGetProperty("code", out JsonElement policyCode) && policyCode.ValueKind == JsonValueKind.String &&
                 policyCode.ValueEquals("CWHLS2010"))
             {
-                bool IsText(string name, string expected) => root.TryGetProperty(name, out var field) &&
+                bool IsText(string name, string expected) => root.TryGetProperty(name, out JsonElement field) &&
                     field.ValueKind == JsonValueKind.String && field.ValueEquals(expected);
-                string? mode = root.TryGetProperty("requestedMode", out var requested) &&
+                string? mode = root.TryGetProperty("requestedMode", out JsonElement requested) &&
                     requested.ValueKind == JsonValueKind.String ? requested.GetString() : null;
                 if (root.EnumerateObject().Count() != 8 || !status.ValueEquals("Refused") ||
                     !root.TryGetProperty("requestedMode", out _) ||
                     requested.ValueKind is not (JsonValueKind.String or JsonValueKind.Null) ||
-                    !root.TryGetProperty("effectiveMode", out var effective) || effective.ValueKind != JsonValueKind.Null ||
+                    !root.TryGetProperty("effectiveMode", out JsonElement effective) || effective.ValueKind != JsonValueKind.Null ||
                     !IsText("publication", "NotRun") || !IsText("verification", "NotRun") ||
-                    !root.TryGetProperty("message", out var description) || description.ValueKind != JsonValueKind.String ||
+                    !root.TryGetProperty("message", out JsonElement description) || description.ValueKind != JsonValueKind.String ||
                     reason is not { Length: > 0 and <= 128 } || !reason.All(char.IsAsciiLetterOrDigit))
                     throw new CSharpHlsHostException(CSharpHlsHostFailure.PolicyRefused,
                         "CWHLS2010 · malformed policy diagnostic · policy and execution unconfirmed.");
@@ -3960,29 +3994,29 @@ public static partial class CSharpHlsProducerHost
                     $"CWHLS2010 · unbound diagnostic · requestedMode={label} · effectiveMode=null · {reason} · publication and verification reported NotRun.");
             }
             if (status.ValueEquals("SearchExhausted") && reason == "timeBudgetExceeded" &&
-                root.EnumerateObject().Count() == 3 && root.TryGetProperty("publication", out var state) &&
+                root.EnumerateObject().Count() == 3 && root.TryGetProperty("publication", out JsonElement state) &&
                 state.ValueKind == JsonValueKind.String && state.ValueEquals("NotRun"))
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.SearchTimedOut,
                     "Core timeBudgetExceeded · no completed search or publication.");
             if (status.ValueEquals("UnsupportedPolicy") && reason == "unsupportedPolicy" &&
-                root.EnumerateObject().Count() == 3 && root.TryGetProperty("message", out var unsupported) &&
+                root.EnumerateObject().Count() == 3 && root.TryGetProperty("message", out JsonElement unsupported) &&
                 unsupported.ValueKind == JsonValueKind.String)
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
                     "Core unsupportedPolicy · the approved RAM constraints cannot be used.");
-            if (root.TryGetProperty("code", out var reportedCode) && reportedCode.ValueKind == JsonValueKind.String &&
+            if (root.TryGetProperty("code", out JsonElement reportedCode) && reportedCode.ValueKind == JsonValueKind.String &&
                 reportedCode.ValueEquals("CWHLS3010"))
                 throw new CSharpHlsHostException(CSharpHlsHostFailure.DiagnosticOnly,
                     "CWHLS3010 · capture review does not establish admission.");
             if (status.GetString() is not ("Refused" or "NeedsContract")) return;
-            bool failed = root.TryGetProperty("publication", out var publication) &&
+            bool failed = root.TryGetProperty("publication", out JsonElement publication) &&
                 publication.ValueKind == JsonValueKind.String && publication.ValueEquals("Failed") &&
-                root.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.ValueEquals("CWHLS2003");
-            var kind = failed ? CSharpHlsHostFailure.PublicationFailed :
+                root.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.String && code.ValueEquals("CWHLS2003");
+            CSharpHlsHostFailure kind = failed ? CSharpHlsHostFailure.PublicationFailed :
                 status.ValueEquals("NeedsContract") ? CSharpHlsHostFailure.NeedsContract : CSharpHlsHostFailure.Refused;
-            string detail = root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+            string detail = root.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.String
                 ? message.GetString()! : root.GetRawText();
 
-            string? diagnostic = root.TryGetProperty("code", out var reported) && reported.ValueKind == JsonValueKind.String
+            string? diagnostic = root.TryGetProperty("code", out JsonElement reported) && reported.ValueKind == JsonValueKind.String
                 ? reported.GetString() : null;
             StudioRamWritebackScheduleRefusal? writebackRefusal = null;
             if (preview?.MemoryBir?.Writeback is not null &&
@@ -4010,13 +4044,13 @@ public static partial class CSharpHlsProducerHost
 
     internal static string ReadApprovedCompanionSnapshot(ReadOnlyMemory<byte> requestBytes)
     {
-        using var request = JsonDocument.Parse(requestBytes, new JsonDocumentOptions
+        using JsonDocument request = JsonDocument.Parse(requestBytes, new JsonDocumentOptions
             { MaxDepth = 64, AllowDuplicateProperties = false });
         JsonElement companion = request.RootElement.GetProperty("companion");
         byte[] bytes = Convert.FromBase64String(companion.GetProperty("base64").GetString()!);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), companion.GetProperty("sha256").GetString()!))
             throw new InvalidDataException("Approved failure companion differs from the request pin.");
-        using var payload = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+        using JsonDocument payload = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
         string? snapshot = payload.RootElement.GetProperty("snapshotSha256").GetString();
         if (snapshot is not { Length: 64 } || !snapshot.All(Uri.IsHexDigit))
             throw new InvalidDataException("Approved failure companion is missing its snapshot pin.");
@@ -4041,7 +4075,7 @@ public static partial class CSharpHlsProducerHost
         string[] names = ["Semantic", "BIR"];
         if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != names.Length)
             throw new InvalidDataException("Memory BIR stage DAG must contain exactly Semantic and BIR.");
-        var keys = new CSharpHlsStageKey[names.Length];
+        CSharpHlsStageKey[] keys = new CSharpHlsStageKey[names.Length];
         for (int index = 0; index < names.Length; index++)
         {
             JsonElement row = rows[index];
@@ -4137,15 +4171,15 @@ public static partial class CSharpHlsProducerHost
         JsonElement[] graphs = manifest.GetProperty("artifacts").EnumerateArray()
             .Where(a => a.GetProperty("id").GetString() == StudioStructuralGraphCapability.ArtifactId ||
                         a.GetProperty("kind").GetString() == "structuralGraph" ||
-                        a.TryGetProperty("mediaType", out var media) &&
+                        a.TryGetProperty("mediaType", out JsonElement media) &&
                         media.GetString() == StudioStructuralGraphCapability.MediaType)
             .ToArray();
         if (approvedSchema is null && graphs.Length == 0) return;
         if (approvedSchema is null || graphs.Length != 1 || graphs[0].GetProperty("id").GetString() != StudioStructuralGraphCapability.ArtifactId ||
             graphs[0].GetProperty("kind").GetString() != "structuralGraph" ||
-            !graphs[0].TryGetProperty("mediaType", out var mediaType) ||
+            !graphs[0].TryGetProperty("mediaType", out JsonElement mediaType) ||
             mediaType.GetString() != StudioStructuralGraphCapability.MediaType ||
-            !graphs[0].TryGetProperty("byteLength", out var length) ||
+            !graphs[0].TryGetProperty("byteLength", out JsonElement length) ||
             !length.TryGetInt64(out long bytes) || bytes is < 1 or > 16777216)
             throw new InvalidDataException("Published structural graph differs from the approved producer mode.");
         string? path = graphs[0].GetProperty("relativePath").GetString();
@@ -4154,19 +4188,19 @@ public static partial class CSharpHlsProducerHost
             outputFiles.SingleOrDefault(file => file.RelativePath == path) is not { } output ||
             output.Bytes != bytes || !EqualDigest(output.Sha256, pin))
             throw new InvalidDataException("Structural graph differs from the inspected output inventory.");
-        using var tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(manifestPath)!);
-        await using var stream = tree.OpenRegularRead(path);
+        using StudioSecureFileTree tree = CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureFileTree.Open(Path.GetDirectoryName(manifestPath)!);
+        await using FileStream stream = tree.OpenRegularRead(path);
         if (stream.Length != bytes) throw new InvalidDataException("Structural graph size changed.");
         byte[] content = new byte[checked((int)bytes)];
         await stream.ReadExactlyAsync(content, token).ConfigureAwait(false);
         if (stream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(content)), pin))
             throw new InvalidDataException("Structural graph bytes changed.");
-        var graph = CircuitWeave.Studio.Model.StudioJson.DeserializeStrict<StudioGraphSnapshot>(content, token);
+        StudioGraphSnapshot graph = CircuitWeave.Studio.Model.StudioJson.DeserializeStrict<StudioGraphSnapshot>(content, token);
         if (graph.SchemaVersion != approvedSchema || graph.Trust != StudioDocumentTrust.StructuralOnly)
             throw new InvalidDataException("Structural graph schema differs from the approved producer mode.");
         if (scheduled || ram)
         {
-            var roots = manifest.GetProperty("artifacts").EnumerateArray()
+            JsonElement[] roots = manifest.GetProperty("artifacts").EnumerateArray()
                 .Where(a => a.GetProperty("id").ValueEquals("transition-design")).Take(2).ToArray();
             if (roots is not [var root] || !root.GetProperty("kind").ValueEquals("hardwareIr") ||
                 root.GetProperty("sha256").GetString() is not { Length: 64 } rootPin ||
@@ -4182,15 +4216,15 @@ public static partial class CSharpHlsProducerHost
                     outputFiles.SingleOrDefault(file => file.RelativePath == rootPath) is not { } rootFile ||
                     !EqualDigest(rootFile.Sha256, rootPin) || rootFile.Bytes is < 1 or > 16 * 1024 * 1024)
                     throw new InvalidDataException("RAM structural graph lacks its exact canonical HWIR.");
-                await using var hwirStream = tree.OpenRegularRead(rootPath);
+                await using FileStream hwirStream = tree.OpenRegularRead(rootPath);
                 if (hwirStream.Length != rootFile.Bytes) throw new InvalidDataException("RAM HWIR size changed.");
                 byte[] hwir = new byte[checked((int)rootFile.Bytes)];
                 await hwirStream.ReadExactlyAsync(hwir, token).ConfigureAwait(false);
                 if (hwirStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(hwir)), rootPin))
                     throw new InvalidDataException("RAM HWIR bytes changed.");
-                using var canonical = JsonDocument.Parse(hwir, new JsonDocumentOptions
+                using JsonDocument canonical = JsonDocument.Parse(hwir, new JsonDocumentOptions
                     { MaxDepth = 64, AllowDuplicateProperties = false });
-                if (!canonical.RootElement.TryGetProperty("domain", out var domain) ||
+                if (!canonical.RootElement.TryGetProperty("domain", out JsonElement domain) ||
                     !domain.ValueEquals("CircuitWeave/HWIR/canonical/v1") ||
                     !canonical.RootElement.GetProperty("schemaVersion").ValueEquals("hwir/v0.1"))
                     throw new InvalidDataException("RAM graph requires canonical HWIR.");
@@ -4205,11 +4239,11 @@ public static partial class CSharpHlsProducerHost
         string snapshot = result.GetProperty(snapshotField).GetString()!;
         if (snapshot is not { Length: 64 } || !snapshot.All(char.IsAsciiHexDigitLower) ||
             !EqualDigest(manifest.Sha256, result.GetProperty("manifestSha256").GetString()!) ||
-            publication.TryGetProperty("snapshotDigest", out var manifestSnapshot) &&
+            publication.TryGetProperty("snapshotDigest", out JsonElement manifestSnapshot) &&
                 (manifestSnapshot.ValueKind != JsonValueKind.String || !EqualDigest(manifestSnapshot.GetString()!, snapshot)))
             throw new InvalidDataException("CompilationResult differs from the inspected manifest or snapshot.");
-        var files = outputFiles.ToDictionary(f => f.RelativePath, StringComparer.Ordinal);
-        var declared = publication.GetProperty("artifacts").EnumerateArray()
+        Dictionary<string, OutputFile> files = outputFiles.ToDictionary(f => f.RelativePath, StringComparer.Ordinal);
+        Dictionary<string, JsonElement> declared = publication.GetProperty("artifacts").EnumerateArray()
             .ToDictionary(a => a.GetProperty("id").GetString()!, StringComparer.Ordinal);
         HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, string> artifactDigests = new(StringComparer.Ordinal);
@@ -4224,8 +4258,8 @@ public static partial class CSharpHlsProducerHost
                 !Regex.IsMatch(sha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
                 !artifact.TryGetProperty("byteLength", out JsonElement size) || !size.TryGetInt64(out long bytes) || bytes < 1)
                 throw new InvalidDataException("Managed CompilationResult/v1 artifact inventory is malformed or duplicated.");
-            if (!files.TryGetValue(path, out var file) || file.Bytes != bytes || !EqualDigest(file.Sha256, sha) ||
-                !declared.Remove(id, out var entry) || entry.GetProperty("relativePath").GetString() != path ||
+            if (!files.TryGetValue(path, out OutputFile? file) || file.Bytes != bytes || !EqualDigest(file.Sha256, sha) ||
+                !declared.Remove(id, out JsonElement entry) || entry.GetProperty("relativePath").GetString() != path ||
                 !EqualDigest(entry.GetProperty("sha256").GetString()!, sha) ||
                 entry.GetProperty("byteLength").GetInt64() != bytes ||
                 entry.GetProperty("kind").GetString() != JsonNamingPolicy.CamelCase.ConvertName(kind))
@@ -4242,8 +4276,8 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsStageCheckpoint? approvedMemoryBirResume = null, string? approvedOpcode = null,
         StudioRankedPublication? ranking = null, bool requireFixedBindingsV4 = false, bool? requireCandidateReviewPin = false)
     {
-        var artifactDigests = ValidateCompilationInventory(manifest, outputFiles, publication, result);
-        var ids = artifactDigests.Keys;
+        Dictionary<string, string> artifactDigests = ValidateCompilationInventory(manifest, outputFiles, publication, result);
+        Dictionary<string, string>.KeyCollection ids = artifactDigests.Keys;
         string profileId = result.GetProperty("profileId").GetString() ?? "";
         bool transactionFsm = profileId == "hwp-clocked-transaction-fsm-v1";
         if (profileId is not ("hwp-clocked-fixed-pipeline-v1" or "hwp-clocked-sync-enable-v1" or
@@ -4255,8 +4289,8 @@ public static partial class CSharpHlsProducerHost
             profileId is "hwp-packed-transition-v1" or "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1" &&
                 (ids.Contains("retained-schedule") || ids.Contains("schedule-constraints")) ||
             !ids.Contains("retained-schedule") && (!ids.Contains("transition-rtl") || ids.Contains("schedule-constraints")) ||
-            profileId == "hwp-packed-transition-v1" && (!artifactDigests.TryGetValue("packed-transition",out var packed) || !EqualDigest(packed,result.GetProperty("companionSha256").GetString()!) || ids.Contains("ram-transition")) ||
-            profileId is "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1" && (!artifactDigests.TryGetValue("ram-transition",out var ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!) || ids.Contains("packed-transition")) ||
+            profileId == "hwp-packed-transition-v1" && (!artifactDigests.TryGetValue("packed-transition",out string? packed) || !EqualDigest(packed,result.GetProperty("companionSha256").GetString()!) || ids.Contains("ram-transition")) ||
+            profileId is "hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1" && (!artifactDigests.TryGetValue("ram-transition",out string? ram) || !EqualDigest(ram,result.GetProperty("companionSha256").GetString()!) || ids.Contains("packed-transition")) ||
             profileId is not "hwp-packed-transition-v1" && ids.Contains("packed-transition") ||
             profileId is not ("hwp-bounded-ram-1r1w-v1" or "hwp-clocked-transaction-fsm-v1") && ids.Contains("ram-transition") ||
             !artifactDigests.TryGetValue("transition-design", out string? designSha) ||
@@ -4270,16 +4304,16 @@ public static partial class CSharpHlsProducerHost
 
         // A matching file inventory alone cannot bind the advertised root to its design.
         byte[]? pinnedProvenanceBytes = null;
-        var ramBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        Dictionary<string, byte[]> ramBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         async Task<JsonDocument> ReadPinnedAsync(string id, string expectedKind = "CandidateRunProvenance",
             long maximumBytes = 2 * 1024 * 1024)
         {
-            var row = result.GetProperty("artifacts").EnumerateArray().Single(a => a.GetProperty("id").GetString() == id);
+            JsonElement row = result.GetProperty("artifacts").EnumerateArray().Single(a => a.GetProperty("id").GetString() == id);
             if (row.GetProperty("kind").GetString() != expectedKind || row.GetProperty("byteLength").GetInt64() > maximumBytes)
                 throw new InvalidDataException("Unexpected managed evidence kind or size.");
             string file = Path.Combine(Path.GetDirectoryName(manifestPath)!, row.GetProperty("relativePath").GetString()!);
             SafeToolPaths.CheckComponentsNoLinks(file, directory: false);
-            await using var input = new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous);
+            await using FileStream input = new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous);
             if (input.Length != row.GetProperty("byteLength").GetInt64()) throw new InvalidDataException("Changed managed evidence size.");
             byte[] content = new byte[(int)input.Length];
             await input.ReadExactlyAsync(content,token).ConfigureAwait(false);
@@ -4301,8 +4335,8 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Missing or unsolicited published fixed bindings.");
         if (requireFixedBindingsV4)
         {
-            using var bindings = await ReadPinnedAsync("fixed-bindings", maximumBytes: 96 * 1024).ConfigureAwait(false);
-            var mapping = bindings.RootElement;
+            using JsonDocument bindings = await ReadPinnedAsync("fixed-bindings", maximumBytes: 96 * 1024).ConfigureAwait(false);
+            JsonElement mapping = bindings.RootElement;
             if (!mapping.GetProperty("schema").ValueEquals("circuitweave.fixed-bindings/v4") ||
                 !JsonElement.DeepEquals(mapping.GetProperty("requestSha256"), result.GetProperty("requestSha256")) ||
                 !JsonElement.DeepEquals(mapping.GetProperty("snapshotSha256"), result.GetProperty("snapshotSha256")) ||
@@ -4312,15 +4346,15 @@ public static partial class CSharpHlsProducerHost
         string? rankingLineageSha256 = null;
         if (ranking is not null)
         {
-            using var rankingProof = await ReadPinnedAsync("ram-ranking-lineage").ConfigureAwait(false);
+            using JsonDocument rankingProof = await ReadPinnedAsync("ram-ranking-lineage").ConfigureAwait(false);
             string lineagePin = artifactDigests["ram-ranking-lineage"];
             ranking.ValidateLineage(rankingProof.RootElement, lineagePin);
             rankingLineageSha256 = lineagePin;
         }
         if (approvedResume is not null)
         {
-            using var retained = await ReadPinnedAsync("retained-schedule").ConfigureAwait(false);
-            using var approved = JsonDocument.Parse(approvedResume.Bytes,
+            using JsonDocument retained = await ReadPinnedAsync("retained-schedule").ConfigureAwait(false);
+            using JsonDocument approved = JsonDocument.Parse(approvedResume.Bytes,
                 new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             JsonElement actual = retained.RootElement;
             if (actual.ValueKind != JsonValueKind.Object ||
@@ -4330,10 +4364,10 @@ public static partial class CSharpHlsProducerHost
                 certificate.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Resumed publication has no retained schedule certificate.");
 
-            var approvedFields = approved.RootElement.EnumerateObject()
+            Dictionary<string, JsonElement> approvedFields = approved.RootElement.EnumerateObject()
                 .Where(property => property.Name is not ("schema" or "certificate"))
                 .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
-            var actualFields = actual.EnumerateObject()
+            Dictionary<string, JsonElement> actualFields = actual.EnumerateObject()
                 .Where(property => property.Name is not ("schema" or "certificate"))
                 .ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
             foreach (string name in approvedFields.Keys.Union(actualFields.Keys, StringComparer.Ordinal))
@@ -4353,14 +4387,14 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Published retained schedule omits an approved constraint.");
             }
         }
-        using var index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
-        using var evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
-        using var boundDesign = transactionFsm
+        using JsonDocument index = await ReadPinnedAsync("csharp-hls-design-index").ConfigureAwait(false);
+        using JsonDocument evidence = await ReadPinnedAsync("transition-provenance").ConfigureAwait(false);
+        using JsonDocument? boundDesign = transactionFsm
             ? await ReadPinnedAsync("transition-design", "HardwareIr", 8 * 1024 * 1024).ConfigureAwait(false)
             : null;
         if (boundDesign is not null)
             ValidateTransactionCompletionHwir(boundDesign.RootElement, result.GetProperty("transactionCompletion"));
-        var proof = evidence.RootElement;
+        JsonElement proof = evidence.RootElement;
         if (approvedMemoryBirResume is not null &&
             (!proof.TryGetProperty("memoryBirCheckpointSha256", out JsonElement memoryCheckpoint) ||
              memoryCheckpoint.ValueKind != JsonValueKind.String ||
@@ -4385,12 +4419,12 @@ public static partial class CSharpHlsProducerHost
             "producerImageSha256", "producerSourceSnapshotSha256", "hwirSha256", "scheduleSha256", "constraintsSha256" })
             if (!JsonElement.DeepEquals(result.GetProperty(key), proof.GetProperty(key)))
                 throw new InvalidDataException("Managed provenance differs from the compilation result.");
-        var indexed = index.RootElement;
+        JsonElement indexed = index.RootElement;
         foreach (string key in new[] { "snapshotSha256", "companionSha256", "defaultRootId" })
             if (!JsonElement.DeepEquals(result.GetProperty(key), indexed.GetProperty(key)))
                 throw new InvalidDataException("Managed design index identity mismatch.");
-        var roots = indexed.GetProperty("roots");
-        var reported = result.GetProperty("roots");
+        JsonElement roots = indexed.GetProperty("roots");
+        JsonElement reported = result.GetProperty("roots");
         if (roots.GetArrayLength() != 1 || reported.GetArrayLength() != 1 ||
             roots[0].GetProperty("rootId").GetString() != indexed.GetProperty("defaultRootId").GetString() ||
             roots[0].GetProperty("designArtifactId").GetString() != "transition-design" ||
@@ -4417,7 +4451,7 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Missing RAM allocation, architecture lineage or loop witness.");
             foreach (string id in ramIds)
             {
-                using var pinned = await ReadPinnedAsync(id).ConfigureAwait(false);
+                using JsonDocument pinned = await ReadPinnedAsync(id).ConfigureAwait(false);
             }
             byte[] plan = ramBytes[ramIds[0]], lineage = ramBytes[ramIds[1]];
             loop = CSharpHlsRamLoopReader.Read(ramBytes[ramIds[2]], plan, lineage,
@@ -4435,12 +4469,12 @@ public static partial class CSharpHlsProducerHost
         }
         else if (approvedOpcode is not null || ramIds.Any(ids.Contains))
             throw new InvalidDataException("RAM allocation requires the approved transaction FSM profile.");
-        var evidenceResult = new ManagedEvidence(pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned."),
+        ManagedEvidence evidenceResult = new ManagedEvidence(pinnedProvenanceBytes ?? throw new InvalidDataException("Managed provenance bytes were not pinned."),
             architecture, loop, ramBytes.GetValueOrDefault("ram-allocation"), rankingLineageSha256,
             ramBytes.GetValueOrDefault("ram-loop-bound"));
         if (hasCandidateReviewPin)
         {
-            using var pin = await ReadPinnedAsync("ram-candidate-review-pin", maximumBytes: 4096).ConfigureAwait(false);
+            using JsonDocument pin = await ReadPinnedAsync("ram-candidate-review-pin", maximumBytes: 4096).ConfigureAwait(false);
             evidenceResult = evidenceResult with { CandidateReviewPin = ReadPublishedCandidateReviewPin(pin.RootElement, result, evidenceResult) };
         }
         return evidenceResult;
@@ -4564,7 +4598,7 @@ public static partial class CSharpHlsProducerHost
         {
             throw new InvalidDataException("Core producer response contains malformed or duplicate JSON fields.", ex);
         }
-        using var documentLease = document;
+        using JsonDocument documentLease = document;
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("status", out JsonElement status) ||
             status.GetString() != "CandidateOnly" || !root.TryGetProperty("publication", out JsonElement publication) ||
@@ -4619,29 +4653,29 @@ public static partial class CSharpHlsProducerHost
         byte[] stdout, string expectedRequestSha256, string expectedProducerImageSha256,
         string expectedProducerSourceSnapshotSha256, string expectedProfileSourceSnapshotSha256)
     {
-        using var document = ParseScalarCompilation(stdout);
+        using JsonDocument document = ParseScalarCompilation(stdout);
         return ReadCompilationResultResponse(document.RootElement, expectedRequestSha256, expectedProducerImageSha256,
             expectedProducerSourceSnapshotSha256, expectedProfileSourceSnapshotSha256);
     }
 
     private static void ValidateScalarRoots(JsonElement result, JsonElement receipt)
     {
-        var index = receipt.GetProperty("designIndex");
-        var rows = result.GetProperty("roots").EnumerateArray()
+        JsonElement index = receipt.GetProperty("designIndex");
+        Dictionary<string, JsonElement> rows = result.GetProperty("roots").EnumerateArray()
             .ToDictionary(row => row.GetProperty("rootId").GetString()!, StringComparer.Ordinal);
         if (!JsonElement.DeepEquals(result.GetProperty("defaultRootId"), index.GetProperty("defaultRootId")) ||
             !JsonElement.DeepEquals(result.GetProperty("hwirSha256"), receipt.GetProperty("hwir").GetProperty("canonicalSha256")) ||
             rows.Count != index.GetProperty("roots").GetArrayLength())
             throw new InvalidDataException("Scalar result and receipt disagree on the selected design.");
         string[] fields = ["status", "code", "designArtifactId", "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256"];
-        foreach (var item in index.GetProperty("roots").EnumerateArray())
+        foreach (JsonElement item in index.GetProperty("roots").EnumerateArray())
         {
-            if (!rows.Remove(item.GetProperty("rootId").GetString() ?? "", out var row))
+            if (!rows.Remove(item.GetProperty("rootId").GetString() ?? "", out JsonElement row))
                 throw new InvalidDataException("Unexpected or duplicate scalar receipt root.");
-            foreach (var field in fields)
+            foreach (string field in fields)
             {
-                var value = row.GetProperty(field);
-                if (item.TryGetProperty(field, out var actual)
+                JsonElement value = row.GetProperty(field);
+                if (item.TryGetProperty(field, out JsonElement actual)
                     ? !JsonElement.DeepEquals(value, actual) : value.ValueKind != JsonValueKind.Null)
                     throw new InvalidDataException("Scalar result differs from the receipt root " + field + ".");
             }
@@ -4861,12 +4895,12 @@ public static partial class CSharpHlsProducerHost
     private static (byte[] Semantic, string? Profile, bool RequiresAttestation) InspectRequest(
         byte[] request, CSharpHlsProducerRuntimeProfile profile, string? expectedCaptureSha256 = null)
     {
-        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        using JsonDocument document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         byte[] semantic = UnwrapTransition(request, document.RootElement);
-        var root = ReferenceEquals(request, semantic) ? document.RootElement : document.RootElement.GetProperty("request");
+        JsonElement root = ReferenceEquals(request, semantic) ? document.RootElement : document.RootElement.GetProperty("request");
         ValidateLegacyRequestVersion(root);
         if (expectedCaptureSha256 is not null &&
-            (!root.TryGetProperty("captureSha256", out var capture) || capture.ValueKind != JsonValueKind.String ||
+            (!root.TryGetProperty("captureSha256", out JsonElement capture) || capture.ValueKind != JsonValueKind.String ||
              !EqualDigest(capture.GetString()!, expectedCaptureSha256)))
             throw new InvalidDataException("Core returned a request for a different capture.");
         ValidateRequestToolchain(root, profile);
@@ -4875,7 +4909,7 @@ public static partial class CSharpHlsProducerHost
 
     internal static string DescribeTransition(byte[] request)
     {
-        var inner = UnwrapTransition(request);
+        byte[] inner = UnwrapTransition(request);
         if (ReferenceEquals(inner, request)) throw new InvalidDataException("Missing explicit transition envelope.");
         return "Explicit clocked transition · inner request " + Convert.ToHexStringLower(SHA256.HashData(inner)) +
             "\n" + StudioCSharpHlsRequestCaptureScope.DescribeApproval(inner);
@@ -4883,7 +4917,7 @@ public static partial class CSharpHlsProducerHost
 
     private static byte[] UnwrapTransition(byte[] request)
     {
-        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        using JsonDocument document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         return UnwrapTransition(request, document.RootElement);
     }
 
@@ -4893,7 +4927,7 @@ public static partial class CSharpHlsProducerHost
         if (root.EnumerateObject().Count() != 4 || root.GetProperty("transition").ValueKind != JsonValueKind.Object ||
             root.GetProperty("request").ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid explicit transition envelope.");
-        var inner = Encoding.UTF8.GetBytes(root.GetProperty("request").GetRawText());
+        byte[] inner = Encoding.UTF8.GetBytes(root.GetProperty("request").GetRawText());
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(inner)),root.GetProperty("requestSha256").GetString() ?? "") ||
             root.GetProperty("request").GetProperty("profileId").GetString() != "hwp-scalar-v1")
             throw new InvalidDataException("Explicit transition differs from the pinned scalar request.");
@@ -4937,14 +4971,14 @@ public static partial class CSharpHlsProducerHost
     // Core counts the entire referenced closure, not each sibling array separately.
     private static void ValidateProjectReferenceBounds(JsonElement envelope)
     {
-        if (!envelope.TryGetProperty("snapshot", out var snapshot) || snapshot.ValueKind != JsonValueKind.Object)
+        if (!envelope.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Expected a compiler input snapshot.");
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
         Visit(snapshot, 0);
 
         void Visit(JsonElement owner, int depth)
         {
-            if (!owner.TryGetProperty("projectReferences", out var children) || children.ValueKind == JsonValueKind.Null)
+            if (!owner.TryGetProperty("projectReferences", out JsonElement children) || children.ValueKind == JsonValueKind.Null)
             {
                 if (depth != 0) throw new InvalidDataException("Missing nested ProjectReference inventory.");
                 return;
@@ -4952,9 +4986,9 @@ public static partial class CSharpHlsProducerHost
             if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64 - ids.Count ||
                 depth >= 6 && children.GetArrayLength() != 0)
                 throw new InvalidDataException("ProjectReference graph exceeds the Core depth or node budget.");
-            foreach (var child in children.EnumerateArray())
+            foreach (JsonElement child in children.EnumerateArray())
             {
-                if (child.ValueKind != JsonValueKind.Object || !child.TryGetProperty("projectId", out var id) ||
+                if (child.ValueKind != JsonValueKind.Object || !child.TryGetProperty("projectId", out JsonElement id) ||
                     id.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(id.GetString()) ||
                     !ids.Add(id.GetString()!) || ids.Count > 64)
                     throw new InvalidDataException("Missing or repeated ProjectReference identity or oversized graph.");
@@ -5107,9 +5141,9 @@ public static partial class CSharpHlsProducerHost
     {
         try
         {
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             return document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("schema", out var schema) &&
+                document.RootElement.TryGetProperty("schema", out JsonElement schema) &&
                 schema.ValueKind == JsonValueKind.String &&
                 (schema.ValueEquals(StudioRamSearchPrefixV1.ResultSchema) ||
                  schema.ValueEquals(StudioRamSearchPrefixV1.ResultSchemaV2));
@@ -5120,9 +5154,9 @@ public static partial class CSharpHlsProducerHost
     private static void ValidateFoldedStopCapability(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 4096) throw new InvalidDataException("Invalid folded stop capability size.");
-        using var capability = JsonDocument.Parse(bytes,
+        using JsonDocument capability = JsonDocument.Parse(bytes,
             new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-        var expected = JsonSerializer.SerializeToElement(new
+        JsonElement expected = JsonSerializer.SerializeToElement(new
         {
             schema = "circuitweave.ram-folded-search-stop-file-capabilities/v1",
             resultFormat = StudioRamFoldedSearchV1.FormatV2, option = "--ram-cooperative-stop-file",
@@ -5251,7 +5285,7 @@ public static partial class CSharpHlsProducerHost
 
     private static JsonDocument ParseInspectedManifest(IReadOnlyList<OutputFile> files)
     {
-        var manifest = files.Single(file => file.RelativePath == "studio.project.json");
+        OutputFile manifest = files.Single(file => file.RelativePath == "studio.project.json");
         if (manifest.Manifest is not { } bytes || bytes.LongLength != manifest.Bytes)
             throw new InvalidDataException("Publication has no complete inspected manifest.");
         return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
@@ -5473,9 +5507,9 @@ public sealed class CSharpHlsFirtoolRuntimeSnapshot
                 throw new InvalidDataException("STALE: firtool runtime file differs from its lock: " + relative);
         }
         string configuredExecutable = profile.FirtoolWslPath.TrimStart('/');
-        if (total != declaredTotal || !files.TryGetValue(FirtoolEntryPath, out var executablePin) ||
+        if (total != declaredTotal || !files.TryGetValue(FirtoolEntryPath, out (long Bytes, string Sha256) executablePin) ||
             !EqualDigest(executablePin.Sha256, profile.FirtoolSha256) ||
-            !files.TryGetValue(configuredExecutable, out var configuredExecutablePin) ||
+            !files.TryGetValue(configuredExecutable, out (long Bytes, string Sha256) configuredExecutablePin) ||
             !EqualDigest(configuredExecutablePin.Sha256, profile.FirtoolSha256))
             throw new InvalidDataException("Firtool runtime lock does not pin both the standard and configured executable paths to the expected profile SHA.");
 

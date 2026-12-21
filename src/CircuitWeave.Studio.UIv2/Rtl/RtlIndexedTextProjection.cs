@@ -180,7 +180,7 @@ public sealed class RtlIndexedTextProjection
             query.Contains('\n') || query.Contains('\r') || query.Contains('\0'))
             return new([], false, Partial);
         List<RtlTextHit> hits = new(MaxSearchHits);
-        foreach (var (span, i) in _lines.Select((line, index) => (line, index)))
+        foreach ((LineSpan span, int i) in _lines.Select((line, index) => (line, index)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (span.Length < query.Length) continue;

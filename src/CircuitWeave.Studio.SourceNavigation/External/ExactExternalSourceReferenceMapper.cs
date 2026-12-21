@@ -44,15 +44,15 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
         // A custom collection can report one item but enumerate arbitrarily many.
         List<AdmittedExternalSourceFile> items = new List<AdmittedExternalSourceFile>(
             Math.Min(Math.Max(admittedFiles.Count, 0), MaxFiles));
-        foreach (var item in admittedFiles)
+        foreach (AdmittedExternalSourceFile item in admittedFiles)
         {
             if (items.Count >= MaxFiles)
                 throw new ArgumentException("Too many external source-file bindings.");
             items.Add(item);
         }
-        var bindings = items.ToArray();
+        AdmittedExternalSourceFile[] bindings = items.ToArray();
         long chars = 0;
-        foreach (var binding in bindings)
+        foreach (AdmittedExternalSourceFile? binding in bindings)
         {
             if (binding is null) continue;
             if (binding.FileId?.Length > 512 || binding.Repository?.Length > 1024 ||
@@ -67,7 +67,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
         }
         Dictionary<string, int> byId = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<(string Repository, string Commit, string Path), int> byPath = new Dictionary<(string Repository, string Commit, string Path), int>();
-        foreach (var binding in bindings)
+        foreach (AdmittedExternalSourceFile? binding in bindings)
         {
             if (binding is null) continue;
             // Count each independently present identity BEFORE validating the other
@@ -79,11 +79,11 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
                 string.IsNullOrWhiteSpace(binding.Commit) ||
                 string.IsNullOrWhiteSpace(binding.RelativePath))
                 continue;
-            var key = PathKey(binding.Repository, binding.Commit, binding.RelativePath);
+            (string Repository, string Commit, string Path) key = PathKey(binding.Repository, binding.Commit, binding.RelativePath);
             byPath[key] = byPath.GetValueOrDefault(key) + 1;
         }
         Dictionary<string, AdmittedExternalSourceFile> allowed = new Dictionary<string, AdmittedExternalSourceFile>(StringComparer.Ordinal);
-        foreach (var binding in bindings)
+        foreach (AdmittedExternalSourceFile? binding in bindings)
         {
             if (binding is null ||
                 string.IsNullOrWhiteSpace(binding.Repository) ||
@@ -107,12 +107,12 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
         // spelling become a unique binding when another graph node names its alias.
         // This is intentionally conservative across OSes.
         Dictionary<(string, string, string, int), int> locations = new Dictionary<(string, string, string, int), int>();
-        foreach (var node in _sourceIndex.Nodes)
+        foreach (SourceExplorerNode node in _sourceIndex.Nodes)
         {
             if (node.Origin is not { Repository: { } repository, Commit: { } commit,
                 RelativePath: { } path, Line: > 0 } origin)
                 continue;
-            var location = (repository.ToUpperInvariant(), commit.ToUpperInvariant(),
+            (string, string, string, int Value) location = (repository.ToUpperInvariant(), commit.ToUpperInvariant(),
                 Normalize(path).ToUpperInvariant(), origin.Line!.Value);
             locations[location] = locations.GetValueOrDefault(location) + 1;
         }
@@ -131,7 +131,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
             string.IsNullOrWhiteSpace(reference.ExternalFileId) ||
             reference.ExternalSymbolId is null ||
             !SourceExplorerIndex.IsQualifiedSymbolId(reference.ExternalSymbolId) ||
-            !_files.TryGetValue(reference.ExternalFileId, out var file))
+            !_files.TryGetValue(reference.ExternalFileId, out AdmittedExternalSourceFile? file))
             return null;
 
         // There is no 'closest line' or display-name fallback. Even a repeated path:line
@@ -139,7 +139,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
         if (_ambiguousLocations.Contains(LocationKey(file.Repository, file.Commit,
                 file.RelativePath, reference.Line)))
             return null;
-        var candidate = _sourceIndex.ByPathLine(file.RelativePath, reference.Line);
+        SourceExplorerSelection candidate = _sourceIndex.ByPathLine(file.RelativePath, reference.Line);
         if (candidate is not { Status: SourceExplorerStatus.Unqualified, Unique: { } node } ||
             node.Origin is not { } origin ||
             !string.Equals(origin.Repository, file.Repository, StringComparison.Ordinal) ||
@@ -153,7 +153,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
 
         // TrustedSourceCheckout rechecks .git HEAD, confinement, reparse points, SHA-256,
         // UTF-8, and line/column before returning any target; never expose its path here.
-        var opened = await _checkout.ResolveAsync(_sourceIndex, node.GraphNodeId,
+        LocalSourceResult opened = await _checkout.ResolveAsync(_sourceIndex, node.GraphNodeId,
             file.ExpectedFileSha256, cancellationToken).ConfigureAwait(false);
         if (opened.Status != SourceExplorerStatus.Unqualified ||
             opened.Target is not { } target ||

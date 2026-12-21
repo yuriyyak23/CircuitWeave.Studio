@@ -14,29 +14,29 @@ public sealed class StudioPublicationFiles : IDisposable
         token.ThrowIfCancellationRequested();
         if (!StudioWorkspaceLoader.MatchesAdmission(session))
             throw new InvalidDataException("Publication or selected root differs from loader admission.");
-        var lease = new StudioPublicationFiles();
+        StudioPublicationFiles lease = new StudioPublicationFiles();
         try
         {
             byte[] buffer = new byte[64 * 1024];
-            var directories = new Dictionary<string, StudioSecureFileTree>(StringComparer.Ordinal);
+            Dictionary<string, StudioSecureFileTree> directories = new Dictionary<string, StudioSecureFileTree>(StringComparer.Ordinal);
             StudioSecureFileTree HoldDirectory(string path)
             {
-                if (directories.TryGetValue(path, out var existing)) return existing;
+                if (directories.TryGetValue(path, out StudioSecureFileTree? existing)) return existing;
                 token.ThrowIfCancellationRequested();
                 // OpenRegularRead releases intermediate directory handles. Retain
                 // each ancestor first so a rename cannot redirect a descendant.
-                var missing = new Stack<string>();
+                Stack<string> missing = new Stack<string>();
                 for (string? current = path; current is not null && !Path.EndsInDirectorySeparator(current)
                     && !directories.ContainsKey(current); current = Path.GetDirectoryName(current))
                     missing.Push(current);
                 while (missing.TryPop(out string? component))
                 {
                     token.ThrowIfCancellationRequested();
-                    var opened = StudioSecureFileTree.Open(component);
+                    StudioSecureFileTree opened = StudioSecureFileTree.Open(component);
                     lease._handles.Add(opened);
                     directories.Add(component, opened);
                 }
-                if (!directories.TryGetValue(path, out var held))
+                if (!directories.TryGetValue(path, out StudioSecureFileTree? held))
                 {
                     held = StudioSecureFileTree.Open(path);
                     lease._handles.Add(held);
@@ -44,12 +44,12 @@ public sealed class StudioPublicationFiles : IDisposable
                 }
                 return held;
             }
-            var tree = HoldDirectory(Path.GetDirectoryName(session.ProjectPath)!);
+            StudioSecureFileTree tree = HoldDirectory(Path.GetDirectoryName(session.ProjectPath)!);
             lease._handles.Add(await StudioWorkspaceLoader.HoldManifestAsync(tree, session, token).ConfigureAwait(false));
             if (session.DesignCatalog is { DefaultDesign: { } key } catalog &&
                 catalog.Find(key) is { RamRecordSha256: { } recordSha, RamArchitecture: { } ram } design)
             {
-                var package = HoldDirectory(Path.GetDirectoryName(
+                StudioSecureFileTree package = HoldDirectory(Path.GetDirectoryName(
                     Path.GetDirectoryName(session.ProjectPath)!)!);
                 await PinAsync(package, "variant.cw-ram", recordSha, 4 * 1024 * 1024, null)
                     .ConfigureAwait(false);
@@ -74,7 +74,7 @@ public sealed class StudioPublicationFiles : IDisposable
             }
             // The accepted session also exposes bindings, evidence and previews,
             // including publications without a selected C# root.
-            foreach (var item in session.Artifacts)
+            foreach (StudioArtifactInspection item in session.Artifacts)
             {
                 HoldDirectory(Path.GetDirectoryName(item.AbsolutePath)!);
                 await PinAsync(tree, item.Artifact.RelativePath, item.ActualSha256, item.ActualSize,
@@ -86,7 +86,7 @@ public sealed class StudioPublicationFiles : IDisposable
             async Task PinAsync(StudioSecureFileTree directory, string relativePath, string? expected, long maximum, long? size)
             {
                 token.ThrowIfCancellationRequested();
-                var file = directory.OpenRegularRead(relativePath);
+                FileStream file = directory.OpenRegularRead(relativePath);
                 lease._handles.Add(file);
                 long observedLength = file.Length;
                 if (expected is not { Length: 64 } || observedLength < 1 || observedLength > maximum ||
@@ -98,7 +98,7 @@ public sealed class StudioPublicationFiles : IDisposable
             static async Task<bool> MatchesPinnedBytesAsync(Stream file, string expected, long observedLength, byte[] buffer,
                 CancellationToken cancellationToken)
             {
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 long remaining = observedLength;
                 while (remaining > 0)
                 {

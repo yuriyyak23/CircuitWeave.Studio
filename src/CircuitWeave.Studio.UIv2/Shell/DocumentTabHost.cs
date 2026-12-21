@@ -3,7 +3,9 @@ using CircuitWeave.Studio.UIv2.State;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Shell;
@@ -39,7 +41,7 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
         DocumentSplitViewport.Layout splitLayout = DocumentSplitViewport.Resolve(viewportWidth, preferredSplit);
         bool showSplit = splitLayout.Fits;
         bool isWindowActive = UseIsActive();
-        var tabRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TabView>();
+        ElementRef<TabView> tabRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TabView>();
         bool CanUseNativeIndex() => _drag is null && generation == _tabStripGeneration &&
             ReferenceEquals(docs, Props.Workspace);
         bool CanFocus(long request, int selectedIndex) =>
@@ -187,14 +189,14 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
             OnSelectedIndexChanged = i =>
             {
                 if (!CanUseNativeIndex() || i == selected) return;
-                var target = docs.TabAt(i);
+                (WorkbenchView? Stage, ArtifactDocumentIdentity? Artifact) target = docs.TabAt(i);
                 if (target.Stage is { } stage) Props.Activate(stage);
                 else if (target.Artifact is { } artifact) Props.ActivateArtifact(artifact);
             },
             OnTabCloseRequested = i =>
             {
                 if (!CanUseNativeIndex()) return;
-                var target = docs.TabAt(i);
+                (WorkbenchView? Stage, ArtifactDocumentIdentity? Artifact) target = docs.TabAt(i);
                 if (target.Stage is { } stage) Props.Close(stage);
                 else if (target.Artifact is { } artifact) Props.CloseArtifact(artifact);
             },
@@ -205,7 +207,7 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
             OnTabDragCompleted = (i, outside) =>
             {
                 if (generation != _tabStripGeneration || _drag is not { } drag) return;
-                var move = drag.Workspace.ResolveArtifactDrop(Props.Workspace,
+                (ArtifactDocumentIdentity Key, int Index)? move = drag.Workspace.ResolveArtifactDrop(Props.Workspace,
                     drag.SourceIndex, i, outside);
                 _drag = null;
 

@@ -87,7 +87,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             Props.Revision == revision && !Props.Stale)
                         {
                             setPrepared(result);
-                            var selectable = result.Documents.Where(d =>
+                            IEnumerable<OptimizationPreviewDocument> selectable = result.Documents.Where(d =>
                                 OptimizationDocumentTabs.Resolve(d.Key, result.Documents,
                                     session.Project.ProjectId, revision) is not null);
                             OptimizationPreviewDocument? first = selectable.FirstOrDefault(d => d.HasText) ??
@@ -106,7 +106,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             ReferenceEquals(prepared.Session, session) &&
             prepared.Revision == revision && !Props.Stale
                 ? prepared.Documents : Array.Empty<OptimizationPreviewDocument>();
-        var admittedTabs = stored.Tabs.Reconcile(documents, session?.Project.ProjectId, revision);
+        OptimizationDocumentTabs admittedTabs = stored.Tabs.Reconcile(documents, session?.Project.ProjectId, revision);
         OptimizationPreviewDocument? current = OptimizationDocumentTabs.Resolve(
             admittedTabs.Active, documents, session?.Project.ProjectId, revision);
         OptimizationPreviewDocument? right = OptimizationDocumentTabs.Resolve(
@@ -138,7 +138,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     {
                         if (all)
                         {
-                            var result = OptimizationWorkbenchProjector.SearchCatalog(
+                            OptimizationGlobalSearchResult result = OptimizationWorkbenchProjector.SearchCatalog(
                                 documents, query, session.Project.ProjectId, revision, cancellation.Token);
                             globalHits = result.Hits;
                             globalRefusal = result.Refusal;
@@ -165,7 +165,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         void Select(OptimizationViewerKey key, int line = 1)
         {
             if (!IsCurrentPublication()) return;
-            var target = OptimizationDocumentTabs.Resolve(key, documents, session?.Project.ProjectId, revision);
+            OptimizationPreviewDocument? target = OptimizationDocumentTabs.Resolve(key, documents, session?.Project.ProjectId, revision);
             if (target is null || line < 1 ||
                 (target.HasText ? line > target.Lines.Count : line != 1)) return;
             OptimizationDocumentTabs tabs = admittedTabs.Select(key, documents);
@@ -297,22 +297,22 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 stored.CatalogQuery, stored.CatalogMode);
         int artifactPage = OptimizationNavigationProjection.ClampPage(
             stored.ArtifactPage, catalog.Count, OptimizationNavigationProjection.ArtifactRowsPerPage);
-        var visibleArtifacts = OptimizationNavigationProjection.Page(
+        IReadOnlyList<OptimizationPreviewDocument> visibleArtifacts = OptimizationNavigationProjection.Page(
             catalog, artifactPage, OptimizationNavigationProjection.ArtifactRowsPerPage);
         int hitCount = stored.AllCaptures ? globalHits.Count : localHits.Count;
         int hitPage = OptimizationNavigationProjection.ClampPage(
             stored.HitPage, hitCount, OptimizationNavigationProjection.SearchRowsPerPage);
-        var visibleGlobalHits = OptimizationNavigationProjection.Page(
+        IReadOnlyList<OptimizationGlobalHit> visibleGlobalHits = OptimizationNavigationProjection.Page(
             globalHits, hitPage, OptimizationNavigationProjection.SearchRowsPerPage);
-        var visibleLocalHits = OptimizationNavigationProjection.Page(
+        IReadOnlyList<OptimizationTextHit> visibleLocalHits = OptimizationNavigationProjection.Page(
             localHits, hitPage, OptimizationNavigationProjection.SearchRowsPerPage);
         IReadOnlyList<OptimizationLexicalMarker> markers = current?.Markers ??
             Array.Empty<OptimizationLexicalMarker>();
         int markerPage = OptimizationNavigationProjection.ClampPage(
             stored.MarkerPage, markers.Count, OptimizationNavigationProjection.MarkerRowsPerPage);
-        var visibleMarkers = OptimizationNavigationProjection.Page(
+        IReadOnlyList<OptimizationLexicalMarker> visibleMarkers = OptimizationNavigationProjection.Page(
             markers, markerPage, OptimizationNavigationProjection.MarkerRowsPerPage);
-        var tabKeys = admittedTabs.Open;
+        IReadOnlyList<OptimizationViewerKey> tabKeys = admittedTabs.Open;
         OptimizationTextComparison? diff = stored.Mode == "Compare" &&
             current is { HasText: true } && right is not null
                 ? OptimizationWorkbenchProjector.ComparePage(current, right,
@@ -326,9 +326,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         int changedRows = OptimizationNavigationProjection.ChangedRows(diff);
         OptimizationDiffRow? selectedDiff = diff?.Rows.FirstOrDefault(
             row => row.Number == stored.SelectedDiffRow);
-        var previousChange = OptimizationNavigationProjection.NextChange(
+        OptimizationDiffRow? previousChange = OptimizationNavigationProjection.NextChange(
             diff, stored.SelectedDiffRow, false);
-        var nextChange = OptimizationNavigationProjection.NextChange(
+        OptimizationDiffRow? nextChange = OptimizationNavigationProjection.NextChange(
             diff, stored.SelectedDiffRow, true);
         IReadOnlyList<OptimizationDiffRow> visibleDiffRows = diff is { Available: true }
             ? stored.DifferencesOnly
@@ -339,7 +339,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         void Pin(OptimizationViewerKey key)
         {
             if (!IsCurrentPublication()) return;
-            var tabs = admittedTabs.PinComparison(key, documents);
+            OptimizationDocumentTabs tabs = admittedTabs.PinComparison(key, documents);
             if (tabs.Comparison != key) return;
             setState(stored with {
                 Tabs = tabs, Mode = "Compare", RightPage = 0, SelectedRow = 0,

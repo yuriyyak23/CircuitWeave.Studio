@@ -28,11 +28,11 @@ internal sealed record StudioSolutionFile(string Schema, string Publication, str
     {
         LocalPath(file);
         CheckLinks(file);
-        using var stream = File.OpenRead(file);
+        using FileStream stream = File.OpenRead(file);
         if (stream.Length > MaxBytes) throw new InvalidDataException("Studio solution is too large.");
         byte[] buffer = new byte[(int)stream.Length];
         stream.ReadExactly(buffer);
-        var solution = JsonSerializer.Deserialize<StudioSolutionFile>(buffer, Json)
+        StudioSolutionFile solution = JsonSerializer.Deserialize<StudioSolutionFile>(buffer, Json)
             ?? throw new InvalidDataException("Empty Studio solution.");
         return solution.Resolve(file);
     }
@@ -74,7 +74,7 @@ internal sealed record StudioSolutionFile(string Schema, string Publication, str
         LocalPath(file);
         if (!HasSolutionExtension(file))
             throw new InvalidDataException("Choose a .cwsolution or .cwproject file.");
-        var solution = Resolve(file);
+        StudioSolutionFile solution = Resolve(file);
         bool replace = File.Exists(file);
         if (replace) _ = Read(file);
         string folder = Path.GetDirectoryName(file)!;
@@ -104,7 +104,7 @@ internal sealed record StudioSolutionFile(string Schema, string Publication, str
     }
 
     private static bool IsView(string value) =>
-        Enum.TryParse<WorkbenchView>(value, out var view) && view.ToString() == value && Enum.IsDefined(view);
+        Enum.TryParse<WorkbenchView>(value, out WorkbenchView view) && view.ToString() == value && Enum.IsDefined(view);
 
     private static string LocalPath(string path)
     {

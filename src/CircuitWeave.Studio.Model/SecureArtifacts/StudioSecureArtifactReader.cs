@@ -330,7 +330,7 @@ internal static class WindowsNoFollowArtifactReader
 
     internal static long GetFileSize(SafeFileHandle handle)
     {
-        if (!GetFileStandardInformationByHandleEx(handle, FileStandardInfoClass, out var info,
+        if (!GetFileStandardInformationByHandleEx(handle, FileStandardInfoClass, out FileStandardInfo info,
                 (uint)Marshal.SizeOf<FileStandardInfo>()))
             throw new IOException("Unable to inspect artifact handle.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
         if (info.Directory || info.DeletePending || info.EndOfFile < 0 || info.NumberOfLinks != 1)
@@ -374,21 +374,21 @@ internal static class WindowsNoFollowArtifactReader
 
     private static void EnsureDirectory(SafeFileHandle handle)
     {
-        var tag = QueryTag(handle);
+        FileAttributeTagInfo tag = QueryTag(handle);
         if ((tag.FileAttributes & FileAttributeReparsePoint) != 0 ||
             (tag.FileAttributes & FileAttributeDirectory) == 0)
             throw new IOException("Reparse points and non-directory workspace components are rejected.");
     }
     private static void EnsureRegularFile(SafeFileHandle handle)
     {
-        var tag = QueryTag(handle);
+        FileAttributeTagInfo tag = QueryTag(handle);
         if ((tag.FileAttributes & (FileAttributeReparsePoint | FileAttributeDirectory)) != 0)
             throw new InvalidDataException("Reparse points and directories are not artifacts.");
         _ = GetFileSize(handle);
     }
     private static FileAttributeTagInfo QueryTag(SafeFileHandle handle)
     {
-        if (!GetFileAttributeTagInformationByHandleEx(handle, FileAttributeTagInfoClass, out var info,
+        if (!GetFileAttributeTagInformationByHandleEx(handle, FileAttributeTagInfoClass, out FileAttributeTagInfo info,
                 (uint)Marshal.SizeOf<FileAttributeTagInfo>()))
             throw new IOException("Unable to inspect opened artifact path.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
         return info;

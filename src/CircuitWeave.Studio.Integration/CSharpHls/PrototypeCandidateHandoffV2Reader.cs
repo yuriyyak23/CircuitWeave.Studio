@@ -52,8 +52,8 @@ public static class PrototypeCandidateHandoffV2Reader
         if (bytes.Length is 0 or > MaxEnvelopeBytes) throw Refuse("Envelope size is outside bounds.");
         try
         {
-            using var doc = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 4 });
-            var root = doc.RootElement;
+            using JsonDocument doc = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 4 });
+            JsonElement root = doc.RootElement;
             RequireObject(root, 6, "handoff");
             string schema = String(root, "schema");
             string status = String(root, "status");
@@ -68,8 +68,8 @@ public static class PrototypeCandidateHandoffV2Reader
                     Convert.ToBase64String(payloadBytes), Convert.ToBase64String(bindingBytes)).AsSpan().SequenceEqual(bytes))
                 throw Refuse("Handoff is not canonical JSON.");
 
-            var payload = ReadPayload(payloadBytes);
-            var binding = ReadBinding(bindingBytes);
+            (string CandidateDigest, string PayloadSha) payload = ReadPayload(payloadBytes);
+            (string CandidateDigest, string SourceSnapshotSha, string RequestSha, string Producer, string SourcePath, string DeclaringType, string MethodSignature, string SourceFileSha, string SelectedSymbolSha, string RoslynSymbolSha) binding = ReadBinding(bindingBytes);
             if (payload.CandidateDigest != binding.CandidateDigest)
                 throw Refuse("Candidate payload and source binding identities differ.");
 
@@ -105,8 +105,8 @@ public static class PrototypeCandidateHandoffV2Reader
 
     private static (string CandidateDigest, string PayloadSha) ReadPayload(byte[] bytes)
     {
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
-        var root = doc.RootElement;
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
+        JsonElement root = doc.RootElement;
         RequireObject(root, 7, "candidate payload");
         string schema = String(root, "schema"), status = String(root, "status");
         string encoding = String(root, "payloadEncoding"), candidateDigest = String(root, "candidateDesignDigest");
@@ -125,8 +125,8 @@ public static class PrototypeCandidateHandoffV2Reader
         string SourcePath, string DeclaringType, string MethodSignature, string SourceFileSha,
         string SelectedSymbolSha, string RoslynSymbolSha) ReadBinding(byte[] bytes)
     {
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
-        var root = doc.RootElement;
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
+        JsonElement root = doc.RootElement;
         RequireObject(root, 14, "source binding");
         string schema = String(root, "schema"), status = String(root, "status");
         string candidateDigest = String(root, "candidateDesignDigest");
@@ -159,7 +159,7 @@ public static class PrototypeCandidateHandoffV2Reader
             throw Refuse($"{label} must contain exactly {count} properties.");
     }
 
-    private static string String(JsonElement value, string name) => value.TryGetProperty(name, out var item) &&
+    private static string String(JsonElement value, string name) => value.TryGetProperty(name, out JsonElement item) &&
         item.ValueKind == JsonValueKind.String ? item.GetString()! : throw Refuse($"Missing or invalid {name}.");
 
     private static byte[] DecodeBase64(string text, int maxBytes, string label)
@@ -180,7 +180,7 @@ public static class PrototypeCandidateHandoffV2Reader
         string request, string producer, string sourceRevision, string hwirStatus, string sourcePath,
         string declaringType, string method, string sourceFileSha, string selectedSymbolSha, string roslynSymbolSha) =>
         Write(w => { w.WriteStartObject(); w.WriteString("schema", schema); w.WriteString("status", status); w.WriteString("candidateDesignDigest", candidateDigest); w.WriteString("sourceSnapshotSha256", sourceSnapshot); w.WriteString("requestSha256", request); w.WriteString("producerIdentity", producer); w.WriteString("sourceRevision", sourceRevision); w.WriteString("canonicalHwirStatus", hwirStatus); w.WriteString("sourcePath", sourcePath); w.WriteString("declaringType", declaringType); w.WriteString("methodSignature", method); w.WriteString("sourceFileSha256", sourceFileSha); w.WriteString("selectedSymbolSha256", selectedSymbolSha); w.WriteString("roslynSymbolSha256", roslynSymbolSha); w.WriteEndObject(); });
-    private static byte[] Write(Action<Utf8JsonWriter> write) { using var stream = new MemoryStream(); using (var writer = new Utf8JsonWriter(stream)) write(writer); return stream.ToArray(); }
+    private static byte[] Write(Action<Utf8JsonWriter> write) { using MemoryStream stream = new MemoryStream(); using (Utf8JsonWriter writer = new Utf8JsonWriter(stream)) write(writer); return stream.ToArray(); }
     private static string Sha256(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
     private static bool Digest(string value) => value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
     private static bool Text(string value, int max) => !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -36,7 +37,7 @@ public static class StudioStructuralGraphCapability
         bool hierarchy = FormatForSchema(schema) == FormatV2;
         try
         {
-            using var document = JsonDocument.Parse(bytes,
+            using JsonDocument document = JsonDocument.Parse(bytes,
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             var capability = new
                 {
@@ -53,7 +54,7 @@ public static class StudioStructuralGraphCapability
                         scheduled ? "FinalScheduledFixedBindingsPublication" : "FinalUnscheduledScalarPublication",
                     trust = "StructuralOnly"
                 };
-            var expected = JsonSerializer.SerializeToNode(capability)!.AsObject();
+            JsonObject expected = JsonSerializer.SerializeToNode(capability)!.AsObject();
             if (hierarchy)
             {
                 expected["maximumHierarchyOccurrences"] = 4096;
@@ -83,20 +84,20 @@ public static class StudioArchitectureCapabilities
     public static IReadOnlyList<ExecutionModel> ReadExecutionModels(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Execution model inventory exceeds its limit.");
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-        var root = doc.RootElement;
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        JsonElement root = doc.RootElement;
         Fields(root, "schema models modulo targetMeasurements publication verification");
         Match(root, "schema", "circuitweave.execution-models/v1");
         Match(root, "modulo", "AnalyticalCertificatesOnly");
-        foreach (var key in new[] { "targetMeasurements", "publication", "verification" }) Match(root, key, "NotRun");
-        var models = root.GetProperty("models");
+        foreach (string? key in new[] { "targetMeasurements", "publication", "verification" }) Match(root, key, "NotRun");
+        JsonElement models = root.GetProperty("models");
         if (models.GetArrayLength() is < 1 or > 7) throw new InvalidDataException("Unsupported execution model inventory.");
-        var result = new List<ExecutionModel>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in models.EnumerateArray())
+        List<ExecutionModel> result = new List<ExecutionModel>();
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement row in models.EnumerateArray())
         {
             Fields(row, "model scope timingSource progress fixedInitiationInterval hardwareProfile");
-            var item = row.Deserialize<ExecutionModel>(JsonSerializerOptions.Web)!;
+            ExecutionModel item = row.Deserialize<ExecutionModel>(JsonSerializerOptions.Web)!;
             if (item.Model is not ("Combinational" or "CycleExact" or "FixedLatency" or "AutoScheduled" or
                 "Pipelined" or "Elastic" or "TransactionFsm") || !seen.Add(item.Model) ||
                 new[] { item.Scope, item.TimingSource, item.Progress, item.HardwareProfile ?? "absent" }
@@ -116,9 +117,9 @@ public static class StudioArchitectureCapabilities
     public static RamLoopLimits ReadRamLoopV2(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid RAM loop inventory size.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 4, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         Fields(root, "schema nestedHeaders preheadersPerHeader multipleUnconditionalLatches combinedIterationBudget " +
             "cyclicHelperContinuation conditionalLatchesWithForwardExit cyclicIdentityTailCall induction commonConstantStride " +
             "inclusiveSupported bounds maximumEnabledEdges maximumPhysicalPhases sdkMaximumBankElements " +
@@ -149,9 +150,9 @@ public static class StudioArchitectureCapabilities
     public static ReopenedStageCapabilities ReadReopenedStageV1(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid reopened stage capability size.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 4, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         Fields(root, "schema resultSchema maximumBytes projectPin scalar scalarInput maximumInputBytes scheduleMaximumBytes requiresSelectionPin requiresTransitionPin transition elastic composition maximumInlineCompositionBytes projectSdk transitionSdk requiresIsolatedHost requiresCurrentInputLease automaticRetry hasFreshCscEvidence statuses publication verification");
         Match(root, "schema", "circuitweave.reopened-stage-capabilities/v1");
         Match(root, "resultSchema", "circuitweave.reopened-stage/v1");
@@ -167,13 +168,13 @@ public static class StudioArchitectureCapabilities
         Number(root, "maximumInlineCompositionBytes", 96 * 1024);
         Match(root, "publication", "NotRun");
         Match(root, "verification", "NotRun");
-        foreach (var name in new[] { "requiresSelectionPin", "requiresTransitionPin", "requiresIsolatedHost", "requiresCurrentInputLease" })
+        foreach (string? name in new[] { "requiresSelectionPin", "requiresTransitionPin", "requiresIsolatedHost", "requiresCurrentInputLease" })
             if (root.GetProperty(name).ValueKind != JsonValueKind.True)
                 throw new InvalidDataException("Missing reopened stage requirement: " + name);
-        foreach (var name in new[] { "automaticRetry", "hasFreshCscEvidence" })
+        foreach (string? name in new[] { "automaticRetry", "hasFreshCscEvidence" })
             if (root.GetProperty(name).ValueKind != JsonValueKind.False)
                 throw new InvalidDataException("Unsupported reopened stage capability: " + name);
-        var statuses = root.GetProperty("statuses");
+        JsonElement statuses = root.GetProperty("statuses");
         if (statuses.ValueKind != JsonValueKind.Array || statuses.GetArrayLength() != 2 ||
             statuses[0].ValueKind != JsonValueKind.String || !statuses[0].ValueEquals("CandidateOnly") ||
             statuses[1].ValueKind != JsonValueKind.String || !statuses[1].ValueEquals("BackendFailed"))
@@ -199,7 +200,7 @@ public static class StudioArchitectureCapabilities
         if (bytes.Length is < 1 or > 4096) return false;
         try
         {
-            using var document = JsonDocument.Parse(bytes,
+            using JsonDocument document = JsonDocument.Parse(bytes,
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
             {
@@ -218,7 +219,7 @@ public static class StudioArchitectureCapabilities
         if (bytes.Length is < 1 or > 4096) return false;
         try
         {
-            using var document = JsonDocument.Parse(bytes,
+            using JsonDocument document = JsonDocument.Parse(bytes,
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
             {
@@ -235,7 +236,7 @@ public static class StudioArchitectureCapabilities
         if (bytes.Length is < 1 or > 4096) return false;
         try
         {
-            using var document = JsonDocument.Parse(bytes,
+            using JsonDocument document = JsonDocument.Parse(bytes,
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             return JsonElement.DeepEquals(document.RootElement, JsonSerializer.SerializeToElement(new
             {
@@ -277,9 +278,9 @@ public static class StudioArchitectureCapabilities
     private static bool ReadReopenHost(ReadOnlyMemory<byte> bytes, bool transition)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid reopen capability size.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 4, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         Fields(root, "schema resultSchema hostMethod stops hostAvailable requiresCurrentInputLease publication verification " +
             (transition ? "clockedRtl requiresTransitionPin" :
                 "refusalSchema architecture scheduleMaximumBytes automaticRetry hasFreshCscEvidence"));
@@ -289,7 +290,7 @@ public static class StudioArchitectureCapabilities
         Match(root, "publication", "NotRun");
         Match(root, "verification", "NotRun");
         string[] expected = transition ? ["hwir", "rtl"] : ["schedule", "hwir", "rtl"];
-        var stops = root.GetProperty("stops");
+        JsonElement stops = root.GetProperty("stops");
         if (stops.ValueKind != JsonValueKind.Array || stops.GetArrayLength() != expected.Length ||
             !stops.EnumerateArray().Select(s => s.ValueKind == JsonValueKind.String ? s.GetString() : null).SequenceEqual(expected) ||
             root.GetProperty("requiresCurrentInputLease").ValueKind != JsonValueKind.True ||
@@ -305,7 +306,7 @@ public static class StudioArchitectureCapabilities
         {
             Match(root, "refusalSchema", "circuitweave.project-reuse-refusal/v1");
             Match(root, "architecture", "fixed");
-            var limit = root.GetProperty("scheduleMaximumBytes");
+            JsonElement limit = root.GetProperty("scheduleMaximumBytes");
             if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out int size) || size != MaximumResumeScheduleBytes ||
                 root.GetProperty("automaticRetry").ValueKind != JsonValueKind.False ||
                 root.GetProperty("hasFreshCscEvidence").ValueKind != JsonValueKind.False)
@@ -317,9 +318,9 @@ public static class StudioArchitectureCapabilities
     public static bool ReadProjectReuseV2(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid project reuse capability size.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 4, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         Fields(root, "schema projectPin reuse refusalSchema hostMethod hostFormats hostAvailable atomicLeaseRevisionCheck conflictReason automaticRetry requiresCurrentInputLease hasFreshCscEvidence publication verification");
         Match(root, "schema", "circuitweave.project-reuse-capabilities/v2");
         Match(root, "projectPin", "hardwarebridge/project-pin/v1");
@@ -329,7 +330,7 @@ public static class StudioArchitectureCapabilities
         Match(root, "conflictReason", "Stale");
         Match(root, "publication", "NotRun");
         Match(root, "verification", "NotRun");
-        var formats = root.GetProperty("hostFormats");
+        JsonElement formats = root.GetProperty("hostFormats");
         if (formats.ValueKind != JsonValueKind.Array || formats.GetArrayLength() != 2 ||
             formats[0].ValueKind != JsonValueKind.String || !formats[0].ValueEquals("scalar-stage-v2") ||
             formats[1].ValueKind != JsonValueKind.String || !formats[1].ValueEquals("elastic-v2") ||
@@ -347,9 +348,9 @@ public static class StudioArchitectureCapabilities
     public static bool ReadScalarResumeV1(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid scalar resume capability size.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 4, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         Fields(root, "schema resultSchema architecture option keys stops authority available ambiguity missingSchedule publication verification rtl");
         Match(root, "schema", "circuitweave.scalar-resume-capabilities/v1");
         Match(root, "resultSchema", "circuitweave.compiler-stage-result/v1");
@@ -362,7 +363,7 @@ public static class StudioArchitectureCapabilities
         Match(root, "publication", "NotRun");
         Match(root, "verification", "NotRun");
         Match(root, "rtl", "CandidateOnly");
-        var stops = root.GetProperty("stops");
+        JsonElement stops = root.GetProperty("stops");
         if (stops.ValueKind != JsonValueKind.Array || stops.GetArrayLength() != 3 ||
             !stops.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null)
                 .SequenceEqual(new[] { "schedule", "hwir", "rtl" }))
@@ -378,16 +379,16 @@ public static class StudioArchitectureCapabilities
     public static Limits ReadLimits(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > 16384) throw new InvalidDataException("Invalid architecture capabilities size.");
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
         { MaxDepth = 8, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         Fields(root, "schema maximumBytes publication verification targetMeasurements policy timingUnit ranked temporal");
         Match(root, "schema", "circuitweave.architecture-capabilities/v1");
         Number(root, "maximumBytes", 8388608);
-        foreach (var name in new[] { "publication", "verification", "targetMeasurements" }) Match(root, name, "NotRun");
+        foreach (string? name in new[] { "publication", "verification", "targetMeasurements" }) Match(root, name, "NotRun");
         Match(root, "policy", "NotEstablished");
         Match(root, "timingUnit", "enabledEdges");
-        var ranked = root.GetProperty("ranked");
+        JsonElement ranked = root.GetProperty("ranked");
         Fields(ranked, "resultFormat schema architecture stopAfter clockedRtl resume exactReplay executionModel maximumSearchSeconds priorities separator direction objectives selection searchContract maximumBankElements");
         Match(ranked, "resultFormat", "ram-ranked-v1");
         Match(ranked, "schema", "circuitweave.ram-ranked/v1");
@@ -404,19 +405,19 @@ public static class StudioArchitectureCapabilities
         Match(ranked, "selection", "boundedParetoLexicographic");
         Match(ranked, "searchContract", "circuitweave.ram-structural-capabilities/v3");
         int bankElements = Positive(ranked, "maximumBankElements");
-        var objectives = ranked.GetProperty("objectives");
+        JsonElement objectives = ranked.GetProperty("objectives");
         string[] names = ["hwirNodes", "operations", "registers", "muxes", "maximumEnabledEdges", "declaredInitiationIntervalCeilingEnabledEdges"];
         string[] units = ["nodes", "operations", "registers", "muxes", "enabledEdges", "enabledEdges"];
         if (objectives.ValueKind != JsonValueKind.Array || objectives.GetArrayLength() != names.Length)
             throw new InvalidDataException("Invalid ranked objectives.");
         int index = 0;
-        foreach (var objective in objectives.EnumerateArray())
+        foreach (JsonElement objective in objectives.EnumerateArray())
         {
             Fields(objective, "name unit");
             Match(objective, "name", names[index]);
             Match(objective, "unit", units[index++]);
         }
-        var temporal = root.GetProperty("temporal");
+        JsonElement temporal = root.GetProperty("temporal");
         Fields(temporal, "resultFormat schema architecture stopAfter schedule bound minimum maximum opcodes order roots checkpoint");
         Match(temporal, "resultFormat", "temporal-structural-v1");
         Match(temporal, "schema", "circuitweave.temporal-structural/v1");
@@ -430,7 +431,7 @@ public static class StudioArchitectureCapabilities
         Number(temporal, "roots", 1);
         Match(temporal, "order", "enabledEdgesThenOpcode");
         Match(temporal, "checkpoint", "Unsupported");
-        var opcodes = temporal.GetProperty("opcodes");
+        JsonElement opcodes = temporal.GetProperty("opcodes");
         string[] expected = ["add", "sub", "mul", "and", "or", "xor"];
         if (opcodes.ValueKind != JsonValueKind.Array || opcodes.GetArrayLength() != expected.Length ||
             !opcodes.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null).SequenceEqual(expected))
@@ -440,7 +441,7 @@ public static class StudioArchitectureCapabilities
 
     private static int Positive(JsonElement element, string name)
     {
-        var value = element.GetProperty(name);
+        JsonElement value = element.GetProperty(name);
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int actual) || actual <= 0)
             throw new InvalidDataException("Invalid architecture capability: " + name);
         return actual;
@@ -456,14 +457,14 @@ public static class StudioArchitectureCapabilities
 
     private static void Match(JsonElement element, string name, string expected)
     {
-        var value = element.GetProperty(name);
+        JsonElement value = element.GetProperty(name);
         if (value.ValueKind != JsonValueKind.String || value.GetString() != expected)
             throw new InvalidDataException("Unsupported architecture capability: " + name);
     }
 
     private static void Number(JsonElement element, string name, int expected)
     {
-        var value = element.GetProperty(name);
+        JsonElement value = element.GetProperty(name);
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int actual) || actual != expected)
             throw new InvalidDataException("Unsupported architecture capability: " + name);
     }

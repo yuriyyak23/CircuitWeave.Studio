@@ -64,14 +64,14 @@ internal static class SettingsWizardDraftPolicy
             reason = "Settings owner retired";
             return null;
         }
-        var plan = PlanCommit(baseline, draft, current);
+        SettingsCommitPlan plan = PlanCommit(baseline, draft, current);
         if (!plan.CanCommit || plan.Candidate is not { } candidate)
         {
             reason = "Conflicting local preferences";
             return null;
         }
         if (!write(candidate, out reason)) return null;
-        var completion = ConfirmCompletion(plan, candidate,
+        SettingsCommitCompletion? completion = ConfirmCompletion(plan, candidate,
             ownerCurrent(), closeAfterSave);
         if (completion is null) reason = "Settings owner retired";
         return completion;
@@ -85,13 +85,13 @@ internal static class SettingsWizardDraftPolicy
         List<string> conflicts = [];
         T Merge<T>(string field, T original, T edited, T latest)
         {
-            var comparer = EqualityComparer<T>.Default;
+            global::System.Collections.Generic.EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             if (comparer.Equals(original, edited)) return latest;
             if (comparer.Equals(original, latest) || comparer.Equals(edited, latest)) return edited;
             conflicts.Add(field);
             return latest;
         }
-        var candidate = current with
+        UiUserPreferences candidate = current with
         {
             Language = Merge(nameof(current.Language), baseline.Language, draft.Language, current.Language),
             Theme = Merge(nameof(current.Theme), baseline.Theme, draft.Theme, current.Theme),
@@ -172,7 +172,7 @@ internal sealed class SettingsPreferenceOwner(
         IsWriting = true;
         try
         {
-            var completion = SettingsWizardDraftPolicy.CommitSettings(baseline, draft, current,
+            SettingsCommitCompletion? completion = SettingsWizardDraftPolicy.CommitSettings(baseline, draft, current,
                 Owns, persist, closeAfterSave, out reason);
             if (completion is null) return null;
             Current = completion.Baseline;
@@ -191,7 +191,7 @@ internal sealed class SettingsPreferenceOwner(
     internal SettingsProfileSelection? SelectProfile(string? path, Func<bool> ownerCurrent)
     {
         if (IsWriting || !ownerCurrent()) return null;
-        var candidate = UiPreferenceStore.StagePickedPath(Current, "profile", path, isCurrent: true);
+        UiUserPreferences? candidate = UiPreferenceStore.StagePickedPath(Current, "profile", path, isCurrent: true);
         if (candidate is null) return null;
         bool saved = WriteSessionHint(candidate, ownerCurrent, out string reason);
         return ReferenceEquals(Current, candidate) ? new(saved, reason) : null;
@@ -242,7 +242,7 @@ internal static class SettingsCategoryPolicy
 
     internal static string Label(int category, UiLanguage language)
     {
-        var item = Categories.First(item => item.Id == Normalize(category));
+        (int Id, string English, string Russian, string Terms) item = Categories.First(item => item.Id == Normalize(category));
         return language == UiLanguage.Russian ? item.Russian : item.English;
     }
 

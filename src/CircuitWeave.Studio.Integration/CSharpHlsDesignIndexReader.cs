@@ -70,7 +70,7 @@ public static class CSharpHlsDesignIndexReader
             _index = ReadIndex(bytes, artifacts);
             if (_index.Schema == SchemaV3)
             {
-                foreach (var root in _index.Roots)
+                foreach (RootDto root in _index.Roots)
                 {
                     if (root.DesignArtifactId is { } hwir) RequirePin(Unique(artifacts, hwir, StudioArtifactKind.HardwareIr));
                     if (root.RtlArtifactId is { } rtl) RequirePin(Unique(artifacts, rtl, StudioArtifactKind.SystemVerilog));
@@ -112,7 +112,7 @@ public static class CSharpHlsDesignIndexReader
         {
             ArgumentNullException.ThrowIfNull(pinnedFiles);
             token.ThrowIfCancellationRequested();
-            var result = ReadCore(_index, _artifacts, locationMapBytes, sources, previews,
+            StudioCSharpHlsDesignIndex result = ReadCore(_index, _artifacts, locationMapBytes, sources, previews,
                 inventory, null, pinnedFiles, token);
             token.ThrowIfCancellationRequested();
             return result;
@@ -139,7 +139,7 @@ public static class CSharpHlsDesignIndexReader
         { Roots = index.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal).ToArray() }, Options);
         if (!bytes.SequenceEqual(canonicalIndex)) throw new InvalidDataException("C# HLS design index is not canonical.");
 
-        foreach (var root in index.Roots)
+        foreach (RootDto root in index.Roots)
         {
             if (root.Status is not ("CandidateHwirPublished" or "NeedsContract" or "Refused") ||
                 root.RtlStatus is not ("CandidateOnly" or "NotRun" or "Refused"))
@@ -219,13 +219,13 @@ public static class CSharpHlsDesignIndexReader
 
         // Scoped to one admitted inventory. Keep duplicate entries so an
         // ambiguous source stays a refusal, even across many mapped roots.
-        var files = new Lazy<ILookup<string?, StudioCapturedSourceFile>>(() =>
+        Lazy<ILookup<string?, StudioCapturedSourceFile>> files = new Lazy<ILookup<string?, StudioCapturedSourceFile>>(() =>
             (sourceInventory?.CapturedSourceFiles ?? []).ToLookup(file =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 return file.RelativePath;
             }, StringComparer.Ordinal));
-        var symbols = new Lazy<ILookup<(string, string), StudioSourceInventorySymbol>>(() =>
+        Lazy<ILookup<(string, string), StudioSourceInventorySymbol>> symbols = new Lazy<ILookup<(string, string), StudioSourceInventorySymbol>>(() =>
             (sourceInventory?.Symbols ?? []).ToLookup(item =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -323,7 +323,7 @@ public static class CSharpHlsDesignIndexReader
         int endpointCount = 0;
         // Borrow endpoints only while the admitted document is alive. Cloning a module
         // would duplicate its nodes and their origins before the per-node pass.
-        using var document = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions
             { MaxDepth = 64, AllowDuplicateProperties = false });
         {
             JsonElement design = document.RootElement;
@@ -352,8 +352,8 @@ public static class CSharpHlsDesignIndexReader
             }
         }
 
-        var filesByRelativePath = files.Value;
-        var symbolsByIdentity = symbols.Value;
+        ILookup<string?, StudioCapturedSourceFile> filesByRelativePath = files.Value;
+        ILookup<(string, string), StudioSourceInventorySymbol> symbolsByIdentity = symbols.Value;
         HashSet<(string Kind, string Id)> seenRows = [];
         foreach (JsonElement row in rows)
         {

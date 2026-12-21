@@ -74,7 +74,7 @@ public sealed record RamTargetEvidenceV1
         string provenanceSha256)
     {
         ArgumentNullException.ThrowIfNull(subject);
-        var provenance = OpenRoadRunProvenanceV1.Read(provenanceBytes, provenanceSha256);
+        OpenRoadRunProvenanceV1 provenance = OpenRoadRunProvenanceV1.Read(provenanceBytes, provenanceSha256);
         if (subject.RtlSha256 != provenance.SourceSha256)
             throw new InvalidDataException("OpenROAD source differs from the selected RAM RTL.");
         return new(subject, provenance, provenanceSha256);

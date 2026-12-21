@@ -114,12 +114,12 @@ public sealed class StudioWorkspaceReloadCoordinator : IDisposable
             source.Token.ThrowIfCancellationRequested();
             StudioLoadResult<StudioWorkspaceSession> result = await _load(_projectPath, source.Token).ConfigureAwait(false);
             source.Token.ThrowIfCancellationRequested();
-            var candidate = result.Success ? result.Value : null;
+            StudioWorkspaceSession? candidate = result.Success ? result.Value : null;
             if (candidate is not null && !string.Equals(Path.GetFullPath(candidate.ProjectPath), _projectPath,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidDataException("Reload returned a different publication path.");
             StudioWorkspaceReloadEventArgs? report = null;
-            using (var files = candidate is null ? null :
+            using (StudioPublicationFiles? files = candidate is null ? null :
                 await StudioPublicationFiles.HoldAsync(candidate, source.Token).ConfigureAwait(false))
             lock (_gate)
             {

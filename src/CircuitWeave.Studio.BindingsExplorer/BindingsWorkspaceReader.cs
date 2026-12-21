@@ -32,7 +32,7 @@ public sealed class BindingsWorkspaceReader
         StudioArtifactReference? manifest;
         if (bindingArtifactId is null)
         {
-            var matches = project.Artifacts.Where(a =>
+            StudioArtifactReference[] matches = project.Artifacts.Where(a =>
                 a.Kind == StudioArtifactKind.HardwareBindings).ToArray();
             if (matches.Length == 0)
                 return BindingsInspection.Empty(
@@ -53,7 +53,7 @@ public sealed class BindingsWorkspaceReader
         StudioArtifactReference? lockFile;
         if (lockArtifactId is null)
         {
-            var candidates = project.Artifacts.Where(a =>
+            StudioArtifactReference[] candidates = project.Artifacts.Where(a =>
                 a.Kind == StudioArtifactKind.ToolchainLock).ToArray();
             if (candidates.Length > 1)
                 throw new BindingsInspectorException(BindingsInspectorCodes.InvalidArtifact,
@@ -70,13 +70,13 @@ public sealed class BindingsWorkspaceReader
                     "Lock artifact ID must identify a distinct toolchainLock/hardwareBindings artifact.");
         }
 
-        var manifestBytes = await ReadBoundedArtifactAsync(workspace, manifest, cancellationToken)
+        (string Json, string ByteSha256) manifestBytes = await ReadBoundedArtifactAsync(workspace, manifest, cancellationToken)
             .ConfigureAwait(false);
         string? lockText = null;
         string? lockByteSha256 = null;
         if (lockFile is not null)
         {
-            var lockBytes = await ReadBoundedArtifactAsync(workspace, lockFile, cancellationToken)
+            (string Json, string ByteSha256) lockBytes = await ReadBoundedArtifactAsync(workspace, lockFile, cancellationToken)
                 .ConfigureAwait(false);
             lockText = lockBytes.Json;
             lockByteSha256 = lockBytes.ByteSha256;
@@ -96,20 +96,20 @@ public sealed class BindingsWorkspaceReader
     private static async Task<(string Json, string ByteSha256)> ReadBoundedArtifactAsync(
         string workspace, StudioArtifactReference artifact, CancellationToken cancellationToken)
     {
-        var path = ResolveLocalFile(workspace, artifact.RelativePath);
+        string path = ResolveLocalFile(workspace, artifact.RelativePath);
         if (artifact.Sha256 is not null &&
             (artifact.Sha256.Length != 64 || artifact.Sha256.Any(x =>
                 x is not (>= '0' and <= '9' or >= 'a' and <= 'f'))))
             throw new BindingsInspectorException(BindingsInspectorCodes.InvalidDigest,
                 "Invalid Studio artifact SHA-256.");
-        var info = new FileInfo(path);
+        FileInfo info = new FileInfo(path);
         if (info.Length > BindingsManifestInspector.MaxJsonBytes)
             throw new BindingsInspectorException(BindingsInspectorCodes.TooLarge,
                 "Bindings artifact exceeds 4 MiB.");
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+        await using FileStream file = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using var output = new MemoryStream();
-        var buffer = new byte[81920];
+        using MemoryStream output = new MemoryStream();
+        byte[] buffer = new byte[81920];
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -120,8 +120,8 @@ public sealed class BindingsWorkspaceReader
                     "Bindings artifact grew beyond 4 MiB during read.");
             output.Write(buffer, 0, read);
         }
-        var bytes = output.ToArray();
-        var byteSha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        byte[] bytes = output.ToArray();
+        string byteSha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         if (artifact.ByteLength is not null && artifact.ByteLength != bytes.LongLength)
             throw new BindingsInspectorException(BindingsInspectorCodes.InvalidDigest,
                 "Bindings artifact length mismatch.");
@@ -160,12 +160,12 @@ public sealed class BindingsWorkspaceReader
             throw new BindingsInspectorException(BindingsInspectorCodes.InvalidPath,
                 "Artifact path must be normalized and relative.");
 
-        var root = Path.GetFullPath(workspace);
-        var path = Path.GetFullPath(Path.Combine(root,
+        string root = Path.GetFullPath(workspace);
+        string path = Path.GetFullPath(Path.Combine(root,
             relativePath.Replace('/', Path.DirectorySeparatorChar)));
-        var prefix = Path.EndsInDirectorySeparator(root)
+        string prefix = Path.EndsInDirectorySeparator(root)
             ? root : root + Path.DirectorySeparatorChar;
-        var comparison = OperatingSystem.IsWindows()
+        StringComparison comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!path.StartsWith(prefix, comparison) || !File.Exists(path))
             throw new BindingsInspectorException(BindingsInspectorCodes.InvalidPath,
@@ -181,8 +181,8 @@ public sealed class BindingsWorkspaceReader
                 throw new BindingsInspectorException(BindingsInspectorCodes.InvalidPath,
                     "Linked workspace ancestor is forbidden.");
         }
-        var current = root;
-        foreach (var segment in relativePath.Split('/'))
+        string current = root;
+        foreach (string segment in relativePath.Split('/'))
         {
             current = Path.Combine(current, segment);
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)

@@ -40,29 +40,29 @@ public sealed class CSharpHlsScheduledPublication
             throw new InvalidDataException("Scheduled stdout differs from the host capture.");
         manifest = manifestSha256;
         request = request.ToArray();
-        using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-        var input = document.RootElement;
+        using JsonDocument document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        JsonElement input = document.RootElement;
         requestToolchain = input.GetProperty("toolchain").Clone();
         if (!Same(input.GetProperty("captureSha256").GetString(), captureSha256))
             throw new InvalidDataException("Scheduled request is not bound to the selected capture.");
-        var companion = input.GetProperty("companion");
+        JsonElement companion = input.GetProperty("companion");
         string companionPin = companion.GetProperty("sha256").GetString()!;
         if (companion.GetProperty("base64").GetString() is not { Length: > 0 and <= 1_400_000 } encoded)
             throw new InvalidDataException("Invalid scheduled companion size.");
-        using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded), new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+        using JsonDocument payload = JsonDocument.Parse(Convert.FromBase64String(encoded), new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
         string snapshot = payload.RootElement.GetProperty("snapshotSha256").GetString()!;
         string pin = requestSha256.ToLowerInvariant();
-        var envelope = CSharpHlsRequestEnvelopeReader.Read(request,
+        StudioCSharpHlsRequestEnvelopeV1 envelope = CSharpHlsRequestEnvelopeReader.Read(request,
             new(StudioCSharpHlsCaptureRequestForm.Scalar, pin, companionPin, snapshot));
         rootId = envelope.SelectedRootId ?? throw new InvalidDataException("Scheduled root is not uniquely bound.");
-        var roots = payload.RootElement.GetProperty("roots").EnumerateArray()
+        Dictionary<string, JsonElement> roots = payload.RootElement.GetProperty("roots").EnumerateArray()
             .ToDictionary(r => r.GetProperty("rootId").GetString()!, StringComparer.Ordinal);
-        var primary = roots[rootId];
+        JsonElement primary = roots[rootId];
         mappingRoots.Add(primary.Clone());
         rootInterfaces.Add(rootId, RootInterface(primary));
         primaryWidth = primary.GetProperty("resultWidth").GetInt32();
         byte[] frozen = schedule.ToArray();
-        using var retained = JsonDocument.Parse(frozen, new JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
+        using JsonDocument retained = JsonDocument.Parse(frozen, new JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
         if (!Same(Convert.ToHexString(SHA256.HashData(frozen)), scheduleSha256) ||
             !Same(retained.RootElement.GetProperty("requestSha256").GetString(), pin))
             throw new InvalidDataException("Approved schedule input differs from its digest or request.");
@@ -71,15 +71,15 @@ public sealed class CSharpHlsScheduledPublication
             inputSchema.GetString() == "circuitweave.schedule-constraints/v1" &&
             (!retained.RootElement.TryGetProperty("certificate", out JsonElement inputCertificate) ||
              inputCertificate.ValueKind == JsonValueKind.Null);
-        if (retained.RootElement.TryGetProperty("additionalResults", out var results) &&
+        if (retained.RootElement.TryGetProperty("additionalResults", out JsonElement results) &&
             results.ValueKind != JsonValueKind.Null)
         {
-            var selected = new HashSet<string>(StringComparer.Ordinal) { rootId };
+            HashSet<string> selected = new HashSet<string>(StringComparer.Ordinal) { rootId };
             if (results.GetArrayLength() is < 1 or > 15) throw new InvalidDataException("Invalid result count.");
-            foreach (var row in results.EnumerateArray())
+            foreach (JsonElement row in results.EnumerateArray())
             {
                 string id = row.GetProperty("rootId").GetString() ?? throw new InvalidDataException("Missing root.");
-                if (!selected.Add(id) || !roots.TryGetValue(id, out var companionRoot) ||
+                if (!selected.Add(id) || !roots.TryGetValue(id, out JsonElement companionRoot) ||
                     row.GetProperty("resetBits").GetString()?.Length != companionRoot.GetProperty("resultWidth").GetInt32() ||
                     row.GetProperty("outputPort").GetString() is not { Length: > 0 } port ||
                     !additionalPorts.TryAdd(port, companionRoot.GetProperty("resultWidth").GetInt32()))
@@ -102,7 +102,7 @@ public sealed class CSharpHlsScheduledPublication
 
     public StudioWorkspaceSession Bind(StudioWorkspaceSession session)
     {
-        var catalog = session.DesignCatalog ?? CompiledDesignCatalog.Project(session);
+        CompiledDesignCatalog? catalog = session.DesignCatalog ?? CompiledDesignCatalog.Project(session);
         if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
             catalog is null || !Same(session.ProjectManifestSha256, manifest) ||
             !Same(catalog.ManifestSha256, manifest) || catalog.DesignIndexArtifact is not { } index ||
@@ -113,15 +113,15 @@ public sealed class CSharpHlsScheduledPublication
 
         StudioArtifactInspection Find(string id, StudioArtifactKind kind)
         {
-            var matches = session.Artifacts.Where(a => a.Artifact.Id == id && a.Artifact.Kind == kind).Take(2).ToArray();
+            StudioArtifactInspection[] matches = session.Artifacts.Where(a => a.Artifact.Id == id && a.Artifact.Kind == kind).Take(2).ToArray();
             return matches is [var match] ? match : throw new InvalidDataException("Missing or ambiguous artifact " + id);
         }
-        var provenance = Find("transition-provenance", StudioArtifactKind.CandidateRunProvenance);
-        var bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
+        StudioArtifactInspection provenance = Find("transition-provenance", StudioArtifactKind.CandidateRunProvenance);
+        byte[] bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
             CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
-        using var response = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        using JsonDocument response = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         JsonElement resultRoot = response.RootElement;
-        bool versioned = resultRoot.TryGetProperty("schema", out var schema) &&
+        bool versioned = resultRoot.TryGetProperty("schema", out JsonElement schema) &&
             schema.ValueKind == JsonValueKind.String && schema.ValueEquals("circuitweave.csharp-hls-compilation-result/v1");
         if (!versioned && resultRoot.TryGetProperty("schema", out _))
             throw new InvalidDataException("Unsupported scheduled compilation schema.");
@@ -138,7 +138,7 @@ public sealed class CSharpHlsScheduledPublication
             (!Same(returnedConstraintsSha, approvedConstraintsSha256) ||
              !versioned))
             throw new InvalidDataException("Resumed result does not bind the approved constraints separately from its returned schedule.");
-        var scheduleInspection = Find("retained-schedule", StudioArtifactKind.CandidateRunProvenance);
+        StudioArtifactInspection scheduleInspection = Find("retained-schedule", StudioArtifactKind.CandidateRunProvenance);
         byte[] retainedSchedule = CSharpHlsVerifiedPublicationArtifact.Read(session, scheduleInspection,
             1024 * 1024, scheduleArtifactSha);
         StudioCSharpHlsTransitionExpectedV1 verifiedExpected = approvedConstraints is null ? expected : expected with
@@ -146,7 +146,7 @@ public sealed class CSharpHlsScheduledPublication
             RetainedSchedule = retainedSchedule,
             ScheduleSha256 = scheduleArtifactSha
         };
-        var result = versioned
+        StudioCSharpHlsTransitionResultV1 result = versioned
             ? CSharpHlsTransitionResultReader.ReadCore(0, stdout, bytes, verifiedExpected,
                 ValidateCompilationResultV1(session, catalog, resultRoot, provenance, scheduleArtifactSha))
             : CSharpHlsTransitionResultReader.Read(0, stdout, bytes, verifiedExpected);
@@ -161,14 +161,14 @@ public sealed class CSharpHlsScheduledPublication
             throw new InvalidDataException("Scheduled provenance belongs to another snapshot.");
         byte[] Read(string id, StudioArtifactKind kind, string sha, int limit)
         {
-            var row = Find(id, kind);
+            StudioArtifactInspection row = Find(id, kind);
             if (!row.Artifact.RelativePath.StartsWith(prefix, StringComparison.Ordinal))
                 throw new InvalidDataException("Scheduled artifact belongs to another snapshot.");
             return CSharpHlsVerifiedPublicationArtifact.Read(session, row, limit, sha);
         }
         if (!scheduleInspection.Artifact.RelativePath.StartsWith(prefix, StringComparison.Ordinal))
             throw new InvalidDataException("Retained schedule belongs to another snapshot.");
-        using var scheduleDocument = versioned ? JsonDocument.Parse(retainedSchedule, new JsonDocumentOptions
+        using JsonDocument? scheduleDocument = versioned ? JsonDocument.Parse(retainedSchedule, new JsonDocumentOptions
             { MaxDepth = approvedConstraints is null ? 32 : 16, AllowDuplicateProperties = false }) : null;
         if (approvedConstraints is not null)
         {
@@ -176,17 +176,17 @@ public sealed class CSharpHlsScheduledPublication
                 approvedConstraintsSha256!, 1024 * 1024);
             ValidateResumedConstraints(approvedConstraints, constraints, scheduleDocument!.RootElement);
         }
-        var hardware = Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
-        var options = new JsonDocumentOptions { MaxDepth = versioned ? 32 : 64, AllowDuplicateProperties = false };
-        using var ir = versioned || additionalPorts.Count != 0 ? JsonDocument.Parse(hardware, options) : null;
+        byte[] hardware = Read("transition-design", StudioArtifactKind.HardwareIr, result.HwirSha256, 32 * 1024 * 1024);
+        JsonDocumentOptions options = new JsonDocumentOptions { MaxDepth = versioned ? 32 : 64, AllowDuplicateProperties = false };
+        using JsonDocument? ir = versioned || additionalPorts.Count != 0 ? JsonDocument.Parse(hardware, options) : null;
 
         if (versioned)
             ValidateScheduledArchitecture(resultRoot, ir!, scheduleDocument!);
         if (additionalPorts.Count != 0)
         {
-            var modules = ir!.RootElement.GetProperty("modules");
+            JsonElement modules = ir!.RootElement.GetProperty("modules");
             if (modules.GetArrayLength() != 1) throw new InvalidDataException("Expected one scheduled module.");
-            var outputs = modules[0].GetProperty("ports").EnumerateArray()
+            Dictionary<string, int> outputs = modules[0].GetProperty("ports").EnumerateArray()
                 .Where(p => p.GetProperty("direction").GetString() == "Output")
                 .ToDictionary(p => p.GetProperty("name").GetString()!,
                     p => p.GetProperty("type").GetProperty("width").GetInt32(), StringComparer.Ordinal);
@@ -197,7 +197,7 @@ public sealed class CSharpHlsScheduledPublication
         }
         if (result.RtlSha256 is { } rtl)
             Read("transition-rtl", StudioArtifactKind.SystemVerilog, rtl, 32 * 1024 * 1024);
-        using var indexBytes = JsonDocument.Parse(Read(index.ArtifactId, StudioArtifactKind.CandidateRunProvenance,
+        using JsonDocument indexBytes = JsonDocument.Parse(Read(index.ArtifactId, StudioArtifactKind.CandidateRunProvenance,
             index.RawSha256!, 1024 * 1024));
         JsonElement indexRoot = indexBytes.RootElement;
         JsonElement[] selectedIndexRoots = indexRoot.GetProperty("roots").EnumerateArray()
@@ -221,11 +221,11 @@ public sealed class CSharpHlsScheduledPublication
             throw new InvalidDataException("Published fixed bindings require a versioned scheduled lineage.");
         if (versioned && hasLineage)
         {
-            var pin = ArtifactSha(resultRoot.GetProperty("artifacts"), "scheduled-lineage");
+            string? pin = ArtifactSha(resultRoot.GetProperty("artifacts"), "scheduled-lineage");
             if (!Digest(pin)) throw new InvalidDataException("Missing scheduled lineage pin.");
-            using var lineage = JsonDocument.Parse(Read("scheduled-lineage", StudioArtifactKind.CandidateRunProvenance,
+            using JsonDocument lineage = JsonDocument.Parse(Read("scheduled-lineage", StudioArtifactKind.CandidateRunProvenance,
                 pin!, 2 * 1024 * 1024), new JsonDocumentOptions { AllowDuplicateProperties = false });
-            var row = lineage.RootElement;
+            JsonElement row = lineage.RootElement;
             string Pin(string name) => row.GetProperty(name).GetString() is { } value && Digest(value)
                 ? value : throw new InvalidDataException("Invalid lineage identity.");
             if (row.GetProperty("schema").GetString() != "circuitweave.scheduled-lineage/v1" ||
@@ -233,15 +233,15 @@ public sealed class CSharpHlsScheduledPublication
                 !Same(Pin("evidenceSha256"), result.ProvenanceSha256) || !Same(Pin("scheduleSha256"), scheduleArtifactSha) ||
                 !string.Equals(row.GetProperty("rtlSha256").GetString(),result.RtlSha256,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Scheduled lineage differs from pinned artifacts.");
-            bool dedicated = scheduleDocument!.RootElement.TryGetProperty("dedicatedForwarding", out var policy) && policy.GetBoolean();
-            if (dedicated != (row.TryGetProperty("dedicatedForwarding", out var reported) && reported.GetBoolean()))
+            bool dedicated = scheduleDocument!.RootElement.TryGetProperty("dedicatedForwarding", out JsonElement policy) && policy.GetBoolean();
+            if (dedicated != (row.TryGetProperty("dedicatedForwarding", out JsonElement reported) && reported.GetBoolean()))
                 throw new InvalidDataException("Lineage storage policy differs from retained schedule.");
-            var nodes = ir!.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
+            Dictionary<string, string?> nodes = ir!.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
                 .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.GetProperty("kind").GetString(),StringComparer.Ordinal);
             JsonElement certificate = scheduleDocument.RootElement.GetProperty("certificate");
-            var assignmentRows = certificate.GetProperty("assignments").EnumerateArray().ToArray();
-            var assignments = assignmentRows.ToDictionary(a => a.GetProperty("operationId").GetString()!,StringComparer.Ordinal);
-            var resourceAssignments = new List<StudioScheduleResourceAssignment>();
+            JsonElement[] assignmentRows = certificate.GetProperty("assignments").EnumerateArray().ToArray();
+            Dictionary<string, JsonElement> assignments = assignmentRows.ToDictionary(a => a.GetProperty("operationId").GetString()!,StringComparer.Ordinal);
+            List<StudioScheduleResourceAssignment> resourceAssignments = new List<StudioScheduleResourceAssignment>();
             foreach (JsonElement assignment in assignmentRows)
             {
                 string operationId = assignment.GetProperty("operationId").GetString()!;
@@ -255,8 +255,8 @@ public sealed class CSharpHlsScheduledPublication
                     throw new InvalidDataException("Invalid retained schedule resource assignment.");
                 resourceAssignments.Add(new(operationId, resourceId, instanceId, startCycle));
             }
-            var capacities = new Dictionary<string, int>(StringComparer.Ordinal);
-            var issueIntervals = new Dictionary<string, int>(StringComparer.Ordinal);
+            Dictionary<string, int> capacities = new Dictionary<string, int>(StringComparer.Ordinal);
+            Dictionary<string, int> issueIntervals = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (JsonElement resource in scheduleDocument.RootElement.GetProperty("resources").EnumerateArray())
             {
                 string id = resource.GetProperty("id").GetString()!;
@@ -270,23 +270,23 @@ public sealed class CSharpHlsScheduledPublication
                 (!capacities.TryGetValue(resource, out int capacity) ||
                  a.InstanceId is not { } instance || instance < 0 || instance >= capacity)))
                 throw new InvalidDataException("Retained schedule resource instance is outside declared capacity.");
-            var origins = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
-                .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.TryGetProperty("origin", out var o) ? o : default, StringComparer.Ordinal);
-            var values = new List<StudioScheduledValue>();
-            var logical = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var value in row.GetProperty("values").EnumerateArray())
+            Dictionary<string, JsonElement> origins = ir.RootElement.GetProperty("modules")[0].GetProperty("nodes").EnumerateArray()
+                .ToDictionary(n => n.GetProperty("id").GetString()!, n => n.TryGetProperty("origin", out JsonElement o) ? o : default, StringComparer.Ordinal);
+            List<StudioScheduledValue> values = new List<StudioScheduledValue>();
+            HashSet<string> logical = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonElement value in row.GetProperty("values").EnumerateArray())
             {
                 string operation = value.GetProperty("operationId").GetString()!;
                 string node = value.GetProperty("hwirNode").GetString()!;
                 string id = value.GetProperty("logicalValueId").GetString()!;
-                var registers = value.GetProperty("forwardingRegisters").EnumerateArray().Select(r => r.GetString()!).ToArray();
-                if (!Digest(id) || !logical.Add(id) || !assignments.Remove(operation, out var assignment) ||
+                string[] registers = value.GetProperty("forwardingRegisters").EnumerateArray().Select(r => r.GetString()!).ToArray();
+                if (!Digest(id) || !logical.Add(id) || !assignments.Remove(operation, out JsonElement assignment) ||
                     !JsonElement.DeepEquals(assignment,value.GetProperty("assignment")) ||
                     nodes.GetValueOrDefault(node) is not ("op" or "mux" or "romRead") ||
                     registers.Any(r => nodes.GetValueOrDefault(r) != "register"))
                     throw new InvalidDataException("Unbound scheduled value.");
                 // Different logical operations can coalesce into a single physical representative.
-                var origin = value.TryGetProperty("logicalOrigin", out var source) ? source : origins[node];
+                JsonElement origin = value.TryGetProperty("logicalOrigin", out JsonElement source) ? source : origins[node];
                 if (origin.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object))
                     throw new InvalidDataException("Malformed scheduled source origin.");
                 if (origin.ValueKind == JsonValueKind.Object)
@@ -295,15 +295,15 @@ public sealed class CSharpHlsScheduledPublication
                     if (string.IsNullOrWhiteSpace(path) || !Digest(origin.GetProperty("identityDigest").GetString()) ||
                         path.Length > 4096 || path.Any(char.IsControl) || path.Replace('\\','/').Split('/').Contains(".."))
                         throw new InvalidDataException("Invalid scheduled logical source origin.");
-                    bool hasStart = origin.TryGetProperty("spanStart", out var from);
-                    if (hasStart != origin.TryGetProperty("spanLength", out var count))
+                    bool hasStart = origin.TryGetProperty("spanStart", out JsonElement from);
+                    if (hasStart != origin.TryGetProperty("spanLength", out JsonElement count))
                         throw new InvalidDataException("Incomplete scheduled logical origin span.");
                     if (hasStart)
                     {
                         // Core reports the source-relative path. Captured texts use inventory display paths.
-                        var files = session.SourceInventory.CapturedSourceFiles?.Where(f =>
+                        StudioCapturedSourceFile[]? files = session.SourceInventory.CapturedSourceFiles?.Where(f =>
                             f.RelativePath == path || f.Path == path).Take(2).ToArray();
-                        if (files is not [var file] || !session.CapturedSourceTexts.TryGetValue(file.Path, out var text) ||
+                        if (files is not [var file] || !session.CapturedSourceTexts.TryGetValue(file.Path, out string? text) ||
                             from.GetInt32() < 0 || count.GetInt32() < 1 || (long)from.GetInt32() + count.GetInt32() > text.Length)
                             throw new InvalidDataException("Scheduled logical origin is outside the captured source inventory.");
                     }
@@ -312,8 +312,8 @@ public sealed class CSharpHlsScheduledPublication
                 values.Add(new(id, operation, node, assignment.GetProperty("startCycle").GetInt32(),
                     Array.AsReadOnly(registers), mapped ? origin.GetProperty("identityDigest").GetString() : null,
                     mapped ? origin.GetProperty("path").GetString() : null,
-                    mapped && origin.TryGetProperty("spanStart", out var start) ? start.GetInt32() : null,
-                    mapped && origin.TryGetProperty("spanLength", out var length) ? length.GetInt32() : null));
+                    mapped && origin.TryGetProperty("spanStart", out JsonElement start) ? start.GetInt32() : null,
+                    mapped && origin.TryGetProperty("spanLength", out JsonElement length) ? length.GetInt32() : null));
             }
             if (assignments.Count != 0) throw new InvalidDataException("Incomplete scheduled lineage.");
             JsonElement timing = resultRoot.GetProperty("scheduledArchitecture").GetProperty("timing");
@@ -325,9 +325,9 @@ public sealed class CSharpHlsScheduledPublication
             {
                 string bindingPin = ArtifactSha(resultRoot.GetProperty("artifacts"), "fixed-bindings")
                     ?? throw new InvalidDataException("Missing fixed bindings pin.");
-                using var bindingDocument = JsonDocument.Parse(
+                using JsonDocument bindingDocument = JsonDocument.Parse(
                     Read("fixed-bindings", StudioArtifactKind.CandidateRunProvenance, bindingPin, 96 * 1024), options);
-                var stageKeys = row.GetProperty("stages").GetProperty("keys").EnumerateArray().ToArray();
+                JsonElement[] stageKeys = row.GetProperty("stages").GetProperty("keys").EnumerateArray().ToArray();
                 int[] expectedSteps = result.RtlSha256 is null ? [0, 1, 2, 3, 4, 6] : [0, 1, 2, 3, 4, 5, 6];
                 if (!stageKeys.Select(key => key.GetProperty("step").GetInt32()).SequenceEqual(expectedSteps))
                     throw new InvalidDataException("Fixed bindings require the full scheduled publication stage chain.");
@@ -348,13 +348,13 @@ public sealed class CSharpHlsScheduledPublication
                 if (session.Graph.SchemaVersion == StudioContractVersions.GraphV2)
                 {
                     string top = ir.RootElement.GetProperty("topModule").GetString()!;
-                    var graph = session.Graph;
+                    StudioGraphSnapshot graph = session.Graph;
                     if (graph.Provenance?.HwirDigest != fixedMapping.MaterializedHwirSha256 ||
                         graph.Hierarchy?.TopInstancePathId != fixedMapping.MaterializedInstancePathId ||
                         graph.TopModuleId != "module:" + top)
                         throw new InvalidDataException("Scheduled graph and fixed bindings differ in their canonical HWIR or root.");
 
-                    var physicalNodes = graph.Nodes.Where(node => node.ModuleId == top)
+                    HashSet<string> physicalNodes = graph.Nodes.Where(node => node.ModuleId == top)
                         .Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
                     if (fixedMapping.Rows.Any(mapping => mapping.PhysicalNodeId is not { } id ||
                         !physicalNodes.Contains($"hwir:{top}:{id}")))
@@ -371,7 +371,7 @@ public sealed class CSharpHlsScheduledPublication
                 InitiationIntervalCycles = intervalCycles
             } };
         }
-        var bound = session with { ScheduledCandidate = result, DesignCatalog = null };
+        StudioWorkspaceSession bound = session with { ScheduledCandidate = result, DesignCatalog = null };
         return bound with { DesignCatalog = CompiledDesignCatalog.Project(bound) };
     }
 
@@ -383,7 +383,7 @@ public sealed class CSharpHlsScheduledPublication
             string? sha = root.GetProperty("sourceSha256").GetString()?.ToLowerInvariant();
             int start = root.GetProperty("declarationStart").GetInt32();
             int length = root.GetProperty("declarationLength").GetInt32();
-            var files = session.SourceInventory?.CapturedSourceFiles?.Where(file =>
+            StudioCapturedSourceFile[]? files = session.SourceInventory?.CapturedSourceFiles?.Where(file =>
                 file.RelativePath == path || file.Path == path).Take(2).ToArray();
             if (files is not [var file] || session.CapturedSourceTexts is not { } texts ||
                 !texts.TryGetValue(file.Path, out string? text) || start < 0 || length < 1 ||
@@ -397,14 +397,14 @@ public sealed class CSharpHlsScheduledPublication
         IReadOnlyList<StudioScheduledValue> values, IReadOnlyList<StudioScheduleResourceAssignment> assignments,
         IReadOnlyDictionary<string, int> capacities, IReadOnlyDictionary<string, int> intervals)
     {
-        if (!lineage.TryGetProperty("conditionalUnits", out var units)) return null;
+        if (!lineage.TryGetProperty("conditionalUnits", out JsonElement units)) return null;
         if (units.ValueKind != JsonValueKind.Array || units.GetArrayLength() > values.Count)
             throw new InvalidDataException("Invalid conditional unit inventory.");
-        var byLogicalId = values.ToDictionary(v => v.LogicalValueId, StringComparer.Ordinal);
-        var byOperation = assignments.ToDictionary(a => a.OperationId, StringComparer.Ordinal);
-        var results = new List<StudioConditionalUnit>();
-        var allocated = new HashSet<string>(StringComparer.Ordinal);
-        var arms = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, StudioScheduledValue> byLogicalId = values.ToDictionary(v => v.LogicalValueId, StringComparer.Ordinal);
+        Dictionary<string, StudioScheduleResourceAssignment> byOperation = assignments.ToDictionary(a => a.OperationId, StringComparer.Ordinal);
+        List<StudioConditionalUnit> results = new List<StudioConditionalUnit>();
+        HashSet<string> allocated = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> arms = new HashSet<string>(StringComparer.Ordinal);
 
         static string Id(JsonElement row, string key) =>
             row.GetProperty(key).GetString() is { Length: > 0 and <= 1024 } id &&
@@ -415,31 +415,31 @@ public sealed class CSharpHlsScheduledPublication
         {
             // Verify Core's logical-value address against the pinned Values inventory.
             // Raw BIR ids cannot be used as physical node ids after coalescing.
-            var key = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            string key = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 Contract = "cw/compiler-stage/v1", Domain = "logical-value",
                 Value = new { BirId = bir, ResultValueId = result }
             })));
-            if (!allocated.Add(result) || !byLogicalId.TryGetValue(key, out var value))
+            if (!allocated.Add(result) || !byLogicalId.TryGetValue(key, out StudioScheduledValue? value))
                 throw new InvalidDataException("Conditional result is duplicated or absent from scheduled values.");
             return value;
         }
 
-        foreach (var unit in units.EnumerateArray())
+        foreach (JsonElement unit in units.EnumerateArray())
         {
             if (unit.ValueKind != JsonValueKind.Object || unit.EnumerateObject().Count() != 12)
                 throw new InvalidDataException("Unsupported conditional unit binding.");
             string resource = Id(unit, "resourceId"), opcode = Id(unit, "opcode");
             string yes = Id(unit, "trueValue"), no = Id(unit, "falseValue");
             string result = Id(unit, "resultValue"), selector = Id(unit, "selectorValue");
-            var scheduled = Resolve(result);
-            var assignment = byOperation[scheduled.OperationId];
+            StudioScheduledValue scheduled = Resolve(result);
+            StudioScheduleResourceAssignment assignment = byOperation[scheduled.OperationId];
             int latency = unit.GetProperty("resultLatencyCycles").GetInt32();
             int occupancy = unit.GetProperty("occupancyCycles").GetInt32();
             int interval = unit.GetProperty("issueIntervalCycles").GetInt32();
             int capacity = unit.GetProperty("capacity").GetInt32();
             long delay = unit.GetProperty("delayPicoseconds").GetInt64();
-            var operands = unit.GetProperty("operands");
+            JsonElement operands = unit.GetProperty("operands");
             if (opcode is not ("add" or "sub" or "mul" or "and" or "or" or "xor") ||
                 !arms.Add(yes) || !arms.Add(no) || selector == result || latency < 0 || delay < 0 || occupancy < 1 ||
                 assignment.ResourceId != resource || assignment.InstanceId is not int instance ||
@@ -447,12 +447,12 @@ public sealed class CSharpHlsScheduledPublication
                 !intervals.TryGetValue(resource, out int ii) || ii != interval ||
                 operands.ValueKind != JsonValueKind.Array || operands.GetArrayLength() is < 1 or > 2)
                 throw new InvalidDataException("Conditional unit differs from the retained resource assignment.");
-            var routing = new List<StudioConditionalOperand>();
-            foreach (var input in operands.EnumerateArray())
+            List<StudioConditionalOperand> routing = new List<StudioConditionalOperand>();
+            foreach (JsonElement input in operands.EnumerateArray())
             {
                 int slot = input.GetProperty("slot").GetInt32();
                 string mux = Id(input, "inputMux"), left = Id(input, "trueInput"), right = Id(input, "falseInput");
-                var routed = Resolve(mux);
+                StudioScheduledValue routed = Resolve(mux);
                 if (input.EnumerateObject().Count() != 4 || slot is < 0 or > 1 || routing.Any(r => r.Slot == slot) ||
                     left == right || routed.StartCycle > scheduled.StartCycle)
                     throw new InvalidDataException("Invalid conditional operand routing.");
@@ -534,7 +534,7 @@ public sealed class CSharpHlsScheduledPublication
     {
         if (indexRoots.ValueKind != JsonValueKind.Array || resultRoots.ValueKind != JsonValueKind.Array ||
             indexRoots.GetArrayLength() != resultRoots.GetArrayLength()) return false;
-        var responseById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        Dictionary<string, JsonElement> responseById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (JsonElement row in resultRoots.EnumerateArray())
             if (!row.TryGetProperty("rootId", out JsonElement id) || id.GetString() is not { } key ||
                 !responseById.TryAdd(key, row)) return false;
@@ -573,9 +573,9 @@ public sealed class CSharpHlsScheduledPublication
 
     private static ((int Width, string Signedness)[] Inputs, (int Width, string Signedness) Output) RootInterface(JsonElement root)
     {
-        var inputs = root.GetProperty("parameterTypes").EnumerateArray()
+        (int Width, string Signedness)[] inputs = root.GetProperty("parameterTypes").EnumerateArray()
             .Select(parameter => ScalarType(parameter.GetString() ?? "")).ToArray();
-        var output = ScalarType(root.GetProperty("returnType").GetString() ?? "");
+        (int Width, string Signedness) output = ScalarType(root.GetProperty("returnType").GetString() ?? "");
         if (inputs.Any(type => type.Width == 0) || output.Width == 0 ||
             output.Width != root.GetProperty("resultWidth").GetInt32())
             throw new InvalidDataException("Scheduled root has an unsupported scalar formal type.");
@@ -592,7 +592,7 @@ public sealed class CSharpHlsScheduledPublication
             _ => false
         };
         string? direction = port.GetProperty("direction").GetString();
-        var type = port.GetProperty("type");
+        JsonElement type = port.GetProperty("type");
         string? sign = type.GetProperty("signedness").GetString();
         return direction is "Input" or "Output" && sign is "Signed" or "Unsigned" &&
             Matches(binding.GetProperty("direction"), direction, direction == "Input" ? 0 : 1) &&
@@ -631,15 +631,15 @@ public sealed class CSharpHlsScheduledPublication
                 hwir.RootElement.GetProperty("modules")[0].GetProperty("contract").GetProperty("timing")))
             throw new InvalidDataException("Scheduled architecture root bindings are missing or incomplete.");
         JsonElement module = hwir.RootElement.GetProperty("modules")[0];
-        var inputPorts = module.GetProperty("ports").EnumerateArray()
+        Dictionary<string, JsonElement> inputPorts = module.GetProperty("ports").EnumerateArray()
             .Where(port => port.GetProperty("direction").GetString() == "Input")
             .ToDictionary(port => port.GetProperty("name").GetString()!,
                 port => port, StringComparer.Ordinal);
-        var outputPorts = module.GetProperty("ports").EnumerateArray()
+        Dictionary<string, JsonElement> outputPorts = module.GetProperty("ports").EnumerateArray()
             .Where(port => port.GetProperty("direction").GetString() == "Output")
             .ToDictionary(port => port.GetProperty("name").GetString()!,
                 port => port, StringComparer.Ordinal);
-        if (!outputPorts.Remove("out_valid", out var valid) ||
+        if (!outputPorts.Remove("out_valid", out JsonElement valid) ||
             valid.GetProperty("type").GetProperty("width").GetInt32() != 1 ||
             valid.GetProperty("type").GetProperty("fourState").GetBoolean())
             throw new InvalidDataException("Fixed pipeline requires a one-bit out_valid.");
@@ -647,13 +647,13 @@ public sealed class CSharpHlsScheduledPublication
         foreach (JsonElement row in rootRows.EnumerateArray())
         {
             string id = row.GetProperty("rootId").GetString() ?? "";
-            if (!rootInterfaces.TryGetValue(id, out var expectedRoot) || !seen.Add(id) ||
+            if (!rootInterfaces.TryGetValue(id, out ((int Width, string Signedness)[] Inputs, (int Width, string Signedness) Output) expectedRoot) || !seen.Add(id) ||
                 !row.TryGetProperty("inputs", out JsonElement inputs) || inputs.ValueKind != JsonValueKind.Array ||
                 inputs.GetArrayLength() != expectedRoot.Inputs.Length ||
                 !row.TryGetProperty("output", out JsonElement output) || output.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Scheduled architecture root interface differs from the approved companion.");
             HashSet<string> formals = new(StringComparer.Ordinal);
-            foreach (var (input, ordinal) in inputs.EnumerateArray().Select((value, index) => (value, index)))
+            foreach ((JsonElement input, int ordinal) in inputs.EnumerateArray().Select((value, index) => (value, index)))
             {
                 string name = input.GetProperty("name").GetString() ?? "";
                 if (!formals.Add(name) || !ScalarPortTypeMatches(input, expectedRoot.Inputs[ordinal]) ||
@@ -720,7 +720,7 @@ public sealed class CSharpHlsScheduledPublication
                 sha.Length != 64 || !sha.All(Uri.IsHexDigit) ||
                 !artifact.GetProperty("byteLength").TryGetInt64(out long size) || size < 1)
                 throw new InvalidDataException("Managed scheduled result artifact inventory is malformed.");
-            var matches = session.Artifacts.Where(row => row.Artifact.Id == id &&
+            StudioArtifactInspection[] matches = session.Artifacts.Where(row => row.Artifact.Id == id &&
                 row.Artifact.RelativePath == path && Same(row.Artifact.Sha256, sha) &&
                 row.Artifact.ByteLength == size && row.Artifact.Kind.ToString() == artifact.GetProperty("kind").GetString()).Take(2).ToArray();
             if (matches.Length != 1 || !Same(matches[0].ActualSha256, sha))

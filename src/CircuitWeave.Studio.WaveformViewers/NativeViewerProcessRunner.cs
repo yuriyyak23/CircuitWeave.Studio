@@ -21,7 +21,7 @@ public sealed class NativeViewerProcessRunner : IViewerProcessRunner
             throw new InvalidDataException("Invalid or unbounded process invocation.");
 
         cancellationToken.ThrowIfCancellationRequested();
-        var start = new ProcessStartInfo
+        ProcessStartInfo start = new ProcessStartInfo
         {
             FileName = invocation.ExecutablePath,
             UseShellExecute = false,
@@ -32,7 +32,7 @@ public sealed class NativeViewerProcessRunner : IViewerProcessRunner
         };
         start.ArgumentList.Add(invocation.Arguments[0]);
 
-        using var process = new Process { StartInfo = start };
+        using Process process = new Process { StartInfo = start };
         try
         {
             if (!process.Start())
@@ -43,7 +43,7 @@ public sealed class NativeViewerProcessRunner : IViewerProcessRunner
             return new ViewerProcessOutcome(-1, "Native viewer could not start.");
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(invocation.StartupObservation);
         try
         {

@@ -31,13 +31,13 @@ public static partial class CSharpHlsTransitionResultReader
             root.GetProperty("atomicReceipt").ValueKind != JsonValueKind.Null)
             throw new InvalidDataException("RAM candidate cannot claim independent verification or scalar receipts.");
         Match(Text(root, "publicationStatus", 32), "CandidateOnly", "RAM publication status");
-        var completion = ReadTransactionCompletion(root, StudioCSharpHlsTransitionProfile.TransactionFsm);
+        StudioCSharpHlsTransactionCompletionV1? completion = ReadTransactionCompletion(root, StudioCSharpHlsTransitionProfile.TransactionFsm);
         ValidateTransactionTiming(root, completion, StudioCSharpHlsTransitionProfile.TransactionFsm);
         if (StudioRamStagedPolicy.Parse(expected.Selection) is null ||
             new HashSet<string>(StringComparer.Ordinal) { expected.BirCheckpointSha256,
                 expected.ArchitectureCheckpointSha256, expected.HwirCheckpointSha256 }.Count != 3)
             throw new InvalidDataException("Expected distinct RAM checkpoints and an explicit staged policy.");
-        var plan = root.GetProperty("physical");
+        JsonElement plan = root.GetProperty("physical");
         Fields(plan, ["selection", "birSha256", "birCheckpointSha256", "architectureCheckpointSha256",
             "hwirCheckpointSha256", "hwirSha256", "rtlSha256", "allocationSha256", "lineageSha256"]);
         Match(Text(plan, "selection", 128), expected.Selection, "selected policy");
@@ -47,9 +47,9 @@ public static partial class CSharpHlsTransitionResultReader
         Match(Hash(plan, "hwirCheckpointSha256"), expected.HwirCheckpointSha256, "HWIR checkpoint");
         Match(Hash(plan, "hwirSha256"), expected.HwirSha256, "physical HWIR");
         Match(Hash(root, "hwirSha256"), expected.HwirSha256, "published HWIR");
-        var inventory = new Dictionary<string, string>(StringComparer.Ordinal);
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var artifact in root.GetProperty("artifacts").EnumerateArray())
+        Dictionary<string, string> inventory = new Dictionary<string, string>(StringComparer.Ordinal);
+        HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement artifact in root.GetProperty("artifacts").EnumerateArray())
         {
             Fields(artifact, ["id", "kind", "relativePath", "byteLength", "sha256"]);
             _ = Text(artifact, "kind", 128);
@@ -69,7 +69,7 @@ public static partial class CSharpHlsTransitionResultReader
         if (!inventory.ContainsKey("ram-loop-bound") || !inventory.ContainsKey("transition-provenance") ||
             !inventory.ContainsKey("csharp-hls-design-index") || root.GetProperty("roots").GetArrayLength() != 1)
             throw new InvalidDataException("Incomplete RAM candidate inventory.");
-        var row = root.GetProperty("roots")[0];
+        JsonElement row = root.GetProperty("roots")[0];
         Fields(row, ["rootId", "status", "code", "symbolIdentitySha256", "designArtifactId",
             "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256"]);
         Match(Text(row, "status", 64), "CandidateHwirPublished", "RAM root status");

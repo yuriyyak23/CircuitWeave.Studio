@@ -53,7 +53,7 @@ internal static class SolutionOutline
         string ReadText(string file)
         {
             CheckPath(file);
-            using var stream = File.OpenRead(file);
+            using FileStream stream = File.OpenRead(file);
             if (stream.Length > MaxFileBytes) throw new InvalidDataException();
             using StreamReader reader = new StreamReader(stream);
             char[] data = new char[MaxFileBytes + 1];
@@ -73,14 +73,14 @@ internal static class SolutionOutline
         {
             if (depth > 6) return [Leaf("Folder depth limit")];
             List<SolutionNode> result = [];
-            foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+            foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
             {
                 if (!Take()) { result.Add(Leaf("Preview limit reached")); break; }
                 if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden)) != 0)
                     continue;
                 if (entry is DirectoryInfo && entry.Name is not ("bin" or "obj" or ".git" or ".vs"))
                 {
-                    var children = Files(entry.FullName, depth + 1);
+                    SolutionNode[] children = Files(entry.FullName, depth + 1);
                     if (children.Length > 0) result.Add(new(entry.Name, children, Kind: SolutionNodeKind.Folder));
                 }
                 else if (entry.Extension.Equals(".cs", StringComparison.OrdinalIgnoreCase))
@@ -98,15 +98,15 @@ internal static class SolutionOutline
                 string file = Resolve(directory, relative);
                 if (!Path.GetExtension(file).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
                     return Leaf(label, "Unsupported project type");
-                var xml = ReadXml(file);
+                XElement xml = ReadXml(file);
                 if (xml.Name.LocalName != "Project")
                     return Leaf(label + " · unavailable", "Unsupported project XML root");
-                var dependencies = xml.Descendants().Where(e =>
+                SolutionNode[] dependencies = xml.Descendants().Where(e =>
                     e.Name.LocalName is "ProjectReference" or "PackageReference" or "Reference")
                     .TakeWhile(_ => Take()).Select(e => new SolutionNode(
                         (string?)e.Attribute("Include") ?? (string?)e.Attribute("Update") ?? e.Name.LocalName,
                         [], e.Name.LocalName, SolutionNodeKind.Reference)).ToArray();
-                var projectDir = Path.GetDirectoryName(file)!;
+                string projectDir = Path.GetDirectoryName(file)!;
                 return new(label, [new("Declared dependencies", dependencies, Kind: SolutionNodeKind.Dependencies),
                     new("C# files on disk", Files(projectDir, 0), Kind: SolutionNodeKind.Folder),
                     Leaf("Declared preview only · MSBuild not evaluated",
@@ -139,7 +139,7 @@ internal static class SolutionOutline
             IEnumerable<string> projects;
             if (extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase))
             {
-                var xml = ReadXml(path);
+                XElement xml = ReadXml(path);
                 if (xml.Name != "Solution")
                     return Leaf(name + " · unavailable", "Unsupported solution XML root");
                 projects = xml.Descendants("Project").Select(e => (string?)e.Attribute("Path")).OfType<string>();
@@ -151,7 +151,7 @@ internal static class SolutionOutline
                 return Leaf(name + " · unavailable", "Unsupported solution or project type");
             // Keep duplicate declarations visible. Silently collapsing them makes
             // a malformed/ambiguous solution look like a clean project inventory.
-            var declarations = projects.Take(MaxProjectDeclarations + 1).ToArray();
+            string[] declarations = projects.Take(MaxProjectDeclarations + 1).ToArray();
             token.ThrowIfCancellationRequested();
             // The omitted tail may contain aliases of any earlier project.
             // Never open a prefix whose duplicate status cannot be established.

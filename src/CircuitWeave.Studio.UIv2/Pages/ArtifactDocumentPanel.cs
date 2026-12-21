@@ -6,7 +6,9 @@ using CircuitWeave.Studio.UIv2.State;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
@@ -30,7 +32,7 @@ internal sealed class ArtifactDocumentPanel : Component<ArtifactDocumentProps>
 
     public override Element Render()
     {
-        var contentRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.ScrollViewer>();
+        ElementRef<ScrollViewer> contentRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.ScrollViewer>();
         bool isWindowActive = UseIsActive();
         ArtifactDocumentIdentity key = Props.Identity;
         StudioWorkspaceSession? session = Props.Session;

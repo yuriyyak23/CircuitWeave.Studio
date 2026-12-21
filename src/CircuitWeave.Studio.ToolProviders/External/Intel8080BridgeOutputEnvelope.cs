@@ -22,7 +22,7 @@ public static class Intel8080BridgeOutputEnvelope
         if (matches.Length != 1) throw new InvalidDataException("Bridge must return exactly one candidate envelope.");
         using JsonDocument doc = JsonDocument.Parse(matches[0][Prefix.Length..], new JsonDocumentOptions { MaxDepth = 3 });
         if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid Bridge envelope.");
-        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal); long total = 0;
+        Dictionary<string, byte[]> files = new Dictionary<string, byte[]>(StringComparer.Ordinal); long total = 0;
         foreach (JsonProperty entry in doc.RootElement.EnumerateObject())
         {
             if (!Expected.Contains(entry.Name, StringComparer.Ordinal) || files.ContainsKey(entry.Name) || entry.Value.ValueKind != JsonValueKind.String)

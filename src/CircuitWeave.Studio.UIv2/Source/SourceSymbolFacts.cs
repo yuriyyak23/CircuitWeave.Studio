@@ -65,7 +65,7 @@ public sealed record SourceSymbolFacts(
             "This accepted publication has no supported source inventory.");
         if (entry is null) return Refuse(SourceFactsAvailability.NoSelection, "Select an exact published symbol.");
 
-        var inspected = session.Artifacts.Where(a =>
+        StudioArtifactInspection[] inspected = session.Artifacts.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.SourceInventory).Take(2).ToArray();
         if (inspected.Length != 1 || !inspected[0].HasDeclaredDigest ||
             !ValidSha(inspected[0].ActualSha256) ||
@@ -75,23 +75,23 @@ public sealed record SourceSymbolFacts(
             inspected[0].Artifact.ByteLength != inspected[0].ActualSize)
             return Refuse(SourceFactsAvailability.Unsupported, "SourceInventory container is not uniquely digest-and-size inspected.");
 
-        var inventoryArtifact = inspected[0].Artifact;
+        StudioArtifactReference inventoryArtifact = inspected[0].Artifact;
         if (session.Project.Artifacts.Count(a => a.Kind == StudioArtifactKind.SourceInventory) != 1 ||
             session.Project.Artifacts.Count(a => a.Id == inventoryArtifact.Id) != 1 ||
             !session.Project.Artifacts.Contains(inventoryArtifact) ||
             session.Artifacts.Count(a => a.Artifact.Id == inventoryArtifact.Id) != 1)
             return Refuse(SourceFactsAvailability.Unsupported, "SourceInventory inspection is not a unique exact manifest member.");
 
-        var symbols = session.SourceInventory.Symbols.Where(s =>
+        StudioSourceInventorySymbol[] symbols = session.SourceInventory.Symbols.Where(s =>
             s.Assembly == entry.Assembly && s.Symbol == entry.TypeSymbol).Take(2).ToArray();
         if (symbols.Length != 1)
             return Refuse(SourceFactsAvailability.Ambiguous, "Assembly/type identity is missing or ambiguous in the accepted inventory.");
-        var symbol = symbols[0];
+        StudioSourceInventorySymbol symbol = symbols[0];
 
         StudioSourceInventoryMember? member = null;
         if (entry.IsMember)
         {
-            var members = (symbol.Members ?? []).Where(m => m.Id == entry.MemberId).Take(2).ToArray();
+            StudioSourceInventoryMember[] members = (symbol.Members ?? []).Where(m => m.Id == entry.MemberId).Take(2).ToArray();
             if (members.Length != 1)
                 return Refuse(SourceFactsAvailability.Ambiguous, "Overload ID is absent or repeated in the accepted inventory.");
             member = members[0];
@@ -116,7 +116,7 @@ public sealed record SourceSymbolFacts(
         StudioCapturedSourceFile? sourceFile = null;
         if (entry.File is not null)
         {
-            var files = (session.SourceInventory.CapturedSourceFiles ?? []).Where(f =>
+            StudioCapturedSourceFile[] files = (session.SourceInventory.CapturedSourceFiles ?? []).Where(f =>
                 string.Equals(f.Path, entry.File, StringComparison.OrdinalIgnoreCase))
                 .Take(2).ToArray();
             if (files.Length > 1) return Refuse(SourceFactsAvailability.Ambiguous,
@@ -175,7 +175,7 @@ public sealed record SourceSymbolFacts(
             if (sameKey != 1)
                 return Refuse(SourceFactsAvailability.Ambiguous,
                     "Published source-only dependency key is ambiguous; delimiter collision/duplicate overload.");
-            if (session.SourceDependencies.TryGetValue(key, out var observed))
+            if (session.SourceDependencies.TryGetValue(key, out IReadOnlyList<StudioObservedDependency>? observed))
             {
                 published = true;
                 dependencies = Array.AsReadOnly(observed.Take(MaxDependencies).ToArray());
@@ -199,9 +199,9 @@ public sealed record SourceSymbolFacts(
         StringBuilder result = new StringBuilder(1024);
         result.AppendLine("CircuitWeave Studio — SOURCE-ONLY OBSERVATIONS / UNQUALIFIED");
         result.AppendLine("Roslyn member admission: Unknown (no accepted per-member contract).");
-        foreach (var property in Properties)
+        foreach (SourceFact property in Properties)
             result.Append(property.Label).Append(": ").AppendLine(property.Value);
-        foreach (var dependency in Dependencies)
+        foreach (StudioObservedDependency dependency in Dependencies)
             result.Append("Observed dependency: ")
                 .Append(dependency.Kind).Append(" -> ")
                 .Append(dependency.Assembly).Append(" / ")

@@ -144,7 +144,7 @@ internal static class OpenRoadRouteBundleExporter
             if (result.RunProvenanceBytes.Length > OpenRoadRunProvenanceV1.MaximumBytes)
                 throw new InvalidDataException("OpenROAD run provenance exceeds its byte limit.");
             byte[] provenanceBytes = result.RunProvenanceBytes.ToArray();
-            var provenance = OpenRoadRunProvenanceV1.Read(provenanceBytes, result.RunProvenanceSha256);
+            OpenRoadRunProvenanceV1 provenance = OpenRoadRunProvenanceV1.Read(provenanceBytes, result.RunProvenanceSha256);
             void Match(string? actual, string? expected)
             {
                 if (!string.Equals(actual, RequireIdentity(expected, "provenance input"), StringComparison.Ordinal))
@@ -171,13 +171,13 @@ internal static class OpenRoadRouteBundleExporter
             entries.Add(new BundleEntry("reports/openroad-run-provenance.json", provenanceBytes));
             if (result.RamTargetEvidence is { } evidence)
             {
-                var rebound = RamTargetEvidenceV1.Bind(evidence.Subject, provenanceBytes, result.RunProvenanceSha256);
+                RamTargetEvidenceV1 rebound = RamTargetEvidenceV1.Bind(evidence.Subject, provenanceBytes, result.RunProvenanceSha256);
                 if (rebound != evidence)
                     throw new InvalidDataException("RAM candidate evidence differs from the exported OpenROAD run.");
                 entries.Add(new BundleEntry("reports/ram-target-evidence.json", rebound.Encode()));
                 if (result.RamTargetObservation is not null)
                 {
-                    var exact = OpenRoadWslPhysicalRun.RebindRamTargetObservation(result, rebound,
+                    RamTargetObservationV1 exact = OpenRoadWslPhysicalRun.RebindRamTargetObservation(result, rebound,
                         statisticsBytes, metricsBytes, timingBytes ?? Array.Empty<byte>());
                     entries.Add(new BundleEntry("reports/ram-target-observation.json", exact.Encode()));
                 }
@@ -201,8 +201,8 @@ internal static class OpenRoadRouteBundleExporter
                 throw new InvalidDataException("The mapping recipe requires the completed run provenance.");
             if (result.ExecutionRecipeBytes.Length is < 1 or > OpenRoadExecutionRecipeV1.MaximumBytes)
                 throw new InvalidDataException("The mapping recipe exceeds its byte limit or is missing.");
-            var recipeBytes = result.ExecutionRecipeBytes.ToArray();
-            var recipe = OpenRoadExecutionRecipeV1.Read(recipeBytes, result.ExecutionRecipeSha256);
+            byte[] recipeBytes = result.ExecutionRecipeBytes.ToArray();
+            OpenRoadExecutionRecipeV1 recipe = OpenRoadExecutionRecipeV1.Read(recipeBytes, result.ExecutionRecipeSha256);
             if (recipe.RunProvenanceSha256 != result.RunProvenanceSha256)
                 throw new InvalidDataException("The mapping recipe belongs to a different OpenROAD run record.");
             AddCapturedInput(entries, "inputs/yosys-script.ys", result.YosysScriptBytes,

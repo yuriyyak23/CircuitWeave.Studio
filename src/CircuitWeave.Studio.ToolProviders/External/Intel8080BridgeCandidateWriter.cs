@@ -15,10 +15,10 @@ public static class Intel8080BridgeCandidateWriter
         SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
         if (new DriveInfo(Path.GetPathRoot(parent)!).DriveType != DriveType.Fixed)
             throw new InvalidDataException("Candidate output requires a local fixed drive.");
-        var frozen = output.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal);
+        Dictionary<string, byte[]> frozen = output.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal);
         if (frozen.Count != Names.Length || !frozen.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(Names))
             throw new InvalidDataException("Invalid Bridge output file set.");
-        var inputs = inputTree.Where(x => x.Key.StartsWith("draft/source-", StringComparison.Ordinal))
+        Dictionary<string, byte[]> inputs = inputTree.Where(x => x.Key.StartsWith("draft/source-", StringComparison.Ordinal))
             .ToDictionary(x => x.Key[6..], x => x.Value.ToArray(), StringComparer.Ordinal);
         Intel8080DraftReceiptValidator.Validate(frozen["draft-add-receipt.json"], inputTree["draft/export-manifest.json"], inputs,
             producerAssemblySha256, frozen["studio/studio.project.json"], frozen["studio/hwir-preview.json"], frozen["add-sum9.hwir.json"]);

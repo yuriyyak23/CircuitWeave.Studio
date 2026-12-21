@@ -27,7 +27,7 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
 {
     public override Element Render()
     {
-        var (searchRef, focusSearch) = this.UseElementFocus();
+        (Microsoft.UI.Reactor.Input.ElementRef? searchRef, Action? focusSearch) = this.UseElementFocus();
         UseEffect(() => focusSearch(), Props.Mode);
 
         string T(string en, string ru) => UiStrings.Label(en, ru, Props.Language);
@@ -61,7 +61,7 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
                 }
                 else if (Props.Mode == ShellPaletteMode.Commands)
                 {
-                    var first = CommandPaletteIndex.FirstEnabledVisibleCommand(
+                    StudioCommandId? first = CommandPaletteIndex.FirstEnabledVisibleCommand(
                         commands, Props.HasProject, Props.Loading);
                     if (first is { } command) ExecuteIfEnabled(command);
                     args.Handled = true;

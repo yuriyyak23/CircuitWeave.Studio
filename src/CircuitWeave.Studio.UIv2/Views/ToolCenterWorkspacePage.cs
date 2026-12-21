@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -18,11 +19,11 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
         bool compact = ToolCenterLayoutProjection.ForWidth(viewportWidth) == ToolCenterLayoutMode.Compact;
         (ToolProfileDetailsSelection? selection, Action<ToolProfileDetailsSelection?> setSelection) =
             UseState<ToolProfileDetailsSelection?>(null);
-        var (query, setQuery) = UseState("");
-        var (statusFilter, setStatusFilter) = UseState(0);
-        var (sortIndex, setSortIndex) = UseState(0);
-        var (outcomeFilter, setOutcomeFilter) = UseState(0);
-        var (showWsl, setShowWsl) = UseState(false);
+        (string? query, Action<string>? setQuery) = UseState("");
+        (int statusFilter, Action<int>? setStatusFilter) = UseState(0);
+        (int sortIndex, Action<int>? setSortIndex) = UseState(0);
+        (int outcomeFilter, Action<int>? setOutcomeFilter) = UseState(0);
+        (bool showWsl, Action<bool>? setShowWsl) = UseState(false);
         ToolReadiness[] statuses = Enum.GetValues<ToolReadiness>();
         string[] statusLabels = ["All readiness states", .. statuses.Select(s => s.ToString())];
         ToolExecutableOutcome[] outcomes = Enum.GetValues<ToolExecutableOutcome>();
@@ -33,18 +34,18 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
         ToolProfileSnapshot snapshot = Props.Profile;
         ToolExecutableOutcome? outcome = outcomeFilter > 0 && outcomeFilter <= outcomes.Length
             ? outcomes[outcomeFilter - 1] : null;
-        var memoKey = new ToolCatalogMemoKey(snapshot);
-        var inventory = UseMemo(() =>
+        ToolCatalogMemoKey memoKey = new ToolCatalogMemoKey(snapshot);
+        (IReadOnlyList<ToolCatalogRow> Rows, ToolInventoryCoverage Coverage, IReadOnlyList<ToolWslDeclaration> Wsl) inventory = UseMemo(() =>
         {
-            var rows = ToolCatalogProjection.Build(snapshot);
+            IReadOnlyList<ToolCatalogRow> rows = ToolCatalogProjection.Build(snapshot);
             return (Rows: rows, Coverage: ToolInventoryCoverage.From(rows), Wsl: ToolWslInventory.From(snapshot));
         }, new object[] { memoKey });
-        var catalog = inventory.Rows;
-        var coverage = inventory.Coverage;
-        var visible = UseMemo(() => ToolCatalogProjection.Apply(catalog, query, readiness,
+        IReadOnlyList<ToolCatalogRow> catalog = inventory.Rows;
+        ToolInventoryCoverage coverage = inventory.Coverage;
+        IReadOnlyList<ToolCatalogRow> visible = UseMemo(() => ToolCatalogProjection.Apply(catalog, query, readiness,
             (ToolCatalogSort)Math.Clamp(sortIndex, 0, sortLabels.Length - 1), outcome),
             new object[] { memoKey, query, statusFilter, sortIndex, outcomeFilter });
-        var settings = snapshot.CurrentSettings;
+        ExternalToolStartupSettings? settings = snapshot.CurrentSettings;
         ToolProfileRow? selected = selection?.Resolve(snapshot);
         if (selected is not null && !catalog.Any(row => ReferenceEquals(row.Pin, selected) &&
             row.Readiness != ToolReadiness.Stale))

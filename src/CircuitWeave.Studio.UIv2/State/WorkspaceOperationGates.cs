@@ -13,7 +13,7 @@ internal sealed class WorkspaceOperationGates
     {
         try
         {
-            var ticket = producer ?? Load.Begin();
+            OperationTicket ticket = producer ?? Load.Begin();
             return Load.IsCurrent(ticket) ? ticket : null;
         }
         catch (ObjectDisposedException) { return null; }
@@ -38,6 +38,6 @@ internal sealed class WorkspaceOperationGates
 
     internal void Retire(Action<Action> cleanup)
     {
-        foreach (var owner in Owners) cleanup(owner.Gate.StopForShutdown);
+        foreach ((string Scope, ProjectLoadGate Gate) owner in Owners) cleanup(owner.Gate.StopForShutdown);
     }
 }

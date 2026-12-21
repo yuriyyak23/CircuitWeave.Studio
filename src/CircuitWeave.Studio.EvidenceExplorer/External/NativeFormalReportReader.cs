@@ -50,13 +50,13 @@ public sealed class NativeFormalSnapshot
     private readonly SortedDictionary<string, byte[]> files = new(StringComparer.Ordinal);
     public string Digest { get; }
     public IReadOnlyList<string> Paths => Array.AsReadOnly(files.Keys.ToArray());
-    public int ByteLength(string path) => files.TryGetValue(path, out var bytes)
+    public int ByteLength(string path) => files.TryGetValue(path, out byte[]? bytes)
         ? bytes.Length : throw new InvalidDataException("File is not in the captured report.");
 
     /// <summary>Preview already captured text only; no path resolution, binary witness or process access.</summary>
     public string PreviewText(string path, int maximumCharacters = 16384)
     {
-        var page = PreviewTextPage(path, 0, maximumCharacters);
+        FormalTextPage page = PreviewTextPage(path, 0, maximumCharacters);
         return page.Text + (page.NextOffset is not null ? "\n… [truncated]" : "");
     }
 
@@ -64,9 +64,9 @@ public sealed class NativeFormalSnapshot
     public FormalTextPage PreviewTextPage(string path, int offset, int maximumCharacters = 16384)
     {
         if (maximumCharacters is < 1 or > 16384) throw new ArgumentOutOfRangeException(nameof(maximumCharacters));
-        if (path is null || !files.TryGetValue(path, out var data))
+        if (path is null || !files.TryGetValue(path, out byte[]? data))
             throw new InvalidDataException("File is not in the captured report.");
-        var name = Path.GetFileName(path);
+        string name = Path.GetFileName(path);
         if (!(name.Equals("status", StringComparison.Ordinal) ||
               name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
               name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ||
@@ -84,10 +84,10 @@ public sealed class NativeFormalSnapshot
             throw new InvalidDataException("Report text contains unsupported control or bidirectional formatting characters.");
         if (offset < 0 || offset > text.Length || (offset < text.Length && char.IsLowSurrogate(text[offset])))
             throw new ArgumentOutOfRangeException(nameof(offset));
-        var length = Math.Min(text.Length - offset, maximumCharacters);
+        int length = Math.Min(text.Length - offset, maximumCharacters);
         if (offset + length < text.Length && length > 0 && char.IsHighSurrogate(text[offset + length - 1])) length--;
         if (length == 0 && offset < text.Length) throw new ArgumentException("Page size cannot hold the next UTF-16 character.");
-        var next = offset + length;
+        int next = offset + length;
         return new(text.Substring(offset, length), offset, next < text.Length ? next : null, text.Length);
     }
 
@@ -96,8 +96,8 @@ public sealed class NativeFormalSnapshot
         ArgumentNullException.ThrowIfNull(artifacts);
         int total = 0;
         // Case-fold collisions would resolve differently on Windows and case-sensitive hosts.
-        var portablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (path, bytes) in artifacts)
+        HashSet<string> portablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string? path, byte[]? bytes) in artifacts)
         {
             if (!SafePath(path) || bytes is null || bytes.Length > MaxFileBytes ||
                 files.Count >= MaxFiles || (long)total + bytes.Length > MaxTotalBytes ||
@@ -107,8 +107,8 @@ public sealed class NativeFormalSnapshot
             total += bytes.Length;
         }
 
-        var manifest = new StringBuilder();
-        foreach (var (path, bytes) in files)
+        StringBuilder manifest = new StringBuilder();
+        foreach ((string? path, byte[]? bytes) in files)
             manifest.Append(path).Append('\0').Append(Sha(bytes)).Append('\n');
         Digest = Sha(Encoding.UTF8.GetBytes(manifest.ToString()));
     }
@@ -116,7 +116,7 @@ public sealed class NativeFormalSnapshot
     internal bool TryText(string path, out string text)
     {
         text = "";
-        if (!files.TryGetValue(path, out var data)) return false;
+        if (!files.TryGetValue(path, out byte[]? data)) return false;
         text = StrictUtf8.GetString(data);
         return true;
     }
@@ -124,7 +124,7 @@ public sealed class NativeFormalSnapshot
     internal bool TryDigest(string path, out string digest)
     {
         digest = "";
-        if (!files.TryGetValue(path, out var data)) return false;
+        if (!files.TryGetValue(path, out byte[]? data)) return false;
         digest = Sha(data);
         return true;
     }
@@ -143,7 +143,7 @@ public sealed class NativeFormalSnapshot
             !part.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'))
             return false;
         // Windows reserves device stems even when an extension is appended.
-        var stem = part.Split('.')[0].ToUpperInvariant();
+        string stem = part.Split('.')[0].ToUpperInvariant();
         if (stem is "CON" or "PRN" or "AUX" or "NUL") return false;
         return !(stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
             stem.StartsWith("LPT", StringComparison.Ordinal)) && stem[3] is >= '1' and <= '9');
@@ -199,7 +199,7 @@ public static class NativeFormalReportReader
         if (scope.PropertyIds is { Count: > 512 } || scope.AssumptionIds is { Count: > 512 } ||
             scope.CoverageIds is { Count: > 512 } || scope.MutationIds is { Count: > 512 })
         {
-            var rejectedScope = scope with
+            FormalReportScope rejectedScope = scope with
             {
                 PropertyIds = Array.Empty<string>(),
                 AssumptionIds = Array.Empty<string>(),
@@ -218,16 +218,16 @@ public static class NativeFormalReportReader
             CoverageIds = Array.AsReadOnly((scope.CoverageIds ?? []).ToArray()),
             MutationIds = Array.AsReadOnly((scope.MutationIds ?? []).ToArray())
         };
-        var diagnostics = new List<string>();
-        var items = new List<FormalItemObservation>();
-        var witnesses = new List<FormalWitnessReference>();
+        List<string> diagnostics = new List<string>();
+        List<FormalItemObservation> items = new List<FormalItemObservation>();
+        List<FormalWitnessReference> witnesses = new List<FormalWitnessReference>();
 
         if (request.ReportFormatVersion != Format ||
             request.ToolId is not ("sby" or "eqy" or "mcy"))
             diagnostics.Add("UnsupportedToolOrFormat");
         else if (snapshot.Paths.Count > 0 && !HasSupportedInputProfile(request.ToolId, snapshot.Paths))
             diagnostics.Add("UnsupportedNativeReportFileSet");
-        foreach (var (name, value) in new[] {
+        foreach ((string? name, string? value) in new[] {
             ("Artifact", request.ArtifactDigest), ("RTL", scope.RtlDigest),
             ("Target", scope.TargetDigest), ("Source", scope.SourceDigest),
             ("Manifest", scope.ManifestDigest), ("Binary", scope.ToolBinaryDigest),
@@ -245,10 +245,10 @@ public static class NativeFormalReportReader
             StringComparison.OrdinalIgnoreCase))
             diagnostics.Add("PropertySetDigestMismatch");
 
-        var expectedProperties = ValidateIds(scope.PropertyIds, "Property", diagnostics, required: true);
-        var expectedAssumptions = ValidateIds(scope.AssumptionIds, "Assumption", diagnostics);
-        var expectedCoverage = ValidateIds(scope.CoverageIds, "Coverage", diagnostics);
-        var expectedMutations = ValidateIds(scope.MutationIds, "Mutation", diagnostics,
+        HashSet<string> expectedProperties = ValidateIds(scope.PropertyIds, "Property", diagnostics, required: true);
+        HashSet<string> expectedAssumptions = ValidateIds(scope.AssumptionIds, "Assumption", diagnostics);
+        HashSet<string> expectedCoverage = ValidateIds(scope.CoverageIds, "Coverage", diagnostics);
+        HashSet<string> expectedMutations = ValidateIds(scope.MutationIds, "Mutation", diagnostics,
             required: request.ToolId == "mcy");
         if (expectedProperties.Count > 0 &&
             !string.Equals(NativeFormalSnapshot.DigestIds(expectedProperties), scope.PropertySetDigest,
@@ -271,11 +271,11 @@ public static class NativeFormalReportReader
                 // Native status alone does not enumerate proved properties. These are
                 // indexed declarations, not inferred results or verified coverage.
                 if (snapshot.Paths.Contains("properties.ids", StringComparer.Ordinal))
-                    foreach (var id in expectedProperties.OrderBy(x => x, StringComparer.Ordinal))
+                    foreach (string? id in expectedProperties.OrderBy(x => x, StringComparer.Ordinal))
                         if (!items.Any(x => x.Kind == FormalItemKind.Property && x.Id == id))
                             items.Add(new(id, FormalItemKind.Property, "DECLARED"));
                 if (snapshot.Paths.Contains("coverage.ids", StringComparer.Ordinal))
-                    foreach (var id in expectedCoverage.OrderBy(x => x, StringComparer.Ordinal))
+                    foreach (string? id in expectedCoverage.OrderBy(x => x, StringComparer.Ordinal))
                         if (!items.Any(x => x.Kind == FormalItemKind.Coverage && x.Id == id))
                             items.Add(new(id, FormalItemKind.Coverage, "DECLARED"));
             }
@@ -295,7 +295,7 @@ public static class NativeFormalReportReader
         List<FormalItemObservation> items, List<FormalWitnessReference> witnesses, string raw)
     {
         // This type cannot represent VerifiedEvidence. A native PASS is only UNQUALIFIED.
-        var state = diagnostics.Any(IsBlocking) ? FormalReportState.Blocked :
+        FormalReportState state = diagnostics.Any(IsBlocking) ? FormalReportState.Blocked :
             raw == "NOT_RUN" ? FormalReportState.NotRun :
             raw == "FAIL" ? FormalReportState.Failed :
             raw is "PASS" or "CAMPAIGN" ? FormalReportState.Unqualified : FormalReportState.Blocked;
@@ -325,7 +325,7 @@ public static class NativeFormalReportReader
     private static HashSet<string> ValidateIds(IReadOnlyList<string>? ids, string kind,
         List<string> issues, bool required = false)
     {
-        var result = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> result = new HashSet<string>(StringComparer.Ordinal);
         if (ids is null || ids.Count == 0)
         {
             if (required) issues.Add("MissingExpected" + kind + "Ids");
@@ -336,7 +336,7 @@ public static class NativeFormalReportReader
             issues.Add("TooMany" + kind + "Ids");
             return result;
         }
-        foreach (var id in ids)
+        foreach (string id in ids)
             if (!ValidId(id) || !result.Add(id)) issues.Add("InvalidExpected" + kind + "Ids");
         return result;
     }
@@ -348,13 +348,13 @@ public static class NativeFormalReportReader
     private static void ValidateIndex(NativeFormalSnapshot snapshot, string path,
         HashSet<string> expected, string kind, List<string> issues)
     {
-        if (!snapshot.TryText(path, out var text))
+        if (!snapshot.TryText(path, out string? text))
         {
             issues.Add("Unobserved" + kind + "Index");
             return;
         }
-        var found = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var line in Lines(text))
+        HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string line in Lines(text))
             if (!ValidId(line) || !found.Add(line)) issues.Add("Malformed" + kind + "Index");
         if (!found.SetEquals(expected)) issues.Add(kind + "SetMismatch");
     }
@@ -366,7 +366,7 @@ public static class NativeFormalReportReader
     {
         // SBY writes "<verdict> <elapsed-seconds> <process-seconds>"; older
         // reports may contain only the verdict. Do not accept arbitrary suffixes.
-        var fields = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        string[] fields = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (fields.Length is not (1 or 3) ||
             fields[0] is not ("PASS" or "FAIL" or "UNKNOWN" or "TIMEOUT" or "ERROR"))
             return "INVALID";
@@ -383,36 +383,36 @@ public static class NativeFormalReportReader
         List<FormalItemObservation> items, List<FormalWitnessReference> witnesses, List<string> issues,
         string? runDirectoryName)
     {
-        if (!snapshot.TryText("status", out var status))
+        if (!snapshot.TryText("status", out string? status))
         {
             if (snapshot.Paths.Any(x => x == "logfile.txt" || x.EndsWith(".vcd", StringComparison.Ordinal)))
                 issues.Add("PartialSbyCapture");
             return "NOT_RUN";
         }
-        var raw = Status(status);
+        string raw = Status(status);
         if (raw == "INVALID") issues.Add("MalformedSbyStatus");
-        if (!snapshot.TryText("logfile.txt", out var log))
+        if (!snapshot.TryText("logfile.txt", out string? log))
         {
             issues.Add("MissingSbyLog");
             return raw;
         }
-        var doneRecords = SbyDone.Matches(log);
+        MatchCollection doneRecords = SbyDone.Matches(log);
         if (SbyDoneMarker.Matches(log).Count != doneRecords.Count) issues.Add("MalformedSbyDone");
         if (doneRecords.Count == 0) issues.Add("MissingSbyDone");
         else if (doneRecords.Count > 1) issues.Add("DuplicateSbyDone");
         foreach (Match done in doneRecords)
             if (!string.Equals(done.Groups["status"].Value, raw, StringComparison.Ordinal))
                 issues.Add("SbyLogStatusMismatch");
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var match in Assertion.Matches(log).Cast<Match>().Concat(SbySummaryAssertion.Matches(log).Cast<Match>()))
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match? match in Assertion.Matches(log).Cast<Match>().Concat(SbySummaryAssertion.Matches(log).Cast<Match>()))
         {
-            var id = match.Groups["id"].Value;
+            string id = match.Groups["id"].Value;
             if (!expectedProperties.Contains(id)) issues.Add("UnexpectedProperty");
             if (seen.Add("P:" + id)) items.Add(new(id, FormalItemKind.Property, "FAIL"));
         }
         foreach (Match match in Cover.Matches(log))
         {
-            var id = match.Groups["id"].Value;
+            string id = match.Groups["id"].Value;
             if (!expectedCoverage.Contains(id)) issues.Add("UnexpectedCoverage");
             if (seen.Add("C:" + id)) items.Add(new(id, FormalItemKind.Coverage, "REACHED"));
         }
@@ -420,20 +420,20 @@ public static class NativeFormalReportReader
             issues.Add("InconsistentSbyPass");
         if (raw == "FAIL")
         {
-            var failingIds = items.Where(x => x.Kind == FormalItemKind.Property && x.RawStatus == "FAIL")
+            string[] failingIds = items.Where(x => x.Kind == FormalItemKind.Property && x.RawStatus == "FAIL")
                 .Select(x => x.Id).Distinct(StringComparer.Ordinal).ToArray();
             if (failingIds.Length == 0) issues.Add("FailureWithoutProperty");
             if (failingIds.Length > 1) issues.Add("AmbiguousWitnessProperty");
             // A trace path alone does not prove which of several assertions failed.
             // Refuse a guessed property-to-witness mapping.
-            var property = failingIds.Length == 1 ? failingIds[0] : null;
+            string? property = failingIds.Length == 1 ? failingIds[0] : null;
             foreach (Match match in Trace.Matches(log))
             {
-                var path = NormalizeSbyWitnessPath(match.Groups["path"].Value, runDirectoryName);
-                if (!NativeFormalSnapshot.SafePath(path) || !snapshot.TryDigest(path, out var digest))
+                string path = NormalizeSbyWitnessPath(match.Groups["path"].Value, runDirectoryName);
+                if (!NativeFormalSnapshot.SafePath(path) || !snapshot.TryDigest(path, out string? digest))
                     continue;
                 if (property is null || witnesses.Any(x => x.RelativePath == path)) continue;
-                var selection = new ExternalWitnessSelection(snapshot.Digest, digest, property,
+                ExternalWitnessSelection selection = new ExternalWitnessSelection(snapshot.Digest, digest, property,
                     null, null, scope.SourceDigest);
                 witnesses.Add(new(path, digest, property, selection));
             }
@@ -470,24 +470,24 @@ public static class NativeFormalReportReader
                 issues.Add("PartialEqyCapture");
             return "NOT_RUN";
         }
-        var seen = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var path in snapshot.Paths)
+        Dictionary<string, HashSet<string>> seen = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (string path in snapshot.Paths)
         {
-            var components = path.Split('/');
+            string[] components = path.Split('/');
             if (components.Length != 4 || components[0] != "strategies" || components[3] != "status") continue;
-            var part = components[1];
+            string part = components[1];
             if (!ValidId(part) || !ValidId(components[2])) { issues.Add("MalformedEqyPartition"); continue; }
-            if (!snapshot.TryText(path, out var status)) continue;
+            if (!snapshot.TryText(path, out string? status)) continue;
             // Strategy status may carry the same two numeric timing fields as
             // SBY. Never ignore a suffix: "PASS\nFAIL" is not a PASS result.
-            var raw = Status(status);
+            string raw = Status(status);
             if (raw == "INVALID")
             {
                 issues.Add("MalformedEqyStrategyStatus");
                 raw = "INVALID"; // never expose arbitrary native content as a status
             }
             if (!expectedProperties.Contains(part)) issues.Add("UnexpectedProperty");
-            if (!seen.TryGetValue(part, out var statuses))
+            if (!seen.TryGetValue(part, out HashSet<string>? statuses))
                 seen[part] = statuses = new HashSet<string>(StringComparer.Ordinal);
             statuses.Add(raw);
             items.Add(new(part, FormalItemKind.Property, raw));
@@ -506,8 +506,8 @@ public static class NativeFormalReportReader
     private static string ParseMcy(NativeFormalSnapshot snapshot, HashSet<string> expectedMutations,
         List<FormalItemObservation> items, List<string> issues)
     {
-        bool hasStatus = snapshot.TryText("mcy-status.txt", out var status);
-        bool hasList = snapshot.TryText("mcy-list.txt", out var listing);
+        bool hasStatus = snapshot.TryText("mcy-status.txt", out string? status);
+        bool hasList = snapshot.TryText("mcy-list.txt", out string? listing);
         if (!hasStatus || !hasList)
         {
             if (hasStatus || hasList) issues.Add("PartialMcyCapture");
@@ -517,24 +517,24 @@ public static class NativeFormalReportReader
         ulong? cachedCount = null;
         ulong detailedResultCount = 0;
         int detailedGroups = 0;
-        var reportedTagCounts = new Dictionary<string, ulong>(StringComparer.Ordinal);
-        foreach (var line in Lines(status))
+        Dictionary<string, ulong> reportedTagCounts = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        foreach (string line in Lines(status))
         {
             if (line.StartsWith("Database contains ", StringComparison.Ordinal))
             {
-                var total = McCached.Match(line);
+                Match total = McCached.Match(line);
                 if (total.Success)
                 {
-                    if (!ulong.TryParse(total.Groups["n"].Value, out var count) ||
+                    if (!ulong.TryParse(total.Groups["n"].Value, out ulong count) ||
                         cachedCount.HasValue)
                         issues.Add("MalformedMcyStatistics");
                     else cachedCount = count;
                 }
                 else
                 {
-                    var detail = McCachedDetail.Match(line);
+                    Match detail = McCachedDetail.Match(line);
                     if (!detail.Success ||
-                        !ulong.TryParse(detail.Groups["n"].Value, out var detailCount) ||
+                        !ulong.TryParse(detail.Groups["n"].Value, out ulong detailCount) ||
                         ulong.MaxValue - detailedResultCount < detailCount)
                         issues.Add("MalformedMcyStatistics");
                     else
@@ -546,17 +546,17 @@ public static class NativeFormalReportReader
             }
             else if (line.StartsWith("Tagged ", StringComparison.Ordinal))
             {
-                var tagged = McTagCount.Match(line);
+                Match tagged = McTagCount.Match(line);
                 if (!tagged.Success ||
-                    !ulong.TryParse(tagged.Groups["n"].Value, out var count) ||
+                    !ulong.TryParse(tagged.Groups["n"].Value, out ulong count) ||
                     !reportedTagCounts.TryAdd(tagged.Groups["tag"].Value, count))
                     issues.Add("MalformedMcyStatistics");
             }
             else if (line.StartsWith("Queued ", StringComparison.Ordinal))
             {
-                var queued = McQueue.Match(line);
+                Match queued = McQueue.Match(line);
                 if (!queued.Success ||
-                    !ulong.TryParse(queued.Groups["n"].Value, out var n) ||
+                    !ulong.TryParse(queued.Groups["n"].Value, out ulong n) ||
                     (queued.Groups["running"].Success &&
                      !ulong.TryParse(queued.Groups["running"].Value, out _)))
                 {
@@ -577,16 +577,16 @@ public static class NativeFormalReportReader
         else if (detailedGroups > 0 && detailedResultCount != cachedCount.Value)
             issues.Add("McyResultCountMismatch");
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
         ulong coveredCount = 0, uncoveredCount = 0;
-        foreach (var line in Lines(listing))
+        foreach (string line in Lines(listing))
         {
-            var match = Regex.Match(line, @"^(?<id>[0-9]+):(?: (?<tags>.*))?$",
+            Match match = Regex.Match(line, @"^(?<id>[0-9]+):(?: (?<tags>.*))?$",
                 RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
             if (!match.Success) { issues.Add("MalformedMcyList"); continue; }
-            var id = match.Groups["id"].Value;
+            string id = match.Groups["id"].Value;
             if (!seen.Add(id)) { issues.Add("DuplicateMutation"); continue; }
-            var tags = match.Groups["tags"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string[] tags = match.Groups["tags"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             bool covered = tags.Contains("COVERED", StringComparer.Ordinal);
             bool uncovered = tags.Contains("UNCOVERED", StringComparer.Ordinal);
             if (!expectedMutations.Contains(id)) issues.Add("UnexpectedMutation");
@@ -601,10 +601,10 @@ public static class NativeFormalReportReader
         if (!seen.SetEquals(expectedMutations)) issues.Add("MutationSetMismatch");
         if (cachedCount.HasValue && cachedCount.Value < (ulong)expectedMutations.Count)
             issues.Add("InsufficientMcyResults");
-        if ((coveredCount > 0 && (!reportedTagCounts.TryGetValue("COVERED", out var cc) || cc != coveredCount)) ||
-            (uncoveredCount > 0 && (!reportedTagCounts.TryGetValue("UNCOVERED", out var uc) || uc != uncoveredCount)) ||
-            (reportedTagCounts.TryGetValue("COVERED", out var rc) && rc != coveredCount) ||
-            (reportedTagCounts.TryGetValue("UNCOVERED", out var ru) && ru != uncoveredCount))
+        if ((coveredCount > 0 && (!reportedTagCounts.TryGetValue("COVERED", out ulong cc) || cc != coveredCount)) ||
+            (uncoveredCount > 0 && (!reportedTagCounts.TryGetValue("UNCOVERED", out ulong uc) || uc != uncoveredCount)) ||
+            (reportedTagCounts.TryGetValue("COVERED", out ulong rc) && rc != coveredCount) ||
+            (reportedTagCounts.TryGetValue("UNCOVERED", out ulong ru) && ru != uncoveredCount))
             issues.Add("McyTagCountMismatch");
         return "CAMPAIGN";
     }
@@ -617,7 +617,7 @@ public sealed class BoundNativeFormalReportReader(
     public Task<ExternalFormalReportObservation> ReadAsync(
         ExternalFormalReportRequest request, CancellationToken cancellationToken)
     {
-        var result = NativeFormalReportReader.Inspect(request, snapshot, scope, cancellationToken);
+        FormalReportInspection result = NativeFormalReportReader.Inspect(request, snapshot, scope, cancellationToken);
         return Task.FromResult(result.AsObservation());
     }
 }

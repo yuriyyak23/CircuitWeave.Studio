@@ -23,7 +23,7 @@ internal sealed class ProjectLoadGate : IDisposable
         if (_disposed) throw new ObjectDisposedException(nameof(ProjectLoadGate));
         CancellationTokenSource? previous = _current;
         int previousEpoch = _epoch;
-        var next = new CancellationTokenSource();
+        CancellationTokenSource next = new CancellationTokenSource();
         _current = next;
         OperationTicket ticket = new(++_epoch, next.Token);
         // Publish the replacement before synchronous callbacks run. A callback may

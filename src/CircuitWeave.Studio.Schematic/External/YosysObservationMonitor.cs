@@ -25,11 +25,11 @@ public sealed class YosysObservationMonitor : IDisposable
             throw new ArgumentException("Choose an absolute root and 1–128 selected files.");
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         selected = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        foreach (var relative in relativeFiles)
+        foreach (string relative in relativeFiles)
         {
             if (Path.IsPathRooted(relative)) throw new ArgumentException("Selected file must be relative.");
-            var full = Path.GetFullPath(Path.Combine(root, relative));
-            var check = Path.GetRelativePath(root, full);
+            string full = Path.GetFullPath(Path.Combine(root, relative));
+            string check = Path.GetRelativePath(root, full);
             if (check == ".." || check.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !selected.Add(full))
                 throw new ArgumentException("Invalid or duplicate selected file.");
         }
@@ -45,7 +45,7 @@ public sealed class YosysObservationMonitor : IDisposable
             watcher.Renamed += Renamed; watcher.Error += Error;
             // A watcher rooted inside the selected directory may not report that
             // directory itself being renamed or removed. Watch its parent as well.
-            var parent = Path.GetDirectoryName(root);
+            string? parent = Path.GetDirectoryName(root);
             if (!string.IsNullOrEmpty(parent))
             {
                 parentWatcher = new FileSystemWatcher(parent)
@@ -67,7 +67,7 @@ public sealed class YosysObservationMonitor : IDisposable
         Func<CancellationToken, Task> requireCurrent, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(requireCurrent);
-        var monitor = new YosysObservationMonitor(root, files);
+        YosysObservationMonitor monitor = new YosysObservationMonitor(root, files);
         try
         {
             // Watch first, then re-read: this closes the initial capture/monitoring gap.
@@ -86,8 +86,8 @@ public sealed class YosysObservationMonitor : IDisposable
             "BLOCKED: source change monitoring failed."));
     private void Check(string path)
     {
-        var candidate = Path.TrimEndingDirectorySeparator(path);
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string candidate = Path.TrimEndingDirectorySeparator(path);
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (selected.Contains(candidate) || selected.Any(file => file.StartsWith(candidate + Path.DirectorySeparatorChar, comparison)))
             completion.TrySetResult(new YosysObservationCompletion(YosysObservationCompletionKind.Stale,
                 "STALE: a selected source or its containing directory changed."));

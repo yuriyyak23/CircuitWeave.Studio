@@ -19,7 +19,7 @@ public sealed record EvidenceRowIdentity(
 
     internal bool IsBoundTo(StudioWorkspaceSession? session) =>
         session is not null && SessionPin is not null &&
-        SessionPin.TryGetTarget(out var accepted) && ReferenceEquals(accepted, session);
+        SessionPin.TryGetTarget(out StudioWorkspaceSession? accepted) && ReferenceEquals(accepted, session);
 
     internal bool SameSelection(EvidenceRowIdentity other, StudioWorkspaceSession? session) =>
         IsBoundTo(session) && other.IsBoundTo(session) &&
@@ -33,8 +33,8 @@ public sealed record EvidenceRowIdentity(
             !string.Equals(ProjectId, session.Project.ProjectId, StringComparison.Ordinal) ||
             ViewKind != "VerificationReport" ||
             !EvidenceMatrixProjector.WithinInventoryBudget(session)) return false;
-        var inventory = EvidenceMatrixProjector.ForProjection(session);
-        var match = inventory.Unique(ArtifactId);
+        EvidenceMatrixProjector.Inventory inventory = EvidenceMatrixProjector.ForProjection(session);
+        StudioArtifactInspection? match = inventory.Unique(ArtifactId);
         return match is not null && EvidenceMatrixProjector.CanInspectReport(inventory, match, Sha256);
     }
 }
@@ -74,7 +74,7 @@ public sealed record EvidenceMatrixSnapshot(
 
     internal bool IsBoundTo(StudioWorkspaceSession? session) =>
         session is not null && SessionPin is not null &&
-        SessionPin.TryGetTarget(out var accepted) && ReferenceEquals(accepted, session);
+        SessionPin.TryGetTarget(out StudioWorkspaceSession? accepted) && ReferenceEquals(accepted, session);
 
     public IReadOnlyList<EvidenceMatrixRow> Filter(EvidenceMethod? method, EvidenceRowStatus? status) =>
         Rows.Where(row => (!method.HasValue || row.Method == method.Value) &&
@@ -125,13 +125,13 @@ public static class EvidenceMatrixProjector
 
         public StudioArtifactInspection? Unique(string id)
         {
-            var matches = _inspections[id];
+            IEnumerable<StudioArtifactInspection> matches = _inspections[id];
             return matches.Count() == 1 ? matches.First() : null;
         }
 
         public bool IsManifestMember(StudioArtifactInspection item)
         {
-            var matches = _manifest[item.Artifact.Id];
+            IEnumerable<StudioArtifactReference> matches = _manifest[item.Artifact.Id];
             return matches.Count() == 1 && matches.First() == item.Artifact;
         }
     }
@@ -174,12 +174,12 @@ public static class EvidenceMatrixProjector
         if (inventory.ByReceipt[candidate.ArtifactId].Count() != 1 ||
             inventory.ByReport[candidate.ReportArtifactId].Count() != 1)
             return "Blocked: duplicate candidate or report identity.";
-        var receipt = inventory.Unique(candidate.ArtifactId);
+        StudioArtifactInspection? receipt = inventory.Unique(candidate.ArtifactId);
         if (receipt?.Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
             !inventory.IsManifestMember(receipt) || !IsPinned(receipt) ||
             !string.Equals(receipt.ActualSha256, candidate.ReceiptSha256, StringComparison.OrdinalIgnoreCase))
             return "Blocked: candidate receipt is missing, ambiguous or has mismatched identity, SHA-256 or size.";
-        var report = inventory.Unique(candidate.ReportArtifactId);
+        StudioArtifactInspection? report = inventory.Unique(candidate.ReportArtifactId);
         if (report is null || !ExactReport(inventory, report, candidate.ReportSha256))
             return "Blocked: formal report is missing, ambiguous or has mismatched identity, SHA-256 or size.";
         return null;
@@ -195,7 +195,7 @@ public static class EvidenceMatrixProjector
     internal static bool CanInspectReport(Inventory inventory, StudioArtifactInspection report, string digest)
     {
         if (!ExactReport(inventory, report, digest)) return false;
-        var associated = inventory.ByReport[report.Artifact.Id].Take(2).ToArray();
+        StudioFormalRunCandidate[] associated = inventory.ByReport[report.Artifact.Id].Take(2).ToArray();
         // Opaque raw reports can be inspected without a claim. A declared but
         // inconsistent candidate must not fall back to raw report inspection.
         return associated.Length == 0 || (associated.Length == 1 &&
@@ -211,7 +211,7 @@ public static class EvidenceMatrixProjector
                 EvidenceRowStatus.NotRun, "Open a validated studio.project.json.", "None")],
                 1, false, "", revision, stale);
 
-        var sessionPin = new WeakReference<StudioWorkspaceSession>(session);
+        WeakReference<StudioWorkspaceSession> sessionPin = new WeakReference<StudioWorkspaceSession>(session);
         if (!WithinInventoryBudget(session))
             return new([new EvidenceMatrixRow("inventory-refused", null,
                 "Evidence inventory refused", "Unknown", EvidenceMethod.Unknown,
@@ -221,10 +221,10 @@ public static class EvidenceMatrixProjector
                 0, true, session.Project.ProjectId, revision, stale)
                 { SessionPin = sessionPin, InventoryRefused = true };
 
-        var inventory = ForProjection(session);
+        Inventory inventory = ForProjection(session);
         List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>(MaxRows);
         IReadOnlyList<StudioFormalRunCandidate> candidates = session.FormalRunCandidates ?? [];
-        var rawGroups = session.Artifacts.Where(x => IsVerificationReport(x.Artifact))
+        IGrouping<string, StudioArtifactInspection>[] rawGroups = session.Artifacts.Where(x => IsVerificationReport(x.Artifact))
             .GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .Where(group => !inventory.ByReport.Contains(group.Key)).ToArray();
         int total = candidates.Count + rawGroups.Length;
@@ -266,7 +266,7 @@ public static class EvidenceMatrixProjector
             });
         }
 
-        foreach (var group in rawGroups.OrderBy(x => x.Key, StringComparer.Ordinal)
+        foreach (IGrouping<string, StudioArtifactInspection>? group in rawGroups.OrderBy(x => x.Key, StringComparer.Ordinal)
                      .Take(MaxRows - rows.Count))
         {
             // Keep one diagnostic row per ambiguous raw ID, never pick a
@@ -363,7 +363,7 @@ public static class QualificationScopeProjector
         string? digest, StudioArtifactKind kind)
     {
         if (string.IsNullOrWhiteSpace(id) || !Sha(digest)) return false;
-        var matches = session.Artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
+        StudioArtifactInspection[] matches = session.Artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
         return matches.Length == 1 && matches[0].Artifact.Kind == kind &&
             session.Project.Artifacts.Count(x => x.Id == id) == 1 &&
             EvidenceMatrixProjector.IsManifestMember(session, matches[0]) &&
@@ -373,8 +373,8 @@ public static class QualificationScopeProjector
     public static QualificationScopePreview Build(StudioWorkspaceSession? session, long revision, bool stale)
     {
         const string unknown = "NotEstablished";
-        var receipt = session?.CSharpHlsProducerReceipt;
-        var index = session?.CSharpHlsDesignIndex;
+        StudioCSharpHlsProducerReceipt? receipt = session?.CSharpHlsProducerReceipt;
+        StudioCSharpHlsDesignIndex? index = session?.CSharpHlsDesignIndex;
         // Never conflate producer receipt metadata with the selected root.
         bool receiptBound = !stale && receipt is not null && index is not null &&
             SameSha(receipt.ManifestSha256, session?.ProjectManifestSha256) &&
@@ -382,10 +382,10 @@ public static class QualificationScopeProjector
             receipt.DefaultRootId == index.DefaultRootId && Sha(receipt.RequestSha256);
         // The published default is only an index hint, not an accepted workspace variant.
         string? rootId = session?.SelectedCSharpHlsRootId;
-        var matches = rootId is null ? Array.Empty<StudioCSharpHlsRoot>() :
+        StudioCSharpHlsRoot[]? matches = rootId is null ? Array.Empty<StudioCSharpHlsRoot>() :
             index?.Roots.Where(r => string.Equals(r.RootId, rootId,
             StringComparison.Ordinal)).Take(2).ToArray();
-        var root = matches is { Length: 1 } && !string.IsNullOrWhiteSpace(rootId) ? matches[0] : null;
+        StudioCSharpHlsRoot? root = matches is { Length: 1 } && !string.IsNullOrWhiteSpace(rootId) ? matches[0] : null;
         bool hwir = !stale && session is not null && root?.Status == "CandidateHwirPublished" &&
             Sha(root.CanonicalHwirSha256) &&
             ExactArtifact(session, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr);

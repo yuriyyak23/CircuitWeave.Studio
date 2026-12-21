@@ -85,7 +85,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         UseEffect(() =>
         {
             RetireWorkLease stop = new();
-            var token = stop.Token;
+            CancellationToken token = stop.Token;
             long ticket = Interlocked.Increment(ref _captureTicket);
             setPrepared(null);
             setQueried(null);
@@ -129,7 +129,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
             ReferenceEquals(prepared.Epoch, captureEpoch)
                 ? prepared.Snapshot : null;
         string? sourceKind = source switch { 1 => "golden", 2 => "rtl", _ => null };
-        var sourceDocuments = RetireObservationProjection.DocumentsForSource(snapshot, sourceKind);
+        IReadOnlyList<RetireDocumentView> sourceDocuments = RetireObservationProjection.DocumentsForSource(snapshot, sourceKind);
         bool documentValid = document == 0 || (document > 0 && document <= sourceDocuments.Count);
         int? traceOrdinal = document > 0 && documentValid ? sourceDocuments[document - 1].Ordinal : null;
         bool contextValid = RetireObservationProjection.TryContext(context, out int? contextId);
@@ -152,7 +152,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         UseEffect(() =>
         {
             RetireWorkLease stop = new();
-            var token = stop.Token;
+            CancellationToken token = stop.Token;
             long ticket = Interlocked.Increment(ref _queryTicket);
             setQueried(null);
             ClearSelection();
@@ -347,7 +347,7 @@ internal sealed class CpuInspectorPage : Component<SessionPageProps>
         UseEffect(() =>
         {
             RetireWorkLease stop = new();
-            var token = stop.Token;
+            CancellationToken token = stop.Token;
             long ticket = Interlocked.Increment(ref _ticket);
             setPrepared(null);
             setPage(0);

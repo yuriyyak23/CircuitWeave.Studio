@@ -76,12 +76,12 @@ internal sealed class ToolOperationCoordinator : IDisposable
     public void Cancel(ToolOperationKind kind, OperationCancelReason reason) => Lane(kind).RequestCancel(reason);
     public void CancelPublication()
     {
-        foreach (var lane in new[] { _graphviz, _gtkWave, _verible, _iverilog })
+        foreach (OperationLane<ToolOperationKind>? lane in new[] { _graphviz, _gtkWave, _verible, _iverilog })
             lane.RequestCancel(OperationCancelReason.ContextChanged);
     }
     public void CancelAll(OperationCancelReason reason)
     {
-        foreach (var lane in Lanes) lane.RequestCancel(reason);
+        foreach (OperationLane<ToolOperationKind> lane in Lanes) lane.RequestCancel(reason);
     }
 
     /// <summary>Caller and continuations own UI thread. The dispatch seam only
@@ -96,13 +96,13 @@ internal sealed class ToolOperationCoordinator : IDisposable
     {
         if (external.IsCancellationRequested) return new(ToolRunStatus.Cancelled);
         if (!CanStart(kind) || !isCurrent()) return new(ToolRunStatus.Blocked);
-        var lane = Lane(kind);
+        OperationLane<ToolOperationKind> lane = Lane(kind);
         if (!lane.TryBegin(kind, subject, "", out OperationTicket ticket)) return new(ToolRunStatus.Blocked);
         Exception? dispatchFailure = null;
         // A rejected or unavailable dispatcher is recorded without mutating
         // the UI lane on the external token thread. The owner classifies it
         // after provider return and external registration drain.
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, external);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, external);
         CancellationTokenRegistration registration = external.Register(() =>
         {
             try
@@ -180,7 +180,7 @@ internal sealed class ToolOperationCoordinator : IDisposable
         // Snapshot the exact ticket's terminal outcome and callback failure before
         // notifying observers: a terminal notification can synchronously start a
         // replacement run on this same lane.
-        var cancellationFailure = lane.CancellationCallbackFailure?.Error;
+        AggregateException? cancellationFailure = lane.CancellationCallbackFailure?.Error;
         if (!lane.TryComplete(ticket, outcome, transferred))
             return new(outcome == ToolRunStatus.CleanupUnconfirmed || cancellationFailure is not null
                 ? ToolRunStatus.CleanupUnconfirmed : ToolRunStatus.Cancelled,
@@ -222,6 +222,6 @@ internal sealed class ToolOperationCoordinator : IDisposable
         if (_disposed) return;
         _disposed = true;
         _stopping = true;
-        foreach (var lane in Lanes) lane.Dispose();
+        foreach (OperationLane<ToolOperationKind> lane in Lanes) lane.Dispose();
     }
 }

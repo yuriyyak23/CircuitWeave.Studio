@@ -103,8 +103,8 @@ public static class BindingLockComparisonProjection
             return Block("S02_COMPARE_STALE: a lock does not match its own manifest/toolchain or binding pins.");
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (!TryOrdinalEntries(left, cancellationToken, out var leftEntries) ||
-            !TryOrdinalEntries(right, cancellationToken, out var rightEntries))
+        if (!TryOrdinalEntries(left, cancellationToken, out Dictionary<string, BindingLockDetails>? leftEntries) ||
+            !TryOrdinalEntries(right, cancellationToken, out Dictionary<string, BindingLockDetails>? rightEntries))
             return Block("S02_COMPARE_BYTES: malformed authoring lock entry pins.");
 
         // Equal observed raw digests cannot describe contradictory typed facts.
@@ -119,8 +119,8 @@ public static class BindingLockComparisonProjection
 
         // Local exact-ID context only: no join by source symbol, provider label, filename or HWIR name.
         // Fail closed for forged/mixed row inventories, including duplicate IDs or mismatched digests.
-        if (!TryExactIndex(a, reportA, cancellationToken, out var indexA) ||
-            !TryExactIndex(b, reportB, cancellationToken, out var indexB))
+        if (!TryExactIndex(a, reportA, cancellationToken, out Dictionary<string, BindingMatrixRow>? indexA) ||
+            !TryExactIndex(b, reportB, cancellationToken, out Dictionary<string, BindingMatrixRow>? indexB))
             return Block("S02_COMPARE_MANIFEST_IDS: accepted manifest row identities are missing, duplicated or stale.");
 
         List<string> scopes = new List<string>();
@@ -209,7 +209,7 @@ public static class BindingLockComparisonProjection
             side.Rows.Count != report.Bindings.Count)
             return false;
 
-        var accepted = new Dictionary<string, BindingInspectorEntry>(StringComparer.Ordinal);
+        Dictionary<string, BindingInspectorEntry> accepted = new Dictionary<string, BindingInspectorEntry>(StringComparer.Ordinal);
         foreach (BindingInspectorEntry entry in report.Bindings)
         {
             token.ThrowIfCancellationRequested();
@@ -219,7 +219,7 @@ public static class BindingLockComparisonProjection
         foreach (BindingMatrixRow row in side.Rows)
         {
             token.ThrowIfCancellationRequested();
-            if (!accepted.TryGetValue(row.BindingId, out var entry) ||
+            if (!accepted.TryGetValue(row.BindingId, out BindingInspectorEntry? entry) ||
                 !Equals(row.Entry, entry) ||
                 !string.Equals(row.ManifestArtifactId, side.ManifestArtifactId, StringComparison.Ordinal) ||
                 !string.Equals(row.ManifestSha256, side.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -243,7 +243,7 @@ public static class BindingLockComparisonProjection
         // IReadOnlyDictionary does not promise its key comparer is ordinal.
         // Index the enumerated exact IDs, never look them up through caller semantics.
         entries = new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal);
-        foreach (var (id, value) in document.Bindings)
+        foreach ((string? id, BindingLockDetails? value) in document.Bindings)
         {
             token.ThrowIfCancellationRequested();
             if (entries.Count >= MaxDiffRows || string.IsNullOrWhiteSpace(id) || value is null ||
@@ -266,10 +266,10 @@ public static class BindingLockComparisonProjection
             left.SourceClosureDigest != right.SourceClosureDigest ||
             leftEntries.Count != rightEntries.Count)
             return false;
-        foreach (var (id, value) in leftEntries)
+        foreach ((string? id, BindingLockDetails? value) in leftEntries)
         {
             token.ThrowIfCancellationRequested();
-            if (!rightEntries.TryGetValue(id, out var other) || value != other)
+            if (!rightEntries.TryGetValue(id, out BindingLockDetails? other) || value != other)
                 return false;
         }
         token.ThrowIfCancellationRequested();

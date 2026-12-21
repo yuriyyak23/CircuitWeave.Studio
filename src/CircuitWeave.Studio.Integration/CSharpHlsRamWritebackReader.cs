@@ -18,19 +18,19 @@ public sealed record StudioRamWritebackScheduleRefusal(StudioRamWritebackSchedul
     {
         refusal = null;
         static bool Text(JsonElement obj, string name, string expected) =>
-            obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
+            obj.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 9 ||
             !Text(root, "status", "Refused") || !Text(root, "code", "CWHLS2003") ||
             !Text(root, "publication", "NotRun") || !Text(root, "verification", "NotRun") ||
-            !root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.String ||
-            !root.TryGetProperty("reasonCode", out var reason) || reason.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("reasonCode", out JsonElement reason) || reason.ValueKind != JsonValueKind.String ||
             !Enum.TryParse(reason.GetString(), out StudioRamWritebackScheduleOutcome outcome) ||
             !reason.ValueEquals(outcome.ToString()) || !Enum.IsDefined(outcome) ||
-            !root.TryGetProperty("initiationInterval", out var interval) || interval.ValueKind != JsonValueKind.Number ||
+            !root.TryGetProperty("initiationInterval", out JsonElement interval) || interval.ValueKind != JsonValueKind.Number ||
             !interval.TryGetInt32(out int ii) || ii is < 1 or > 1024 ||
-            !root.TryGetProperty("resourceMinimumII", out var resource) || resource.ValueKind != JsonValueKind.Number ||
+            !root.TryGetProperty("resourceMinimumII", out JsonElement resource) || resource.ValueKind != JsonValueKind.Number ||
             !resource.TryGetInt32(out int resourceMinimum) || resourceMinimum < 1 ||
-            !root.TryGetProperty("recurrenceMinimumII", out var recurrence)) return false;
+            !root.TryGetProperty("recurrenceMinimumII", out JsonElement recurrence)) return false;
 
         long? recurrenceMinimum = null;
         if (recurrence.ValueKind != JsonValueKind.Null)
@@ -137,7 +137,7 @@ public static partial class CSharpHlsRamWritebackReader
     private static void ReadCapabilitiesCore(ReadOnlyMemory<byte> bytes, string version, string allocation)
     {
         if (bytes.Length is < 1 or > 4096) throw Invalid();
-        var c = JsonSerializer.Deserialize<Capabilities>(bytes.Span, Wire) ?? throw Invalid();
+        Capabilities c = JsonSerializer.Deserialize<Capabilities>(bytes.Span, Wire) ?? throw Invalid();
         if (c.Schema != "circuitweave.ram-writeback-capabilities/" + version ||
             c.ResultSchema != "circuitweave.ram-writeback-stage-result/" + version || c.Allocation != allocation ||
             c.TimeDomain != "EnabledCycles" || !c.ExactHwirParent ||
@@ -225,12 +225,12 @@ public static partial class CSharpHlsRamWritebackReader
         JsonDocument parsed;
         try { parsed = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 20 }); }
         catch (JsonException) { return null; }
-        using var doc = parsed;
-        var root = doc.RootElement;
+        using JsonDocument doc = parsed;
+        JsonElement root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
-            !root.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("schema", out JsonElement schema) || schema.ValueKind != JsonValueKind.String ||
             schema.GetString() != "circuitweave.ram-writeback-stage-result/" + (sharedFusion && memoryMapping ? "v9" : sharedFusion ? "v8" : memoryMapping ? "v7" : headerFusion ? "v6" : dedicatedFullBir ? "v5" : fullBir ? "v4" : "v3") ||
-            !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("status", out JsonElement status) || status.ValueKind != JsonValueKind.String ||
             status.GetString() != "BackendFailed") return null;
         if (pins.Stage != "Rtl") throw Invalid();
         return ReadStageCore(bytes, pins, true, allocation, backendFailure: true, fullBir: fullBir,
@@ -272,8 +272,8 @@ public static partial class CSharpHlsRamWritebackReader
         if (allocation is not null)
         {
             // Validate and consume the same bounded JSON parse.
-            var options = new JsonDocumentOptions { MaxDepth = 20, AllowDuplicateProperties = false };
-            using var document = JsonDocument.Parse(bytes, options);
+            JsonDocumentOptions options = new JsonDocumentOptions { MaxDepth = 20, AllowDuplicateProperties = false };
+            using JsonDocument document = JsonDocument.Parse(bytes, options);
             if (document.RootElement.ValueKind != JsonValueKind.Object || JsonObject.Create(document.RootElement) is not { } node ||
                 node["selection"] is not JsonValue selected || !selected.TryGetValue<string>(out string? selectedPolicy))
                 throw Invalid();
@@ -288,7 +288,7 @@ public static partial class CSharpHlsRamWritebackReader
             node.Remove("selection");
             if (memoryMapping)
             {
-                if (!document.RootElement.TryGetProperty("memoryMapping", out var mappingJson) ||
+                if (!document.RootElement.TryGetProperty("memoryMapping", out JsonElement mappingJson) ||
                     mappingJson.ValueKind != JsonValueKind.Object ||
                     node["memoryMappingSha256"] is not JsonValue digest || !digest.TryGetValue(out mappingPin)) throw Invalid();
                 if (pins.ApprovedMemoryMappingSha256 is { } expectedMapping && mappingPin != expectedMapping)
@@ -300,8 +300,8 @@ public static partial class CSharpHlsRamWritebackReader
             s = node.Deserialize<StageWire>(Wire) ?? throw Invalid();
         }
         else s = JsonSerializer.Deserialize<StageWire>(bytes.Span, Wire) ?? throw Invalid();
-        var p = s.Plan;
-        var c = s.Certificate;
+        StudioRamWritebackPlan? p = s.Plan;
+        StudioRamWritebackCertificate? c = s.Certificate;
         string version = sharedFusion ? "v8" : headerFusion ? "v6" : dedicatedFullBir ? "v5" : fullBir ? "v4" : allocation is not null ? "v3" : birBound ? "v2" : "v1";
         string resultVersion = sharedFusion && memoryMapping ? "v9" : memoryMapping ? "v7" : version;
         if (s.Schema != "circuitweave.ram-writeback-stage-result/" + resultVersion ||
@@ -359,7 +359,7 @@ public static partial class CSharpHlsRamWritebackReader
         if ((dedicatedFullBir || fullBir && !pins.ParentHwir.IsEmpty) && !MatchesParentRewrite(pins.ParentHwir, s.Hwir, p, token, headerFusion ? allocation : null, headerFusion ? pins.HeaderFusionTransfers : null, headerFusion ? pins.ParentLatchImages : null))
             throw new InvalidDataException("Writeback HWIR contains changes outside the certified parent rewrite.");
         token.ThrowIfCancellationRequested();
-        var stage = new StudioRamWritebackStage(s.Invocation, s.Stage, s.RequestSha256, s.SnapshotSha256, p, s.PlanSha256,
+        StudioRamWritebackStage stage = new StudioRamWritebackStage(s.Invocation, s.Stage, s.RequestSha256, s.SnapshotSha256, p, s.PlanSha256,
             c, s.CertificateSha256, s.HwirSha256, s.Hwir, s.RtlSha256, s.Rtl)
         {
             Format = "ram-writeback-" + resultVersion, IsPartialHwir = backendFailure,
@@ -373,10 +373,10 @@ public static partial class CSharpHlsRamWritebackReader
     {
         if (diagnostics.ValueKind != JsonValueKind.Array || diagnostics.GetArrayLength() is < 1 or > 256)
             return null;
-        var terminal = diagnostics[diagnostics.GetArrayLength() - 1];
+        JsonElement terminal = diagnostics[diagnostics.GetArrayLength() - 1];
         if (terminal.ValueKind != JsonValueKind.Object ||
-            !terminal.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String ||
-            !code.ValueEquals("HWI0304") || !terminal.TryGetProperty("message", out var message) ||
+            !terminal.TryGetProperty("code", out JsonElement code) || code.ValueKind != JsonValueKind.String ||
+            !code.ValueEquals("HWI0304") || !terminal.TryGetProperty("message", out JsonElement message) ||
             message.ValueKind != JsonValueKind.String || message.GetString() is not { Length: > 0 } text)
             return null;
         const int maximumCharacters = 512;
@@ -390,7 +390,7 @@ public static partial class CSharpHlsRamWritebackReader
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
     private static bool MatchesPlacement(StudioRamWritebackPlan plan, StudioRamWritebackCertificate certificate, bool birBound)
     {
-        var banks = new SortedSet<int>();
+        SortedSet<int> banks = new SortedSet<int>();
         foreach (string register in plan.Registers)
         {
             string[] parts = register.Split('_');
@@ -402,24 +402,24 @@ public static partial class CSharpHlsRamWritebackReader
             banks.Add(bank);
             if (banks.Count > 4) return false;
         }
-        var assignments = certificate.Schedule.Assignments;
+        StudioRamWritebackAssignment[] assignments = certificate.Schedule.Assignments;
         if (birBound)
         {
-            var pending = new Dictionary<string, StudioRamWritebackAssignment>(StringComparer.Ordinal);
-            foreach (var assignment in assignments)
+            Dictionary<string, StudioRamWritebackAssignment> pending = new Dictionary<string, StudioRamWritebackAssignment>(StringComparer.Ordinal);
+            foreach (StudioRamWritebackAssignment? assignment in assignments)
                 if (assignment is null || string.IsNullOrEmpty(assignment.OperationId) ||
                     !pending.TryAdd(assignment.OperationId, assignment)) return false;
             foreach (int bank in banks)
             {
                 string b = bank.ToString(CultureInfo.InvariantCulture);
-                if (!pending.Remove("capture:" + b, out var capture) ||
+                if (!pending.Remove("capture:" + b, out StudioRamWritebackAssignment? capture) ||
                     !Matches(capture, "capture:" + b, certificate.InitiationInterval - 1, "capture:" + b) ||
-                    !pending.Remove("commit:" + b, out var commit) ||
+                    !pending.Remove("commit:" + b, out StudioRamWritebackAssignment? commit) ||
                     !Matches(commit, "commit:" + b, certificate.InitiationInterval, "commit:" + b))
                     return false;
             }
-            var reads = new HashSet<(int Bank, int Cycle)>();
-            foreach (var read in pending.Values)
+            HashSet<(int Bank, int Cycle)> reads = new HashSet<(int Bank, int Cycle)>();
+            foreach (StudioRamWritebackAssignment read in pending.Values)
             {
                 string[] parts = read.OperationId.Split(':');
                 if (parts.Length != 3 || parts[0] != "read" ||
@@ -432,7 +432,7 @@ public static partial class CSharpHlsRamWritebackReader
             }
             return reads.GroupBy(read => read.Bank).Select(group => group.Count()).DefaultIfEmpty(1).Max() ==
                 certificate.ResourceMinimumII && banks.All(bank => pending.TryGetValue(
-                FormattableString.Invariant($"read:{bank}:{plan.LatchPhase}"), out var read) &&
+                FormattableString.Invariant($"read:{bank}:{plan.LatchPhase}"), out StudioRamWritebackAssignment? read) &&
                 read.StartCycle == certificate.InitiationInterval - 1);
         }
         if (assignments.Length != banks.Count * 3) return false;
@@ -455,38 +455,38 @@ public static partial class CSharpHlsRamWritebackReader
         StudioRamWritebackCertificate certificate, StudioRamAllocation allocation, StudioRamWritebackPins pins, bool headerFusion = false)
     {
         if (pins.BirOperations is not { Count: > 0 and <= 1024 } operations) return false;
-        var phases = new Dictionary<int, StudioRamControlPhase>();
-        var blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
-        foreach (var phase in allocation.ControlPhases)
+        Dictionary<int, StudioRamControlPhase> phases = new Dictionary<int, StudioRamControlPhase>();
+        Dictionary<string, StudioRamControlPhase> blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
+        foreach (StudioRamControlPhase? phase in allocation.ControlPhases)
             if (phase is null || !phases.TryAdd(phase.Phase, phase) || !blocks.TryAdd(phase.Block, phase)) return false;
-        if (!phases.TryGetValue(plan.HeaderPhase, out var header) || header.TrueTarget is null ||
-            header.FalseTarget is null || !phases.TryGetValue(plan.LatchPhase, out var latch) ||
+        if (!phases.TryGetValue(plan.HeaderPhase, out StudioRamControlPhase? header) || header.TrueTarget is null ||
+            header.FalseTarget is null || !phases.TryGetValue(plan.LatchPhase, out StudioRamControlPhase? latch) ||
             latch.TrueTarget != header.Block || latch.FalseTarget is not null) return false;
-        var offsets = new Dictionary<int, int> { [header.Phase] = 0 };
+        Dictionary<int, int> offsets = new Dictionary<int, int> { [header.Phase] = 0 };
         string? current = header.TrueTarget;
         while (current != latch.Block)
         {
-            if (current is null || !blocks.TryGetValue(current, out var phase) || phase.FalseTarget is not null ||
+            if (current is null || !blocks.TryGetValue(current, out StudioRamControlPhase? phase) || phase.FalseTarget is not null ||
                 !offsets.TryAdd(phase.Phase, offsets.Count)) return false;
             current = phase.TrueTarget;
         }
         if (!offsets.TryAdd(latch.Phase, offsets.Count) ||
             offsets.Count != certificate.InitiationInterval + (headerFusion ? 1 : 0) ||
-            !blocks.TryGetValue(header.FalseTarget, out var exit) || offsets.ContainsKey(exit.Phase) ||
+            !blocks.TryGetValue(header.FalseTarget, out StudioRamControlPhase? exit) || offsets.ContainsKey(exit.Phase) ||
             operations.Any(op => op.Order < 0 || !offsets.ContainsKey(op.Phase))) return false;
 
         int Cycle(int offset) => headerFusion ? (offset + certificate.InitiationInterval - 1) % certificate.InitiationInterval : offset;
-        var expected = offsets.OrderBy(pair => pair.Value)
+        StudioRamWritebackAssignment[] expected = offsets.OrderBy(pair => pair.Value)
             .Select(pair => new StudioRamWritebackAssignment(FormattableString.Invariant($"phase:{pair.Key}"),
                 Cycle(pair.Value), null, null))
             .Concat(operations.OrderBy(operation => offsets[operation.Phase]).ThenBy(operation => operation.Order)
                 .Select(operation => new StudioRamWritebackAssignment(
                     FormattableString.Invariant($"bir:{operation.Phase}:{operation.Order}"),
                     Cycle(offsets[operation.Phase]), null, null))).ToArray();
-        var assignments = certificate.Schedule.Assignments;
+        StudioRamWritebackAssignment[] assignments = certificate.Schedule.Assignments;
         int sharedCount = assignments.Length - expected.Length;
         if (sharedCount <= 0 || !assignments.AsSpan(sharedCount).SequenceEqual(expected)) return false;
-        var sharedCertificate = certificate with
+        StudioRamWritebackCertificate sharedCertificate = certificate with
         {
             Schedule = certificate.Schedule with { Assignments = assignments[..sharedCount] }
         };
@@ -497,31 +497,31 @@ public static partial class CSharpHlsRamWritebackReader
         StudioRamWritebackCertificate certificate, StudioRamAllocation allocation,
         IReadOnlySet<(int Bank, int Phase)>? expectedImages, bool requireCanonicalOrder = false, bool headerFusion = false)
     {
-        var phases = new Dictionary<int, StudioRamControlPhase>();
-        var blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
-        foreach (var phase in allocation.ControlPhases)
+        Dictionary<int, StudioRamControlPhase> phases = new Dictionary<int, StudioRamControlPhase>();
+        Dictionary<string, StudioRamControlPhase> blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
+        foreach (StudioRamControlPhase? phase in allocation.ControlPhases)
             if (phase is null || !phases.TryAdd(phase.Phase, phase) || !blocks.TryAdd(phase.Block, phase)) return false;
-        if (!phases.TryGetValue(plan.HeaderPhase, out var header) || header.TrueTarget is null ||
-            header.FalseTarget is null || !phases.TryGetValue(plan.LatchPhase, out var latch) ||
+        if (!phases.TryGetValue(plan.HeaderPhase, out StudioRamControlPhase? header) || header.TrueTarget is null ||
+            header.FalseTarget is null || !phases.TryGetValue(plan.LatchPhase, out StudioRamControlPhase? latch) ||
             latch.TrueTarget != header.Block || latch.FalseTarget is not null) return false;
-        var offsets = new Dictionary<int, int> { [header.Phase] = 0 };
+        Dictionary<int, int> offsets = new Dictionary<int, int> { [header.Phase] = 0 };
         string? current = header.TrueTarget;
         while (current != latch.Block)
         {
-            if (current is null || !blocks.TryGetValue(current, out var phase) || phase.FalseTarget is not null ||
+            if (current is null || !blocks.TryGetValue(current, out StudioRamControlPhase? phase) || phase.FalseTarget is not null ||
                 !offsets.TryAdd(phase.Phase, offsets.Count)) return false;
             current = phase.TrueTarget;
         }
         if (!offsets.TryAdd(latch.Phase, offsets.Count) ||
             offsets.Count != certificate.InitiationInterval + (headerFusion ? 1 : 0) ||
-            !blocks.TryGetValue(header.FalseTarget, out var exit) || offsets.ContainsKey(exit.Phase)) return false;
+            !blocks.TryGetValue(header.FalseTarget, out StudioRamControlPhase? exit) || offsets.ContainsKey(exit.Phase)) return false;
 
         int Cycle(int offset) => headerFusion ? (offset + certificate.InitiationInterval - 1) % certificate.InitiationInterval : offset;
-        var banks = new HashSet<int>();
+        HashSet<int> banks = new HashSet<int>();
         foreach (string register in plan.Registers)
         {
             if (register is null) return false;
-            var parts = register.Split('_');
+            string[] parts = register.Split('_');
             if (parts.Length != 4 || parts[0] != "cw" || parts[1] != "mem" ||
                 !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int bank) ||
                 !int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
@@ -531,8 +531,8 @@ public static partial class CSharpHlsRamWritebackReader
             banks.Add(bank);
         }
         if (banks.Count > 4) return false;
-        var pending = new Dictionary<string, StudioRamWritebackAssignment>(StringComparer.Ordinal);
-        foreach (var a in certificate.Schedule.Assignments)
+        Dictionary<string, StudioRamWritebackAssignment> pending = new Dictionary<string, StudioRamWritebackAssignment>(StringComparer.Ordinal);
+        foreach (StudioRamWritebackAssignment? a in certificate.Schedule.Assignments)
             if (a is null || string.IsNullOrEmpty(a.OperationId) || !pending.TryAdd(a.OperationId, a)) return false;
         int ii = certificate.InitiationInterval;
         foreach (int bank in banks)
@@ -541,43 +541,43 @@ public static partial class CSharpHlsRamWritebackReader
             if (!Take("capture:" + b, ii - 1, "capture:" + b, 0) ||
                 !Take("commit:" + b, ii, "commit:" + b, 0)) return false;
         }
-        var groups = allocation.Units.GroupBy(u => (Opcode: u.Opcode ?? allocation.Opcode, u.Width, u.Signed));
-        var lanes = new Dictionary<string, (string Resource, int Lane)>(StringComparer.Ordinal);
-        foreach (var group in groups)
+        IEnumerable<IGrouping<(string? Opcode, int Width, bool Signed), StudioRamSharedUnit>> groups = allocation.Units.GroupBy(u => (Opcode: u.Opcode ?? allocation.Opcode, u.Width, u.Signed));
+        Dictionary<string, (string Resource, int Lane)> lanes = new Dictionary<string, (string Resource, int Lane)>(StringComparer.Ordinal);
+        foreach (IGrouping<(string? Opcode, int Width, bool Signed), StudioRamSharedUnit> group in groups)
         {
             if (string.IsNullOrEmpty(group.Key.Opcode)) return false;
             string resource = FormattableString.Invariant($"{group.Key.Opcode}/{group.Key.Width}/{(group.Key.Signed ? "s" : "u")}");
             int lane = 0;
-            foreach (var unit in group)
+            foreach (StudioRamSharedUnit? unit in group)
                 if (string.IsNullOrEmpty(unit.Id) || !lanes.TryAdd(unit.Id, (resource, lane++))) return false;
         }
         int issue = 0, periodic = 0;
-        var periodicIssues = requireCanonicalOrder ? new List<string>() : null;
-        foreach (var unit in allocation.Units)
-            foreach (var use in unit.Uses)
+        List<string>? periodicIssues = requireCanonicalOrder ? new List<string>() : null;
+        foreach (StudioRamSharedUnit unit in allocation.Units)
+            foreach (StudioRamUnitUse? use in unit.Uses)
             {
                 string id = FormattableString.Invariant($"fu:{issue++}");
                 if (use is null || use.IssueOffset != 0 || !phases.ContainsKey(use.Phase)) return false;
                 if (!offsets.TryGetValue(use.Phase, out int offset)) continue;
-                var lane = lanes[unit.Id];
+                (string Resource, int Lane) lane = lanes[unit.Id];
                 if (!Take(id, Cycle(offset), lane.Resource, lane.Lane)) return false;
                 periodicIssues?.Add(id);
                 periodic++;
             }
         if (periodic == 0 && allocation.Units.Count != 0) return false;
-        var occupied = new HashSet<(string Resource, int Lane, int Cycle)>();
-        var demand = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var a in certificate.Schedule.Assignments)
+        HashSet<(string Resource, int Lane, int Cycle)> occupied = new HashSet<(string Resource, int Lane, int Cycle)>();
+        Dictionary<string, int> demand = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (StudioRamWritebackAssignment a in certificate.Schedule.Assignments)
         {
             if (a.ResourceId is null || a.ResourceInstance is not int lane || a.StartCycle < 0 || a.StartCycle > ii ||
                 !occupied.Add((a.ResourceId, lane, a.StartCycle % ii))) return false;
             demand[a.ResourceId] = demand.GetValueOrDefault(a.ResourceId) + 1;
         }
         // Remaining entries must be bank images at the actual phase offset.
-        var reads = new HashSet<(int Bank, int Phase)>();
-        foreach (var read in pending.Values)
+        HashSet<(int Bank, int Phase)> reads = new HashSet<(int Bank, int Phase)>();
+        foreach (StudioRamWritebackAssignment read in pending.Values)
         {
-            var parts = read.OperationId.Split(':');
+            string[] parts = read.OperationId.Split(':');
             if (parts.Length != 3 || parts[0] != "read" ||
                 !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int bank) ||
                 bank < 0 || bank >= allocation.Banks.Count || bank > 3 ||
@@ -596,10 +596,10 @@ public static partial class CSharpHlsRamWritebackReader
             return false;
         if (periodicIssues is not null)
         {
-            var bankOperations = new List<string>();
+            List<string> bankOperations = new List<string>();
             for (int bank = 0; bank < allocation.Banks.Count; bank++)
             {
-                foreach (var (_, phase) in reads.Where(row => row.Bank == bank).OrderBy(row => offsets[row.Phase]))
+                foreach ((int _, int phase) in reads.Where(row => row.Bank == bank).OrderBy(row => offsets[row.Phase]))
                     bankOperations.Add(FormattableString.Invariant($"read:{bank}:{phase}"));
                 if (!banks.Contains(bank)) continue;
                 bankOperations.Add(FormattableString.Invariant($"capture:{bank}"));
@@ -609,10 +609,10 @@ public static partial class CSharpHlsRamWritebackReader
                 .SequenceEqual(bankOperations.Concat(periodicIssues), StringComparer.Ordinal)) return false;
         }
         int minimum = 1;
-        var capacities = allocation.Units.GroupBy(u => (Opcode: u.Opcode ?? allocation.Opcode, u.Width, u.Signed))
+        Dictionary<string, int> capacities = allocation.Units.GroupBy(u => (Opcode: u.Opcode ?? allocation.Opcode, u.Width, u.Signed))
             .ToDictionary(g => FormattableString.Invariant($"{g.Key.Opcode}/{g.Key.Width}/{(g.Key.Signed ? "s" : "u")}"),
                 g => g.Count(), StringComparer.Ordinal);
-        foreach (var (resource, count) in demand)
+        foreach ((string? resource, int count) in demand)
         {
             int capacity = capacities.GetValueOrDefault(resource, 1);
             minimum = Math.Max(minimum, (count + capacity - 1) / capacity);
@@ -621,7 +621,7 @@ public static partial class CSharpHlsRamWritebackReader
 
         bool Take(string id, int cycle, string resource, int lane)
         {
-            return pending.Remove(id, out var a) && a.StartCycle == cycle &&
+            return pending.Remove(id, out StudioRamWritebackAssignment? a) && a.StartCycle == cycle &&
                 a.ResourceId == resource && a.ResourceInstance == lane;
         }
     }
@@ -637,9 +637,9 @@ public static partial class CSharpHlsRamWritebackReader
         byte[] parentBytes = parentHwir.ToArray();
         if (Sha(parentBytes) != plan.ParentHwirSha256)
             return false;
-        var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
-        var parent = JsonNode.Parse(parentBytes, documentOptions: options)?.AsObject() ?? throw Invalid();
-        var lowered = JsonNode.Parse(loweredHwir, documentOptions: options)?.AsObject() ?? throw Invalid();
+        JsonDocumentOptions options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
+        JsonObject parent = JsonNode.Parse(parentBytes, documentOptions: options)?.AsObject() ?? throw Invalid();
+        JsonObject lowered = JsonNode.Parse(loweredHwir, documentOptions: options)?.AsObject() ?? throw Invalid();
         if (parent["modules"] is not JsonArray { Count: 1 } parentModules ||
             lowered["modules"] is not JsonArray { Count: 1 } loweredModules ||
             parentModules[0] is not JsonObject parentModule || loweredModules[0] is not JsonObject loweredModule ||
@@ -647,16 +647,16 @@ public static partial class CSharpHlsRamWritebackReader
             parentNodes.Count > 4096 || loweredNodes.Count > 4096)
             return false;
 
-        var targets = plan.Registers.ToHashSet(StringComparer.Ordinal);
+        HashSet<string> targets = plan.Registers.ToHashSet(StringComparer.Ordinal);
         string Read(string id) => targets.Contains(id) ? "cw_wb_visible_" + id : id;
         string latch = FormattableString.Invariant($"cw_pc_{plan.LatchPhase}");
         const string pending = "cw_wb_pending";
-        var expected = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
+        SortedDictionary<string, JsonObject> expected = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
         void Add(JsonObject node) => expected.Add(node["id"]!.GetValue<string>(), node);
-        foreach (var item in parentNodes)
+        foreach (JsonNode? item in parentNodes)
         {
             token.ThrowIfCancellationRequested();
-            var node = item?.DeepClone().AsObject() ?? throw Invalid();
+            JsonObject node = item?.DeepClone().AsObject() ?? throw Invalid();
             string id = node["id"]!.GetValue<string>();
             string kind = node["kind"]!.GetValue<string>();
             if (id == latch && kind == "register")
@@ -664,7 +664,7 @@ public static partial class CSharpHlsRamWritebackReader
             if (targets.Contains(id))
             {
                 if (kind != "register" || allocation is not null &&
-                    (parentLatchImages is null || !parentLatchImages.TryGetValue(id, out var image) ||
+                    (parentLatchImages is null || !parentLatchImages.TryGetValue(id, out string? image) ||
                      image != node["nextValue"]?.GetValue<string>())) return false;
                 string data = "cw_wb_data_" + id, capture = "cw_wb_capture_" + id, commit = "cw_wb_commit_" + id;
                 Add(Register(node, data, capture));
@@ -678,7 +678,7 @@ public static partial class CSharpHlsRamWritebackReader
                 switch (kind)
                 {
                     case "op":
-                        var operands = node["operands"]!.AsArray();
+                        JsonArray operands = node["operands"]!.AsArray();
                         for (int i = 0; i < operands.Count; i++)
                             operands[i] = Read(operands[i]!.GetValue<string>());
                         break;
@@ -712,7 +712,7 @@ public static partial class CSharpHlsRamWritebackReader
 
         static JsonObject Register(JsonObject source, string id, string next)
         {
-            var copy = source.DeepClone().AsObject();
+            JsonObject copy = source.DeepClone().AsObject();
             copy["id"] = id;
             copy["nextValue"] = next;
             return copy;
@@ -728,17 +728,17 @@ public static partial class CSharpHlsRamWritebackReader
     private static bool MatchesBirBoundLowering(byte[] hwir, StudioRamWritebackPlan plan,
         IReadOnlyDictionary<string, string>? parentLatchImages, CancellationToken token)
     {
-        using var document = JsonDocument.Parse(hwir, new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(hwir, new JsonDocumentOptions
             { MaxDepth = 32, AllowDuplicateProperties = false });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         if (Text(root, "schemaVersion") != "hwir/v0.1" ||
-            !root.TryGetProperty("modules", out var modules) ||
+            !root.TryGetProperty("modules", out JsonElement modules) ||
             modules.ValueKind != JsonValueKind.Array || modules.GetArrayLength() != 1 ||
             modules[0].ValueKind != JsonValueKind.Object ||
-            !modules[0].TryGetProperty("nodes", out var moduleNodes) || moduleNodes.ValueKind != JsonValueKind.Array)
+            !modules[0].TryGetProperty("nodes", out JsonElement moduleNodes) || moduleNodes.ValueKind != JsonValueKind.Array)
             return false;
-        var nodes = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        foreach (var node in moduleNodes.EnumerateArray())
+        Dictionary<string, JsonElement> nodes = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (JsonElement node in moduleNodes.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             if (Text(node, "id") is not { } id || !nodes.TryAdd(id, node)) return false;
@@ -746,13 +746,13 @@ public static partial class CSharpHlsRamWritebackReader
 
         const string pendingId = "cw_wb_pending";
         string latchId = FormattableString.Invariant($"cw_pc_{plan.LatchPhase}");
-        var pending = nodes.GetValueOrDefault(pendingId);
-        var latch = nodes.GetValueOrDefault(latchId);
-        var header = nodes.GetValueOrDefault(FormattableString.Invariant($"cw_pc_{plan.HeaderPhase}"));
+        JsonElement pending = nodes.GetValueOrDefault(pendingId);
+        JsonElement latch = nodes.GetValueOrDefault(latchId);
+        JsonElement header = nodes.GetValueOrDefault(FormattableString.Invariant($"cw_pc_{plan.HeaderPhase}"));
         if (!SameRegisterControl(pending, latch) || Text(pending, "nextValue") != latchId ||
             Text(latch, "clock") is not { Length: > 0 } || Text(latch, "enable") is not { Length: > 0 } ||
             Text(latch, "enablePolicy") != "ResetDominatesHold" ||
-            !latch.TryGetProperty("reset", out var latchReset) ||
+            !latch.TryGetProperty("reset", out JsonElement latchReset) ||
             Text(latchReset, "kind") != "Synchronous" || Text(latchReset, "polarity") != "ActiveHigh" ||
             Text(latchReset, "signal") is not { Length: > 0 } || Text(latchReset, "value") != "0" ||
             Text(header, "kind") != "register" || !SameTransactionControl(header) ||
@@ -765,11 +765,11 @@ public static partial class CSharpHlsRamWritebackReader
             string captureId = "cw_wb_capture_" + bankRegister;
             string visibleId = "cw_wb_visible_" + bankRegister;
             string commitId = "cw_wb_commit_" + bankRegister;
-            var bank = nodes.GetValueOrDefault(bankRegister);
-            var data = nodes.GetValueOrDefault(dataId);
-            var capture = nodes.GetValueOrDefault(captureId);
-            var visible = nodes.GetValueOrDefault(visibleId);
-            var commit = nodes.GetValueOrDefault(commitId);
+            JsonElement bank = nodes.GetValueOrDefault(bankRegister);
+            JsonElement data = nodes.GetValueOrDefault(dataId);
+            JsonElement capture = nodes.GetValueOrDefault(captureId);
+            JsonElement visible = nodes.GetValueOrDefault(visibleId);
+            JsonElement commit = nodes.GetValueOrDefault(commitId);
             if (!SameRegisterControl(bank, data) || !SameField(bank, data, "reset") ||
                 !SameTransactionControl(bank) ||
                 Text(data, "nextValue") != captureId || Text(bank, "nextValue") != commitId ||
@@ -786,16 +786,16 @@ public static partial class CSharpHlsRamWritebackReader
 
         bool SameTransactionControl(JsonElement register) =>
             SameField(register, latch, "clock") && SameField(register, latch, "enable") &&
-            SameField(register, latch, "enablePolicy") && register.TryGetProperty("reset", out var reset) &&
+            SameField(register, latch, "enablePolicy") && register.TryGetProperty("reset", out JsonElement reset) &&
             SameField(reset, latchReset, "signal") && SameField(reset, latchReset, "kind") &&
             SameField(reset, latchReset, "polarity");
 
         static string? Text(JsonElement node, string key) =>
-            node.ValueKind == JsonValueKind.Object && node.TryGetProperty(key, out var value) &&
+            node.ValueKind == JsonValueKind.Object && node.TryGetProperty(key, out JsonElement value) &&
             value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         static bool SameField(JsonElement first, JsonElement second, string key, string? otherKey = null) =>
             first.ValueKind == JsonValueKind.Object && second.ValueKind == JsonValueKind.Object &&
-            first.TryGetProperty(key, out var left) && second.TryGetProperty(otherKey ?? key, out var right) &&
+            first.TryGetProperty(key, out JsonElement left) && second.TryGetProperty(otherKey ?? key, out JsonElement right) &&
             JsonElement.DeepEquals(left, right);
         static bool SameRegisterControl(JsonElement first, JsonElement second) =>
             Text(first, "kind") == "register" && Text(second, "kind") == "register" &&

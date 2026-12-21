@@ -141,9 +141,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             UseState<(PhysicalRunSelection Selection, string Message)?>(null);
 
         PhysicalPane pane = (PhysicalPane)Math.Clamp(paneIndex, 0, panes.Length - 1);
-        var projectionKey = new PhysicalProjectionKey(Props.Session, Props.Revision, Props.Stale);
+        PhysicalProjectionKey projectionKey = new PhysicalProjectionKey(Props.Session, Props.Revision, Props.Stale);
         PhysicalWorkspaceData data = UseMemo(() => projectionKey.BuildSummary(), new object?[] { projectionKey });
-        var candidateInventory = UseMemo(() => projectionKey.BuildInventory(), new object?[] { projectionKey });
+        PhysicalWorkspaceProjection.CandidateInventory candidateInventory = UseMemo(() => projectionKey.BuildInventory(), new object?[] { projectionKey });
         StudioYosysNetlistPreview? yosysPreview =
             PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(Props.Session, Props.Stale);
         string ToolStatus(string id)
@@ -209,7 +209,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 
         void CopyRun(PhysicalRunSelection picked)
         {
-            var current = PhysicalObservationProjection.Build(
+            PhysicalObservationData current = PhysicalObservationProjection.Build(
                 Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
             PhysicalObservedRun? run = picked.Resolve(current, Props.Session, Props.Revision, Props.Stale);
             if (run is null) return;
@@ -245,7 +245,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             _routeMounted = true;
             return () => { _routeMounted = false; _routeExport.Invalidate(); };
         }, Array.Empty<object?>());
-        var routeScope = _routeExport.Resolve(Props.Session, Props.Revision, Props.Stale || fpga,
+        PhysicalRouteExportGate.Scope? routeScope = _routeExport.Resolve(Props.Session, Props.Revision, Props.Stale || fpga,
             experimentInput, experimentTop, Props.OpenRoadResult);
         bool RouteCurrent(OpenRoadWslPhysicalResult result) => _routeMounted &&
             _routeExport.IsCurrent(routeScope, Props.Session, Props.Revision, Props.Stale, Props.OpenRoadResult) &&
@@ -415,8 +415,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Props.Revision, Props.Stale, experimentInput, experimentTop, Props.YosysResult,
             Props.OpenRoadResult, Props.OpenStaResult, observed, runSelection);
         // These are operation-level states, not percentages or current-file telemetry.
-        var runningOperations = new List<string>();
-        var cancellationActions = new List<Action>();
+        List<string> runningOperations = new List<string>();
+        List<Action> cancellationActions = new List<Action>();
         void AddRunning(bool running, string name, Action? cancel)
         {
             if (!running) return;
@@ -495,7 +495,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             (L("PDN stripe segments"), Count(r.PdnStripeSegmentCount), placementScope));
         Element FpgaResources(NextpnrWslPhysicalResult r)
         {
-            var metrics = PhysicalExperimentSummary.NextpnrResources(r);
+            IReadOnlyList<PhysicalExperimentSummary.ResourceRow> metrics = PhysicalExperimentSummary.NextpnrResources(r);
             return VStack(4,
                 TextBlock("CW-INT-15: " + fpgaScope.PlaceRoute.Relation +
                     " · experimental observations only; no current target acceptance")
@@ -510,7 +510,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             if (r.AnalysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)
                 return Table((L("Mapped cell area"), r.CellAreaUnit is { Length: > 0 }
                     ? Number(r.CellArea, " " + r.CellAreaUnit) : null, L("Pre-placement estimate")));
-            var cells = PhysicalExperimentSummary.YosysCells(r);
+            IReadOnlyList<KeyValuePair<string, int>> cells = PhysicalExperimentSummary.YosysCells(r);
             return cells.Count == 0 ? TextBlock(L("No resource measurements available"))
                 : Table(cells.Select(m => (m.Key, (string?)m.Value.ToString(CultureInfo.InvariantCulture),
                     L("Cell count · not area"))).ToArray());

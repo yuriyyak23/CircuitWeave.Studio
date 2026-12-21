@@ -43,7 +43,7 @@ public sealed record Intel8080BridgeRuntimeLock(IReadOnlyDictionary<string, stri
         JsonElement files = data.GetProperty("files");
         if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() is < 1 or > MaximumFiles)
             throw new InvalidDataException("Invalid Bridge runtime file count.");
-        var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         foreach (JsonElement entry in files.EnumerateArray())
         {
@@ -67,7 +67,7 @@ public sealed record Intel8080BridgeRuntimeLock(IReadOnlyDictionary<string, stri
         }
         if (!pins.ContainsKey(Executable)) throw new InvalidDataException("Bridge entrypoint is missing.");
         // Reject unpinned files and directory links without traversing those links.
-        var pending = new Stack<string>(); pending.Push(root); int entries = 0;
+        Stack<string> pending = new Stack<string>(); pending.Push(root); int entries = 0;
         while (pending.TryPop(out string? directory))
             foreach (string path in Directory.EnumerateFileSystemEntries(directory))
             {

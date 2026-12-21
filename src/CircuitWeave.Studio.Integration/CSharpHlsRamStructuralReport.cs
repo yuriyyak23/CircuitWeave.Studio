@@ -89,7 +89,7 @@ public sealed record StudioRamStructuralCapabilities(string Schema, string Resul
     public static StudioRamStructuralCapabilities Read(ReadOnlyMemory<byte> bytes, string? expectedFormat = null)
     {
         if (expectedFormat == V3) throw new InvalidDataException("Use the full v3 capability reader.");
-        var value = StudioRamStructuralReport.Decode<StudioRamStructuralCapabilities>(bytes, 4096);
+        StudioRamStructuralCapabilities value = StudioRamStructuralReport.Decode<StudioRamStructuralCapabilities>(bytes, 4096);
         if (value.ResultFormat is not (V1 or V2) || value != ForFormat(expectedFormat ?? value.ResultFormat))
             throw new InvalidDataException("Unsupported RAM structural capabilities.");
         return value;
@@ -181,7 +181,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     {
         "CandidateOnly" => StudioRamDisposition.CandidateFound,
         "Infeasible" => StudioRamDisposition.LegacyNoCandidate,
-        _ when Enum.TryParse<StudioRamDisposition>(Status, false, out var value) &&
+        _ when Enum.TryParse<StudioRamDisposition>(Status, false, out StudioRamDisposition value) &&
             value is not (StudioRamDisposition.LegacyNoCandidate or StudioRamDisposition.DeclaredTimingExceeded or
                 StudioRamDisposition.AtomicWriteLanesExceeded) && value.ToString() == Status && Enum.IsDefined(value) => value,
         _ => throw new InvalidDataException("Unknown structural search disposition.")
@@ -190,7 +190,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     private StudioRamDisposition ExpectedDisposition()
     {
         if (!Variants.IsEmpty) return StudioRamDisposition.CandidateFound;
-        var codes = Infeasible.Select(x => x.Rejection()).Distinct().ToArray();
+        StudioRamRejection[] codes = Infeasible.Select(x => x.Rejection()).Distinct().ToArray();
         if (codes.Contains(StudioRamRejection.SearchExhausted)) return StudioRamDisposition.SearchExhausted;
         if (codes.Length > 1) return StudioRamDisposition.MixedRejections;
         return codes.Single() switch
@@ -220,7 +220,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         contract ??= StudioRamStructuralCapabilities.ForFormat(StudioRamStructuralCapabilities.V1);
         Require(contract.ResultFormat is StudioRamStructuralCapabilities.V1 or StudioRamStructuralCapabilities.V2 && contract.SupportFor(StudioCompilerService.StructuralSearch) == StudioCompilerServiceStatus.Supported);
         bool v2 = contract.ResultFormat == StudioRamStructuralCapabilities.V2;
-        var r = Decode<StudioRamStructuralReport>(bytes, contract.MaximumBytes, v2);
+        StudioRamStructuralReport r = Decode<StudioRamStructuralReport>(bytes, contract.MaximumBytes, v2);
         Require(r.Schema == contract.ResultSchema && r.EvidenceScope == "StructuralHwirAndDeclaredTiming" &&
             r.BudgetScope == "allHwirAddMulOperators" && r.Publication == "NotRun" && r.Verification == "NotRun" &&
             Pin(r.RequestSha256) && r.RequestSha256.Equals(request, StringComparison.OrdinalIgnoreCase) &&
@@ -236,9 +236,9 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
         Require(r.Objectives.SequenceEqual(expected) && r.Pareto.Direction == "Minimize" &&
             r.Pareto.Objectives.SequenceEqual(expected.Select(x => x.Name)));
         ValidateLayout(r.Loop, r.Banks, r.Fields);
-        var pending = r.RequestedSelections.ToHashSet(StringComparer.Ordinal);
-        var feasible = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
+        HashSet<string> pending = r.RequestedSelections.ToHashSet(StringComparer.Ordinal);
+        HashSet<string> feasible = new HashSet<string>(StringComparer.Ordinal);
+        foreach ((Variant? v, Row? row) in r.Variants.Zip(r.StructuralRows))
         {
             Require(v is not null && row is not null && row.MemoryReservations is null && pending.Remove(v.Selection) && row.Selection == v.Selection &&
                 feasible.Add(v.Selection) && ValidVariant(v, r.BirCheckpointSha256, r.BirSha256) && v.Metrics == row.Metrics &&
@@ -278,8 +278,8 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
             b.Accesses.All(a => a is not null && a.IsWrite == a.OutputVersion.HasValue)) &&
             fields.All(f => f is { Width: > 0 and <= 64, Ordinal: >= 0 }) &&
             loop.Phases.All(p => p is not null) && loop.Banks.All(b => b is not null));
-        var phases = loop.Phases;
-        var blocks = phases.Select(p => p.Block).ToHashSet(StringComparer.Ordinal);
+        ImmutableArray<StudioRamControlPhase> phases = loop.Phases;
+        HashSet<string> blocks = phases.Select(p => p.Block).ToHashSet(StringComparer.Ordinal);
         Require(phases.Length is >= 2 and <= 64 &&
             blocks.Count == phases.Length && !blocks.Any(string.IsNullOrWhiteSpace) &&
             blocks.Contains(loop.Entry) && blocks.Contains(loop.Header) &&
@@ -293,8 +293,8 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
             !fields.Where((f, index) => f.Ordinal != index || string.IsNullOrWhiteSpace(f.Target)).Any());
         for (int index = 0; index < banks.Length; index++)
         {
-            var bank = banks[index];
-            var witness = loop.Banks[index];
+            Bank bank = banks[index];
+            LoopBank witness = loop.Banks[index];
             Require(bank.Ordinal == index && bank.Elements is >= 2 and <= 16 &&
                 System.Numerics.BitOperations.IsPow2(bank.Elements) && !string.IsNullOrWhiteSpace(bank.Target) &&
                 bank.Target == witness.Target && bank.InitialVersion >= 0 &&
@@ -308,19 +308,19 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
 
     internal static void ValidateLoopTopology(LoopWitness loop)
     {
-        var phases = loop.Phases;
+        ImmutableArray<StudioRamControlPhase> phases = loop.Phases;
         Require(!phases.IsDefaultOrEmpty && phases.Length <= 64 && !loop.Banks.IsDefaultOrEmpty &&
             loop.Banks.Length <= 4 && loop.Banks.All(b => b is not null) &&
             phases.All(p => p is not null && !string.IsNullOrEmpty(p.Block)));
-        var ranks = phases.ToDictionary(p => p.Block, p => p.Phase, StringComparer.Ordinal);
+        Dictionary<string, int> ranks = phases.ToDictionary(p => p.Block, p => p.Phase, StringComparer.Ordinal);
         Require(phases.Select(p => p.Phase).SequenceEqual(Enumerable.Range(1, phases.Length)) &&
             (loop.NestedLoops.IsDefault || !loop.NestedLoops.IsEmpty && loop.NestedLoops.Length < phases.Length));
-        var all = new[] { loop }.Concat(loop.NestedLoops.IsDefault ? [] : loop.NestedLoops).ToArray();
-        var headers = new HashSet<string>(StringComparer.Ordinal);
+        LoopWitness[] all = new[] { loop }.Concat(loop.NestedLoops.IsDefault ? [] : loop.NestedLoops).ToArray();
+        HashSet<string> headers = new HashSet<string>(StringComparer.Ordinal);
         long segments = 1;
         int previous = 0;
         int capacity = Math.Max(0, 65535 / phases.Length - 1);
-        foreach (var item in all)
+        foreach (LoopWitness? item in all)
         {
             Require(item is not null && ranks.TryGetValue(item.Header, out int head) && head > previous &&
                 item.Entry == loop.Entry && item.BirSha256 == loop.BirSha256 &&
@@ -338,8 +338,8 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                 pre < head && item.Entry == phases[0].Block);
             bool entered = false;
             string? first = null;
-            foreach (var phase in phases)
-            foreach (var next in new[] { phase.TrueTarget, phase.FalseTarget })
+            foreach (StudioRamControlPhase phase in phases)
+            foreach (string? next in new[] { phase.TrueTarget, phase.FalseTarget })
             {
                 if (next is null) continue;
                 Require(ranks.TryGetValue(next, out int rank));
@@ -355,15 +355,15 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                 }
             }
             Require(entered && first == item.Latch && phases[head - 1] is { TrueTarget: not null, FalseTarget: not null });
-            var latches = phases.Where(p => p.Block != item.Preheader &&
+            StudioRamControlPhase[] latches = phases.Where(p => p.Block != item.Preheader &&
                 (p.TrueTarget == item.Header || p.FalseTarget == item.Header)).ToArray();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var pending = new Stack<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            Stack<string> pending = new Stack<string>();
             pending.Push(item.Entry);
-            while (pending.TryPop(out var block))
+            while (pending.TryPop(out string? block))
             {
                 if (!seen.Add(block)) continue;
-                var phase = phases[ranks[block] - 1];
+                StudioRamControlPhase phase = phases[ranks[block] - 1];
                 if (block != item.Header && phase.TrueTarget is { } yes) pending.Push(yes);
                 if (phase.FalseTarget is { } no) pending.Push(no);
             }
@@ -391,7 +391,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     }
     internal static void ValidateReservations(Row row, StudioRamStagedPolicy? policy)
     {
-        var lanes = row.ChannelPools.SelectMany(pool => pool.ChannelIds).ToArray();
+        string[] lanes = row.ChannelPools.SelectMany(pool => pool.ChannelIds).ToArray();
         Require(row.ChannelPools.Select(p => (p.Opcode, p.Width, p.Signed)).Distinct().Count() == row.ChannelPools.Length &&
             (policy is not null ? row.ChannelPools.Select(p => p.Opcode).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(policy.Registered switch
@@ -408,7 +408,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
                 "mul3" => lanes.Length > 0 && row.ChannelPools.All(p => p.Opcode == "mul"),
                 _ => row.ChannelPools.Select(p => p.Opcode).ToHashSet(StringComparer.Ordinal).SetEquals(["add", "mul"])
             }));
-        var expectedTiming = policy is not null ? new StudioRamUnitTiming(2, 2, 3) : row.Selection == "mul3" ? new StudioRamUnitTiming(3, 3, 4) : new StudioRamUnitTiming(0, 1, 1);
+        StudioRamUnitTiming expectedTiming = policy is not null ? new StudioRamUnitTiming(2, 2, 3) : row.Selection == "mul3" ? new StudioRamUnitTiming(3, 3, 4) : new StudioRamUnitTiming(0, 1, 1);
         Require(lanes.Length == row.UnitReservations.Length && lanes.Length == row.Metrics.SharedUnits &&
             lanes.Distinct(StringComparer.Ordinal).Count() == lanes.Length &&
             lanes.ToHashSet(StringComparer.Ordinal).SetEquals(row.UnitReservations.Select(u => u.UnitId)) &&
@@ -443,7 +443,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
     {
         Require(budget is { Add: >= 0, Mul: >= 0 } && (search is null) != (channels is null));
         search?.Validate(budget);
-        var r = Decode<BudgetResult>(bytes, 8388608);
+        BudgetResult r = Decode<BudgetResult>(bytes, 8388608);
         Require(r.Schema == "circuitweave.ram-budget-exploration/v1" && r.Publication == "NotRun" &&
             r.Verification == "NotRun" && r.RequestedBudget == budget && r.CapacitySearch == search &&
             Pin(r.RequestSha256) && r.RequestSha256.Equals(request, StringComparison.OrdinalIgnoreCase) &&
@@ -464,7 +464,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
             pending = search!.Selections().ToHashSet(StringComparer.Ordinal);
         }
         Require(pending.Count == r.Variants.Length + r.Infeasible.Length);
-        foreach (var (variant, usage) in r.Variants.Zip(r.Achieved))
+        foreach ((Variant? variant, Usage? usage) in r.Variants.Zip(r.Achieved))
             Require(variant is not null && usage is not null && pending.Remove(variant.Selection) &&
                 usage.Selection == variant.Selection && ValidVariant(variant, r.BirCheckpointSha256, r.BirSha256) &&
                 usage.Operators is { Add: >= 0, Mul: >= 0 } && r.RequestedBudget.Allows(usage.Operators));
@@ -475,7 +475,7 @@ public sealed record StudioRamStructuralReport(string Schema, string Status, str
 
     private static void ValidateRefusals(ImmutableArray<Refusal> refusals, HashSet<string> pending, StudioRamBudget? budget, bool v2 = false)
     {
-        foreach (var refusal in refusals)
+        foreach (Refusal? refusal in refusals)
             Require(refusal is not null && pending.Remove(refusal.Selection) && !string.IsNullOrWhiteSpace(refusal.Reason) &&
                 (refusal.Required is null ? (refusal.ReasonCode == "channelUnavailable" || v2 && refusal.ReasonCode == "searchExhausted") && !refusal.IsLowerBound && refusal.Available is null :
                  budget is not null && refusal.Available == budget && !budget.Allows(refusal.Required) &&

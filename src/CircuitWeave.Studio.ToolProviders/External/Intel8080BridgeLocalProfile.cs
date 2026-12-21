@@ -26,7 +26,7 @@ public sealed record Intel8080BridgeLocalProfile(string RuntimeDirectory, string
         if (Path.GetFileName(lockName) != lockName || lockName is "." or "..") throw new InvalidDataException("Runtime lock must be next to the profile.");
         JsonElement native = root.GetProperty("nativeFileSha256");
         if (native.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid native pins.");
-        var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> pins = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (JsonProperty p in native.EnumerateObject())
             if (!pins.TryAdd(p.Name, p.Value.GetString() ?? "")) throw new InvalidDataException("Duplicate native pin.");
         return new(SafeToolPaths.RequireCanonicalAbsolute(Field("runtimeDirectory")), Path.Combine(Path.GetDirectoryName(full)!, lockName),

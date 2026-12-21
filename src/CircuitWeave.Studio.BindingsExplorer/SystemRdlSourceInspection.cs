@@ -17,13 +17,13 @@ public sealed class SystemRdlSourceInspection
             throw new ArgumentException("Select a local .rdl file.", nameof(path));
         if (!Path.GetExtension(path).Equals(".rdl", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Select a local .rdl file.");
-        var bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(path, token);
-        var text = Utf8.GetString(bytes);
+        byte[] bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(path, token);
+        string text = Utf8.GetString(bytes);
         if (IpBindingExampleInspection.UnsafeDisplayText(text))
             throw new InvalidDataException("Unsupported control or bidirectional formatting character in SystemRDL text.");
-        var length = Math.Min(text.Length, PreviewLimit);
+        int length = Math.Min(text.Length, PreviewLimit);
         if (length < text.Length && length > 0 && char.IsHighSurrogate(text[length - 1])) length--;
-        var result = new SystemRdlSourceObservation(path, Convert.ToHexString(SHA256.HashData(bytes)),
+        SystemRdlSourceObservation result = new SystemRdlSourceObservation(path, Convert.ToHexString(SHA256.HashData(bytes)),
             text[..length], length < text.Length);
         await RequireCurrentAsync(result, token);
         return result;
@@ -33,7 +33,7 @@ public sealed class SystemRdlSourceInspection
     {
         ArgumentNullException.ThrowIfNull(observation);
         byte[] expectedDigest = ParseObservationDigest(observation.Sha256);
-        var bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(observation.Path, token);
+        byte[] bytes = await IpBindingExampleInspection.ReadLocalBytesAsync(observation.Path, token);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), expectedDigest))
             throw new InvalidDataException("STALE: SystemRDL source changed.");
     }

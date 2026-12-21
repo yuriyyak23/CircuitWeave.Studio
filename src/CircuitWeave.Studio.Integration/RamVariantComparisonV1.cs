@@ -42,12 +42,12 @@ public static class StudioRamVariantComparisonReaderV1
         if (verifiedPrefix.Count > report.Variants.Length)
             throw new InvalidDataException("RAM prefix exceeds the approved inventory.");
 
-        var rows = ImmutableArray.CreateBuilder<StudioRamVariantRowV1>(verifiedPrefix.Count);
+        ImmutableArray<StudioRamVariantRowV1>.Builder rows = ImmutableArray.CreateBuilder<StudioRamVariantRowV1>(verifiedPrefix.Count);
         for (int i = 0; i < verifiedPrefix.Count; i++)
         {
             rows.Add(ProjectPinnedRow(report, i, verifiedPrefix[i], constraints));
         }
-        var comparison = new StudioRamVariantComparisonV1(Schema,
+        StudioRamVariantComparisonV1 comparison = new StudioRamVariantComparisonV1(Schema,
             verifiedPrefix.Count == report.Variants.Length ? "CandidateOnly" : "Partial",
             report.RequestSha256, report.SnapshotSha256, report.BirSha256, rows.MoveToImmutable(), "EvidenceUnavailable");
         return Read(comparison, report.RequestSha256, report.SnapshotSha256, report.BirSha256, constraints, capabilities);
@@ -79,7 +79,7 @@ public static class StudioRamVariantComparisonReaderV1
             ordinal = i;
         }
         if (ordinal < 0) throw new InvalidDataException("RAM selection is absent.");
-        var comparison = new StudioRamVariantComparisonV1(Schema, "CandidateOnly", report.RequestSha256,
+        StudioRamVariantComparisonV1 comparison = new StudioRamVariantComparisonV1(Schema, "CandidateOnly", report.RequestSha256,
             report.SnapshotSha256, report.BirSha256, [ProjectPinnedRow(report, ordinal, expected, constraints)],
             "EvidenceUnavailable");
         return Read(comparison, report.RequestSha256, report.SnapshotSha256, report.BirSha256,
@@ -107,7 +107,7 @@ public static class StudioRamVariantComparisonReaderV1
                 break;
             case StudioRamPortLineage.Format:
             {
-                var lineage = StudioRamPortLineage.Read(bytes, request, snapshot, physical.BirCheckpointSha256,
+                    StudioRamPortLineage lineage = StudioRamPortLineage.Read(bytes, request, snapshot, physical.BirCheckpointSha256,
                     approvedIntent, 0);
                 report = lineage.Report;
                 portMapping = lineage.Mappings.SingleOrDefault(mapping => mapping.SelectionId == physical.Selection)
@@ -116,7 +116,7 @@ public static class StudioRamVariantComparisonReaderV1
             }
             case StudioRamStructuralV5.Format:
             {
-                var identityReport = StudioRamStructuralV5.Read(bytes, request, snapshot,
+                    StudioRamStructuralV5 identityReport = StudioRamStructuralV5.Read(bytes, request, snapshot,
                     physical.BirCheckpointSha256, approvedIntent, 0);
                 report = identityReport.Lineage.Report;
                 portMapping = identityReport.Lineage.Mappings.SingleOrDefault(mapping =>
@@ -129,7 +129,7 @@ public static class StudioRamVariantComparisonReaderV1
             case StudioRamFoldedSearchV1.Format:
             case StudioRamFoldedSearchV1.FormatV2:
             {
-                var folded = StudioRamFoldedSearchV1.Read(bytes, request, snapshot,
+                    StudioRamFoldedSearchV1 folded = StudioRamFoldedSearchV1.Read(bytes, request, snapshot,
                     physical.BirCheckpointSha256, approvedIntent, 0, format == StudioRamFoldedSearchV1.FormatV2);
                 if (folded.IsPartial) throw new InvalidDataException("A partial folded search cannot identify a retained selection.");
                 report = folded.Baseline.Lineage.Report;
@@ -147,7 +147,7 @@ public static class StudioRamVariantComparisonReaderV1
         MatchHash(report.SnapshotSha256, snapshot, "snapshot");
         MatchHash(report.BirCheckpointSha256, physical.BirCheckpointSha256, "BIR checkpoint");
         MatchHash(report.BirSha256, physical.BirSha256, "BIR");
-        var comparison = ProjectPinnedSelection(report, approvedIntent, physical, 259);
+        StudioRamVariantComparisonV1 comparison = ProjectPinnedSelection(report, approvedIntent, physical, 259);
         return ReadPinnedSelection(comparison, request, snapshot, physical.BirSha256,
             approvedIntent.IntentSha256());
     }
@@ -173,8 +173,8 @@ public static class StudioRamVariantComparisonReaderV1
     private static StudioRamVariantRowV1 ProjectPinnedRow(StudioRamStructuralReportV3 report, int ordinal,
         StudioRamPhysicalPins expected, string constraints)
     {
-        var variant = report.Variants[ordinal];
-        var row = report.StructuralRows[ordinal];
+        StudioRamStructuralReport.Variant? variant = report.Variants[ordinal];
+        StudioRamStructuralReport.Row? row = report.StructuralRows[ordinal];
         if (expected is null || variant is null || row is null || variant.Selection != expected.Selection ||
             row.Selection != expected.Selection || row.Metrics != variant.Metrics)
             throw new InvalidDataException("RAM comparison pins differ from the ordered producer inventory.");
@@ -185,7 +185,7 @@ public static class StudioRamVariantComparisonReaderV1
         MatchHash(variant.ArchitectureCheckpointSha256, expected.ArchitectureCheckpointSha256, "selected architecture");
         MatchHash(variant.HwirCheckpointSha256, expected.HwirCheckpointSha256, "selected HWIR checkpoint");
         MatchHash(variant.HwirSha256, expected.HwirSha256, "selected HWIR");
-        var metrics = ProjectMetrics(row, report.Objectives);
+        ImmutableArray<StudioRamVariantMetricV1> metrics = ProjectMetrics(row, report.Objectives);
         return new(variant.Selection, variant.ArchitectureCheckpointSha256,
             variant.HwirCheckpointSha256, constraints, metrics, null) { HwirSha256 = variant.HwirSha256,
                 RtlSha256 = variant.RtlSha256 };
@@ -215,7 +215,7 @@ public static class StudioRamVariantComparisonReaderV1
     public static StudioRamVariantRowV1 ReadPinnedSelection(StudioRamVariantComparisonV1 value,
         string requestSha256, string snapshotSha256, string birSha256, string constraintsSha256)
     {
-        var comparison = Read(value, requestSha256, snapshotSha256, birSha256, constraintsSha256, 1);
+        StudioRamVariantComparisonV1 comparison = Read(value, requestSha256, snapshotSha256, birSha256, constraintsSha256, 1);
         return comparison.Status == "CandidateOnly" && comparison.Rows is [var row]
             ? row : throw new InvalidDataException("Saved RAM comparison must identify exactly one candidate.");
     }
@@ -233,7 +233,7 @@ public static class StudioRamVariantComparisonReaderV1
             value.TargetMeasurements != "EvidenceUnavailable")
             throw new InvalidDataException("Invalid RAM variant comparison envelope.");
 
-        var selections = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> selections = new HashSet<string>(StringComparer.Ordinal);
         foreach (StudioRamVariantRowV1 row in value.Rows)
         {
             if (row is null || row.Selection is not { Length: > 0 and <= 256 } ||

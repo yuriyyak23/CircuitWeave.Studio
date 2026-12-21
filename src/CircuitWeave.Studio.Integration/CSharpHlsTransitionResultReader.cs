@@ -127,7 +127,7 @@ public static partial class CSharpHlsTransitionResultReader
             string studioSnapshot = Hash(root, "studioSnapshot");
             string hwir = Hash(root, "hwirSha256");
             string provenancePin = validated?.Provenance ?? Hash(root, "provenanceSha256");
-            var publication = Text(root, "publicationStatus", 32) switch
+            StudioCSharpHlsTransitionPublicationStatus publication = Text(root, "publicationStatus", 32) switch
             {
                 "Blocked" => StudioCSharpHlsTransitionPublicationStatus.Blocked,
                 "CandidateOnly" => StudioCSharpHlsTransitionPublicationStatus.CandidateOnly,
@@ -137,11 +137,11 @@ public static partial class CSharpHlsTransitionResultReader
             string? rtl = validated is null ? NullableHash(root, "rtlSha256") : validated.Value.Rtl;
             if (emitted != (rtl is not null) || emitted != expected.ManagedRtlRequested)
                 throw new InvalidDataException("Transition managed RTL report contradicts the request or pin.");
-            var rtlReport = emitted ? StudioCSharpHlsTransitionRtlReport.ManagedCandidateReported
+            StudioCSharpHlsTransitionRtlReport rtlReport = emitted ? StudioCSharpHlsTransitionRtlReport.ManagedCandidateReported
                 : StudioCSharpHlsTransitionRtlReport.NotRun;
 
             string? validator = null;
-            var evidence = StudioCSharpHlsTransitionEvidenceStatus.StdoutOnly;
+            StudioCSharpHlsTransitionEvidenceStatus evidence = StudioCSharpHlsTransitionEvidenceStatus.StdoutOnly;
             if (!provenance.IsEmpty)
             {
                 byte[] evidenceBytes = Freeze(provenance, MaximumProvenanceBytes);
@@ -221,7 +221,7 @@ public static partial class CSharpHlsTransitionResultReader
                     {
                         byte[] companion = Freeze(expected.PackedCompanion.Span, 65536);
                         Match(Sha(companion), expected.CompanionSha256, "packed companion bytes");
-                        using var companionDocument = Parse(companion);
+                        using JsonDocument companionDocument = Parse(companion);
                         if (!JsonElement.DeepEquals(descriptor, companionDocument.RootElement))
                             throw new InvalidDataException("Packed provenance descriptor differs from the approved companion.");
                     }
@@ -275,8 +275,8 @@ public static partial class CSharpHlsTransitionResultReader
         _ = Hash(root,"manifestSha256");
         foreach (string key in new[]{"scheduleSha256","constraintsSha256","producerReceipt","publicationEvidence","atomicReceipt","scheduledArchitecture"})
             if (root.GetProperty(key).ValueKind != JsonValueKind.Null) throw new InvalidDataException("Unexpected clocked extension.");
-        var pins = new Dictionary<string,string>(StringComparer.Ordinal);
-        foreach (var row in root.GetProperty("artifacts").EnumerateArray())
+        Dictionary<string, string> pins = new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (JsonElement row in root.GetProperty("artifacts").EnumerateArray())
             if (!pins.TryAdd(Text(row,"id",256),Hash(row,"sha256"))) throw new InvalidDataException("Duplicate artifact.");
         Match(pins["transition-design"],Hash(root,"hwirSha256"),"design");
         if (expected.Profile is StudioCSharpHlsTransitionProfile.Ram or StudioCSharpHlsTransitionProfile.TransactionFsm)
@@ -296,18 +296,18 @@ public static partial class CSharpHlsTransitionResultReader
             "producerReceipt", "publicationEvidence", "atomicReceipt", "roots", "stages", "artifacts"],
             "constraintsSha256", "scheduledArchitecture", "transactionCompletion", "transactionTiming");
         Match(Text(root, "schema", 96), "circuitweave.csharp-hls-compilation-result/v1", "schema");
-        var profile = Text(root, "profileId", 96);
+        string profile = Text(root, "profileId", 96);
         if (profile is not ("hwp-scalar-v1" or ClockedProfile or PackedProfile or RamProfile or
             TransactionFsmProfile or "hwp-clocked-fixed-pipeline-v1"))
             throw new InvalidDataException("Unknown compilation profile.");
         if (profile != TransactionFsmProfile && (root.TryGetProperty("transactionTiming", out _) ||
-            root.TryGetProperty("transactionCompletion", out var completion) && completion.ValueKind != JsonValueKind.Null))
+            root.TryGetProperty("transactionCompletion", out JsonElement completion) && completion.ValueKind != JsonValueKind.Null))
             throw new InvalidDataException("Transaction timing belongs to a different profile.");
-        var roots = root.GetProperty("roots");
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        JsonElement roots = root.GetProperty("roots");
+        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
         bool emitted = false, refused = false;
         if (roots.GetArrayLength() is < 1 or > 60) throw new InvalidDataException("Invalid compilation root count.");
-        foreach (var row in roots.EnumerateArray())
+        foreach (JsonElement row in roots.EnumerateArray())
         {
             Fields(row, ["rootId", "status", "code", "symbolIdentitySha256", "designArtifactId",
                 "designArtifactSha256", "rtlStatus", "rtlArtifactId", "rtlArtifactSha256"]);
@@ -322,12 +322,12 @@ public static partial class CSharpHlsTransitionResultReader
             throw new InvalidDataException("Unknown compilation default root.");
         ValidateStageRows(root, profile, emitted ? "Completed" : refused ? "Refused" : "NotRun");
         string? previous = null;
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in root.GetProperty("artifacts").EnumerateArray())
+        HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement row in root.GetProperty("artifacts").EnumerateArray())
         {
             Fields(row, ["id", "kind", "relativePath", "byteLength", "sha256"]);
-            var id = Text(row, "id", 256);
-            var path = Text(row, "relativePath", 4096);
+            string id = Text(row, "id", 256);
+            string path = Text(row, "relativePath", 4096);
             if (string.CompareOrdinal(previous, id) >= 0 || !paths.Add(path) ||
                 path.Contains(':') || path.Contains('\\') || path.Split('/').Any(s => s is "" or "." or "..") ||
                 row.GetProperty("byteLength").GetInt64() < 0)
@@ -343,14 +343,14 @@ public static partial class CSharpHlsTransitionResultReader
     {
         string[] names = ["BindingAuthorization", "SymbolResolution", "SourceAdmission",
             "HardwareIrValidation", "RtlEmission", "IndependentVerification", "EvidencePromotion"];
-        var stages = root.GetProperty("stages");
+        JsonElement stages = root.GetProperty("stages");
         if (stages.GetArrayLength() != names.Length) throw new InvalidDataException("Invalid compilation stage count.");
         for (int i = 0; i < names.Length; i++)
         {
-            var stage = stages[i];
+            JsonElement stage = stages[i];
             Fields(stage, ["stage", "status", "message"]);
             Match(Text(stage, "stage", 64), names[i], "stage order");
-            var status = Text(stage, "status", 32);
+            string status = Text(stage, "status", 32);
             bool valid = names[i] switch
             {
                 "IndependentVerification" or "EvidencePromotion" => status == "NotRun",
@@ -393,18 +393,18 @@ public static partial class CSharpHlsTransitionResultReader
     {
         byte[] bytes = Freeze(expected.RetainedSchedule.Span, 1024 * 1024);
         Match(Sha(bytes), expected.ScheduleSha256, "retained schedule bytes");
-        using var document = Parse(bytes);
-        var root = document.RootElement;
+        using JsonDocument document = Parse(bytes);
+        JsonElement root = document.RootElement;
         Fields(root, ["schema", "requestSha256", "moduleName", "clockPort", "resetPort", "enablePort",
             "outputResetBits", "periodPicoseconds", "timing", "resources", "certificate"], "additionalResults", "dedicatedForwarding");
-        if (root.TryGetProperty("dedicatedForwarding", out var allocation)) _ = allocation.GetBoolean();
-        if (root.TryGetProperty("additionalResults", out var extra))
+        if (root.TryGetProperty("dedicatedForwarding", out JsonElement allocation)) _ = allocation.GetBoolean();
+        if (root.TryGetProperty("additionalResults", out JsonElement extra))
         {
             if (extra.GetArrayLength() is < 1 or > 15)
                 throw new InvalidDataException("Invalid scheduled result count.");
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            var ports = new HashSet<string>(StringComparer.Ordinal) { "out_valid" };
-            foreach (var row in extra.EnumerateArray())
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> ports = new HashSet<string>(StringComparer.Ordinal) { "out_valid" };
+            foreach (JsonElement row in extra.EnumerateArray())
             {
                 Fields(row, ["rootId", "outputPort", "resetBits"]);
                 string port = Text(row, "outputPort", 128);
@@ -415,17 +415,17 @@ public static partial class CSharpHlsTransitionResultReader
         }
         Match(Text(root, "schema", 96), "circuitweave.retained-schedule/v1", "schedule schema");
         Match(Hash(root, "requestSha256"), expected.RequestSha256, "scheduled request");
-        var certificate = root.GetProperty("certificate");
+        JsonElement certificate = root.GetProperty("certificate");
         Fields(certificate, ["problemDigest", "assignments"]);
         _ = Hash(certificate, "problemDigest");
-        var assignments = certificate.GetProperty("assignments");
+        JsonElement assignments = certificate.GetProperty("assignments");
         if (root.GetProperty("periodPicoseconds").GetInt64() <= 0 ||
             root.GetProperty("timing").GetArrayLength() is < 1 or > 128 ||
             root.GetProperty("resources").GetArrayLength() is < 1 or > 32 ||
             assignments.GetArrayLength() is < 1 or > 128)
             throw new InvalidDataException("Invalid fixed schedule bounds.");
-        var timingBySignature = new Dictionary<string, int>(StringComparer.Ordinal);
-        var latencyByResource = new Dictionary<string, (int Min, int Max)>(StringComparer.Ordinal);
+        Dictionary<string, int> timingBySignature = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, (int Min, int Max)> latencyByResource = new Dictionary<string, (int Min, int Max)>(StringComparer.Ordinal);
         foreach (JsonElement timing in root.GetProperty("timing").EnumerateArray())
         {
             Fields(timing, ["signature", "resultLatencyCycles", "combinationalDelayPicoseconds",
@@ -439,12 +439,12 @@ public static partial class CSharpHlsTransitionResultReader
                 !timingBySignature.TryAdd(signature, resultLatency))
                 throw new InvalidDataException("Invalid or duplicate schedule timing binding.");
             if (timing.GetProperty("requiredResourceId").GetString() is { } resource)
-                latencyByResource[resource] = latencyByResource.TryGetValue(resource, out var range)
+                latencyByResource[resource] = latencyByResource.TryGetValue(resource, out (int Min, int Max) range)
                     ? (Math.Min(range.Min, resultLatency), Math.Max(range.Max, resultLatency))
                     : (resultLatency, resultLatency);
         }
         int earliestCommit = 0, latestCommit = 0;
-        var starts = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> starts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (JsonElement assignment in assignments.EnumerateArray())
         {
             int start = assignment.GetProperty("startCycle").GetInt32();
@@ -456,7 +456,7 @@ public static partial class CSharpHlsTransitionResultReader
             if (publishedTiming is not null)
             {
                 if (assignment.GetProperty("resourceId").GetString() is not { } resource ||
-                    !latencyByResource.TryGetValue(resource, out var range))
+                    !latencyByResource.TryGetValue(resource, out (int Min, int Max) range))
                     throw new InvalidDataException("Scheduled assignment has no retained resource timing.");
                 earliestCommit = Math.Max(earliestCommit, start + range.Min);
                 latestCommit = Math.Max(latestCommit, start + range.Max);
@@ -519,8 +519,8 @@ public static partial class CSharpHlsTransitionResultReader
         if (hasControls && (controls.ValueKind != JsonValueKind.Object ||
             controls.EnumerateObject().Count() != fields.GetArrayLength()))
             throw new InvalidDataException("Invalid packed register controls.");
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        var ports = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> ports = new HashSet<string>(StringComparer.Ordinal);
         void ReservePort(string port)
         {
             if (!PortName(port) || !ports.Add(port))
@@ -530,10 +530,10 @@ public static partial class CSharpHlsTransitionResultReader
         ReservePort(Text(descriptor, "resetPort", 128));
         string sharedEnable = Text(descriptor, "enablePort", 128);
         ReservePort(sharedEnable);
-        var enables = new HashSet<string>(StringComparer.Ordinal) { sharedEnable };
+        HashSet<string> enables = new HashSet<string>(StringComparer.Ordinal) { sharedEnable };
         if (descriptor.TryGetProperty("returnPort", out _))
             ReservePort(Text(descriptor, "returnPort", 128));
-        var occupied = new bool[width];
+        bool[] occupied = new bool[width];
         foreach (JsonElement field in fields.EnumerateArray())
         {
             Fields(field, ["fieldName", "leastSignificantBit", "width"]);
@@ -599,7 +599,7 @@ public static partial class CSharpHlsTransitionResultReader
         int maximum = value.GetProperty("maximumCompletionEnabledEdges").GetInt32();
         if (minimum is < 1 || maximum is < 2 or > 65536 || minimum > maximum)
             throw new InvalidDataException("Transaction completion bounds are outside the supported range.");
-        var contract = new StudioCSharpHlsTransactionCompletionV1(
+        StudioCSharpHlsTransactionCompletionV1 contract = new StudioCSharpHlsTransactionCompletionV1(
             Text(value, "schema", 96), Text(value, "kind", 32), minimum, maximum,
             Text(value, "clockDomain", 128), Text(value, "startPolicy", 64),
             Text(value, "completionSignal", 128), Text(value, "enableSignal", 128),
@@ -669,7 +669,7 @@ public static partial class CSharpHlsTransitionResultReader
         string? fifthOptional = null, string? sixthOptional = null, string? seventhOptional = null)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected transition object.");
-        var missing = new HashSet<string>(fields, StringComparer.Ordinal);
+        HashSet<string> missing = new HashSet<string>(fields, StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
             if (!missing.Remove(property.Name) && property.Name != optionalField && property.Name != secondOptional &&
                 property.Name != thirdOptional && property.Name != fourthOptional && property.Name != fifthOptional &&

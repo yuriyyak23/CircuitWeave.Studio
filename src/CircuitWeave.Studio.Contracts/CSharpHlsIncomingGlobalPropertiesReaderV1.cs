@@ -26,8 +26,8 @@ public static class CSharpHlsIncomingGlobalPropertiesReaderV1
             !envelope.TryGetProperty("snapshot", out JsonElement snapshot) ||
             snapshot.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Missing project snapshot.");
-        var edges = new List<CSharpHlsIncomingProjectEdgeV1>();
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        List<CSharpHlsIncomingProjectEdgeV1> edges = new List<CSharpHlsIncomingProjectEdgeV1>();
+        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
         Visit(snapshot, null, 0, edges, ids);
         if (edges.Count == 0 || requireNonemptyEdge && !edges.Any(e => e.Properties.Count != 0))
             throw new InvalidDataException("Versioned incoming project graph has no required edge.");
@@ -64,8 +64,8 @@ public static class CSharpHlsIncomingGlobalPropertiesReaderV1
             if (!node.TryGetProperty(Field, out JsonElement properties) ||
                 properties.ValueKind != JsonValueKind.Array || properties.GetArrayLength() > MaximumProperties)
                 throw new InvalidDataException("Every versioned child requires a bounded non-null incoming property array.");
-            var rows = new List<CSharpHlsIncomingGlobalPropertyV1>();
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<CSharpHlsIncomingGlobalPropertyV1> rows = new List<CSharpHlsIncomingGlobalPropertyV1>();
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string? previous = null;
             foreach (JsonElement property in properties.EnumerateArray())
             {
@@ -134,7 +134,7 @@ public static class CSharpHlsIncomingGlobalPropertiesReaderV1
 
     private static void Unique(JsonElement element)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonProperty property in element.EnumerateObject())
             if (!seen.Add(property.Name)) throw new InvalidDataException("Duplicate incoming-edge property.");
     }

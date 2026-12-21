@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
@@ -13,8 +14,40 @@ public static class StudioRankedRamReader
             "structuralRows rejected pareto selected invocation diagnostics stages hwirSha256 rtlSha256 partialHwir " +
             "evidenceScope verification targetMeasurements publication policy");
 
+    // Ranked v1 serializes CompilationStage and CompilationStageStatus as numbers.
+    // The transition reader uses named stages and is not wire-compatible here.
+    private static void RequireStages(JsonElement root, string outcome)
+    {
+        JsonElement stages = root.GetProperty("stages");
+        if (outcome == "Refused" && stages.ValueKind == JsonValueKind.Null) return;
+        if (outcome is not ("CandidateOnly" or "BackendFailed") ||
+            stages.ValueKind != JsonValueKind.Array || stages.GetArrayLength() != 7)
+            throw new InvalidDataException("Invalid ranked compilation stage inventory.");
+        const int notRun = 0, completed = 1, refused = 2;
+        int index = 0;
+        foreach (JsonElement row in stages.EnumerateArray())
+        {
+            StudioArchitectureCapabilities.Fields(row, "stage status message");
+            if (row.GetProperty("stage") is not { ValueKind: JsonValueKind.Number } stage ||
+                !stage.TryGetInt32(out int ordinal) || ordinal != index ||
+                row.GetProperty("message").ValueKind != JsonValueKind.String ||
+                row.GetProperty("status") is not { ValueKind: JsonValueKind.Number } status ||
+                !status.TryGetInt32(out int value))
+                throw new InvalidDataException("Malformed ranked compilation stage.");
+            bool matches = index switch
+            {
+                0 or 1 => value is notRun or completed, // binding and symbol resolution
+                2 or 3 => value == completed, // admission and HWIR validation
+                4 => value == (outcome == "CandidateOnly" ? completed : refused),
+                _ => value == notRun // independent verification and evidence promotion
+            };
+            if (!matches) throw new InvalidDataException("Ranked stages contradict the compilation outcome.");
+            index++;
+        }
+    }
+
     // Reopen has no live v3 baseline. Check the producer inventory and selected
-    // checkpoint against the closed structural types without computing a rank.
+    // checkpoint against the closed structural types without choosing a fallback.
     internal static (string Summary, string ParentIntentSha256, StudioRamStructuralReport.Variant Selected,
         ImmutableArray<StudioRamVariantMetricV1> Metrics) ValidatePublishedInventory(JsonElement root)
     {
@@ -24,45 +57,49 @@ public static class StudioRankedRamReader
         }
         T Read<T>(string field) where T : class => StudioRamStructuralReport.DecodeField<T>(root.GetProperty(field));
         int? Limit(string key) => root.GetProperty(key) is { ValueKind: JsonValueKind.Null } ? null : root.GetProperty(key).GetInt32();
-        var budget = root.GetProperty("operatorBudget").ValueKind == JsonValueKind.Null ? null : Read<StudioRamBudget>("operatorBudget");
+        RequireStages(root, "CandidateOnly");
+        StudioRamBudget? budget = root.GetProperty("operatorBudget").ValueKind == JsonValueKind.Null ? null : Read<StudioRamBudget>("operatorBudget");
         int policyCount = root.GetProperty("requestedSelections").GetArrayLength();
         Check(policyCount is >= 4 and <= 259 &&
             root.GetProperty("structuralRows").GetArrayLength() + root.GetProperty("rejected").GetArrayLength() == policyCount &&
             root.GetProperty("priorities").GetArrayLength() is >= 1 and <= 6 &&
             root.GetProperty("objectives").GetArrayLength() == Objectives.Length);
-        var policies = Read<string[]>("requestedSelections");
+        string[] policies = Read<string[]>("requestedSelections");
         Check(policies.All(p => p is { Length: > 0 and <= 128 }));
-        var intent = new StudioRamIntent([.. policies], budget, Limit("maximumEnabledEdges"), Limit("maximumInitiationInterval"));
+        StudioRamIntent intent = new StudioRamIntent([.. policies], budget, Limit("maximumEnabledEdges"), Limit("maximumInitiationInterval"));
         intent.Validate();
-        var pending = policies.ToHashSet(StringComparer.Ordinal);
-        var loop = Read<StudioRamStructuralReport.LoopWitness>("loop");
-        var banks = Read<StudioRamStructuralReport.Bank[]>("banks");
+        Dictionary<string, int> pending = policies.Select((selection, ordinal) => (selection, ordinal))
+            .ToDictionary(item => item.selection, item => item.ordinal, StringComparer.Ordinal);
+        int previous = -1;
+        StudioRamStructuralReport.LoopWitness loop = Read<StudioRamStructuralReport.LoopWitness>("loop");
+        StudioRamStructuralReport.Bank[] banks = Read<StudioRamStructuralReport.Bank[]>("banks");
         Check(loop.MaximumIterations > 0 && loop.BirSha256 == root.GetProperty("birSha256").GetString() &&
             !loop.Phases.IsDefault && !loop.Banks.IsDefault && banks.Length is >= 1 and <= 4);
         // Ranked v1 omits the field inventory. Only the bank and loop layout is available here.
         StudioRamStructuralReport.ValidateLayout(loop, [.. banks], []);
-        var rows = Read<StudioRamStructuralReport.Row[]>("structuralRows");
-        var selected = Read<StudioRamStructuralReport.Variant>("selected");
-        var front = Read<StudioRamStructuralReport.Front>("pareto");
-        var priorities = Read<string[]>("priorities");
-        var objectives = Read<StudioRamStructuralReport.Metric[]>("objectives");
+        StudioRamStructuralReport.Row[] rows = Read<StudioRamStructuralReport.Row[]>("structuralRows");
+        StudioRamStructuralReport.Variant selected = Read<StudioRamStructuralReport.Variant>("selected");
+        StudioRamStructuralReport.Front front = Read<StudioRamStructuralReport.Front>("pareto");
+        string[] priorities = Read<string[]>("priorities");
+        StudioRamStructuralReport.Metric[] objectives = Read<StudioRamStructuralReport.Metric[]>("objectives");
         Check(objectives.All(m => m is not null) && objectives.Select(m => m.Name).SequenceEqual(Objectives) &&
             objectives.Select(m => m.Unit).SequenceEqual(Units) &&
             priorities.Length > 0 && priorities.Distinct(StringComparer.Ordinal).Count() == priorities.Length &&
             priorities.All(Objectives.Contains) && front.Direction == "Minimize" && front.Objectives.SequenceEqual(Objectives));
         Check(StudioRamStructuralReport.ValidVariant(selected, root.GetProperty("birCheckpointSha256").GetString()!,
             root.GetProperty("birSha256").GetString()!) && StudioRamStagedPolicy.Parse(selected.Selection) is not null);
-        Check(rows.Length <= policies.Length && front.Selections.Length <= rows.Length &&
+        Check(rows.Length <= policies.Length && !front.Selections.IsDefault && front.Selections.Length <= rows.Length &&
             selected.LogicalMaximumEnabledEdges == loop.MaximumEnabledEdges);
-        var inventory = new System.Text.StringBuilder();
-        var pareto = front.Selections.ToHashSet(StringComparer.Ordinal);
-        foreach (var row in rows)
+        StringBuilder inventory = new System.Text.StringBuilder();
+        HashSet<string> pareto = front.Selections.ToHashSet(StringComparer.Ordinal);
+        foreach (StudioRamStructuralReport.Row row in rows)
         {
             Check(row is { PhysicalOperators: { Add: >= 0, Mul: >= 0 }, Timing.MaximumEnabledEdges: > 0,
-                DeclaredInitiationIntervalCeilingEnabledEdges: > 0 } && pending.Remove(row.Selection) &&
+                DeclaredInitiationIntervalCeilingEnabledEdges: > 0 } &&
                 (budget is null || budget.Allows(row.PhysicalOperators)) &&
                 !(row.Timing.MaximumEnabledEdges > intent.MaximumEnabledEdges) &&
                 !(row.DeclaredInitiationIntervalCeilingEnabledEdges > intent.MaximumInitiationInterval));
+            previous = StudioRamStructuralReportV3.ConsumeInOrder(pending, row.Selection, previous);
             StudioRamStructuralReportV3.ValidateRow(row, loop, banks);
             inventory.AppendLine($"{row.Selection} · {(pareto.Contains(row.Selection) ? "Pareto" : "feasible")} · " +
                 $"HWIR nodes {row.HwirNodes} · muxes {row.Muxes} · phases {row.PhysicalPhases} · " +
@@ -73,11 +110,13 @@ public static class StudioRankedRamReader
                 Check(row.Metrics == selected.Metrics && row.Timing.MaximumEnabledEdges == selected.PhysicalMaximumEnabledEdges);
         }
         Check(front.Selections.Contains(selected.Selection) &&
-            front.Selections.Distinct(StringComparer.Ordinal).Count() == front.Selections.Length &&
-            front.Selections.All(name => rows.Any(row => row.Selection == name)));
-        foreach (var item in Read<StudioRamStructuralReport.Refusal[]>("rejected"))
+            StudioRamStructuralReportV3.MatchesFront(rows, front.Selections));
+        RequireConsistentChoice(rows, front.Selections, priorities, selected.Selection);
+        previous = -1;
+        foreach (StudioRamStructuralReport.Refusal? item in Read<StudioRamStructuralReport.Refusal[]>("rejected"))
         {
-            Check(item is not null && pending.Remove(item.Selection) && !string.IsNullOrWhiteSpace(item.Reason));
+            Check(item is not null && !string.IsNullOrWhiteSpace(item.Reason));
+            previous = StudioRamStructuralReportV3.ConsumeInOrder(pending, item.Selection, previous);
             Check(item.ReasonCode switch
             {
                 "plannedMinimumExceeded" or "hwirBudgetExceeded" => budget is not null && item.Available == budget &&
@@ -99,6 +138,32 @@ public static class StudioRankedRamReader
         "maximumEnabledEdges", "declaredInitiationIntervalCeilingEnabledEdges"];
     private static readonly string[] Units = ["nodes", "operations", "registers", "muxes", "enabledEdges", "enabledEdges"];
 
+    // Validate Core OrderFront on the admitted frontier only. Ties use the
+    // ordinal selection name, not the position in the requested inventory.
+    private static void RequireConsistentChoice(IReadOnlyList<StudioRamStructuralReport.Row> rows,
+        ImmutableArray<string> frontier, string[] priorities, string selection)
+    {
+        HashSet<string> members = frontier.ToHashSet(StringComparer.Ordinal);
+        int[] columns = priorities.Select(name => Array.IndexOf(Objectives, name)).ToArray();
+        StudioRamStructuralReport.Row? chosen = rows.FirstOrDefault(row => row.Selection == selection);
+        if (chosen is null || !members.Contains(selection) || columns.Any(column => column < 0))
+            throw new InvalidDataException("Ranked choice is outside the structural inventory.");
+        int[] expected = StudioRamStructuralReportV3.StructuralCosts(chosen);
+        foreach (StudioRamStructuralReport.Row row in rows)
+        {
+            if (row.Selection == selection || !members.Contains(row.Selection)) continue;
+            int[] costs = StudioRamStructuralReportV3.StructuralCosts(row);
+            int comparison = 0;
+            foreach (int column in columns)
+            {
+                comparison = costs[column].CompareTo(expected[column]);
+                if (comparison != 0) break;
+            }
+            if (comparison < 0 || comparison == 0 && string.CompareOrdinal(row.Selection, selection) < 0)
+                throw new InvalidDataException("Ranked choice conflicts with the approved priority order.");
+        }
+    }
+
     public sealed record Result(string Summary, StudioRamStructuralReport.Variant? Candidate = null,
         string? RtlSha256 = null);
 
@@ -112,12 +177,12 @@ public static class StudioRankedRamReader
         intent.Validate();
         if (bytes.Length is < 1 or > 8 * 1024 * 1024)
             throw new InvalidDataException("Ranked report exceeds its byte bound.");
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 32, AllowDuplicateProperties = false });
-        var root = doc.RootElement;
+        JsonElement root = doc.RootElement;
         RequireFields(root);
         static string? Text(JsonElement e, string key) =>
-            e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            e.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         static bool Digest(string? s) => s is { Length: 64 } && s.All(char.IsAsciiHexDigitLower);
         static void Require(bool ok)
         {
@@ -133,24 +198,25 @@ public static class StudioRankedRamReader
             Text(root, "evidenceScope") == "EnumeratedStructuralCandidates" &&
             Text(root, "verification") == "NotRun" && Text(root, "targetMeasurements") == "NotRun" &&
             Text(root, "publication") == "NotRun" && Text(root, "policy") == "NotEstablished");
-        var objectives = Objectives;
+        string[] objectives = Objectives;
         string[] order = priorities.Split(',');
         Require(order.Length > 0 && order.Length <= objectives.Length &&
             order.Distinct(StringComparer.Ordinal).Count() == order.Length &&
             order.All(objectives.Contains) &&
             root.GetProperty("priorities").EnumerateArray().Select(x => x.GetString()).SequenceEqual(order));
-        var units = Units;
-        var reportedObjectives = root.GetProperty("objectives").EnumerateArray().ToArray();
-        foreach (var metric in reportedObjectives) StudioArchitectureCapabilities.Fields(metric, "name unit");
+        string[] units = Units;
+        JsonElement[] reportedObjectives = root.GetProperty("objectives").EnumerateArray().ToArray();
+        foreach (JsonElement metric in reportedObjectives) StudioArchitectureCapabilities.Fields(metric, "name unit");
         Require(reportedObjectives.Select(x => Text(x, "name")).SequenceEqual(objectives) &&
             reportedObjectives.Select(x => Text(x, "unit")).SequenceEqual(units));
         static int? Number(JsonElement e, string name) =>
             e.GetProperty(name) is { ValueKind: JsonValueKind.Null } ? null : e.GetProperty(name).GetInt32();
         Require(Number(root, "maximumEnabledEdges") == intent.MaximumEnabledEdges &&
             Number(root, "maximumInitiationInterval") == intent.MaximumInitiationInterval);
-        var budget = root.GetProperty("operatorBudget");
+        JsonElement budget = root.GetProperty("operatorBudget");
         Require(JsonElement.DeepEquals(budget, JsonSerializer.SerializeToElement(intent.Budget, JsonSerializerOptions.Web)));
         string status = Text(root, "status") ?? "";
+        RequireStages(root, status);
         string? search = Text(root, "searchStatus");
         Require(status switch
         {
@@ -159,8 +225,8 @@ public static class StudioRankedRamReader
             "Refused" => exitCode == 2 && search is "ProvenInfeasible" or "SearchExhausted" or "Unsupported",
             _ => false
         });
-        var selected = root.GetProperty("selected");
-        var rows = root.GetProperty("structuralRows");
+        JsonElement selected = root.GetProperty("selected");
+        JsonElement rows = root.GetProperty("structuralRows");
         string scope = $"Ranked RAM · {status} · {search} · {Text(root, "reason")}\nPriorities {priorities}\nPublication, verification and target measurements NotRun";
         if (search == "ProvenInfeasible")
         {
@@ -198,11 +264,11 @@ public static class StudioRankedRamReader
             baseline.MaximumInitiationInterval == intent.MaximumInitiationInterval &&
             JsonElement.DeepEquals(root.GetProperty("banks"), JsonSerializer.SerializeToElement(baseline.Banks, JsonSerializerOptions.Web)) &&
             JsonElement.DeepEquals(root.GetProperty("loop"), JsonSerializer.SerializeToElement(baseline.Loop, JsonSerializerOptions.Web)));
-        foreach (var (row, prior) in rows.EnumerateArray().Zip(baseline.StructuralRows))
+        foreach ((JsonElement row, StudioRamStructuralReport.Row? prior) in rows.EnumerateArray().Zip(baseline.StructuralRows))
         {
             Require(JsonElement.DeepEquals(row, JsonSerializer.SerializeToElement(prior, JsonSerializerOptions.Web)));
         }
-        var front = root.GetProperty("pareto");
+        JsonElement front = root.GetProperty("pareto");
         StudioArchitectureCapabilities.Fields(front, "direction objectives selections");
         Require(Text(front,"direction") == "Minimize" &&
             front.GetProperty("objectives").EnumerateArray().Select(x => x.GetString()).SequenceEqual(objectives) &&
@@ -211,9 +277,9 @@ public static class StudioRankedRamReader
             root.GetProperty("rejected").EnumerateArray().Select(x => Text(x,"selection")).SequenceEqual(baseline.Rejected.Select(x => x.Selection)));
         // The ranked wire projects the structural refusal to six fields.
         // Compare that projection with the separately admitted structural report.
-        foreach (var (wire, refusal) in root.GetProperty("rejected").EnumerateArray().Zip(baseline.Rejected))
+        foreach ((JsonElement wire, StudioRamRefusalV3? refusal) in root.GetProperty("rejected").EnumerateArray().Zip(baseline.Rejected))
         {
-            var expected = JsonSerializer.SerializeToElement(new
+            JsonElement expected = JsonSerializer.SerializeToElement(new
             {
                 selection = refusal.Selection, reason = refusal.Reason,
                 required = refusal.Required, available = refusal.Available,
@@ -221,7 +287,7 @@ public static class StudioRankedRamReader
             }, JsonSerializerOptions.Web);
             Require(JsonElement.DeepEquals(wire, expected));
         }
-        var inventory = rows.EnumerateArray().Select(x => Text(x, "selection"))
+        string?[] inventory = rows.EnumerateArray().Select(x => Text(x, "selection"))
             .Concat(root.GetProperty("rejected").EnumerateArray().Select(x => Text(x, "selection"))).ToArray();
         Require(inventory.Length == intent.Policies.Length &&
             inventory.Distinct(StringComparer.Ordinal).Count() == inventory.Length &&
@@ -235,8 +301,9 @@ public static class StudioRankedRamReader
                 root.GetProperty("partialHwir").ValueKind == JsonValueKind.Null);
             return new(scope);
         }
-        var choice = baseline.Variants.SingleOrDefault(x => x.Selection == Text(selected,"selection"))
+        StudioRamStructuralReport.Variant choice = baseline.Variants.SingleOrDefault(x => x.Selection == Text(selected,"selection"))
             ?? throw new InvalidDataException("Core selected a row outside the approved search.");
+        RequireConsistentChoice(baseline.StructuralRows, baseline.Pareto.Selections, order, choice.Selection);
         Require(new[] { root.GetProperty("hwirSha256"), root.GetProperty("partialHwir") }.All(pin => pin.ValueKind == JsonValueKind.Null || pin.GetString() == choice.HwirSha256) &&
             JsonElement.DeepEquals(selected, JsonSerializer.SerializeToElement(choice, JsonSerializerOptions.Web)) &&
             baseline.Pareto.Selections.Contains(choice.Selection) &&

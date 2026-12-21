@@ -21,7 +21,7 @@ internal sealed class OwnedOperationGroup
     {
         if (_stopping || (exclusive && IsActive(kind))) return null;
         if (_active.Count == 0) _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var lease = new Lease(this, kind, _stop.Token);
+        Lease lease = new Lease(this, kind, _stop.Token);
         _active.Add(lease);
         return lease;
     }
@@ -80,7 +80,7 @@ internal sealed class OwnedOperationGroup
         public CancellationToken Token { get; }
         public void Dispose()
         {
-            var owner = _owner;
+            OwnedOperationGroup? owner = _owner;
             _owner = null;
             owner?.Leave(this);
         }
@@ -109,8 +109,8 @@ internal static class ShutdownDrain
         IReadOnlyList<(string Scope, Func<Task> Stop)> stops, TimeSpan timeout)
     {
         if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
-        var pending = new List<(string Scope, Task<bool> Completion)>(stops.Count);
-        foreach (var (scope, stop) in stops)
+        List<(string Scope, Task<bool> Completion)> pending = new List<(string Scope, Task<bool> Completion)>(stops.Count);
+        foreach ((string? scope, Func<Task>? stop) in stops)
             pending.Add((scope, ObserveAsync(stop)));
 
         bool expired = false;
@@ -121,9 +121,9 @@ internal static class ShutdownDrain
         }
         catch (TimeoutException) { expired = true; }
 
-        var failed = new List<string>();
-        var outstanding = new List<string>();
-        foreach (var (scope, completion) in pending)
+        List<string> failed = new List<string>();
+        List<string> outstanding = new List<string>();
+        foreach ((string? scope, Task<bool>? completion) in pending)
         {
             if (!completion.IsCompletedSuccessfully) outstanding.Add(scope);
             else if (!completion.Result) failed.Add(scope);

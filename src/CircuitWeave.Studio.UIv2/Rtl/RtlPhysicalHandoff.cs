@@ -26,7 +26,7 @@ internal sealed record RtlPhysicalHandoff(StudioWorkspaceSession Session, long R
     {
         if (session is null || identity is null || marker is null || stale || revision < 1) return null;
         string? hint = SimpleModuleHint(marker.Preview);
-        var input = PhysicalWorkspaceProjection.FindRtlExperimentInput(session, stale);
+        PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(session, stale);
         if (hint is null || input is null ||
             (input.ProducerTop is { } top && !string.Equals(top, hint, StringComparison.Ordinal)) ||
             !identity.ReadOnly || identity.ViewKind != "Code" ||
@@ -41,7 +41,7 @@ internal sealed record RtlPhysicalHandoff(StudioWorkspaceSession Session, long R
         if (session is null || stale || !ReferenceEquals(Session, session) || revision != Revision ||
             Document.Revision != revision || Document.ProjectId != session.Project.ProjectId ||
             !Document.ReadOnly || Document.ViewKind != "Code" || !PhysicalWorkspaceProjection.IsExperimentTop(TopHint)) return false;
-        var input = PhysicalWorkspaceProjection.FindRtlExperimentInput(session, stale);
+        PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(session, stale);
         return input is not null && input.ArtifactId == Document.ArtifactId &&
             (input.ProducerTop is null || string.Equals(input.ProducerTop, TopHint, StringComparison.Ordinal)) &&
             string.Equals(input.Sha256, Document.Sha256, StringComparison.OrdinalIgnoreCase);

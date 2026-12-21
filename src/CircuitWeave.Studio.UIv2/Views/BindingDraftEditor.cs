@@ -16,15 +16,15 @@ internal sealed class BindingDraftEditor : Component<BindingDraftProps>
 {
     public override Element Render()
     {
-        var entry = Props.Row.Entry;
-        var hardware = entry.Hardware;
-        var (editing, edit) = UseState(false);
-        var (width, setWidth) = UseState(Format(hardware.ResultWidth));
-        var (latency, setLatency) = UseState(Format(hardware.LatencyCycles));
-        var (interval, setInterval) = UseState(Format(hardware.InitiationInterval));
-        var (clock, setClock) = UseState(hardware.Clock ?? "");
-        var (reset, setReset) = UseState(hardware.Reset ?? "");
-        var (notice, report) = UseState("");
+        BindingInspectorEntry entry = Props.Row.Entry;
+        BindingHardwareIntent hardware = entry.Hardware;
+        (bool editing, Action<bool>? edit) = UseState(false);
+        (string? width, Action<string>? setWidth) = UseState(Format(hardware.ResultWidth));
+        (string? latency, Action<string>? setLatency) = UseState(Format(hardware.LatencyCycles));
+        (string? interval, Action<string>? setInterval) = UseState(Format(hardware.InitiationInterval));
+        (string? clock, Action<string>? setClock) = UseState(hardware.Clock ?? "");
+        (string? reset, Action<string>? setReset) = UseState(hardware.Reset ?? "");
+        (string? notice, Action<string>? report) = UseState("");
         if (!editing)
             return Button("Edit binding draft…", () => edit(true));
 
@@ -32,8 +32,8 @@ internal sealed class BindingDraftEditor : Component<BindingDraftProps>
         {
             try
             {
-                var document = Revise(Props, width, latency, interval, clock, reset);
-                var package = new DataPackage();
+                BindingsManifestDocument document = Revise(Props, width, latency, interval, clock, reset);
+                DataPackage package = new DataPackage();
                 package.SetText(document.CanonicalJson);
                 Clipboard.SetContent(package);
                 report("Copied hwbindings/v0.2 · proposed · SHA-256 " + document.ManifestDigest +
@@ -73,14 +73,14 @@ internal sealed class BindingDraftEditor : Component<BindingDraftProps>
     private static BindingsManifestDocument Revise(BindingDraftProps props, string width, string latency,
         string interval, string clock, string reset)
     {
-        var entry = props.Row.Entry;
-        var root = JsonNode.Parse(props.CanonicalManifest)!.AsObject();
-        var binding = root["bindings"]!.AsArray().Single(row =>
+        BindingInspectorEntry entry = props.Row.Entry;
+        JsonObject root = JsonNode.Parse(props.CanonicalManifest)!.AsObject();
+        JsonObject binding = root["bindings"]!.AsArray().Single(row =>
             row!["bindingId"]!.GetValue<string>() == entry.BindingId)!.AsObject();
         if (binding["revision"]!.GetValue<int>() != entry.Revision)
             throw new InvalidDataException("Binding revision changed.");
-        var h = binding["hardware"]!.AsObject();
-        var original = h.DeepClone();
+        JsonObject h = binding["hardware"]!.AsObject();
+        JsonNode original = h.DeepClone();
         void Number(string name, string text, int min)
         {
             if (text.Length == 0) { h.Remove(name); return; }

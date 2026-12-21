@@ -21,7 +21,7 @@ internal static class ScheduledPublicationReopenStore
         try
         {
             RequireRegularLocation(path);
-            using var store = StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
+            using StudioSecureFileTree store = StudioSecureFileTree.Open(Path.GetDirectoryName(path)!);
             stream = store.OpenRegularRead(Path.GetFileName(path));
         }
         catch (FileNotFoundException) { return null; }
@@ -50,8 +50,8 @@ internal static class ScheduledPublicationReopenStore
         RequireUnlinkedParents(directory);
         if (!Directory.Exists(directory)) return [];
 
-        using var store = StudioSecureFileTree.Open(directory);
-        var paths = new List<string>();
+        using StudioSecureFileTree store = StudioSecureFileTree.Open(directory);
+        List<string> paths = new List<string>();
         foreach (FileInfo locator in new DirectoryInfo(directory).EnumerateFiles("*.path")
             .Take(MaximumIndexedLocators).OrderByDescending(entry => entry.LastWriteTimeUtc))
         {
@@ -88,7 +88,7 @@ internal static class ScheduledPublicationReopenStore
         RequireUnlinkedParents(directory);
         Directory.CreateDirectory(directory);
         RequireUnlinkedParents(directory);
-        using var store = StudioSecureFileTree.Open(directory);
+        using StudioSecureFileTree store = StudioSecureFileTree.Open(directory);
         string pending = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
         bool created = false;
         try

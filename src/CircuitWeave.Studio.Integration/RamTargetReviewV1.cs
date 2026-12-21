@@ -178,7 +178,7 @@ public sealed class RamTargetReviewV1
         MeasurementManifest? manifest;
         try { manifest = JsonSerializer.Deserialize<MeasurementManifest>(owned, Options); }
         catch (JsonException error) { throw new InvalidDataException("Invalid RAM measurement manifest JSON.", error); }
-        var subject = Identity;
+        (string Request, string Snapshot, string Bir, string Selection, string Hwir, string Rtl, string Constraints) subject = Identity;
         if (manifest is not { Schema: "circuitweave.ram-external-evidence/v2", Scope: "Target" } ||
             manifest.RunId != RunId || manifest.Producer != Producer || manifest.Target != Target ||
             manifest.ToolSha256 != ToolSha256 || manifest.RequestSha256 != subject.Request ||
@@ -200,10 +200,10 @@ public sealed class RamTargetReviewV1
         if (MeasurementContextSha256 is null || paths.Count != Artifacts.Length)
             throw new InvalidDataException("Select all original RAM measurement artifacts.");
 
-        var remaining = Artifacts.ToHashSet(StringComparer.Ordinal);
-        var buffer = new byte[64 * 1024];
+        HashSet<string> remaining = Artifacts.ToHashSet(StringComparer.Ordinal);
+        byte[] buffer = new byte[64 * 1024];
         long total = 0;
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (string path in paths.ToArray())
         {
             token.ThrowIfCancellationRequested();
@@ -211,8 +211,8 @@ public sealed class RamTargetReviewV1
                 throw new InvalidDataException("A selected RAM measurement artifact requires a full path.");
 
             string fullPath = Path.GetFullPath(path);
-            using var tree = StudioSecureFileTree.Open(Path.GetDirectoryName(fullPath)!);
-            await using var file = tree.OpenRegularRead(Path.GetFileName(fullPath));
+            using StudioSecureFileTree tree = StudioSecureFileTree.Open(Path.GetDirectoryName(fullPath)!);
+            await using FileStream file = tree.OpenRegularRead(Path.GetFileName(fullPath));
             long length = file.Length;
             if (length is < 1 or > MaximumArtifactBytes || (total += length) > MaximumArtifactSetBytes)
                 throw new InvalidDataException("RAM measurement artifacts exceed the byte budget or contain an empty report.");
@@ -239,8 +239,8 @@ public sealed class RamTargetReviewV1
         string? expectedMeasurementContextSha256)
     {
         ArgumentNullException.ThrowIfNull(other);
-        var leftIdentity = Identity;
-        var rightIdentity = other.Identity;
+        (string Request, string Snapshot, string Bir, string Selection, string Hwir, string Rtl, string Constraints) leftIdentity = Identity;
+        (string Request, string Snapshot, string Bir, string Selection, string Hwir, string Rtl, string Constraints) rightIdentity = other.Identity;
         bool folded = FoldedIdentity is not null || other.FoldedIdentity is not null;
         bool contextsMatch = expectedMeasurementContextSha256 is null
             ? !folded && MeasurementContextSha256 is null && other.MeasurementContextSha256 is null &&
@@ -255,11 +255,11 @@ public sealed class RamTargetReviewV1
             Target != other.Target || ToolSha256 != other.ToolSha256 || !contextsMatch)
             throw new InvalidDataException("RAM reviews require distinct candidates and comparable measurement identities.");
 
-        var right = other.Measurements.ToDictionary(m => m.Name, StringComparer.Ordinal);
-        var result = ImmutableArray.CreateBuilder<StudioRamTargetReviewMetricComparison>();
-        foreach (var left in Measurements)
+        Dictionary<string, StudioRamTargetReviewMetric> right = other.Measurements.ToDictionary(m => m.Name, StringComparer.Ordinal);
+        ImmutableArray<StudioRamTargetReviewMetricComparison>.Builder result = ImmutableArray.CreateBuilder<StudioRamTargetReviewMetricComparison>();
+        foreach (StudioRamTargetReviewMetric left in Measurements)
         {
-            if (!right.TryGetValue(left.Name, out var metric)) continue;
+            if (!right.TryGetValue(left.Name, out StudioRamTargetReviewMetric? metric)) continue;
             if (left.Unit != metric.Unit) throw new InvalidDataException("RAM review metric units differ.");
             result.Add(new(left.Name, left.Unit, left.Value, metric.Value));
         }
@@ -374,8 +374,8 @@ public sealed class RamTargetReviewV1
             !wire.Measurements.ContainsKey("initiationIntervalCycles"))
             throw new InvalidDataException("Invalid RAM review inventory.");
 
-        var metrics = ImmutableArray.CreateBuilder<StudioRamTargetReviewMetric>(wire.Measurements.Count);
-        foreach (var (name, value) in wire.Measurements.OrderBy(p => p.Key, StringComparer.Ordinal))
+        ImmutableArray<StudioRamTargetReviewMetric>.Builder metrics = ImmutableArray.CreateBuilder<StudioRamTargetReviewMetric>(wire.Measurements.Count);
+        foreach ((string? name, decimal value) in wire.Measurements.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             string? unit = name switch
             {

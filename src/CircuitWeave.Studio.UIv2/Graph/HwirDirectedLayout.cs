@@ -62,7 +62,7 @@ internal static class HwirDirectedLayout
         {
             int perRow = (int)Math.Ceiling(Math.Sqrt(slice.Nodes.Count * 0.85));
             int slot = 0;
-            foreach (var node in structural.Concat(buckets.SelectMany(layer => layer)))
+            foreach (HwirGraphProjection.PlacedNode? node in structural.Concat(buckets.SelectMany(layer => layer)))
             {
                 token.ThrowIfCancellationRequested();
                 byId.Add(node.Node.Id, node with
@@ -141,12 +141,12 @@ internal static class HwirDirectedLayout
             flow.Length > HwirGraphProjection.MaxVisibleEdges)
             throw new ArgumentException("HWIR layout requires a bounded graph window.");
 
-        var ids = signal.Select((n, i) => (Id: n.Node.Id, Index: i))
+        Dictionary<string, int> ids = signal.Select((n, i) => (Id: n.Node.Id, Index: i))
             .ToDictionary(n => n.Id, n => n.Index, StringComparer.Ordinal);
         int count = signal.Length;
-        var outgoing = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
-        var incoming = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
-        foreach (var edge in flow)
+        List<int>[] outgoing = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
+        List<int>[] incoming = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
+        foreach (HwirGraphProjection.PlacedEdge edge in flow)
         {
             token.ThrowIfCancellationRequested();
             if (!ids.TryGetValue(edge.Edge.FromId, out int from) ||
@@ -159,7 +159,7 @@ internal static class HwirDirectedLayout
 
         // Kosaraju: deterministic DFS finishing order, followed by reverse DFS.
         bool[] visited = new bool[count];
-        var finish = new List<int>(count);
+        List<int> finish = new List<int>(count);
         void Visit(int node)
         {
             token.ThrowIfCancellationRequested();
@@ -183,7 +183,7 @@ internal static class HwirDirectedLayout
             if (component[finish[i]] < 0)
                 Assign(finish[i], componentCount++);
 
-        var successors = Enumerable.Range(0, componentCount).Select(_ => new HashSet<int>()).ToArray();
+        HashSet<int>[] successors = Enumerable.Range(0, componentCount).Select(_ => new HashSet<int>()).ToArray();
         int[] indegree = new int[componentCount];
         int[] rank = new int[componentCount];
         bool[] outputOnly = Enumerable.Repeat(true, componentCount).ToArray();
@@ -200,7 +200,7 @@ internal static class HwirDirectedLayout
             }
         }
 
-        var ready = new Queue<int>();
+        Queue<int> ready = new Queue<int>();
         for (int i = 0; i < componentCount; i++)
             if (indegree[i] == 0) ready.Enqueue(i);
         while (ready.TryDequeue(out int group))

@@ -79,17 +79,17 @@ internal sealed class PhysicalProgressDialog
     private async void ShowIfNeeded()
     {
         if (!_active || _root?.XamlRoot is null || _dialog is not null) return;
-        var progress = new ProgressBar { IsIndeterminate = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+        ProgressBar progress = new ProgressBar { IsIndeterminate = true, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(progress, _russian ? "Выполнение эксперимента" : "Experiment in progress");
         _operation = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 16 };
         _input = new TextBlock { TextWrapping = TextWrapping.Wrap };
         _status = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+        StackPanel panel = new StackPanel { Spacing = 12, MinWidth = 360 };
         panel.Children.Add(_operation);
         panel.Children.Add(progress);
         panel.Children.Add(_status);
         panel.Children.Add(_input);
-        var dialog = new ContentDialog
+        ContentDialog dialog = new ContentDialog
         {
             XamlRoot = _root.XamlRoot,
             Title = _russian ? "Выполняется физический эксперимент" : "Physical experiment in progress",

@@ -86,7 +86,7 @@ public sealed class CSharpHlsPublicationSession : IDisposable
         }
         try
         {
-            var (state, digest) = await CSharpHlsProducerHost.ObserveUnconfirmedManifestAsync(attempt.StageRoot, token)
+            (CSharpHlsPublicationPointerState state, string? digest) = await CSharpHlsProducerHost.ObserveUnconfirmedManifestAsync(attempt.StageRoot, token)
                 .ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             lock (_gate)

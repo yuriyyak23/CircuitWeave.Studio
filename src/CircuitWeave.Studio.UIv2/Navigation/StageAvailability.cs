@@ -51,7 +51,7 @@ public static class StageAvailabilityProjector
         int found;
         if (stage == StageId.Hwir)
         {
-            var (capture, reason) = HwirGraphCapture.Inspect(session, revision);
+            (HwirGraphCapture? capture, string? reason) = HwirGraphCapture.Inspect(session, revision);
             found = capture?.Graph.Nodes.Count ?? 0;
             if (found == 0) refusal = reason;
         }
@@ -85,7 +85,7 @@ public static class StageAvailabilityProjector
                     refusal = "Select a published hardware root to inspect SystemVerilog.";
                     return 0;
                 }
-                var root = session.CSharpHlsDesignIndex.Roots.Single(r => r.RootId == session.SelectedCSharpHlsRootId);
+                StudioCSharpHlsRoot root = session.CSharpHlsDesignIndex.Roots.Single(r => r.RootId == session.SelectedCSharpHlsRootId);
                 if (root.RtlStatus != "CandidateOnly" || root.RtlArtifactId is not { } id)
                 {
                     refusal = $"Selected root · RTL {root.RtlStatus} · {root.RtlCode} · {root.RtlMessage}";

@@ -135,14 +135,14 @@ public sealed class ExternalViewerHandoff(
             ValidateRequest(request);
             if (request.Product is ExternalViewerProduct.Surfer or ExternalViewerProduct.GtkWave)
             {
-                var result = await baseline.PreviewAsync(ToBaseline(request), cancellationToken)
+                ViewerOpenResult result = await baseline.PreviewAsync(ToBaseline(request), cancellationToken)
                     .ConfigureAwait(false);
                 return new(result.Status, result.Diagnostic, Existing: result.Preview);
             }
             if (request.Product != ExternalViewerProduct.WaveCrux)
                 return new(ViewerStatus.Blocked, "BLOCKED: no verified WinUI/Windows wrapper or VS Code bridge.");
 
-            var preview = await PrepareWaveCruxAsync(request, cancellationToken).ConfigureAwait(false);
+            ExternalViewerLaunchPreview preview = await PrepareWaveCruxAsync(request, cancellationToken).ConfigureAwait(false);
             return new(ViewerStatus.Blocked, "NOT RUN: explicit gesture and approval required.", preview);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -168,7 +168,7 @@ public sealed class ExternalViewerHandoff(
             cancellationToken.ThrowIfCancellationRequested();
             if (request.Product is ExternalViewerProduct.Surfer or ExternalViewerProduct.GtkWave)
             {
-                var result = await baseline.OpenAfterUserActionAsync(ToBaseline(request), cancellationToken)
+                ViewerOpenResult result = await baseline.OpenAfterUserActionAsync(ToBaseline(request), cancellationToken)
                     .ConfigureAwait(false);
                 return new(result.Status, result.Diagnostic, Existing: result.Preview);
             }
@@ -177,15 +177,15 @@ public sealed class ExternalViewerHandoff(
             if (approvedExecutorBridge is null)
                 return new(ViewerStatus.Blocked, "BLOCKED: no host-injected ApprovedToolExecutor bridge.");
 
-            var before = await PrepareWaveCruxAsync(request, cancellationToken).ConfigureAwait(false);
+            ExternalViewerLaunchPreview before = await PrepareWaveCruxAsync(request, cancellationToken).ConfigureAwait(false);
             if (!await consent.ConfirmAsync(before, cancellationToken).ConfigureAwait(false))
                 return new(ViewerStatus.Blocked, "Blocked: user declined exact handoff.", before);
-            var after = await PrepareWaveCruxAsync(request, cancellationToken).ConfigureAwait(false);
+            ExternalViewerLaunchPreview after = await PrepareWaveCruxAsync(request, cancellationToken).ConfigureAwait(false);
             if (before != after)
                 return new(ViewerStatus.Blocked, "Blocked: pinned tool or waveform changed during consent.", after);
 
             cancellationToken.ThrowIfCancellationRequested();
-            var receipt = await approvedExecutorBridge.ExecuteApprovedAsync(after, cancellationToken)
+            ExternalHandoffReceipt? receipt = await approvedExecutorBridge.ExecuteApprovedAsync(after, cancellationToken)
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (receipt is null)
@@ -221,7 +221,7 @@ public sealed class ExternalViewerHandoff(
     private async Task<ExternalViewerLaunchPreview> PrepareWaveCruxAsync(
         ExternalViewerOpenRequest request, CancellationToken cancellationToken)
     {
-        var profile = await profiles.FindAsync(ExternalViewerProduct.WaveCrux, cancellationToken)
+        ExternalViewerApprovedProfile? profile = await profiles.FindAsync(ExternalViewerProduct.WaveCrux, cancellationToken)
             .ConfigureAwait(false);
         if (profile is null || !profile.Approved || !profile.NativeFileArgumentReviewed ||
             profile.Product != ExternalViewerProduct.WaveCrux ||
@@ -230,24 +230,24 @@ public sealed class ExternalViewerHandoff(
             !ExternalPinnedFile.IsSha(profile.ExecutableSha256))
             throw new InvalidDataException("Missing audited, pinned host profile.");
 
-        var toolPath = ExternalPinnedFile.CanonicalLocalPath(profile.ExecutablePath);
+        string toolPath = ExternalPinnedFile.CanonicalLocalPath(profile.ExecutablePath);
         if (OperatingSystem.IsWindows() &&
             !Path.GetExtension(toolPath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Windows requires a native .exe.");
         if (ExternalPinnedFile.ForbiddenScript(toolPath))
             throw new InvalidDataException("Scripts and shell wrappers are forbidden.");
 
-        var toolHash = await ExternalPinnedFile.HashAsync(toolPath, 256L * 1024 * 1024, true,
+        string toolHash = await ExternalPinnedFile.HashAsync(toolPath, 256L * 1024 * 1024, true,
             cancellationToken).ConfigureAwait(false);
         if (!toolHash.Equals(profile.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Tool pin mismatch.");
 
-        var wavePath = ExternalPinnedFile.CanonicalLocalPath(request.WaveformPath);
-        var format = Path.GetExtension(wavePath).ToUpperInvariant();
+        string wavePath = ExternalPinnedFile.CanonicalLocalPath(request.WaveformPath);
+        string format = Path.GetExtension(wavePath).ToUpperInvariant();
         if (format is not (".VCD" or ".FST" or ".GHW"))
             throw new InvalidDataException("Unsupported waveform extension.");
-        var waveBytes = new FileInfo(wavePath).Length;
-        var waveHash = await ExternalPinnedFile.HashAsync(wavePath, 8L * 1024 * 1024 * 1024,
+        long waveBytes = new FileInfo(wavePath).Length;
+        string waveHash = await ExternalPinnedFile.HashAsync(wavePath, 8L * 1024 * 1024 * 1024,
             false, cancellationToken).ConfigureAwait(false);
         if (!waveHash.Equals(request.WaveformSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Wrong/stale waveform bytes.");
@@ -301,11 +301,11 @@ internal static class ExternalPinnedFile
 
     internal static void CheckNoLinks(string path)
     {
-        var root = Path.GetPathRoot(path)!;
-        var current = root;
+        string root = Path.GetPathRoot(path)!;
+        string current = root;
         if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Linked root.");
-        foreach (var component in path[root.Length..].Split(
+        foreach (string component in path[root.Length..].Split(
             [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.None))
         {
             if (component.Length == 0 || component is "." or "..")
@@ -320,15 +320,15 @@ internal static class ExternalPinnedFile
         string path, long maximumBytes, bool nativeExecutable, CancellationToken ct)
     {
         CheckNoLinks(path);
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+        await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 4 || stream.Length > maximumBytes)
             throw new InvalidDataException("File is empty or too large.");
         if (nativeExecutable)
         {
-            var header = new byte[4];
+            byte[] header = new byte[4];
             await stream.ReadExactlyAsync(header, ct).ConfigureAwait(false);
-            var native = OperatingSystem.IsWindows()
+            bool native = OperatingSystem.IsWindows()
                 ? header[0] == (byte)'M' && header[1] == (byte)'Z'
                 : OperatingSystem.IsLinux()
                     ? header.SequenceEqual(new byte[] { 0x7f, (byte)'E', (byte)'L', (byte)'F' })

@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders.External;
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -426,32 +427,32 @@ public sealed class CompiledDesignCatalog
             yield return "Allocation plan · EvidenceUnavailable";
             yield break;
         }
-        foreach (var unit in ram.Allocation.Units)
+        foreach (StudioRamSharedUnit unit in ram.Allocation.Units)
         {
             yield return $"FU {unit.Id} · {unit.Opcode} · {unit.Width} bits · signed {unit.Signed}";
-            foreach (var use in unit.Uses)
+            foreach (StudioRamUnitUse use in unit.Uses)
                 yield return $"{use.OriginalNode} → {unit.Id} → {use.Result} · phase {use.Phase} · {use.Left}, {use.Right} · " +
                     (unit is { Timing: not null, Uses.Count: 1 } ? "single registered use · direct operands" :
                         $"mux {use.LeftMux ?? "fallback"}, {use.RightMux ?? "fallback"}") +
                     (use.ReadyAfter is { } predecessor ? $" · issue +{use.IssueOffset} after reads · ready after {predecessor}" : "");
         }
-        foreach (var lane in ram.MultiCycleUnits)
-            foreach (var window in lane.Uses)
+        foreach (StudioRamMultiCycleUnit lane in ram.MultiCycleUnits)
+            foreach (StudioRamMultiCycleUse window in lane.Uses)
                 yield return $"{window.Result} → {lane.ResultRegister} · launch {window.Launch} · " +
                     (lane.Timing.ResultLatency == 2 ? $"issue {window.Low} · capture {window.High}" :
                         $"low {window.Low} · high {window.High}") + $" · commit {window.Commit}";
         if (ram.Allocation.UnitReservations is not { } reservations)
             yield return "FU reservations · EvidenceUnavailable";
-        else foreach (var row in reservations)
+        else foreach (StudioRamUnitReservation row in reservations)
             yield return $"{row.UnitId} · latency {row.Timing.ResultLatency} · occupancy {row.Timing.Occupancy} · II {row.Timing.IssueInterval} · capacity {row.Capacity} · issue gap {row.StructuralMinimumIntraTransactionIssueGapEnabledEdges?.ToString() ?? "Unknown"} enabled edges";
         if (ram.MemorySchedule is not { } memory)
             yield return "Memory schedule · EvidenceUnavailable";
         else
         {
             yield return $"Memory · {memory.WritePorts} write ports";
-            foreach (var access in memory.Accesses)
+            foreach (StudioRamScheduledAccess access in memory.Accesses)
                 yield return $"Bank {access.Bank} · {access.Region} · phase {access.Phase} · order {access.Order} · cycle {access.Cycle} · lane {access.Lane} · {access.Address} · {access.Data} · v{access.InputVersion} → {access.OutputVersion?.ToString() ?? "—"} · guard {access.Guard ?? "none"}";
-            foreach (var dependency in memory.Dependencies)
+            foreach (StudioRamMemoryDependency dependency in memory.Dependencies)
                 yield return $"Access {dependency.From} → {dependency.To} · hazard {dependency.Hazard} · across iteration {dependency.AcrossIteration}";
         }
         if (design.RamLoop?.Induction is { } induction)
@@ -516,15 +517,15 @@ public sealed class CompiledDesignCatalog
         if (string.IsNullOrWhiteSpace(manifest.ProjectId))
             throw new InvalidDataException("Catalog publication identity is missing.");
 
-        var manifestRows = UniqueById(manifest.Artifacts, a => a.Id);
-        var inspected = UniqueById(session.Artifacts, a => a.Artifact.Id);
-        var artifacts = new Dictionary<string, StudioCatalogArtifact>(StringComparer.Ordinal);
-        foreach (var row in manifestRows.Values)
+        Dictionary<string, StudioArtifactReference> manifestRows = UniqueById(manifest.Artifacts, a => a.Id);
+        Dictionary<string, StudioArtifactInspection> inspected = UniqueById(session.Artifacts, a => a.Artifact.Id);
+        Dictionary<string, StudioCatalogArtifact> artifacts = new Dictionary<string, StudioCatalogArtifact>(StringComparer.Ordinal);
+        foreach (StudioArtifactReference? row in manifestRows.Values)
         {
             StudioCatalogArtifactPinStatus status = StudioCatalogArtifactPinStatus.Unavailable;
             string? sha = null;
             long? size = null;
-            if (inspected.TryGetValue(row.Id, out var item) && item.Artifact == row)
+            if (inspected.TryGetValue(row.Id, out StudioArtifactInspection? item) && item.Artifact == row)
             {
                 status = StudioCatalogArtifactPinStatus.Unpinned;
                 if (item.HasDeclaredDigest && Digest(row.Sha256) && Digest(item.ActualSha256) &&
@@ -538,13 +539,13 @@ public sealed class CompiledDesignCatalog
             }
             artifacts.Add(row.Id, new(row.Id, row.Kind, status, sha, size, row.MediaType));
         }
-        var inventory = Array.AsReadOnly(artifacts.Values.OrderBy(a => a.ArtifactId, StringComparer.Ordinal).ToArray());
-        var designs = new List<StudioCompiledDesign>();
+        ReadOnlyCollection<StudioCatalogArtifact> inventory = Array.AsReadOnly(artifacts.Values.OrderBy(a => a.ArtifactId, StringComparer.Ordinal).ToArray());
+        List<StudioCompiledDesign> designs = new List<StudioCompiledDesign>();
         StudioCompiledDesignKey Key(string id) => new(manifest.ProjectId, manifestSha, id);
         StudioCompiledDesignKey? defaultKey = null;
         StudioCatalogArtifact? indexPin = null;
         StudioCompiledDesignCatalogKind kind;
-        var index = session.CSharpHlsDesignIndex;
+        StudioCSharpHlsDesignIndex? index = session.CSharpHlsDesignIndex;
         if (index is not null)
         {
             kind = StudioCompiledDesignCatalogKind.CSharpHlsDesignIndex;
@@ -557,8 +558,8 @@ public sealed class CompiledDesignCatalog
             bool packed = artifacts.ContainsKey("packed-transition");
             if (packed)
             {
-                var companion = RequiredArtifact(artifacts, "packed-transition", StudioArtifactKind.CandidateRunProvenance);
-                var provenance = RequiredArtifact(artifacts, "transition-provenance", StudioArtifactKind.CandidateRunProvenance);
+                StudioCatalogArtifact companion = RequiredArtifact(artifacts, "packed-transition", StudioArtifactKind.CandidateRunProvenance);
+                StudioCatalogArtifact provenance = RequiredArtifact(artifacts, "transition-provenance", StudioArtifactKind.CandidateRunProvenance);
                 if (indexPin.PinStatus != StudioCatalogArtifactPinStatus.Pinned ||
                     companion.PinStatus != StudioCatalogArtifactPinStatus.Pinned ||
                     provenance.PinStatus != StudioCatalogArtifactPinStatus.Pinned ||
@@ -568,9 +569,9 @@ public sealed class CompiledDesignCatalog
                     packedRoot.RtlArtifactId is not (null or "transition-rtl"))
                     throw new InvalidDataException("Packed publication artifacts contradict the pinned design index.");
             }
-            foreach (var root in index.Roots)
+            foreach (StudioCSharpHlsRoot root in index.Roots)
             {
-                var status = root.Status switch
+                StudioCompiledDesignStatus status = root.Status switch
                 {
                     "CandidateHwirPublished" => StudioCompiledDesignStatus.CandidateHwirPublished,
                     "NeedsContract" => StudioCompiledDesignStatus.NeedsContract,
@@ -597,9 +598,9 @@ public sealed class CompiledDesignCatalog
                     (root.HwirArtifactId == manifest.DefaultGraphArtifactId ||
                      manifest.DefaultGraphArtifactId is null && root.RootId == index.DefaultRootId)
                     ? session.Graph.TopModuleId : null;
-                var scheduled = session.ScheduledCandidate;
+                StudioCSharpHlsTransitionResultV1? scheduled = session.ScheduledCandidate;
                 if (scheduled is not null && (index.Roots.Count != 1 || hwir?.RawSha256 != scheduled.HwirSha256 ||
-                    rtl?.RawSha256 != scheduled.RtlSha256 || !artifacts.TryGetValue("retained-schedule", out var retained) ||
+                    rtl?.RawSha256 != scheduled.RtlSha256 || !artifacts.TryGetValue("retained-schedule", out StudioCatalogArtifact? retained) ||
                     retained.RawSha256 != scheduled.ScheduleSha256))
                     throw new InvalidDataException("Scheduled catalog pins no longer match the loaded candidate.");
                 designs.Add(new(Key(root.RootId), root.RootId, root.ModuleName, top,
@@ -609,7 +610,7 @@ public sealed class CompiledDesignCatalog
                     { Lineage = scheduled?.Lineage, ScheduleSha256 = scheduled?.ScheduleSha256, LatencyCycles = scheduled?.LatencyCycles,
                       ScheduledRequestSha256 = scheduled?.RequestSha256, ScheduledSnapshotSha256 = scheduled?.CoreSnapshotSha256 });
             }
-            var selected = designs.SingleOrDefault(d => d.Key.DesignId == index.DefaultRootId);
+            StudioCompiledDesign? selected = designs.SingleOrDefault(d => d.Key.DesignId == index.DefaultRootId);
             if (selected is null || selected.Status != StudioCompiledDesignStatus.CandidateHwirPublished)
                 throw new InvalidDataException("Catalog indexed default is absent or not published.");
             defaultKey = selected.Key;
@@ -636,8 +637,8 @@ public sealed class CompiledDesignCatalog
 
     private static Dictionary<string, T> UniqueById<T>(IEnumerable<T> rows, Func<T, string> key)
     {
-        var result = new Dictionary<string, T>(StringComparer.Ordinal);
-        foreach (var row in rows)
+        Dictionary<string, T> result = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (T? row in rows)
             if (!result.TryAdd(key(row), row))
                 throw new InvalidDataException("Duplicate artifact ID in catalog input.");
         return result;
@@ -645,7 +646,7 @@ public sealed class CompiledDesignCatalog
 
     private static StudioCatalogArtifact RequiredArtifact(Dictionary<string, StudioCatalogArtifact> rows,
         string id, StudioArtifactKind kind) =>
-        rows.TryGetValue(id, out var row) && row.Kind == kind ? row
+        rows.TryGetValue(id, out StudioCatalogArtifact? row) && row.Kind == kind ? row
             : throw new InvalidDataException("Catalog artifact identity or role is absent.");
 
     private static StudioCatalogArtifact? BindRoot(Dictionary<string, StudioCatalogArtifact> rows,
@@ -657,7 +658,7 @@ public sealed class CompiledDesignCatalog
             return null;
         }
         if (!Digest(sha)) throw new InvalidDataException("Catalog root artifact digest is missing.");
-        var row = RequiredArtifact(rows, id, kind);
+        StudioCatalogArtifact row = RequiredArtifact(rows, id, kind);
         if (row.PinStatus == StudioCatalogArtifactPinStatus.Pinned &&
             !string.Equals(row.RawSha256, sha, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Catalog root and manifest artifact digest differ.");

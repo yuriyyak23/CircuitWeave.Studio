@@ -144,7 +144,7 @@ public sealed class RtlNetlistConnectivityIndex
 
     public int ModuleCount => _modules.Count;
     public RtlModuleBitIndex? Find(string? moduleId) =>
-        moduleId is not null && _modules.TryGetValue(moduleId, out var module) ? module : null;
+        moduleId is not null && _modules.TryGetValue(moduleId, out RtlModuleBitIndex? module) ? module : null;
 
     public static RtlNetlistConnectivityIndex Build(SchematicSnapshot snapshot,
         CancellationToken token = default)

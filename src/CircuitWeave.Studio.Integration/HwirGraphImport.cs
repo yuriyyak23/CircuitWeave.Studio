@@ -197,8 +197,8 @@ public sealed class HwirGraphImport : IStudioGraphReader
                         if ((ControlType(valid) is { } validType && validType != controlType) ||
                             (ControlType(ready) is { } readyType && readyType != controlType))
                             return new(null, "HWIR channel controls must be unsigned one-bit two-state signals.");
-                        if (declaredPorts.TryGetValue(valid, out var validPort) &&
-                            declaredPorts.TryGetValue(ready, out var readyPort) &&
+                        if (declaredPorts.TryGetValue(valid, out JsonElement validPort) &&
+                            declaredPorts.TryGetValue(ready, out JsonElement readyPort) &&
                             Text(validPort, "direction") is { Length: > 0 } validDirection &&
                             Text(readyPort, "direction") is { Length: > 0 } readyDirection &&
                             !((IsInput(validDirection) && string.Equals(readyDirection, "output", StringComparison.OrdinalIgnoreCase)) ||
@@ -284,7 +284,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     string? target = Text(instance, "moduleReference");
                     if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(target)) continue;
                     string? ipBinding = Text(instance, "ipBindingId");
-                    if (instance.TryGetProperty("ipBindingId", out var ip) && ip.ValueKind != JsonValueKind.Null &&
+                    if (instance.TryGetProperty("ipBindingId", out JsonElement ip) && ip.ValueKind != JsonValueKind.Null &&
                         (string.IsNullOrWhiteSpace(ipBinding) || knownModules.Contains(target)))
                         return new(null, "Ambiguous or invalid external IP binding.");
                     bool external = ipBinding is not null;
@@ -307,7 +307,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                             cancellationToken.ThrowIfCancellationRequested();
                             if (pins.Count >= 1024 || string.IsNullOrWhiteSpace(pin.Name) || !pins.Add(pin.Name) ||
                                 pin.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(pin.Value.GetString()) ||
-                                !localSignals.TryGetValue(pin.Value.GetString()!, out var signal) || signal is null)
+                                !localSignals.TryGetValue(pin.Value.GetString()!, out (string Id, JsonElement Source, bool IsPort)? signal) || signal is null)
                                 return new(null, "Invalid or unresolved external IP port mapping.");
                             properties.Add("externalPort:" + pin.Name, signal.Value.Id);
                         }
@@ -329,7 +329,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
                                 return new(null, "Instance pin mapping or target ports are invalid.");
                             // A parent signal table and each target interface are invariant across instances.
                             localSignals ??= ReadLocalSignals();
-                            if (!portsByModule.TryGetValue(target, out var childPortMap))
+                            if (!portsByModule.TryGetValue(target, out Dictionary<string, JsonElement>? childPortMap))
                             {
                                 childPortMap = new(StringComparer.Ordinal);
                                 foreach (JsonElement childPort in childPorts.EnumerateArray())
@@ -347,11 +347,11 @@ public sealed class HwirGraphImport : IStudioGraphReader
                                 cancellationToken.ThrowIfCancellationRequested();
                                 if (!seenPins.Add(pin.Name) || !childPortMap.TryGetValue(pin.Name, out JsonElement childPort) ||
                                     pin.Value.ValueKind != JsonValueKind.String || pin.Value.GetString() is not { } local ||
-                                    !localSignals.TryGetValue(local, out var entry) || entry is null)
+                                    !localSignals.TryGetValue(local, out (string Id, JsonElement Source, bool IsPort)? entry) || entry is null)
                                     return new(null, "Unresolved or duplicate instance pin mapping.");
-                                var (signal, source, isPort) = entry.Value;
-                                var childType = ReadSignalType(childPort, true);
-                                var parentType = ReadSignalType(source, isPort);
+                                (string? signal, JsonElement source, bool isPort) = entry.Value;
+                                SignalType? childType = ReadSignalType(childPort, true);
+                                SignalType? parentType = ReadSignalType(source, isPort);
                                 if (childType.HasValue && parentType.HasValue && childType != parentType)
                                     return new(null, "Instance pin type does not match its parent signal.");
                                 string? direction = Text(childPort, "direction");
@@ -379,7 +379,7 @@ public sealed class HwirGraphImport : IStudioGraphReader
         // Check every declared module, including those unreachable from the top.
         // Count each instance separately so parallel instances are handled correctly.
         Queue<string> roots = new();
-        foreach (var entry in incoming)
+        foreach (KeyValuePair<string, int> entry in incoming)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.Value == 0) roots.Enqueue(entry.Key);

@@ -49,10 +49,10 @@ public static class StudioCSharpHlsRequestCaptureScope
 
     public static string DescribeComponent(JsonElement root)
     {
-        var selector = RequiredObject(root, "root", "Core request");
-        if (!selector.TryGetProperty("parameterTypes", out var parameters) ||
+        JsonElement selector = RequiredObject(root, "root", "Core request");
+        if (!selector.TryGetProperty("parameterTypes", out JsonElement parameters) ||
             parameters.ValueKind != JsonValueKind.Array || parameters.GetArrayLength() > 16 ||
-            selector.TryGetProperty("genericArity", out var arity) &&
+            selector.TryGetProperty("genericArity", out JsonElement arity) &&
                 (arity.ValueKind != JsonValueKind.Number || !arity.TryGetInt32(out int count) || count != 0))
             throw new InvalidDataException("A non-generic Core component with at most 16 parameters is required.");
         static string Name(JsonElement value, int limit) =>
@@ -60,7 +60,7 @@ public static class StudioCSharpHlsRequestCaptureScope
             !string.IsNullOrWhiteSpace(name) && name.Length <= limit && !name.Any(char.IsControl)
                 ? name : throw new InvalidDataException("Invalid Core component signature.");
         string Part(string field, int limit) =>
-            Name(selector.TryGetProperty(field, out var value) ? value : default, limit);
+            Name(selector.TryGetProperty(field, out JsonElement value) ? value : default, limit);
         string arguments = string.Join(", ", parameters.EnumerateArray().Select(value => Name(value, 256)));
         return $"{Part("metadataType", 512)}.{Part("member", 512)}({arguments}) → {Part("returnType", 256)}";
     }
@@ -91,7 +91,7 @@ public static class StudioCSharpHlsRequestCaptureScope
         RequireUniqueProperties(snapshot, "Core request snapshot");
         if (version == 17)
         {
-            var edges = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(root, requireNonemptyEdge: false);
+            IReadOnlyList<CSharpHlsIncomingProjectEdgeV1> edges = CSharpHlsIncomingGlobalPropertiesReaderV1.Read(root, requireNonemptyEdge: false);
             ValidateIncomingVersionSnapshot(root, snapshot);
             captureIdentity += $" · {edges.Count} incoming edges · {edges.Sum(edge => edge.Properties.Count)} global additions";
         }

@@ -3,6 +3,7 @@
 // No new artifact parser, coverage claim, EDA metric or verification authority.
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Traces;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Waveforms;
@@ -103,7 +104,7 @@ internal static class EngineeringAnalyticsProjection
             }
 
             const string kindMethod = "Exact accepted graph; counts use published node kinds.";
-            foreach (var (kind, count) in counts)
+            foreach ((StudioGraphNodeKind kind, long count) in counts)
                 Add("graph:kind:" + kind, "HWIR node kind", kind.ToString(), count, "nodes",
                     kindMethod, graphOrigin, "");
             if (unrecognized > 0)
@@ -162,13 +163,13 @@ internal static class EngineeringAnalyticsProjection
 
         if (waveOrigin is not null)
         {
-            var signals = session.Timeline!.Catalog.Signals;
+            IReadOnlyList<StudioSignalDescription> signals = session.Timeline!.Catalog.Signals;
             long[] widths = new long[5];
             string[] labels = ["1 bit", "2–8 bits", "9–32 bits", "33–64 bits", "65+ bits"];
             bool available = signals.Count <= MaxVcdCatalogEntries;
             if (available)
             {
-                foreach (var signal in signals)
+                foreach (StudioSignalDescription signal in signals)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     int bucket = signal.Width switch

@@ -130,8 +130,8 @@ public sealed class SessionBoundViewerControl : IExternalWaveformViewerControl, 
 
         // The digest is an opaque correlation identifier; transport authentication
         // remains blocked until a separately reviewed bounded IPC implementation exists.
-        var nonceDigest = Convert.ToHexString(SHA256.HashData(RandomNumberGenerator.GetBytes(32)));
-        var session = new ExternalWaveformViewerSession(p.ProfileId, p.WaveformSha256,
+        string nonceDigest = Convert.ToHexString(SHA256.HashData(RandomNumberGenerator.GetBytes(32)));
+        ExternalWaveformViewerSession session = new ExternalWaveformViewerSession(p.ProfileId, p.WaveformSha256,
             nonceDigest, "user-approved-handoff", "typed-inprocess-v1")
         {
             WaveformVersion = p.WaveformVersion,
@@ -156,14 +156,14 @@ public sealed class SessionBoundViewerControl : IExternalWaveformViewerControl, 
             request.EndTick - request.StartTick > 1_000_000_000_000UL)
             return false;
 
-        var acquired = false;
+        bool acquired = false;
         try
         {
             // Disposing the session cancels in-flight hashing, consent and dispatch.
             // A second concurrent selection is refused rather than queued indefinitely.
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, _closedSignal.Token);
-            var ct = linked.Token;
+            CancellationToken ct = linked.Token;
             if (!await _selectionGate.WaitAsync(0, ct).ConfigureAwait(false))
                 return false;
             acquired = true;
@@ -214,13 +214,13 @@ public sealed class SessionBoundViewerControl : IExternalWaveformViewerControl, 
     {
         if (!string.Equals(_snapshot.CurrentVersion, _waveformVersion, StringComparison.Ordinal))
             return false;
-        var tool = ExternalPinnedFile.CanonicalLocalPath(_toolPath);
-        var toolDigest = await ExternalPinnedFile.HashAsync(tool, 256L * 1024 * 1024, true, ct)
+        string tool = ExternalPinnedFile.CanonicalLocalPath(_toolPath);
+        string toolDigest = await ExternalPinnedFile.HashAsync(tool, 256L * 1024 * 1024, true, ct)
             .ConfigureAwait(false);
         if (!toolDigest.Equals(_toolSha256, StringComparison.OrdinalIgnoreCase))
             return false;
-        var path = ExternalPinnedFile.CanonicalLocalPath(_waveformPath);
-        var digest = await ExternalPinnedFile.HashAsync(path, 8L * 1024 * 1024 * 1024, false, ct)
+        string path = ExternalPinnedFile.CanonicalLocalPath(_waveformPath);
+        string digest = await ExternalPinnedFile.HashAsync(path, 8L * 1024 * 1024 * 1024, false, ct)
             .ConfigureAwait(false);
         return digest.Equals(_waveformSha256, StringComparison.OrdinalIgnoreCase);
     }

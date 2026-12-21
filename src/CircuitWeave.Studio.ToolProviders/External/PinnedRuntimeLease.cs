@@ -122,8 +122,8 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
             return id;
         }
 
-        var source = Identity(witness);
-        var target = Identity(installed);
+        FileIdInfo source = Identity(witness);
+        FileIdInfo target = Identity(installed);
         if (source.Volume != target.Volume || source.Low != target.Low || source.High != target.High ||
             !SafeToolPaths.Equal(GetResolvedPath(witness), GetResolvedPath(installed)))
             throw new InvalidDataException("The original RAM package directory is not at the destination.");

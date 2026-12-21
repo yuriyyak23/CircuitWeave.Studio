@@ -191,9 +191,9 @@ public static class StudioSnapshotValidator
     private static bool ValidHierarchy(StudioHierarchy hierarchy, string topModuleId, CancellationToken token)
     {
         if (topModuleId is null || !topModuleId.StartsWith("module:", StringComparison.Ordinal)) return false;
-        var instances = new Dictionary<string, StudioHierarchyInstance>(StringComparer.Ordinal);
+        Dictionary<string, StudioHierarchyInstance> instances = new Dictionary<string, StudioHierarchyInstance>(StringComparer.Ordinal);
         string? previous = null;
-        foreach (var row in hierarchy.Instances)
+        foreach (StudioHierarchyInstance? row in hierarchy.Instances)
         {
             token.ThrowIfCancellationRequested();
             if (row is null || !ValidText(row.InstancePathId, 256) || !ValidText(row.ModuleId, 256) ||
@@ -201,19 +201,19 @@ public static class StudioSnapshotValidator
                 !instances.TryAdd(row.InstancePathId, row)) return false;
             previous = row.InstancePathId;
         }
-        if (!instances.TryGetValue(hierarchy.TopInstancePathId, out var root) ||
+        if (!instances.TryGetValue(hierarchy.TopInstancePathId, out StudioHierarchyInstance? root) ||
             root.ParentInstancePathId is not null || root.InstanceId is not null || root.IpBindingId is not null ||
             root.ModuleId != topModuleId[7..]) return false;
-        foreach (var row in instances.Values)
+        foreach (StudioHierarchyInstance row in instances.Values)
         {
             token.ThrowIfCancellationRequested();
-            var segments = new List<string>();
-            var cursor = row;
+            List<string> segments = new List<string>();
+            StudioHierarchyInstance cursor = row;
             while (cursor.ParentInstancePathId is { } parent)
             {
                 if (segments.Count >= 127 || !ValidText(cursor.InstanceId, 1024) ||
                     cursor.IpBindingId is not null && !ValidText(cursor.IpBindingId, 256) ||
-                    !instances.TryGetValue(parent, out var next) || next.IpBindingId is not null) return false;
+                    !instances.TryGetValue(parent, out StudioHierarchyInstance? next) || next.IpBindingId is not null) return false;
                 segments.Add(cursor.InstanceId!);
                 cursor = next;
             }
@@ -226,14 +226,14 @@ public static class StudioSnapshotValidator
         }
         if ((long)hierarchy.PortBindings.Count + hierarchy.Channels.Count > 65536) return false;
         (string Path, string Port)? previousPort = null;
-        foreach (var port in hierarchy.PortBindings)
+        foreach (StudioHierarchyPortBinding? port in hierarchy.PortBindings)
         {
             token.ThrowIfCancellationRequested();
             if (port is null || !ValidText(port.InstancePathId, 256) || !ValidText(port.ParentInstancePathId, 256) ||
                 !ValidText(port.PortId, 256) || !ValidText(port.ParentSignalId, 256) ||
-                !instances.TryGetValue(port.InstancePathId, out var child) ||
+                !instances.TryGetValue(port.InstancePathId, out StudioHierarchyInstance? child) ||
                 child.ParentInstancePathId != port.ParentInstancePathId ||
-                !instances.TryGetValue(port.ParentInstancePathId, out var parent) ||
+                !instances.TryGetValue(port.ParentInstancePathId, out StudioHierarchyInstance? parent) ||
                 !IsSignal(port.ParentSignalId, parent.ModuleId) ||
                 previousPort is { } pp && Compare(pp, (port.InstancePathId, port.PortId)) >= 0) return false;
             if (child.IpBindingId is not null)
@@ -249,11 +249,11 @@ public static class StudioSnapshotValidator
             previousPort = (port.InstancePathId, port.PortId);
         }
         (string Path, string Node)? previousChannel = null;
-        foreach (var channel in hierarchy.Channels)
+        foreach (StudioHierarchyChannel? channel in hierarchy.Channels)
         {
             token.ThrowIfCancellationRequested();
             if (channel is null || !ValidText(channel.InstancePathId, 256) ||
-                !instances.TryGetValue(channel.InstancePathId, out var owner) || owner.IpBindingId is not null ||
+                !instances.TryGetValue(channel.InstancePathId, out StudioHierarchyInstance? owner) || owner.IpBindingId is not null ||
                 !ValidText(channel.LogicalNodeId, 256) || !channel.LogicalNodeId.StartsWith("hwir:" + owner.ModuleId + ":", StringComparison.Ordinal) ||
                 !ValidText(channel.ValidSignalId, 256) || !ValidText(channel.ReadySignalId, 256) ||
                 !IsSignal(channel.ValidSignalId, owner.ModuleId) || !IsSignal(channel.ReadySignalId, owner.ModuleId) ||

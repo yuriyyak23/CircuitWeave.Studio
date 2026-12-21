@@ -14,9 +14,9 @@ internal sealed class SolutionTree : Component<SolutionTreeProps>
 {
     public override Element Render()
     {
-        var (root, setRoot) = UseState<SolutionNode?>(null);
-        var (collapsed, setCollapsed) = UseState<IReadOnlySet<string>>(new HashSet<string>());
-        var (refresh, setRefresh) = UseState(0);
+        (SolutionNode? root, Action<SolutionNode?>? setRoot) = UseState<SolutionNode?>(null);
+        (IReadOnlySet<string>? collapsed, Action<IReadOnlySet<string>>? setCollapsed) = UseState<IReadOnlySet<string>>(new HashSet<string>());
+        (int refresh, Action<int>? setRefresh) = UseState(0);
         string path = Props.Path;
         string T(string value) => SourceUiStrings.Translate(value, Props.Language);
         string Label(string value)
@@ -30,13 +30,13 @@ internal sealed class SolutionTree : Component<SolutionTreeProps>
         UseEffect(() =>
         {
             CancellationTokenSource cancellation = new CancellationTokenSource();
-            var token = cancellation.Token;
+            CancellationToken token = cancellation.Token;
             setRoot(null);
             _ = Task.Run(() =>
             {
                 try
                 {
-                    var preview = SolutionOutline.Read(path, token);
+                    SolutionNode preview = SolutionOutline.Read(path, token);
                     ReactorApp.UIDispatcher?.TryEnqueue(() =>
                     {
                         if (!token.IsCancellationRequested && Props.Path == path) setRoot(preview);

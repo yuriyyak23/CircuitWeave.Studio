@@ -26,7 +26,7 @@ public sealed class EdalizeConfigInspection
             throw new InvalidDataException("Unsupported control or bidirectional formatting character in Edalize config text.");
         int length = Math.Min(text.Length, PreviewLimit);
         if (length < text.Length && length > 0 && char.IsHighSurrogate(text[length - 1])) length--;
-        var observation = new EdalizeConfigObservation(path,
+        EdalizeConfigObservation observation = new EdalizeConfigObservation(path,
             Convert.ToHexString(SHA256.HashData(bytes)), text[..length], length < text.Length);
         await RequireCurrentAsync(observation, token);
         return observation;

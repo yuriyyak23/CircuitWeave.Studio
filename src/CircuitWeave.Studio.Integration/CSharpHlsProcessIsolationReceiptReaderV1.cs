@@ -74,7 +74,7 @@ public static class CSharpHlsProcessIsolationReceiptReaderV1
             string manifest = Hash(publication, "manifestSha256"), bounded = Hash(publication, "boundedReceiptSha256"), artifactSet = Hash(publication, "artifactSetSha256");
             JsonElement rows = publication.GetProperty("artifacts");
             if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > MaximumArtifacts) throw new InvalidDataException("Artifact count is outside bounds.");
-            var artifacts = new List<CSharpHlsProcessIsolationArtifactV1>(); string? previous = null;
+            List<CSharpHlsProcessIsolationArtifactV1> artifacts = new List<CSharpHlsProcessIsolationArtifactV1>(); string? previous = null;
             foreach (JsonElement row in rows.EnumerateArray())
             {
                 Object(row, ["id", "kind", "byteLength", "sha256"]);
@@ -104,17 +104,17 @@ public static class CSharpHlsProcessIsolationReceiptReaderV1
     private static void Object(JsonElement e, string[] names)
     {
         if (e.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected JSON object.");
-        var allowed = new HashSet<string>(names, StringComparer.Ordinal); var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var p in e.EnumerateObject()) if (!allowed.Contains(p.Name) || !seen.Add(p.Name)) throw new InvalidDataException("Unknown or duplicate JSON member: " + p.Name);
+        HashSet<string> allowed = new HashSet<string>(names, StringComparer.Ordinal); HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty p in e.EnumerateObject()) if (!allowed.Contains(p.Name) || !seen.Add(p.Name)) throw new InvalidDataException("Unknown or duplicate JSON member: " + p.Name);
         if (seen.Count != allowed.Count) throw new InvalidDataException("Required JSON members are missing.");
     }
     public static string ComputeArtifactSetSha256(IEnumerable<CSharpHlsProcessIsolationArtifactV1> artifacts)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
-        var ordered = artifacts.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
-        var content = new StringBuilder(ArtifactSetDomain);
+        CSharpHlsProcessIsolationArtifactV1[] ordered = artifacts.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
+        StringBuilder content = new StringBuilder(ArtifactSetDomain);
         string? prior = null;
-        foreach (var artifact in ordered)
+        foreach (CSharpHlsProcessIsolationArtifactV1? artifact in ordered)
         {
             if (!SafeToken(artifact.Id, 128) || !SafeToken(artifact.Kind, 64) ||
                 artifact.ByteLength is < 1 or > MaximumArtifactBytes || !IsLowerSha256(artifact.Sha256) ||

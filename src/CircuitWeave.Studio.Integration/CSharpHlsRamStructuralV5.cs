@@ -36,7 +36,7 @@ public sealed record StudioRamStructuralV5(string Schema, StudioRamPortLineage L
     {
         if (bytes.Length is <= 0 or > 4096)
             throw new InvalidDataException("Invalid RAM structural capability size.");
-        var expected = new Capability(CapabilitySchema, ResultSchema, Format,
+        Capability expected = new Capability(CapabilitySchema, ResultSchema, Format,
             "ram-structural-v3", "hwir", 8388608, 300, "Bir", "RegisterBankPorts", "NotRun");
         try
         {
@@ -64,10 +64,10 @@ public sealed record StudioRamStructuralV5(string Schema, StudioRamPortLineage L
             throw new InvalidDataException("Invalid retained RAM schedule identity.");
         try
         {
-            var retainedOptions = new JsonSerializerOptions(Wire) { PropertyNamingPolicy = null };
-            var retained = schedule.Deserialize<StudioRamPortSchedule>(retainedOptions)
+            JsonSerializerOptions retainedOptions = new JsonSerializerOptions(Wire) { PropertyNamingPolicy = null };
+            StudioRamPortSchedule retained = schedule.Deserialize<StudioRamPortSchedule>(retainedOptions)
                 ?? throw new InvalidDataException("Missing retained RAM schedule.");
-            var canonical = JsonSerializer.SerializeToUtf8Bytes(retained, Wire);
+            byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(retained, Wire);
             return Convert.ToHexStringLower(SHA256.HashData(canonical));
         }
         catch (JsonException exception)
@@ -83,19 +83,19 @@ public sealed record StudioRamStructuralV5(string Schema, StudioRamPortLineage L
             throw new InvalidDataException("Invalid RAM structural report size.");
         try
         {
-            var envelope = JsonSerializer.Deserialize<Envelope>(bytes.Span, Wire);
+            Envelope? envelope = JsonSerializer.Deserialize<Envelope>(bytes.Span, Wire);
             if (envelope is null || envelope.Schema != ResultSchema ||
                 envelope.Lineage.ValueKind != JsonValueKind.Object || envelope.Rows.IsDefault)
                 throw new InvalidDataException("Invalid RAM structural report.");
-            var lineage = StudioRamPortLineage.Read(Encoding.UTF8.GetBytes(envelope.Lineage.GetRawText()),
+            StudioRamPortLineage lineage = StudioRamPortLineage.Read(Encoding.UTF8.GetBytes(envelope.Lineage.GetRawText()),
                 request, snapshot, checkpoint, intent, exitCode);
             if (envelope.Rows.Length != lineage.Report.Variants.Length)
                 throw new InvalidDataException("RAM structural identity count differs.");
             for (int i = 0; i < envelope.Rows.Length; i++)
             {
-                var row = envelope.Rows[i];
-                var variant = lineage.Report.Variants[i];
-                var mapping = lineage.Mappings[i];
+                StudioRamStructuralIdentityRow? row = envelope.Rows[i];
+                StudioRamStructuralReport.Variant variant = lineage.Report.Variants[i];
+                StudioRamPortMapping mapping = lineage.Mappings[i];
                 bool Pin(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
                 if (row is null || row.Selection != variant.Selection ||
                     row.ArchitectureCheckpointSha256 != variant.ArchitectureCheckpointSha256 ||

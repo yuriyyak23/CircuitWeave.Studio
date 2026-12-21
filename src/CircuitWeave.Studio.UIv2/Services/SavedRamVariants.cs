@@ -30,7 +30,7 @@ internal static class SavedRamVariants
             if (design.RamRecordSha256 is not { Length: 64 } pin || !pin.All(char.IsAsciiHexDigit) ||
                 design.RamArchitecture is null || design.PhysicalVariant is null)
                 throw new InvalidDataException("The selected RAM design has no valid package identity.");
-            var saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, pin,
+            CSharpHlsSavedRamVariant saved = await CSharpHlsProducerHost.OpenRamVariantAsync(record, token, pin,
                 includeRetainedComparison: design.PinnedRamComparison is not null).ConfigureAwait(false);
             if (!string.Equals(saved.Receipt.ManifestSha256, design.Key.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                 RuntimeIdentity(saved.Receipt) != design.RamRuntimeIdentity ||
@@ -71,22 +71,22 @@ internal static class SavedRamVariants
     internal static async Task<StudioWorkspaceSession> BindPinnedAsync(StudioWorkspaceSession session,
         string ramRecord, string? expectedRecordSha256, CancellationToken token)
     {
-        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256).ConfigureAwait(false);
+        CSharpHlsSavedRamVariant ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256).ConfigureAwait(false);
         return Bind(session, ram);
     }
 
     internal static async Task<StudioWorkspaceSession> BindPinnedWithoutRetainedComparisonAsync(
         StudioWorkspaceSession session, string ramRecord, string expectedRecordSha256, CancellationToken token)
     {
-        var ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256,
+        CSharpHlsSavedRamVariant ram = await CSharpHlsProducerHost.OpenRamVariantAsync(ramRecord, token, expectedRecordSha256,
             includeRetainedComparison: false).ConfigureAwait(false);
         return Bind(session, ram);
     }
 
     private static StudioWorkspaceSession Bind(StudioWorkspaceSession session, CSharpHlsSavedRamVariant ram)
     {
-        var catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
-        var receipt = ram.Receipt;
+        CompiledDesignCatalog catalog = session.DesignCatalog ?? throw new InvalidDataException("Missing RAM design catalog.");
+        CSharpHlsHostReceipt receipt = ram.Receipt;
         string runtimeIdentity = RuntimeIdentity(receipt);
         return session with { DesignCatalog = catalog.BindRamCandidate(receipt.ManifestSha256,
             ram.RootId, ram.Result, ram.Architecture, ram.Loop, runtimeIdentity, ram.BirCheckpointSha256,
@@ -105,7 +105,7 @@ internal static class SavedRamVariants
 
         string activePackage = Path.GetDirectoryName(Path.GetDirectoryName(current.ProjectPath)!)!;
         string activeRecord = Path.Combine(activePackage, "variant.cw-ram");
-        var saved = await RevalidateAsync(activeRecord, baseline, token).ConfigureAwait(false);
+        CSharpHlsSavedRamVariant saved = await RevalidateAsync(activeRecord, baseline, token).ConfigureAwait(false);
         StudioCompiledDesign revalidated;
         try
         {
@@ -149,11 +149,11 @@ internal static class SavedRamVariants
             {
                 if ((File.GetAttributes(package) & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("Linked RAM package.");
-                var load = await openPublication(manifest, token).ConfigureAwait(false);
+                StudioLoadResult<StudioWorkspaceSession> load = await openPublication(manifest, token).ConfigureAwait(false);
                 if (!load.Success || load.Value is null)
                     throw new InvalidDataException("RAM publication could not be loaded.");
                 string record = Path.Combine(package, "variant.cw-ram");
-                var bound = await BindAsync(load.Value, record, token).ConfigureAwait(false);
+                StudioWorkspaceSession bound = await BindAsync(load.Value, record, token).ConfigureAwait(false);
                 if (!string.Equals(name[4..], bound.DesignCatalog?.ManifestSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("RAM package directory differs from the publication identity.");
                 token.ThrowIfCancellationRequested();
@@ -184,9 +184,9 @@ internal static class SavedRamVariants
         string status = designs.Count == 1 ? "No other compatible RAM variants found." :
             $"{designs.Count} compatible RAM variants, including the current design.";
         if (refused > 0) status += $" Unreadable or refused packages: {refused}.";
-        foreach (var (reason, count) in incompatible)
+        foreach ((string? reason, int count) in incompatible)
             status += $" Excluded {count} ({reason}).";
-        foreach (var (reason, count) in bridgeRefusals)
+        foreach ((BridgeRetentionStatus reason, int count) in bridgeRefusals)
             status += $" HardwareBridge {reason} · {count} excluded.";
         token.ThrowIfCancellationRequested();
         if (limited) status += " Search limit reached.";

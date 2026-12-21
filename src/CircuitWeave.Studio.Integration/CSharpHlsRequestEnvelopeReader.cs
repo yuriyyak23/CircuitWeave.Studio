@@ -76,8 +76,8 @@ public static class CSharpHlsRequestEnvelopeReader
             if (root.TryGetProperty("transition", out _) || root.TryGetProperty("request", out _) ||
                 root.TryGetProperty("requestSha256", out _))
                 throw new InvalidDataException("Scalar/packed request must not carry nested envelope fields.");
-            var selector = Decode<Selector>(root.GetProperty("root"));
-            var intent = Decode<Intent>(root.GetProperty("intent"));
+            Selector selector = Decode<Selector>(root.GetProperty("root"));
+            Intent intent = Decode<Intent>(root.GetProperty("intent"));
             if (!Identity(selector.MetadataType, 512) || !Identity(selector.Member, 128) ||
                 !Identity(selector.ReturnType, 512) || selector.GenericArity != 0 ||
                 selector.ParameterTypes is not { Length: <= 16 } ||
@@ -95,7 +95,7 @@ public static class CSharpHlsRequestEnvelopeReader
                 throw new InvalidDataException("Companion original byte digest mismatch.");
             if (packed)
             {
-                var transition = ReadPacked(payload, selector, intent, root.GetProperty("snapshot"));
+                StudioCSharpHlsTransitionContractV1 transition = ReadPacked(payload, selector, intent, root.GetProperty("snapshot"));
                 return new(expected.Form, schema, profile, expected.RequestSha256, null, companionPin,
                     StudioCSharpHlsCompanionProjection.PackedSelectorMatched, null, transition);
             }
@@ -115,7 +115,7 @@ public static class CSharpHlsRequestEnvelopeReader
                     expected.RequestSha256, scalarPin, companionPin, StudioCSharpHlsCompanionProjection.OpaqueCompanionBytesOnly,
                     null, clocked is null ? null : Project(clocked));
 
-            var set = JsonSerializer.Deserialize<Companions>(payload, Wire)
+            Companions set = JsonSerializer.Deserialize<Companions>(payload, Wire)
                 ?? throw new InvalidDataException("Missing canonical companion set.");
             if (!payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(set, Wire)) ||
                 set.SchemaVersion != "circuitweave.csharp-hls-companions/v1" || set.ProfileId != ScalarProfile ||
@@ -125,7 +125,7 @@ public static class CSharpHlsRequestEnvelopeReader
                 set.Roots.Select(r => r.RootId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != set.Roots.Length ||
                 set.Roots.Select(r => r.ModuleName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != set.Roots.Length)
                 throw new InvalidDataException("Canonical companion set or independently expected Core snapshot mismatch.");
-            var selected = set.Roots.Where(r => r.MetadataType == selector.MetadataType && r.Member == selector.Member &&
+            CompanionRoot[] selected = set.Roots.Where(r => r.MetadataType == selector.MetadataType && r.Member == selector.Member &&
                 r.ParameterTypes.SequenceEqual(selector.ParameterTypes, StringComparer.Ordinal) &&
                 r.ReturnType == selector.ReturnType && r.GenericArity == selector.GenericArity &&
                 r.ModuleName == intent.ModuleName && r.SemanticId == intent.SemanticId && r.ResultWidth == intent.ResultWidth &&
@@ -137,9 +137,9 @@ public static class CSharpHlsRequestEnvelopeReader
             {
                 if (clocked.Results[0].RootId != selectedRoot.RootId)
                     throw new InvalidDataException("First clocked equation does not match the exact selected companion.");
-                foreach (var equation in clocked.Results)
+                foreach (StudioCSharpHlsTransitionEquationV1 equation in clocked.Results)
                 {
-                    var match = set.Roots.SingleOrDefault(r => r.RootId == equation.RootId);
+                    CompanionRoot? match = set.Roots.SingleOrDefault(r => r.RootId == equation.RootId);
                     if (match is null || match.ResultWidth != clocked.ResetBits.Length ||
                         match.AssemblyName != selectedRoot.AssemblyName ||
                         !match.ParameterTypes.SequenceEqual(selectedRoot.ParameterTypes, StringComparer.Ordinal))
@@ -160,13 +160,13 @@ public static class CSharpHlsRequestEnvelopeReader
 
     private static Clocked ReadClocked(ReadOnlySpan<byte> bytes)
     {
-        var clocked = JsonSerializer.Deserialize<Clocked>(bytes, Wire)
+        Clocked clocked = JsonSerializer.Deserialize<Clocked>(bytes, Wire)
             ?? throw new InvalidDataException("Missing clocked contract.");
         if (!bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(clocked, Wire)))
             throw new InvalidDataException("Clocked contract is not canonical.");
-        var names = Controls(clocked.ModuleName, clocked.SemanticId, clocked.ClockPort, clocked.ResetPort,
+        HashSet<string> names = Controls(clocked.ModuleName, clocked.SemanticId, clocked.ClockPort, clocked.ResetPort,
             clocked.ResetBits, clocked.EnablePort);
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
         if (clocked.Results is not { Length: >= 1 and <= 16 } ||
             clocked.Results.Any(r => r is null || !Identity(r.RootId, 128) || !ids.Add(r.RootId) ||
                 !Name(r.StateParameter) || !names.Add(r.StateParameter) || !Name(r.OutputPort) || !names.Add(r.OutputPort)))
@@ -180,12 +180,12 @@ public static class CSharpHlsRequestEnvelopeReader
     private static StudioCSharpHlsTransitionContractV1 ReadPacked(byte[] bytes, Selector selector, Intent intent, JsonElement snapshot)
     {
         if (bytes.Length > 65536) throw new InvalidDataException("Packed contract exceeds 64 KiB.");
-        var packed = JsonSerializer.Deserialize<Packed>(bytes, Wire) ?? throw new InvalidDataException("Missing packed contract.");
+        Packed packed = JsonSerializer.Deserialize<Packed>(bytes, Wire) ?? throw new InvalidDataException("Missing packed contract.");
         bool objectState = packed.Schema == "circuitweave.packed-transition/v3";
         bool individual = objectState || packed.Schema == "circuitweave.packed-transition/v2";
-        var names = Controls(packed.ModuleName, packed.SemanticId, packed.ClockPort, packed.ResetPort,
+        HashSet<string> names = Controls(packed.ModuleName, packed.SemanticId, packed.ClockPort, packed.ResetPort,
             packed.ResetBits, packed.EnablePort, individual);
-        var s = packed.Selection;
+        Selection? s = packed.Selection;
         if ((!individual && packed.Schema != "circuitweave.packed-transition/v1") || s is null ||
             packed.ModuleName != intent.ModuleName || packed.SemanticId != intent.SemanticId ||
             s.StateRefKind != (objectState ? "None" : "Ref") || s.PackedWidth is < 1 or > 4096 ||
@@ -205,14 +205,14 @@ public static class CSharpHlsRequestEnvelopeReader
         string docId = "M:" + selector.MetadataType + "." + selector.Member + "(" + string.Join(",", types) + ")";
         if (!Identity(s.MethodDocumentationId, 2048) || s.MethodDocumentationId != docId)
             throw new InvalidDataException("Packed method documentation ID mismatch.");
-        var fields = new List<StudioCSharpHlsPackedFieldV1>();
-        var enables = new HashSet<string>(StringComparer.Ordinal) { packed.EnablePort };
-        foreach (var field in s.Fields)
+        List<StudioCSharpHlsPackedFieldV1> fields = new List<StudioCSharpHlsPackedFieldV1>();
+        HashSet<string> enables = new HashSet<string>(StringComparer.Ordinal) { packed.EnablePort };
+        foreach (Slice field in s.Fields)
         {
             if (field?.FieldName is not { Length: > 0 and <= 128 } path || !path.Split('.').All(Name))
                 throw new InvalidDataException("Invalid packed storage path.");
             string physical = path.Replace(".", "__", StringComparison.Ordinal);
-            var control = packed.RegisterControls?.GetValueOrDefault(path);
+            RegisterControl? control = packed.RegisterControls?.GetValueOrDefault(path);
             string? reset = individual ? control?.ResetBits : packed.ResetBits;
             if (control?.EnablePort is { } enable && (!Name(enable) || enables.Add(enable) && !names.Add(enable)))
                 throw new InvalidDataException("Invalid packed register enable.");
@@ -251,7 +251,7 @@ public static class CSharpHlsRequestEnvelopeReader
                         if (raw.Length is < 1 or > 2 * 1024 * 1024 || Sha(raw) != sourceSha256)
                             throw new InvalidDataException("Selected source original byte hash mismatch.");
                     }
-            if (node.TryGetProperty("projectReferences", out var children))
+            if (node.TryGetProperty("projectReferences", out JsonElement children))
                 foreach (JsonElement child in children.EnumerateArray())
                     Visit(child, depth + 1, "project/" + Text(child, "projectId") + "/");
         }
@@ -264,7 +264,7 @@ public static class CSharpHlsRequestEnvelopeReader
         if (!Name(module) || !SemanticId(semantic) || !Name(clock) || !Name(reset) || !Name(enable) ||
             (individual ? bits is not null : bits is not { Length: >= 1 and <= 64 } || bits.Any(c => c is not ('0' or '1'))))
             throw new InvalidDataException("Transition control or reset identity invalid.");
-        var names = new HashSet<string>(new[] { clock, reset, enable }, StringComparer.Ordinal);
+        HashSet<string> names = new HashSet<string>(new[] { clock, reset, enable }, StringComparer.Ordinal);
         if (names.Count != 3) throw new InvalidDataException("Transition control ports collide.");
         return names;
     }

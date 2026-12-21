@@ -84,9 +84,9 @@ public sealed class OpenRoadWslRuntimeSnapshot
         if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(computedIdentity),
                 Convert.FromHexString(profile.IdentitySha256)) ||
             !expected.ContainsKey("usr/bin/openroad") ||
-            !expected.TryGetValue("usr/bin/dash", out var dashPin) ||
+            !expected.TryGetValue("usr/bin/dash", out (long Length, string Sha256) dashPin) ||
             !string.Equals(dashPin.Sha256, "86D31F6FB799E91FA21BAD341484564510CA287703A16E9E46C53338776F4F42", StringComparison.Ordinal) ||
-            !expected.TryGetValue("usr/bin/bwrap", out var bwrapPin) ||
+            !expected.TryGetValue("usr/bin/bwrap", out (long Length, string Sha256) bwrapPin) ||
             !string.Equals(bwrapPin.Sha256, "E318903862396F96DE3DF57264E0158682B952FD3FB53AC23D876413E7B30F71", StringComparison.Ordinal) ||
             !expected.ContainsKey("lib64/ld-linux-x86-64.so.2") ||
             !expected.ContainsKey("usr/lib/tcltk/x86_64-linux-gnu/tclreadline2.3.8/pkgIndex.tcl") ||

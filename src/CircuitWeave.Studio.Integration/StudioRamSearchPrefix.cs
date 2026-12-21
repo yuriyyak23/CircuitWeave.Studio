@@ -63,7 +63,7 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
         if (selectionsElement.ValueKind != JsonValueKind.Array ||
             selectionsElement.GetArrayLength() != intent.Policies.Length)
             throw new InvalidDataException("RAM prefix selection inventory differs from the approved intent.");
-        var selections = ImmutableArray.CreateBuilder<string>(selectionsElement.GetArrayLength());
+        ImmutableArray<string>.Builder selections = ImmutableArray.CreateBuilder<string>(selectionsElement.GetArrayLength());
         foreach (JsonElement element in selectionsElement.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.String)
@@ -83,8 +83,8 @@ public sealed record StudioRamSearchPrefixV1(string Schema, string Status, strin
             rowsElement.GetArrayLength() > completed || rowsElement.GetArrayLength() > requested.Length)
             throw new InvalidDataException("Invalid or oversized RAM prefix rows.");
 
-        var rows = ImmutableArray.CreateBuilder<StudioRamSearchPrefixRowV1>(rowsElement.GetArrayLength());
-        var seenSelections = new HashSet<string>(StringComparer.Ordinal);
+        ImmutableArray<StudioRamSearchPrefixRowV1>.Builder rows = ImmutableArray.CreateBuilder<StudioRamSearchPrefixRowV1>(rowsElement.GetArrayLength());
+        HashSet<string> seenSelections = new HashSet<string>(StringComparer.Ordinal);
         int previousOrdinal = -1;
         foreach (JsonElement rowElement in rowsElement.EnumerateArray())
         {

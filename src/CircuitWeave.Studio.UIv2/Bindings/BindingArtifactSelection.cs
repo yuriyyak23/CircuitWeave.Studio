@@ -40,13 +40,13 @@ public static class BindingArtifactSelection
         StudioWorkspaceSession session, string manifestId, string? lockId)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var inventory = Inventory(session);
+        (StudioArtifactInspection[] Manifests, StudioArtifactInspection[] Locks, string? Refusal) inventory = Inventory(session);
         BindingArtifactChoice Block(string reason) => new(false, reason, null, null);
         if (inventory.Refusal is not null)
             return Block(inventory.Refusal);
         if (string.IsNullOrWhiteSpace(manifestId))
             return Block("S02_CHOICE_MANIFEST: choose an exact accepted manifest ID.");
-        var manifests = inventory.Manifests.Where(x => string.Equals(
+        StudioArtifactInspection[] manifests = inventory.Manifests.Where(x => string.Equals(
             x.Artifact.Id, manifestId, StringComparison.Ordinal)).Take(2).ToArray();
         if (manifests.Length != 1 || !Pinned(session, manifests[0]))
             return Block("S02_CHOICE_MANIFEST_PIN: selected manifest missing, ambiguous or not SHA/size pinned.");
@@ -60,7 +60,7 @@ public static class BindingArtifactSelection
         {
             if (string.IsNullOrWhiteSpace(lockId))
                 return Block("S02_CHOICE_LOCK: an exact accepted lock ID must be selected.");
-            var matches = inventory.Locks.Where(x => string.Equals(
+            StudioArtifactInspection[] matches = inventory.Locks.Where(x => string.Equals(
                 x.Artifact.Id, lockId, StringComparison.Ordinal)).Take(2).ToArray();
             if (matches.Length != 1 || !Pinned(session, matches[0]) ||
                 string.Equals(matches[0].Artifact.Id, manifestId, StringComparison.Ordinal))
@@ -73,7 +73,7 @@ public static class BindingArtifactSelection
 
     private static bool Pinned(StudioWorkspaceSession session, StudioArtifactInspection inspection)
     {
-        var a = inspection.Artifact;
+        StudioArtifactReference a = inspection.Artifact;
         return session.Project.Artifacts.Contains(a) &&
             inspection.HasDeclaredDigest && a.ByteLength is > 0 &&
             inspection.ActualSize == a.ByteLength &&

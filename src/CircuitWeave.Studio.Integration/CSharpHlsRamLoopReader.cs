@@ -35,7 +35,7 @@ public sealed record StudioRamInductionRange(int Start, int Stride, int Exclusiv
 {
     internal void Validate(int iterations, int phases)
     {
-        var (start, stride, extent, lower) = this;
+        (int start, int stride, int extent, int lower) = this;
         if (lower < 0 || start < lower || start >= extent || extent > 65534 ||
             stride == 0 || Math.Abs((long)stride) > 65534 ||
             (stride < 0 ? start != extent - 1 : lower != 0))
@@ -60,9 +60,9 @@ public static class CSharpHlsRamLoopReader
             lineageBytes.Length is < 1 or > MaximumBytes || maximumEnabledEdges < 1)
             throw new InvalidDataException("RAM loop witness inputs exceed the diagnostic reader bounds.");
 
-        using var witnessDoc = JsonDocument.Parse(witnessBytes, Options);
-        using var allocationDoc = JsonDocument.Parse(allocationBytes, Options);
-        using var lineageDoc = JsonDocument.Parse(lineageBytes, Options);
+        using JsonDocument witnessDoc = JsonDocument.Parse(witnessBytes, Options);
+        using JsonDocument allocationDoc = JsonDocument.Parse(allocationBytes, Options);
+        using JsonDocument lineageDoc = JsonDocument.Parse(lineageBytes, Options);
         JsonElement witness = witnessDoc.RootElement;
         JsonElement certificate = witness.GetProperty("certificate");
         JsonElement allocationRoot = allocationDoc.RootElement;
@@ -73,9 +73,9 @@ public static class CSharpHlsRamLoopReader
         RequireSchema(lineage, "schema", staged ? "circuitweave.ram-architecture-lineage/v2" : LineageSchema);
 
         JsonElement loop = certificate.GetProperty("loop");
-        var typedLoop = StudioRamStructuralReport.ReadLoopWitness(loop);
+        StudioRamStructuralReport.LoopWitness typedLoop = StudioRamStructuralReport.ReadLoopWitness(loop);
         StudioRamStructuralReport.ValidateLoopTopology(typedLoop);
-        var headers = new[] { typedLoop }.Concat(typedLoop.NestedLoops.IsDefault
+        StudioRamStructuralReport.LoopWitness[] headers = new[] { typedLoop }.Concat(typedLoop.NestedLoops.IsDefault
             ? [] : typedLoop.NestedLoops).ToArray();
         JsonElement architecture = certificate.GetProperty("architecture");
         string bir = Pin(loop, "birSha256");
@@ -110,19 +110,19 @@ public static class CSharpHlsRamLoopReader
         Match(OptionalPin(allocationRoot, "rtlSha256"), rtl, "allocation RTL");
         int witnessEdges = loop.GetProperty("maximumEnabledEdges").GetInt32();
         int phases = allocation.GetProperty("phases").GetArrayLength();
-        var offsets = new int[phases + 1];
-        var reads = new int[phases + 1];
-        var events = new Dictionary<(int Phase, int Offset), string>();
-        foreach (var unit in allocation.GetProperty("units").EnumerateArray())
+        int[] offsets = new int[phases + 1];
+        int[] reads = new int[phases + 1];
+        Dictionary<(int Phase, int Offset), string> events = new Dictionary<(int Phase, int Offset), string>();
+        foreach (JsonElement unit in allocation.GetProperty("units").EnumerateArray())
         {
-            int latency = unit.TryGetProperty("timing", out var timing) && timing.ValueKind == JsonValueKind.Object
+            int latency = unit.TryGetProperty("timing", out JsonElement timing) && timing.ValueKind == JsonValueKind.Object
                 ? timing.GetProperty("resultLatency").GetInt32() : 0;
             if (latency is < 0 or > 3) throw new InvalidDataException("Unsupported RAM unit timing.");
-            foreach (var use in unit.GetProperty("uses").EnumerateArray())
+            foreach (JsonElement use in unit.GetProperty("uses").EnumerateArray())
             {
                 int phase = use.GetProperty("phase").GetInt32();
                 if (phase < 1 || phase > phases) throw new InvalidDataException("Invalid RAM unit phase.");
-                int start = use.TryGetProperty("issueOffset", out var offset) ? offset.GetInt32() : 0;
+                int start = use.TryGetProperty("issueOffset", out JsonElement offset) ? offset.GetInt32() : 0;
                 if (start is < 0 or >= 128 || start != 0 && (!staged || latency != 2))
                     throw new InvalidDataException("Unsupported RAM issue offset.");
                 offsets[phase] = Math.Max(offsets[phase], start + latency);
@@ -134,8 +134,8 @@ public static class CSharpHlsRamLoopReader
                 }
             }
         }
-        if (allocation.TryGetProperty("memorySchedule", out var schedule) && schedule.ValueKind == JsonValueKind.Object)
-            foreach (var access in schedule.GetProperty("accesses").EnumerateArray())
+        if (allocation.TryGetProperty("memorySchedule", out JsonElement schedule) && schedule.ValueKind == JsonValueKind.Object)
+            foreach (JsonElement access in schedule.GetProperty("accesses").EnumerateArray())
                 if (access.GetProperty("outputVersion").ValueKind == JsonValueKind.Null)
                 {
                     int phase = access.GetProperty("phase").GetInt32(), cycle = access.GetProperty("cycle").GetInt32();
@@ -147,7 +147,7 @@ public static class CSharpHlsRamLoopReader
         if (!typedLoop.MatchesPhysicalTiming(phases + offsets.Sum(), maximumEnabledEdges))
             throw new InvalidDataException("RAM loop bound differs from the pinned transaction timing limit.");
         int iterations = typedLoop.MaximumIterations;
-        var blocks = loop.GetProperty("phases").EnumerateArray().Select(p => Text(p, "block")).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> blocks = loop.GetProperty("phases").EnumerateArray().Select(p => Text(p, "block")).ToHashSet(StringComparer.Ordinal);
         if (blocks.Count != phases || new[] { "entry", "header", "preheader", "latch" }.Any(key => !blocks.Contains(Text(loop, key))) ||
             !loop.GetProperty("banks").EnumerateArray().Select(b => Text(b, "target")).SequenceEqual(
                 allocation.GetProperty("banks").EnumerateArray().Select(b => Text(b, "target")), StringComparer.Ordinal))
@@ -172,7 +172,7 @@ public static class CSharpHlsRamLoopReader
             LogicalMaximumEnabledEdges = witnessEdges,
             Induction = typedLoop.Induction,
             Headers = Array.AsReadOnly(headers),
-            ExecutionMap = allocationRoot.TryGetProperty("executionMap", out var map)
+            ExecutionMap = allocationRoot.TryGetProperty("executionMap", out JsonElement map)
                 ? ReadExecutionMap(map, clock, enable, maximumEnabledEdges, loop.GetProperty("phases"), offsets, reads, events)
                 : null
         };
@@ -183,7 +183,7 @@ public static class CSharpHlsRamLoopReader
         IReadOnlyDictionary<(int Phase, int Offset), string> events)
     {
         RequireSchema(map, "schema", "circuitweave.ram-execution-map/v1");
-        var phases = map.GetProperty("phases");
+        JsonElement phases = map.GetProperty("phases");
         int count = controlPhases.GetArrayLength();
         if (Text(map, "clock") != clock || Text(map, "enable") != enable ||
             map.GetProperty("resetDominatesHold").ValueKind != JsonValueKind.True ||
@@ -191,14 +191,14 @@ public static class CSharpHlsRamLoopReader
             phases.GetArrayLength() != 1 + count + offsets.Sum())
             throw new InvalidDataException("RAM execution map differs from the pinned loop and timing.");
 
-        var typed = phases.EnumerateArray().Select(row => new StudioRamExecutionPhase(row.GetProperty("phase").GetInt32(),
+        StudioRamExecutionPhase[] typed = phases.EnumerateArray().Select(row => new StudioRamExecutionPhase(row.GetProperty("phase").GetInt32(),
             row.GetProperty("block").GetString(), Text(row, "action"),
             row.GetProperty("nextPhase") is { ValueKind: JsonValueKind.Null } ? null : row.GetProperty("nextPhase").GetInt32())).ToArray();
         RequirePhase(0, null, "SampleInputs", null);
         int launch = count + 1;
         for (int i = 1; i <= count; i++)
         {
-            var row = controlPhases[i - 1];
+            JsonElement row = controlPhases[i - 1];
             if (row.GetProperty("phase").GetInt32() != i)
                 throw new InvalidDataException("RAM logical control phases are out of order.");
             string block = Text(row, "block");
@@ -206,7 +206,7 @@ public static class CSharpHlsRamLoopReader
             for (int j = 0; j < offsets[i]; j++)
             {
                 string action = j < reads[i] ? "CaptureMemoryRead" :
-                    events.TryGetValue((i, j - reads[i]), out var issued) ? issued :
+                    events.TryGetValue((i, j - reads[i]), out string? issued) ? issued :
                     throw new InvalidDataException("Unaccounted registered issue cycle.");
                 RequirePhase(launch + j, block, action, j + 1 == offsets[i] ? i : launch + j + 1);
             }
@@ -216,7 +216,7 @@ public static class CSharpHlsRamLoopReader
 
         void RequirePhase(int phase, string? block, string action, int? next)
         {
-            var row = typed[phase];
+            StudioRamExecutionPhase row = typed[phase];
             if (row.Phase != phase || row.Block != block || row.Action != action || row.NextPhase != next)
                 throw new InvalidDataException("RAM execution phase differs from its typed logical and physical bindings.");
         }

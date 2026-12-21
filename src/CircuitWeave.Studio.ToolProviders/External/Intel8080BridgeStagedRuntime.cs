@@ -46,7 +46,7 @@ public sealed class Intel8080BridgeStagedRuntime : IAsyncDisposable
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Bridge staging requires Windows.");
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(nativeFileSha256);
-        var nativePins = new Dictionary<string, string>(nativeFileSha256, StringComparer.Ordinal);
+        Dictionary<string, string> nativePins = new Dictionary<string, string>(nativeFileSha256, StringComparer.Ordinal);
         string[] nativeNames = ["libcrypto.so.3", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libssl.so.3"];
         if (!nativePins.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(nativeNames) ||
             nativePins.Values.Any(x => x is not { Length: 64 } || x.Any(c => !char.IsAsciiHexDigit(c))))
@@ -104,7 +104,7 @@ public sealed class Intel8080BridgeStagedRuntime : IAsyncDisposable
         string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new InvalidOperationException("Windows system root is unavailable.");
         string wsl = Path.Combine(systemRoot, "System32", "wsl.exe");
         SafeToolPaths.CheckComponentsNoLinks(wsl, directory: false);
-        var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            Dictionary<string, string> environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
         const string probe = "uid= gid= groups= caps=; while read -r key value rest; do case \"$key\" in " +
             "Uid:) uid=$value ;; Gid:) gid=$value ;; Groups:) groups=$value ;; CapEff:) caps=$value ;; esac; done " +
@@ -150,14 +150,14 @@ public sealed class Intel8080BridgeStagedRuntime : IAsyncDisposable
                 if (inputBytes > 12L * 1024 * 1024)
                     throw new InvalidDataException("Bridge input exceeds its byte limits.");
             }
-            var frozen = inputFiles.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal);
+            Dictionary<string, byte[]> frozen = inputFiles.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal);
             static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
             static bool Matches(string expected, string actual) => expected is { Length: 64 } &&
                 expected.All(char.IsAsciiHexDigit) && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(expected), Convert.FromHexString(actual));
             if (!Matches(expectedProjectionSha256, Hash(frozen["add-behavior-projection.json"])) ||
                 !Matches(expectedDraftManifestSha256, Hash(frozen["draft/export-manifest.json"])))
                 throw new InvalidDataException("STALE: projection or reviewed draft manifest differs from its pin.");
-            long total = 0; var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+            long total = 0; Dictionary<string, string> pins = new Dictionary<string, string>(StringComparer.Ordinal);
             string inputRoot = Path.Combine(Root, "input");
             if (Directory.Exists(inputRoot) || File.Exists(inputRoot)) throw new IOException("Bridge input stage already used.");
             Directory.CreateDirectory(inputRoot);
@@ -191,13 +191,13 @@ public sealed class Intel8080BridgeStagedRuntime : IAsyncDisposable
                 "/bridge/HardwareBridge.Intel8080.AddMlir", "--staged-add"];
             string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new InvalidOperationException("Windows system root unavailable.");
             string wsl = Path.Combine(systemRoot, "System32", "wsl.exe"); SafeToolPaths.CheckComponentsNoLinks(wsl, directory: false);
-            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
             ToolProcessResult run = await WslCgroupProcessRunner.RunAsync(new BoundedProcessRunner(), wsl, _distribution,
                 sandbox, hostLoader, hostLib, dash, guest, Root, env, 4 * 1024 * 1024, TimeSpan.FromSeconds(60), token).ConfigureAwait(false);
             if (run.ExitCode != 0 || run.OutputTruncated) throw new InvalidDataException("Bridge process failed or exceeded output limit: " + run.StderrText[..Math.Min(512, run.StderrText.Length)]);
-            var output = Intel8080BridgeOutputEnvelope.Read(run.StandardOutput, run.OutputTruncated);
-            var draftFiles = frozen.Where(x => x.Key.StartsWith("draft/source-", StringComparison.Ordinal))
+            IReadOnlyDictionary<string, byte[]> output = Intel8080BridgeOutputEnvelope.Read(run.StandardOutput, run.OutputTruncated);
+            Dictionary<string, byte[]> draftFiles = frozen.Where(x => x.Key.StartsWith("draft/source-", StringComparison.Ordinal))
                 .ToDictionary(x => x.Key[6..], x => x.Value, StringComparer.Ordinal);
             Intel8080DraftReceiptValidator.Validate(output["draft-add-receipt.json"], frozen["draft/export-manifest.json"], draftFiles,
                 ProducerAssemblySha256, output["studio/studio.project.json"], output["studio/hwir-preview.json"], output["add-sum9.hwir.json"]);

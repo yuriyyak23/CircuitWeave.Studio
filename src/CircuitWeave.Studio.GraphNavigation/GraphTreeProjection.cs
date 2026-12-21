@@ -56,9 +56,9 @@ public sealed class GraphTreeProjection
             }
         }
         var expanded = builder.ToImmutable();
-        var visible = new List<int>();
-        var depths = new List<int>();
-        var stack = new Stack<(int Index, int Depth)>();
+        List<int> visible = new List<int>();
+        List<int> depths = new List<int>();
+        Stack<(int Index, int Depth)> stack = new Stack<(int Index, int Depth)>();
         for (var i = index.RootCount - 1; i >= 0; i--)
             stack.Push((index.RootAt(i), 0));
         var iterations = 0;

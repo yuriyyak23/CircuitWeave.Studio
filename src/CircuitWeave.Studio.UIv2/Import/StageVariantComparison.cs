@@ -34,10 +34,10 @@ internal static class StageVariantComparison
         if (!Complete(selected))
             return "Variant comparison unavailable · select a completed RTL observation with producer and runtime pins.";
 
-        var rows = new List<string>();
-        var seen = new HashSet<Guid>();
+        List<string> rows = new List<string>();
+        HashSet<Guid> seen = new HashSet<Guid>();
         int inspected = 0, incompatible = 0;
-        foreach (var run in runs)
+        foreach (CSharpHlsStageObservation run in runs)
         {
             if (++inspected > 64) break;
             if (!Complete(run) ||

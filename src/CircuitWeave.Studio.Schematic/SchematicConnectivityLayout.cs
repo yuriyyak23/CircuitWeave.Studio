@@ -22,19 +22,19 @@ public static class SchematicConnectivityLayout
     {
         ArgumentNullException.ThrowIfNull(module);
         if (netId < 0 || limit is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(netId));
-        var names = new List<string>(limit);
-        var total = 0;
-        foreach (var port in module.Ports)
-            for (var ordinal = 0; ordinal < port.Vector.Bits.Count; ordinal++)
+        List<string> names = new List<string>(limit);
+        int total = 0;
+        foreach (SchematicPort port in module.Ports)
+            for (int ordinal = 0; ordinal < port.Vector.Bits.Count; ordinal++)
                 if (port.Vector.Bits[ordinal].NumericId == netId)
                 {
                     total++;
                     if (names.Count < limit)
                         names.Add($"Port {port.Vector.Name}[{(long)port.Vector.Offset + (port.Vector.Upto ? port.Vector.Width - 1 - ordinal : ordinal)}] · {port.Direction}");
                 }
-        foreach (var cell in module.Cells)
-            foreach (var pin in cell.Pins)
-                for (var ordinal = 0; ordinal < pin.Bits.Count; ordinal++)
+        foreach (SchematicCell cell in module.Cells)
+            foreach (SchematicPin pin in cell.Pins)
+                for (int ordinal = 0; ordinal < pin.Bits.Count; ordinal++)
                     if (pin.Bits[ordinal].NumericId == netId)
                     {
                         total++;
@@ -49,10 +49,10 @@ public static class SchematicConnectivityLayout
     {
         ArgumentNullException.ThrowIfNull(module);
         if (limit is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
-        var names = new List<string>(limit);
-        var total = 0;
-        foreach (var net in module.Nets)
-            for (var ordinal = 0; ordinal < net.Vector.Bits.Count; ordinal++)
+        List<string> names = new List<string>(limit);
+        int total = 0;
+        foreach (SchematicNet net in module.Nets)
+            for (int ordinal = 0; ordinal < net.Vector.Bits.Count; ordinal++)
                 if (net.Vector.Bits[ordinal].NumericId == netId)
                 {
                     total++;
@@ -69,26 +69,26 @@ public static class SchematicConnectivityLayout
         token.ThrowIfCancellationRequested();
         if (module.Cells.Count > MaxCells || module.Ports.Count > MaxPorts)
             throw new InvalidDataException("Connectivity view supports at most 24 cells and 32 ports.");
-        var headers = new List<ConnectivityHeader>();
-        var endpoints = new List<ConnectivityEndpoint>();
+        List<ConnectivityHeader> headers = new List<ConnectivityHeader>();
+        List<ConnectivityEndpoint> endpoints = new List<ConnectivityEndpoint>();
         double y = 38;
         void AddBits(string prefix, string label, IReadOnlyList<SchematicBit> bits, SchematicVector? vector = null)
         {
-            foreach (var (bit, ordinal) in bits.Select((value, index) => (value, index)))
+            foreach ((SchematicBit? bit, int ordinal) in bits.Select((value, index) => (value, index)))
             {
                 token.ThrowIfCancellationRequested();
                 if (endpoints.Count >= MaxEndpoints) throw new InvalidDataException("Connectivity view exceeds 384 bit endpoints.");
                 if ((bit.NumericId is null) == (bit.Constant is null)) throw new InvalidDataException("Invalid bit identity.");
                 // Cell pin positions are ordinals, not source HDL indices. Port
                 // vectors carry Yosys offset/upto metadata and can name HDL indices.
-                var bitLabel = vector is null ? label + " · pin ordinal " + ordinal :
+                string bitLabel = vector is null ? label + " · pin ordinal " + ordinal :
                     label + "[" + ((long)vector.Offset + (vector.Upto ? vector.Width - 1 - ordinal : ordinal)) + "]";
                 endpoints.Add(new ConnectivityEndpoint(prefix + ":" + ordinal, bitLabel,
                     bit.NumericId, bit.Constant, y));
                 y += 20;
             }
         }
-        foreach (var port in module.Ports)
+        foreach (SchematicPort port in module.Ports)
         {
             token.ThrowIfCancellationRequested();
             headers.Add(new ConnectivityHeader(port.Id, "Port " + port.Vector.Name + " · " + port.Direction, y, false));
@@ -96,19 +96,19 @@ public static class SchematicConnectivityLayout
             AddBits(port.Id, port.Vector.Name, port.Vector.Bits, port.Vector);
             y += 10;
         }
-        foreach (var cell in module.Cells)
+        foreach (SchematicCell cell in module.Cells)
         {
             token.ThrowIfCancellationRequested();
             headers.Add(new ConnectivityHeader(cell.Id, "Cell " + cell.Name + " · " + cell.Type, y, true));
             y += 36;
-            foreach (var pin in cell.Pins)
+            foreach (SchematicPin pin in cell.Pins)
                 AddBits(pin.Id, cell.Name + " / " + pin.Name + " · " + pin.Direction, pin.Bits);
             y += 10;
         }
-        var nets = endpoints.Where(e => e.NetId.HasValue).GroupBy(e => e.NetId!.Value)
+        IGrouping<int, ConnectivityEndpoint>[] nets = endpoints.Where(e => e.NetId.HasValue).GroupBy(e => e.NetId!.Value)
             .OrderBy(g => g.Key).ToArray();
         if (nets.Length > MaxRails) throw new InvalidDataException("Connectivity view exceeds 64 numeric bit rails.");
-        var rails = nets.Select((g, i) => new ConnectivityRail(g.Key, 410 + i * 10,
+        ConnectivityRail[] rails = nets.Select((g, i) => new ConnectivityRail(g.Key, 410 + i * 10,
             g.Min(e => e.Y + 9), g.Max(e => e.Y + 9))).ToArray();
         return new ConnectivityLayout(Math.Max(750, 440 + nets.Length * 10), Math.Max(100, y + 15),
             headers.AsReadOnly(), endpoints.AsReadOnly(), Array.AsReadOnly(rails));

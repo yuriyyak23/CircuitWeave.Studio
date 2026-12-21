@@ -15,9 +15,9 @@ public static class StudioTemporalReader
         }
         Require(bytes.Length is > 0 and <= 8 * 1024 * 1024 && bound is >= 4 and <= 18 &&
             Digest(request) && Digest(snapshot) && Digest(image) && Digest(source) && Digest(schedule));
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions
             { MaxDepth = 32, AllowDuplicateProperties = false });
-        var root = doc.RootElement;
+        JsonElement root = doc.RootElement;
         StudioArchitectureCapabilities.Fields(root, "schema status requestSha256 snapshotSha256 producerImageSha256 " +
             "producerSourceSnapshotSha256 scheduleSha256 semanticId birId choices reason maximumEnabledEdges timingUnit " +
             "variants evidenceScope verification targetMeasurements publication policy");
@@ -30,18 +30,18 @@ public static class StudioTemporalReader
             Field("timingUnit") == "enabledEdges" && Field("evidenceScope") == "SingleOpcodeStructuralCandidates" &&
             Field("verification") == "NotRun" && Field("targetMeasurements") == "NotRun" &&
             Field("publication") == "NotRun" && Field("policy") == "NotEstablished");
-        var variants = root.GetProperty("variants");
-        var choices = root.GetProperty("choices");
+        JsonElement variants = root.GetProperty("variants");
+        JsonElement choices = root.GetProperty("choices");
         Require(variants.ValueKind == JsonValueKind.Array && variants.GetArrayLength() <= 16 &&
             choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() <= 16);
         Require(Digest(Field("semanticId")) && Digest(Field("birId")));
-        var eligible = new List<string>();
-        var issuesByOpcode = new Dictionary<string, int>(StringComparer.Ordinal);
-        var reasons = new List<string>();
-        var all = new HashSet<string>(StringComparer.Ordinal);
+        List<string> eligible = new List<string>();
+        Dictionary<string, int> issuesByOpcode = new Dictionary<string, int>(StringComparer.Ordinal);
+        List<string> reasons = new List<string>();
+        HashSet<string> all = new HashSet<string>(StringComparer.Ordinal);
         int previousIssues = 0;
         string previousOpcode = "";
-        foreach (var choice in choices.EnumerateArray())
+        foreach (JsonElement choice in choices.EnumerateArray())
         {
             StudioArchitectureCapabilities.Fields(choice, "opcode issues refusal");
             string opcode = choice.GetProperty("opcode").GetString() ?? "";
@@ -59,17 +59,17 @@ public static class StudioTemporalReader
             previousOpcode = opcode;
         }
         Require(variants.GetArrayLength() == eligible.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var invocations = new HashSet<Guid>();
-        var lines = new List<string>();
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<Guid> invocations = new HashSet<Guid>();
+        List<string> lines = new List<string>();
         bool feasible = false;
-        foreach (var variant in variants.EnumerateArray())
+        foreach (JsonElement variant in variants.EnumerateArray())
         {
             StudioArchitectureCapabilities.Fields(variant,
                 "opcode invocation status diagnostics hwirSha256 architecture slotReservation partialHwir");
             string opcode = variant.GetProperty("opcode").GetString() ?? "";
             Require(opcode == eligible[lines.Count] && seen.Add(opcode));
-            var invocation = variant.GetProperty("invocation").GetGuid();
+            Guid invocation = variant.GetProperty("invocation").GetGuid();
             Require(invocation != Guid.Empty && invocations.Add(invocation));
             string status = variant.GetProperty("status").GetString() ?? "";
             Require(status is "CandidateOnly" or "Refused" or "BackendFailed" or "NeedsContract");
@@ -81,12 +81,12 @@ public static class StudioTemporalReader
                 Require(Digest(hwir) && variant.GetProperty("architecture").ValueKind == JsonValueKind.Object &&
                     variant.GetProperty("slotReservation").ValueKind == JsonValueKind.Object &&
                     variant.GetProperty("partialHwir").ValueKind == JsonValueKind.Null);
-                var architecture = variant.GetProperty("architecture");
-                var reservation = variant.GetProperty("slotReservation");
+                JsonElement architecture = variant.GetProperty("architecture");
+                JsonElement reservation = variant.GetProperty("slotReservation");
                 string? design = architecture.GetProperty("sourceDesignDigest").GetString();
                 Require(Digest(design) && reservation.GetProperty("feasible").GetBoolean() &&
                     reservation.GetProperty("reservedCycles").GetInt32() == 1);
-                var bindings = architecture.GetProperty("bindings");
+                JsonElement bindings = architecture.GetProperty("bindings");
                 int count = issuesByOpcode[opcode];
                 int period = architecture.GetProperty("timing").GetProperty("latencyCycles").GetInt32();
                 Require(architecture.GetProperty("opcode").GetString() == opcode &&
@@ -96,9 +96,9 @@ public static class StudioTemporalReader
                     reservation.GetProperty("instance").GetInt32() == 0 &&
                     new[] { "capacity", "resultLatency", "occupancy", "issueInterval", "minimumLaunchGap" }
                         .All(key => reservation.GetProperty(key).GetInt32() == 1));
-                var operations = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> operations = new HashSet<string>(StringComparer.Ordinal);
                 int phase = 0;
-                foreach (var binding in bindings.EnumerateArray())
+                foreach (JsonElement binding in bindings.EnumerateArray())
                 {
                     phase++;
                     Require(binding.GetProperty("issuePhase").GetInt32() == phase &&
@@ -119,13 +119,13 @@ public static class StudioTemporalReader
                     variant.GetProperty("slotReservation").ValueKind == JsonValueKind.Null);
                 timing = $" · partial HWIR {partial ?? "unavailable"}";
             }
-            var diagnostics = variant.GetProperty("diagnostics");
+            JsonElement diagnostics = variant.GetProperty("diagnostics");
             Require(diagnostics.ValueKind == JsonValueKind.Array && diagnostics.GetArrayLength() <= 256);
             List<string> codes = [];
             bool truncated = false;
-            foreach (var diagnostic in diagnostics.EnumerateArray())
+            foreach (JsonElement diagnostic in diagnostics.EnumerateArray())
             {
-                var code = diagnostic.GetProperty("code").GetString();
+                string? code = diagnostic.GetProperty("code").GetString();
                 Require(code is { Length: > 0 and <= 128 } && !code.Any(char.IsControl));
                 if (code == "CWHLS2018") truncated = true;
                 if (codes.Count < 6 && !codes.Contains(code!)) codes.Add(code!);

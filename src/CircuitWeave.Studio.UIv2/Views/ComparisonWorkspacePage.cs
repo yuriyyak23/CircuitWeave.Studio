@@ -24,7 +24,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
         (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
         bool compact = ComparisonLayoutProjection.IsCompact(viewportWidth);
         ComparisonInventory? inventory = Props.Inventory;
-        var engineering = EngineeringReviewAvailability.Inspect(inventory, Props.PrimaryCurrent, Props.Busy);
+        EngineeringReviewAvailability engineering = EngineeringReviewAvailability.Inspect(inventory, Props.PrimaryCurrent, Props.Busy);
         (bool secondary, Action<bool> setSecondary) = UseState(false);
         ((ComparisonInventory? Inventory, bool Secondary, int Page) cursor,
             Action<(ComparisonInventory?, bool, int)> setCursor) =

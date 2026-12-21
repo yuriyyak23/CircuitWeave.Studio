@@ -51,7 +51,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
-        var projectionKey = new EvidenceProjectionKey(session, revision, Props.Stale);
+        EvidenceProjectionKey projectionKey = new EvidenceProjectionKey(session, revision, Props.Stale);
         UseEffect(() =>
         {
             _readMounted = true;
@@ -105,7 +105,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         // Both projections are bounded, inert metadata. Reuse them only for the
         // exact accepted session instance, revision and freshness; local view state
         // must not rebuild the inventory or turn a previous session into authority.
-        var (matrix, qualification) = UseMemo(() => projectionKey.Build(),
+        (EvidenceMatrixSnapshot? matrix, QualificationScopePreview? qualification) = UseMemo(() => projectionKey.Build(),
             new object?[] { projectionKey });
         EvidenceTablePage table = UseMemo(() => EvidenceTableProjection.Select(matrix,
             methodFilter, statusFilter, query, sort, page),
@@ -192,7 +192,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 selected is null || !CurrentView() ||
                 !EvidenceReadScope.CanStart(readScope, _readScope, _readOperation, Props.Stale) ||
                 !identity.IsCurrent(Props.Session, Props.Revision, Props.Stale)) return;
-            var readSelection = selected;
+            EvidenceInspectorSelection readSelection = selected;
             CancellationTokenSource stop = new CancellationTokenSource();
             _readOperation = stop;
             bool CurrentRead(bool canceled) => CurrentView() &&

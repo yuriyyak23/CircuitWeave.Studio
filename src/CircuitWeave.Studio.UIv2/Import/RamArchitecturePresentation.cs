@@ -13,16 +13,16 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
 {
     internal static IEnumerable<string> DescribeHeaders(IEnumerable<StudioRamStructuralReport.LoopWitness> headers)
     {
-        foreach (var header in headers)
+        foreach (StudioRamStructuralReport.LoopWitness header in headers)
         {
-            var range = header.Induction;
+            StudioRamInductionRange? range = header.Induction;
             string domain = range is null ? "start 0 · stride 1" :
                 $"start {range.Start} · stride {range.Stride} · [{range.LowerInclusive}, {range.ExclusiveExtent})";
             yield return $"Header {header.Header} · preheader {header.Preheader} · up to {header.MaximumIterations} iterations · {domain}";
             if (header.LatchBindings.IsDefault)
                 yield return $"Latch {header.Latch} → {header.Header} · update {header.Increment}";
             else
-                foreach (var edge in header.LatchBindings)
+                foreach (StudioRamStructuralReport.LoopLatchBinding edge in header.LatchBindings)
                     yield return $"Latch {edge.Block} → {header.Header} · update {edge.Increment} · bank exit versions {string.Join(", ", edge.BankExitVersions)}";
         }
     }
@@ -48,8 +48,8 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
 
     public static string DescribeSearch(CSharpHlsProducerHost.RamExplorationRun run)
     {
-        var r = run.Report;
-        var text = new StringBuilder()
+        StudioRamStructuralReport r = run.Report;
+        StringBuilder text = new StringBuilder()
             .AppendLine($"{r.Disposition()} · {r.EvidenceScope} · Publication {r.Publication} · Verification {r.Verification}")
             .AppendLine($"{r.Schema} · {run.Contract.ContractSha256()}")
             .AppendLine("Results apply only to the requested selections and operator budget.")
@@ -70,19 +70,19 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine(DescribeBounds(r.Loop))
             .AppendLine($"Feasible {r.Variants.Length} · refused {r.Infeasible.Length} · Core structural Pareto {r.Pareto.Selections.Length}")
             .AppendLine("Declared bounds in enabled edges. Target timing, throughput and PPA unavailable.");
-        var front = r.Pareto.Selections.ToHashSet(StringComparer.Ordinal);
-        foreach (var (v, row) in r.Variants.Zip(r.StructuralRows))
+        HashSet<string> front = r.Pareto.Selections.ToHashSet(StringComparer.Ordinal);
+        foreach ((StudioRamStructuralReport.Variant? v, StudioRamStructuralReport.Row? row) in r.Variants.Zip(r.StructuralRows))
         {
-            foreach (var pool in row.ChannelPools)
+            foreach (StudioRamStructuralReport.Pool pool in row.ChannelPools)
                 text.AppendLine($"{v.Selection} · {pool.Opcode} {pool.Width}-bit · capacity {pool.Capacity} · peak issues {pool.PeakConcurrentIssues}");
-            foreach (var group in row.UnitReservations.GroupBy(x => x.Timing))
+            foreach (IGrouping<StudioRamUnitTiming, StudioRamUnitReservation> group in row.UnitReservations.GroupBy(x => x.Timing))
                 text.AppendLine($"{v.Selection} · {group.Count()} FU · latency {group.Key.ResultLatency} · occupancy {group.Key.Occupancy} · issue interval {group.Key.IssueInterval} enabled edges");
             text.AppendLine($"{v.Selection}{(front.Contains(v.Selection) ? " · Pareto" : "")} · {row.PhysicalOperators.Argument()} HWIR operators")
                 .AppendLine($"{row.HwirNodes} nodes · {row.Metrics.Operations} operations · {row.Metrics.Registers} registers · {row.Muxes} muxes")
                 .AppendLine($"Completion {row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} · declared II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges} enabled edges")
                 .AppendLine($"Architecture checkpoint {v.ArchitectureCheckpointSha256} → HWIR checkpoint {v.HwirCheckpointSha256} · HWIR {v.HwirSha256}");
         }
-        foreach (var item in r.Infeasible)
+        foreach (StudioRamStructuralReport.Refusal item in r.Infeasible)
             text.AppendLine($"{item.Selection} · {item.ReasonCode} · required {item.Required?.Argument() ?? "n/a"} · available {item.Available?.Argument() ?? "n/a"} · lower bound {item.IsLowerBound} · {item.Reason}");
         return text.ToString();
     }
@@ -117,7 +117,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     public static string DescribeSearchV3(StudioRamStructuralReportV3 r,
         StudioRamVariantComparisonV1? comparison = null, string? incompleteReason = null)
     {
-        var text = new StringBuilder()
+        StringBuilder text = new StringBuilder()
             .AppendLine($"{r.Schema} · {r.Status} · {r.EvidenceScope}")
             .AppendLine($"Request {r.RequestSha256} · snapshot {r.SnapshotSha256}")
             .AppendLine($"BIR {r.BirSha256} · checkpoint {r.BirCheckpointSha256}")
@@ -131,7 +131,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         if (comparison is not null)
         {
             text.AppendLine($"Checkpoint comparison · {comparison.Status} · {comparison.Rows.Length}/{r.Variants.Length} verified · target {comparison.TargetMeasurements}");
-            foreach (var row in comparison.Rows.Take(32))
+            foreach (StudioRamVariantRowV1? row in comparison.Rows.Take(32))
                 text.AppendLine($"Verified {row.Selection} · Architecture {row.ArchitectureCheckpointSha256} · HWIR {row.HwirCheckpointSha256}");
             if (comparison.Rows.Length > 32) text.AppendLine("Additional verified selections omitted from this view.");
         }
@@ -139,17 +139,17 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         if (r.Compiler is { } compiler)
             text.AppendLine($"Core · extractions {compiler.Extractions} · fresh plans {compiler.FreshPlans} · plan revalidations {compiler.PlanRevalidations} · replay materializations {compiler.ReplayMaterializations}");
         text.AppendLine($"Core store · manifests opened {r.Store.ManifestOpens} · bytes read {r.Store.ManifestBytesRead} · retained reads {r.Store.RetainedReads}");
-        foreach (var (variant, row) in r.Variants.Zip(r.StructuralRows))
+        foreach ((StudioRamStructuralReport.Variant? variant, StudioRamStructuralReport.Row? row) in r.Variants.Zip(r.StructuralRows))
         {
             text.AppendLine($"{variant.Selection}{(r.Pareto.Selections.Contains(variant.Selection) ? " · Pareto" : "")} · {row.HwirNodes} nodes · {row.Metrics.Operations} operations · {row.Metrics.Registers} registers · {row.Muxes} muxes")
                 .AppendLine($"Completion {row.Timing.MinimumEnabledEdges}–{row.Timing.MaximumEnabledEdges} enabled edges · II ceiling {row.DeclaredInitiationIntervalCeilingEnabledEdges}")
                 .AppendLine($"Architecture {variant.ArchitectureCheckpointSha256} · HWIR {variant.HwirCheckpointSha256}");
-            foreach (var group in row.UnitReservations.GroupBy(x => x.Timing))
+            foreach (IGrouping<StudioRamUnitTiming, StudioRamUnitReservation> group in row.UnitReservations.GroupBy(x => x.Timing))
                 text.AppendLine($"FU × {group.Count()} · latency {group.Key.ResultLatency} · occupancy {group.Key.Occupancy} · issue interval {group.Key.IssueInterval} enabled edges");
-            foreach (var memory in row.MemoryReservations ?? [])
+            foreach (StudioRamMemoryReservation memory in row.MemoryReservations ?? [])
                 text.AppendLine($"Bank {memory.Bank} · {memory.Target} · read ports {memory.ReadPorts} · write ports {memory.WritePorts} · peak write lanes {memory.PeakWriteLanes} · max read cycles {memory.MaximumReadCycles}");
         }
-        foreach (var refusal in r.Rejected)
+        foreach (StudioRamRefusalV3 refusal in r.Rejected)
         {
             text.AppendLine($"{refusal.Selection} · {refusal.ReasonCode} · {refusal.Reason}");
             if (refusal.AtomicWriteDemand is { } demand)
@@ -167,11 +167,11 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
         offset = Math.Clamp(offset, 0, mapping.Rows.Length);
         count = Math.Clamp(count, 1, 32);
         int length = Math.Min(count, mapping.Rows.Length - offset);
-        var text = new StringBuilder().AppendLine($"Memory ports · {mapping.SelectionId} · {mapping.Rows.Length} mapped accesses · schedule {mapping.ScheduleSha256}")
+        StringBuilder text = new StringBuilder().AppendLine($"Memory ports · {mapping.SelectionId} · {mapping.Rows.Length} mapped accesses · schedule {mapping.ScheduleSha256}")
             .AppendLine($"Architecture checkpoint {mapping.ArchitectureCheckpointSha256} · HWIR checkpoint {mapping.HwirCheckpointSha256} · HWIR {mapping.HwirSha256}");
         for (int i = offset; i < offset + length; i++)
         {
-            var row = mapping.Rows[i];
+            StudioRamPortRow row = mapping.Rows[i];
             text.AppendLine($"{i + 1} · {row.InstancePathId} · logical {row.LogicalNodeId} · selection {row.SelectionId}")
                 .AppendLine($"Source {row.SourceOrigin.FileId}[{row.SourceOrigin.SpanStart}+{row.SourceOrigin.SpanLength}] · SHA-256 {row.SourceOrigin.SourceSha256}")
                 .AppendLine($"Bank {row.Bank} · phase {row.Phase} · order {row.Order} · resource {row.PhysicalResourceId} · port {row.PortId} · backing {row.BackingId}")
@@ -183,20 +183,20 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     }
     public static string DescribeInput(ReadOnlyMemory<byte> request, bool structuralSearch = false)
     {
-        var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 };
-        using var document = JsonDocument.Parse(request, options);
-        var root = document.RootElement;
+        JsonDocumentOptions options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 64 };
+        using JsonDocument document = JsonDocument.Parse(request, options);
+        JsonElement root = document.RootElement;
         if (root.GetProperty("profileId").GetString() != "hwp-bounded-ram-1r1w-v1")
             throw new InvalidDataException("Choose a bounded RAM request.");
-        var companion = root.GetProperty("companion");
+        JsonElement companion = root.GetProperty("companion");
         if (companion.GetProperty("base64").GetString() is not { Length: > 0 and <= 21848 } encoded)
             throw new InvalidDataException("Invalid RAM descriptor size.");
-        var bytes = Convert.FromBase64String(encoded);
+        byte[] bytes = Convert.FromBase64String(encoded);
         if (bytes.Length > 16384 || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)),
             companion.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("RAM companion digest mismatch.");
-        using var descriptor = JsonDocument.Parse(bytes, options);
-        var row = descriptor.RootElement;
+        using JsonDocument descriptor = JsonDocument.Parse(bytes, options);
+        JsonElement row = descriptor.RootElement;
         string Field(string key) => row.GetProperty(key).GetString() is { Length: > 0 and <= 4096 } value &&
             !value.Any(char.IsControl) ? value : throw new InvalidDataException("Invalid RAM descriptor field " + key);
         if (Field("schema") != "circuitweave.ram-transition/v1")
@@ -211,13 +211,13 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             return $"{data.Length} bytes · {sha}" +
                 (cyclic ? " · cyclic bank depth subject to Core admission" : "");
         }
-        bool multiple = row.TryGetProperty("additionalImages", out var extra) && extra.ValueKind != JsonValueKind.Null;
-        var images = new StringBuilder(Image(row, structuralSearch || multiple));
+        bool multiple = row.TryGetProperty("additionalImages", out JsonElement extra) && extra.ValueKind != JsonValueKind.Null;
+        StringBuilder images = new StringBuilder(Image(row, structuralSearch || multiple));
         if (multiple)
         {
             if (extra.ValueKind != JsonValueKind.Array || extra.GetArrayLength() is < 1 or > 3)
                 throw new InvalidDataException("Invalid RAM image inventory.");
-            foreach (var image in extra.EnumerateArray())
+            foreach (JsonElement image in extra.EnumerateArray())
                 images.Append($"\nParameter {image.GetProperty("parameterOrdinal").GetInt32()} · {Image(image, true)}");
         }
         return $"{Field("assemblyName")} · {Field("sourcePath")}\nRoot symbol {Field("symbolSha256")}\nSource {Field("sourceSha256")}\nClock {Field("clockPort")} · read data {Field("readDataPort")}\nInitial image {images}";
@@ -245,7 +245,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     public string Compare(IEnumerable<RamArchitecturePresentation> history)
     {
         if (Bir is null) return "No cyclic RAM allocation evidence for comparison.";
-        var rows = history.Where(x => x.Request == Request && x.Snapshot == Snapshot && x.Bir == Bir &&
+        RamArchitecturePresentation[] rows = history.Where(x => x.Request == Request && x.Snapshot == Snapshot && x.Bir == Bir &&
             x.Producer == Producer && x.Runtime == Runtime &&
             CompiledDesignCatalog.SameTransactionInterface(Completion, x.Completion) &&
             Banks is not null && x.Banks is not null && Banks.SequenceEqual(x.Banks)).ToArray();
@@ -258,7 +258,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
     private static string Describe(StudioCSharpHlsTransitionResultV1 result,
         StudioRamArchitecture? plan, StudioRamLoopWitness? witness)
     {
-        var text = new StringBuilder()
+        StringBuilder text = new StringBuilder()
             .AppendLine($"{result.Profile} · {result.PublicationStatus} · independent verification NotRun")
             .AppendLine($"Request {result.RequestSha256}")
             .AppendLine($"Snapshot {result.CoreSnapshotSha256}")
@@ -269,9 +269,9 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             return text.AppendLine(result.LatencyCycles is { } cycles
                 ? $"Fixed latency · {cycles} cycles" : "Latency · unavailable").ToString();
 
-        var architecture = plan ?? throw new InvalidDataException("Missing RAM allocation.");
-        var loop = witness ?? throw new InvalidDataException("Missing RAM loop witness.");
-        var metrics = architecture.Metrics;
+        StudioRamArchitecture architecture = plan ?? throw new InvalidDataException("Missing RAM allocation.");
+        StudioRamLoopWitness loop = witness ?? throw new InvalidDataException("Missing RAM loop witness.");
+        StudioRamMetrics metrics = architecture.Metrics;
         text.AppendLine("S02 · Bindings and architecture intent")
             .AppendLine($"BIR {architecture.RamBirSha256}")
             .AppendLine($"{architecture.Strategy} · {architecture.SharedOpcode ?? "dedicated"}")
@@ -282,20 +282,20 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine($"Primary induction {loop.InductionRegister} · increment {loop.IncrementNode} · compare {loop.CompareNode} · completion {loop.CompletionEdge}")
             .AppendLine($"Structural HWIR metrics · {metrics.Operations} operations · {metrics.SharedUnits} allocated FU · {metrics.OperandMuxes} operand muxes · {metrics.Registers} registers")
             .AppendLine("Mapped PPA, Fmax, and throughput · EvidenceUnavailable");
-        foreach (var bank in architecture.Allocation.Banks)
+        foreach (StudioRamRegisterBank bank in architecture.Allocation.Banks)
             text.AppendLine($"Bank {bank.Ordinal} · {bank.Target} · {bank.Elements} elements");
         text.AppendLine("S03 · Logical uses and physical units");
-        foreach (var unit in architecture.Allocation.Units)
+        foreach (StudioRamSharedUnit unit in architecture.Allocation.Units)
         {
             text.AppendLine($"FU {unit.Id} · {unit.Opcode} · {unit.Width} bits · {(unit.Signed ? "signed" : "unsigned")}");
-            foreach (var use in unit.Uses)
+            foreach (StudioRamUnitUse use in unit.Uses)
                 text.AppendLine($"  {use.OriginalNode} → {use.Result} · phase {use.Phase} · {use.Left} / {use.Right} · {DescribeOperands(unit, use)}");
         }
         text.AppendLine("S04 · Physical allocation timing");
-        foreach (var unit in architecture.MultiCycleUnits)
+        foreach (StudioRamMultiCycleUnit unit in architecture.MultiCycleUnits)
         {
             text.AppendLine($"{unit.Id} → {unit.ResultRegister} · FU latency {unit.Timing.ResultLatency} · occupancy {unit.Timing.Occupancy} · FU II {unit.Timing.IssueInterval}");
-            foreach (var use in unit.Uses)
+            foreach (StudioRamMultiCycleUse use in unit.Uses)
                 text.AppendLine("  " + DescribeWindow(unit, use));
         }
         return text.ToString();

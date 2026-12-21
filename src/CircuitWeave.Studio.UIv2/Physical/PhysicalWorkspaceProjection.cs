@@ -131,7 +131,7 @@ public static class PhysicalWorkspaceProjection
             // Reuse the S05 decoded-preview identity checks. In particular,
             // count every preview with this ID BEFORE comparing its pins.
             // No re-open of files or independently inferred RTL identity.
-            var documents = RtlWorkspaceProjection.From(session, 1);
+            IReadOnlyList<RtlArtifactDocument> documents = RtlWorkspaceProjection.From(session, 1);
             if (documents.Count != 1 || !documents[0].CanDisplay ||
                 documents[0].Identity.ArtifactId != rtlId ||
                 !string.Equals(documents[0].Identity.Sha256, rtlSha, StringComparison.OrdinalIgnoreCase))
@@ -393,7 +393,7 @@ public static class PhysicalWorkspaceProjection
             if (!hasProject) return new([], 0, 0, false, false);
             string filter = (query ?? "").Trim();
             if (filter.Length > 128) return new([], 0, 0, incomplete, true);
-            var matching = rows.Where(x => filter.Length == 0 ||
+            (PhysicalReportCandidate Row, string? MediaType)[] matching = rows.Where(x => filter.Length == 0 ||
                 x.Row.ArtifactId.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                 (x.MediaType?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false)).ToArray();
             int last = Math.Max(0, (matching.Length - 1) / MaxVisibleCandidates);
@@ -409,23 +409,23 @@ public static class PhysicalWorkspaceProjection
         bool incomplete = !WithinInventoryBudget(session);
         StudioArtifactInspection[] inspected = session.Artifacts.Take(MaxInspectedArtifacts).ToArray();
         StudioArtifactInspection[] physical = inspected.Where(x => IsKnownPhysicalCandidate(x.Artifact)).ToArray();
-        var repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
+        HashSet<string> repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        var repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
+        HashSet<string> repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
             .GroupBy(x => x.ActualSha256, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Membership is global, including nonphysical artifacts; never infer it
         // from the visible page. Do not enumerate an over-budget manifest.
-        var inspections = incomplete ? null : inspected.ToLookup(x => x.Artifact.Id, StringComparer.Ordinal);
-        var manifest = incomplete ? null : session.Project.Artifacts.ToLookup(x => x.Id, StringComparer.Ordinal);
+        ILookup<string, StudioArtifactInspection>? inspections = incomplete ? null : inspected.ToLookup(x => x.Artifact.Id, StringComparer.Ordinal);
+        ILookup<string, StudioArtifactReference>? manifest = incomplete ? null : session.Project.Artifacts.ToLookup(x => x.Id, StringComparer.Ordinal);
         bool ExactMember(StudioArtifactInspection inspection) =>
             inspections is not null && manifest is not null && HasExactManifestIntegrity(inspection) &&
             inspections[inspection.Artifact.Id].Count() == 1 &&
             manifest[inspection.Artifact.Id].Count() == 1 &&
             manifest[inspection.Artifact.Id].Single() == inspection.Artifact;
 
-        var rows = physical.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal)
+        (PhysicalReportCandidate, string? MediaType)[] rows = physical.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .Select(x => (Candidate(x, stale, incomplete,
                 repeatedIds.Contains(x.Artifact.Id) || repeatedHashes.Contains(x.ActualSha256),
                 ExactMember(x)), x.Artifact.MediaType)).ToArray();

@@ -5,6 +5,7 @@ using System.Text.Json;
 using CircuitWeave.Studio.Model.SecureArtifacts;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.Integration;
+using Microsoft.Win32.SafeHandles;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -60,13 +61,13 @@ public static partial class CSharpHlsProducerHost
         string destination = SafeToolPaths.RequireCanonicalAbsolute(destinationDirectory);
         string parent = Path.GetDirectoryName(destination) ?? throw new InvalidDataException("Choose a bundle directory.");
         PrivateWindowsToolStage.VerifyCatalogDirectory(parent);
-        using var parentLease = PinnedRuntimeLease.HoldStageRoot(parent);
+        using SafeFileHandle parentLease = PinnedRuntimeLease.HoldStageRoot(parent);
         if (Path.Exists(destination)) throw new IOException("Choose a new folded publication destination.");
         string staging = Path.Combine(parent, ".folded-" + Guid.NewGuid().ToString("N"));
         if (Path.Exists(staging)) throw new IOException("Folded publication staging already exists.");
         Directory.CreateDirectory(staging);
         PrivateWindowsToolStage.VerifyCatalogDirectory(staging);
-        using var stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
+        using SafeFileHandle stageLease = PinnedRuntimeLease.HoldStageRoot(staging);
         byte[] exportRecord = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.studio.ram-folded-export/v1", status = "CandidateOnly", verification = "NotRun",
@@ -77,20 +78,20 @@ public static partial class CSharpHlsProducerHost
         {
             string publicationDirectory = Path.Combine(staging, "publication");
             Directory.CreateDirectory(publicationDirectory);
-            using var source = StudioSecureFileTree.Open(Path.GetDirectoryName(run.PublicationPath)!);
-            var buffer = new byte[64 * 1024];
-            foreach (var file in run.HostReceipt.OutputFiles)
+            using StudioSecureFileTree source = StudioSecureFileTree.Open(Path.GetDirectoryName(run.PublicationPath)!);
+            byte[] buffer = new byte[64 * 1024];
+            foreach (CSharpHlsHostOutputFile file in run.HostReceipt.OutputFiles)
             {
                 token.ThrowIfCancellationRequested();
                 if (file.RelativePath == ".studio-publish.lock") continue;
                 if (!SafeRelative(file.RelativePath)) throw new InvalidDataException("Invalid folded publication path.");
                 string target = Path.Combine(publicationDirectory, file.RelativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                await using var input = source.OpenRegularRead(file.RelativePath);
+                await using FileStream input = source.OpenRegularRead(file.RelativePath);
                 if (input.Length != file.Bytes) throw new InvalidDataException("Folded publication file changed size.");
-                await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                await using FileStream output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     65536, FileOptions.Asynchronous);
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 long remaining = file.Bytes;
                 while (remaining > 0)
                 {
@@ -105,7 +106,7 @@ public static partial class CSharpHlsProducerHost
             }
             async Task WriteNewAsync(string name, ReadOnlyMemory<byte> bytes)
             {
-                await using var file = new FileStream(Path.Combine(staging, name), FileMode.CreateNew,
+                await using FileStream file = new FileStream(Path.Combine(staging, name), FileMode.CreateNew,
                     FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous);
                 await file.WriteAsync(bytes, token).ConfigureAwait(false);
             }
@@ -149,7 +150,7 @@ public static partial class CSharpHlsProducerHost
         byte[] record = await ReadRamCatalogFileAsync(Path.Combine(directory, "folded-export.json"), 4096, token).ConfigureAwait(false);
         if (Hash(record) != expectedExportSha256)
             throw new InvalidDataException("Folded export record differs from its independent pin.");
-        using var wire = JsonDocument.Parse(record, PartialStageJson);
+        using JsonDocument wire = JsonDocument.Parse(record, PartialStageJson);
         if (wire.RootElement.EnumerateObject().Count() != 8 ||
             wire.RootElement.Deserialize<FoldedExportRecord>(JsonSerializerOptions.Web) is not
                 { Schema: "circuitweave.studio.ram-folded-export/v1", Status: "CandidateOnly", Verification: "NotRun" } export ||
@@ -157,7 +158,7 @@ public static partial class CSharpHlsProducerHost
             !Pin(export.ReportSha256) || !Pin(export.ProducerResponseSha256))
             throw new InvalidDataException("Invalid folded export record.");
 
-        var saved = await OpenRamVariantAsync(parentRecordPath, token, expectedParentRecordSha256).ConfigureAwait(false);
+        CSharpHlsSavedRamVariant saved = await OpenRamVariantAsync(parentRecordPath, token, expectedParentRecordSha256).ConfigureAwait(false);
         if (saved.FoldedParentReportSha256 != export.ReportSha256 || saved.PhysicalPins is not { } physical ||
             saved.RetainedComparisonConstraintsSha256 is not { } searchConstraints || !Pin(searchConstraints) ||
             TryReadSavedFoldedAlternative(saved) is not { CertificateSha256: { } certificate,
@@ -174,15 +175,15 @@ public static partial class CSharpHlsProducerHost
         if (Hash(report) != export.ReportSha256 || Hash(response) != export.ProducerResponseSha256)
             throw new InvalidDataException("Folded export report or response differs from its pinned inventory.");
         string publicationRoot = Path.Combine(directory, "publication");
-        var files = await InspectPublicationAsync(publicationRoot, token).ConfigureAwait(false);
-        var manifest = files.Single(file => file.RelativePath == "studio.project.json");
-        using var publication = ParseInspectedManifest(files);
-        var expected = new FoldedPublicationPins(saved.Receipt.RequestSha256.ToLowerInvariant(),
+        OutputFile[] files = await InspectPublicationAsync(publicationRoot, token).ConfigureAwait(false);
+        OutputFile manifest = files.Single(file => file.RelativePath == "studio.project.json");
+        using JsonDocument publication = ParseInspectedManifest(files);
+        FoldedPublicationPins expected = new FoldedPublicationPins(saved.Receipt.RequestSha256.ToLowerInvariant(),
             saved.Architecture.SnapshotSha256, saved.Receipt.ProducerImageSha256.ToLowerInvariant(),
             saved.Receipt.ProducerSourceSnapshotSha256.ToLowerInvariant(), saved.CaptureSha256,
             ReadMemoryBirCompanionSha256(request).ToLowerInvariant(), physical, certificate, mapping, hwir,
             export.ReportSha256, searchConstraints, report);
-        var observed = await ReadFoldedPublicationAsync(response, expected, Path.Combine(publicationRoot, "studio.project.json"),
+        CSharpHlsFoldedPublicationReceipt observed = await ReadFoldedPublicationAsync(response, expected, Path.Combine(publicationRoot, "studio.project.json"),
             manifest, files, publication.RootElement, token).ConfigureAwait(false);
         if (observed.CompilerInvocation != export.CompilerInvocation || observed.ManifestSha256 != export.ManifestSha256 ||
             observed.LineageSha256 != export.LineageSha256)
@@ -219,7 +220,7 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("A pinned measurement context and complete target artifact inventory are required.");
         byte[] reviewBytes = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(reviewPath),
             RamTargetReviewV1.MaximumBytes, token).ConfigureAwait(false);
-        var review = read(reviewBytes);
+        RamTargetReviewV1 review = read(reviewBytes);
         if (review.MeasurementContextSha256 != contextSha256)
             throw new InvalidDataException("Target review differs from the independent measurement context pin.");
         byte[] binding = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(bindingPath),
@@ -228,7 +229,7 @@ public static partial class CSharpHlsProducerHost
         byte[] manifest = await ReadRamCatalogFileAsync(SafeToolPaths.RequireCanonicalAbsolute(manifestPath),
             RamTargetReviewV1.MaximumBytes, token).ConfigureAwait(false);
         review.VerifyMeasurementManifest(manifest);
-        var paths = artifactPaths.Select(SafeToolPaths.RequireCanonicalAbsolute).ToArray();
+        string[] paths = artifactPaths.Select(SafeToolPaths.RequireCanonicalAbsolute).ToArray();
         await review.VerifyMeasurementArtifactsAsync(paths, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return review;
@@ -236,8 +237,8 @@ public static partial class CSharpHlsProducerHost
 
     private static void ValidateFoldedPublicationCapability(byte[] bytes)
     {
-        using var document = JsonDocument.Parse(bytes, PartialStageJson);
-        var root = document.RootElement;
+        using JsonDocument document = JsonDocument.Parse(bytes, PartialStageJson);
+        JsonElement root = document.RootElement;
         if (root.GetProperty("schema").GetString() != "circuitweave.ram-folded-publication-capabilities/v1" ||
             root.GetProperty("resultSchema").GetString() != FoldedPublicationSchema ||
             !root.GetProperty("exactHwirParent").GetBoolean() || root.GetProperty("status").GetString() != "CandidateOnly" ||
@@ -255,14 +256,14 @@ public static partial class CSharpHlsProducerHost
         JsonElement approved, string manifestPath, OutputFile manifest, OutputFile[] files, JsonElement publication,
         CancellationToken token)
     {
-        var comparison = preview.MemoryBir?.CatalogComparison;
+        RetainedRamComparison? comparison = preview.MemoryBir?.CatalogComparison;
         if (comparison?.Report is not { } report || report.Sha256 != replay.FoldedReportSha256)
             throw new InvalidDataException("Folded publication requires its approved search report bytes.");
-        var physical = new StudioRamPhysicalPins(parent.Selection ?? "dedicated", parent.Metrics.BirSha256,
+        StudioRamPhysicalPins physical = new StudioRamPhysicalPins(parent.Selection ?? "dedicated", parent.Metrics.BirSha256,
             parent.BirCheckpointSha256, parent.ArchitectureCheckpointSha256, parent.HwirCheckpointSha256, parent.HwirSha256);
-        var pins = new FoldedPublicationPins(preview.RequestSha256.ToLowerInvariant(), parent.SnapshotSha256,
+        FoldedPublicationPins pins = new FoldedPublicationPins(preview.RequestSha256.ToLowerInvariant(), parent.SnapshotSha256,
             preview.ProducerImageSha256.ToLowerInvariant(), preview.ProducerSourceSnapshotSha256.ToLowerInvariant(),
-            approved.TryGetProperty("captureSha256", out var capture) ? capture.GetString() : null,
+            approved.TryGetProperty("captureSha256", out JsonElement capture) ? capture.GetString() : null,
             approved.GetProperty("companion").GetProperty("sha256").GetString()!, physical, replay.CertificateSha256!,
             replay.ApprovedMemoryMappingSha256!, replay.HwirSha256!, report.Sha256,
             comparison.ApprovedConstraintsSha256, comparison.ReportBytes);
@@ -276,8 +277,8 @@ public static partial class CSharpHlsProducerHost
         token.ThrowIfCancellationRequested();
         if (response.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Invalid folded publication receipt size.");
-        using var responseDocument = JsonDocument.Parse(response, PartialStageJson);
-        var result = responseDocument.RootElement;
+        using JsonDocument responseDocument = JsonDocument.Parse(response, PartialStageJson);
+        JsonElement result = responseDocument.RootElement;
         string Value(JsonElement node, string key) => node.GetProperty(key).GetString() ??
             throw new InvalidDataException("Missing folded publication field " + key);
         string Digest(JsonElement node, string key)
@@ -287,14 +288,14 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Invalid folded publication pin " + key);
         }
         string request = pins.Request;
-        var parent = pins.Parent;
+        StudioRamPhysicalPins parent = pins.Parent;
         string project = "ram-folded-" + request[..24];
         if (Value(result, "schema") != FoldedPublicationSchema || Value(result, "status") != "CandidateOnly" ||
             Value(result, "publication") != "/output/workspace/studio.project.json" ||
             Value(result, "policy") != "NotEstablished" || Value(result, "verification") != "NotRun" ||
             result.GetProperty("independentlyVerified").GetBoolean() || Value(result, "projectId") != project ||
             Value(publication, "projectId") != project ||
-            !Guid.TryParseExact(Value(result, "compilerInvocation"), "D", out var invocation) || invocation == Guid.Empty ||
+            !Guid.TryParseExact(Value(result, "compilerInvocation"), "D", out Guid invocation) || invocation == Guid.Empty ||
             result.GetProperty("captureSha256").GetString() != pins.Capture ||
             Digest(result, "companionSha256") != pins.Companion)
             throw new InvalidDataException("Folded publication differs from its approved route.");
@@ -308,7 +309,7 @@ public static partial class CSharpHlsProducerHost
             ("parentCheckpointSha256", parent.HwirCheckpointSha256), ("parentHwirSha256", parent.HwirSha256),
             ("certificateSha256", pins.Certificate), ("mappingSha256", pins.Mapping)
         ];
-        foreach (var (key, pin) in expected)
+        foreach ((string? key, string? pin) in expected)
             if (Value(result, key) != pin)
                 throw new InvalidDataException("Folded publication differs from the approved pin " + key);
         string hwir = Digest(result, "hwirSha256");
@@ -319,15 +320,15 @@ public static partial class CSharpHlsProducerHost
         if (hwir != pins.LoweredHwir || hwir == parent.HwirSha256)
             throw new InvalidDataException("Folded publication HWIR differs from the selected lowering.");
 
-        var manifestPins = ValidateCompilationInventory(manifest, files, publication, result, "snapshotDigest");
+        Dictionary<string, string> manifestPins = ValidateCompilationInventory(manifest, files, publication, result, "snapshotDigest");
         string prefix = "snapshots/" + snapshot + "/";
-        var snapshotDescriptor = new StringBuilder("CircuitWeave/StudioSnapshot/v2\n");
-        var snapshotFiles = files.Where(file => file.RelativePath.StartsWith(prefix, StringComparison.Ordinal))
+        StringBuilder snapshotDescriptor = new StringBuilder("CircuitWeave/StudioSnapshot/v2\n");
+        OutputFile[] snapshotFiles = files.Where(file => file.RelativePath.StartsWith(prefix, StringComparison.Ordinal))
             .OrderBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
         if (snapshotFiles.Length != files.Count(file => file.RelativePath.StartsWith("snapshots/", StringComparison.Ordinal)) ||
             !snapshotFiles.Any(file => file.RelativePath == prefix + "studio.project.json"))
             throw new InvalidDataException("Folded publication contains an unexpected snapshot inventory.");
-        foreach (var file in snapshotFiles)
+        foreach (OutputFile? file in snapshotFiles)
             snapshotDescriptor.Append(file.RelativePath.AsSpan(prefix.Length)).Append(':')
                 .Append(file.Bytes.ToString(CultureInfo.InvariantCulture)).Append(':')
                 .Append(file.Sha256.ToLowerInvariant()).Append('\n');
@@ -338,7 +339,7 @@ public static partial class CSharpHlsProducerHost
         {
             if (!manifestPins.TryGetValue(id, out string? actual) || actual != pin)
                 throw new InvalidDataException("Missing folded artifact or inconsistent pin " + id);
-            var row = result.GetProperty("artifacts").EnumerateArray().Single(a => Value(a, "id") == id);
+            JsonElement row = result.GetProperty("artifacts").EnumerateArray().Single(a => Value(a, "id") == id);
             if (Value(row, "kind") != kind)
                 throw new InvalidDataException("Unexpected folded artifact kind " + id);
             return row;
@@ -346,30 +347,30 @@ public static partial class CSharpHlsProducerHost
         RequireArtifact("transition-design", "HardwareIr", hwir);
         RequireArtifact("transition-rtl", "SystemVerilog", rtl);
         RequireArtifact("ram-folded-memory-mapping", "CandidateRunProvenance", pins.Mapping);
-        var lineageRow = RequireArtifact("ram-folded-lineage", "CandidateRunProvenance", lineageSha);
+        JsonElement lineageRow = RequireArtifact("ram-folded-lineage", "CandidateRunProvenance", lineageSha);
         long length = lineageRow.GetProperty("byteLength").GetInt64();
         if (length is < 1 or > 2 * 1024 * 1024)
             throw new InvalidDataException("Folded lineage exceeds its size bound.");
-        using var tree = StudioSecureFileTree.Open(Path.GetDirectoryName(manifestPath)!);
-        await using var input = tree.OpenRegularRead(Value(lineageRow, "relativePath"));
+        using StudioSecureFileTree tree = StudioSecureFileTree.Open(Path.GetDirectoryName(manifestPath)!);
+        await using FileStream input = tree.OpenRegularRead(Value(lineageRow, "relativePath"));
         if (input.Length != length)
             throw new InvalidDataException("Folded lineage size changed after inventory validation.");
         byte[] bytes = new byte[(int)length];
         await input.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
         if (input.ReadByte() != -1 || Convert.ToHexStringLower(SHA256.HashData(bytes)) != lineageSha)
             throw new InvalidDataException("Folded lineage changed after inventory validation.");
-        using var lineageDocument = JsonDocument.Parse(bytes, PartialStageJson);
-        var lineage = lineageDocument.RootElement;
+        using JsonDocument lineageDocument = JsonDocument.Parse(bytes, PartialStageJson);
+        JsonElement lineage = lineageDocument.RootElement;
         if (Value(lineage, "schema") != "circuitweave.ram-folded-lineage/v1" ||
             lineage.GetProperty("compilerInvocation").GetGuid() != invocation ||
             Value(lineage, "publication") != "CandidateOnly" || Value(lineage, "verification") != "NotRun" ||
             Digest(lineage, "loweredHwirSha256") != hwir || Digest(lineage, "rtlSha256") != rtl)
             throw new InvalidDataException("Folded lineage differs from the published invocation or artifacts.");
-        foreach (var (key, pin) in expected)
+        foreach ((string? key, string? pin) in expected)
             if (Value(lineage, key) != pin)
                 throw new InvalidDataException("Folded lineage differs from the approved pin " + key);
-        var plan = lineage.GetProperty("plan");
-        var certificate = lineage.GetProperty("certificate");
+        JsonElement plan = lineage.GetProperty("plan");
+        JsonElement certificate = lineage.GetProperty("certificate");
         string planPin = Digest(result, "planSha256");
         if (Digest(lineage, "planSha256") != planPin || Digest(certificate, "PlanSha256") != planPin ||
             Digest(plan, "BirSha256") != parent.BirSha256 ||
@@ -389,8 +390,8 @@ public static partial class CSharpHlsProducerHost
             parentHwirSha256 = parent.HwirSha256, planSha256 = planPin, certificateSha256 = pins.Certificate,
             mappingSha256 = pins.Mapping, loweredHwirSha256 = hwir, rtlSha256 = rtl
         }, JsonSerializerOptions.Web)));
-        bool resultHasCandidate = result.TryGetProperty("candidateSha256", out var resultCandidate);
-        bool lineageHasCandidate = lineage.TryGetProperty("candidateSha256", out var lineageCandidate);
+        bool resultHasCandidate = result.TryGetProperty("candidateSha256", out JsonElement resultCandidate);
+        bool lineageHasCandidate = lineage.TryGetProperty("candidateSha256", out JsonElement lineageCandidate);
         if (resultHasCandidate != lineageHasCandidate || resultHasCandidate &&
             (resultCandidate.GetString() != candidateSha || lineageCandidate.GetString() != candidateSha))
             throw new InvalidDataException("Folded evidence identity differs from the verified publication lineage.");
@@ -400,7 +401,7 @@ public static partial class CSharpHlsProducerHost
         if (Convert.ToHexStringLower(SHA256.HashData(reportBytes)) != pins.ReportSha256)
             throw new InvalidDataException("Folded search report differs from the approved pin.");
         token.ThrowIfCancellationRequested();
-        var reviewIdentity = new StudioRamFoldedReviewIdentity(invocation, candidateSha, request,
+        StudioRamFoldedReviewIdentity reviewIdentity = new StudioRamFoldedReviewIdentity(invocation, candidateSha, request,
             pins.SnapshotSha256, parent.BirSha256, parent.Selection, hwir, rtl, pins.SearchConstraintsSha256);
         return new(invocation, manifestSha, lineageSha, hwir, rtl, pins.Certificate,
             pins.Mapping, pins.ReportSha256, reviewIdentity, reportBytes);

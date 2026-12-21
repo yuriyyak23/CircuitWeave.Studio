@@ -653,7 +653,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             // The DSL requires a change callback, but this published-source viewer
             // deliberately ignores edits and immediately marks the native control read-only.
 #pragma warning disable REACTOR_HOOKS_011
-            var viewer = TextBox(text, _ => { }).AutomationName(description);
+            TextBoxElement viewer = TextBox(text, _ => { }).AutomationName(description);
 #pragma warning restore REACTOR_HOOKS_011
             return viewer
                 .Set(box =>
@@ -1090,7 +1090,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 {
                                     bool active = mark.Line == markers.LastOrDefault(candidate =>
                                         candidate.Line <= state.SelectedLine)?.Line;
-                                    var row = Button(HStack(5,
+                                    ButtonElement row = Button(HStack(5,
                                         TextBlock("\uE943").FontFamily("Segoe Fluent Icons").FontSize(12),
                                         TextBlock(mark.Line + " · " + UiSafetyPolicy.Preview(RtlOutlineFilter.Label(mark), 100))
                                     ), () => Jump(mark.Line, fromMarker: true))
@@ -1532,7 +1532,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             RtlSyntaxKind.Directive => dark ? "#DDB5FF" : "#633086",
             _ => null
         };
-        var nativeRun = Run(run.Text);
+        RichTextRun nativeRun = Run(run.Text);
         return color is null ? nativeRun : nativeRun.Foreground(color);
     }
 

@@ -16,7 +16,7 @@ internal sealed class CSharpSyntaxColors
 
     public static CSharpSyntaxColors Create(SourceDocumentModel document, CancellationToken token)
     {
-        var root = CSharpSyntaxTree.ParseText(document.SyntaxText,
+        SyntaxNode root = CSharpSyntaxTree.ParseText(document.SyntaxText,
             cancellationToken: token).GetRoot(token);
         List<SourceSyntaxSpan> spans = [];
 
@@ -24,7 +24,7 @@ internal sealed class CSharpSyntaxColors
         {
             foreach (SyntaxTrivia item in trivia)
             {
-                var kind = item.Kind();
+                SyntaxKind kind = item.Kind();
                 if (kind is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia
                     or SyntaxKind.SingleLineDocumentationCommentTrivia or SyntaxKind.MultiLineDocumentationCommentTrivia)
                     spans.Add(new(item.FullSpan, SourceSyntaxKind.Comment));
@@ -70,7 +70,7 @@ internal sealed class CSharpSyntaxColors
         for (int i = first; i < _spans.Length && _spans[i].Span.Start < lineEnd; i++)
         {
             if (visible.Count == 128) return [];
-            var span = _spans[i];
+            SourceSyntaxSpan span = _spans[i];
             int start = Math.Max(line.Offset, span.Span.Start);
             int stop = Math.Min(lineEnd, span.Span.End);
             if (start < stop)

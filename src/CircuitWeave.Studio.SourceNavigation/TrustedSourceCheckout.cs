@@ -39,10 +39,10 @@ public sealed class TrustedSourceCheckout
             selectedAbsoluteRoot.StartsWith("//", StringComparison.Ordinal) ||
             !Path.IsPathFullyQualified(selectedAbsoluteRoot))
             throw new ArgumentException("Select a fully qualified local directory, not a remote URL, UNC or relative path.");
-        var root = Path.GetFullPath(selectedAbsoluteRoot);
+        string root = Path.GetFullPath(selectedAbsoluteRoot);
         if (!Directory.Exists(root) || HasReparsePointInAncestors(root))
             throw new InvalidDataException("Selected root is missing or traverses a reparse point.");
-        var dotGit = Path.Combine(root, ".git");
+        string dotGit = Path.Combine(root, ".git");
         if (!Directory.Exists(dotGit) || HasReparsePointInAncestors(dotGit))
             throw new InvalidDataException("A local .git directory is required (linked worktrees are not supported).");
         _ = ReadCheckedOutCommit(root);
@@ -96,12 +96,12 @@ public sealed class TrustedSourceCheckout
             return new(SourceExplorerStatus.Blocked, null, "An independently supplied full source-file SHA-256 pin is required.");
         try
         {
-            var head = ReadCheckedOutCommit(_root);
+            string head = ReadCheckedOutCommit(_root);
             if (!string.Equals(origin.Commit, head, StringComparison.OrdinalIgnoreCase))
                 return new(SourceExplorerStatus.Stale, null, "Checked-out HEAD differs from source origin commit.");
-            var segments = origin.RelativePath.Replace('\\', '/').Split('/');
-            var filePath = Path.GetFullPath(Path.Combine([_root, .. segments]));
-            var prefix = Path.EndsInDirectorySeparator(_root) ? _root :
+            string[] segments = origin.RelativePath.Replace('\\', '/').Split('/');
+            string filePath = Path.GetFullPath(Path.Combine([_root, .. segments]));
+            string prefix = Path.EndsInDirectorySeparator(_root) ? _root :
                 _root + Path.DirectorySeparatorChar;
             if (!filePath.StartsWith(prefix, OperatingSystem.IsWindows() ?
                     StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
@@ -114,11 +114,11 @@ public sealed class TrustedSourceCheckout
                 return new(SourceExplorerStatus.Blocked, null, "Source exceeds 4 MiB limit.");
             // Bound actual bytes read as well as the initial length: the file may grow mid-read.
             using MemoryStream memory = new MemoryStream((int)Math.Min(stream.Length, MaxSourceBytes));
-            var buffer = new byte[81920];
+            byte[] buffer = new byte[81920];
             while (true)
             {
-                var remaining = MaxSourceBytes + 1 - (int)memory.Length;
-                var read = await stream.ReadAsync(
+                int remaining = MaxSourceBytes + 1 - (int)memory.Length;
+                int read = await stream.ReadAsync(
                     buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), cancellationToken)
                     .ConfigureAwait(false);
                 if (read == 0) break;
@@ -126,16 +126,16 @@ public sealed class TrustedSourceCheckout
                 if (memory.Length > MaxSourceBytes)
                     return new(SourceExplorerStatus.Blocked, null, "Source exceeds 4 MiB limit.");
             }
-            var bytes = memory.ToArray();
-            var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            byte[] bytes = memory.ToArray();
+            string digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             if (!string.Equals(digest, expectedFileSha256, StringComparison.OrdinalIgnoreCase))
                 return new(SourceExplorerStatus.Stale, null, "Local file SHA-256 differs from independently supplied pin.");
             if (HasReparsePointInAncestors(filePath) ||
                 !string.Equals(ReadCheckedOutCommit(_root), head, StringComparison.OrdinalIgnoreCase))
                 return new(SourceExplorerStatus.Stale, null, "Source checkout changed during read.");
-            var text = new UTF8Encoding(false, true).GetString(bytes);
-            var lines = text.Split('\n');
-            var lineIndex = origin.Line.Value - 1;
+            string text = new UTF8Encoding(false, true).GetString(bytes);
+            string[] lines = text.Split('\n');
+            int lineIndex = origin.Line.Value - 1;
             if (lineIndex >= lines.Length ||
                 origin.Column.GetValueOrDefault(1) >
                     lines[lineIndex].TrimEnd('\r').Length + 1)
@@ -168,7 +168,7 @@ public sealed class TrustedSourceCheckout
         // For a missing leaf, check every existing ancestor too.
         if (!File.Exists(path) && !Directory.Exists(path))
         {
-            var parent = Path.GetDirectoryName(path);
+            string? parent = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(parent) && parent != path)
                 return HasReparsePointInAncestors(parent);
         }
@@ -177,35 +177,35 @@ public sealed class TrustedSourceCheckout
 
     private static string ReadCheckedOutCommit(string root)
     {
-        var dotGit = Path.Combine(root, ".git");
-        var headPath = Path.Combine(dotGit, "HEAD");
+        string dotGit = Path.Combine(root, ".git");
+        string headPath = Path.Combine(dotGit, "HEAD");
         if (HasReparsePointInAncestors(headPath)) throw new InvalidDataException("Linked git metadata refused.");
-        var head = ReadSmallText(headPath, 512).Trim();
+        string head = ReadSmallText(headPath, 512).Trim();
         if (SourceExplorerIndex.IsFullCommit(head)) return head;
         if (!head.StartsWith("ref: refs/heads/", StringComparison.Ordinal))
             throw new InvalidDataException("Unsupported .git/HEAD format.");
-        var gitRef = head[5..];
+        string gitRef = head[5..];
         if (!SourceExplorerIndex.IsSafeRelativePath(gitRef) ||
             !gitRef.StartsWith("refs/heads/", StringComparison.Ordinal))
             throw new InvalidDataException("Unsafe HEAD ref.");
-        var refPath = Path.Combine(dotGit, gitRef.Replace('/', Path.DirectorySeparatorChar));
+        string refPath = Path.Combine(dotGit, gitRef.Replace('/', Path.DirectorySeparatorChar));
         if (File.Exists(refPath))
         {
             if (HasReparsePointInAncestors(refPath))
                 throw new InvalidDataException("Linked git ref refused.");
-            var sha = ReadSmallText(refPath, 512).Trim();
+            string sha = ReadSmallText(refPath, 512).Trim();
             if (SourceExplorerIndex.IsFullCommit(sha)) return sha;
             throw new InvalidDataException("Invalid Git ref digest.");
         }
-        var packed = Path.Combine(dotGit, "packed-refs");
+        string packed = Path.Combine(dotGit, "packed-refs");
         if (HasReparsePointInAncestors(packed)) throw new InvalidDataException("Linked packed-refs refused.");
         if (!File.Exists(packed)) throw new InvalidDataException("HEAD ref is unresolved.");
-        foreach (var line in ReadSmallText(packed, 1024 * 1024).Split('\n'))
+        foreach (string line in ReadSmallText(packed, 1024 * 1024).Split('\n'))
         {
-            var trimmed = line.Trim();
-            var split = trimmed.IndexOf(' ');
+            string trimmed = line.Trim();
+            int split = trimmed.IndexOf(' ');
             if (split <= 0 || trimmed[(split + 1)..] != gitRef) continue;
-            var sha = trimmed[..split];
+            string sha = trimmed[..split];
             if (SourceExplorerIndex.IsFullCommit(sha)) return sha;
         }
         throw new InvalidDataException("HEAD ref not present in packed-refs.");
@@ -213,7 +213,7 @@ public sealed class TrustedSourceCheckout
 
     private static string ReadSmallText(string path, int maxLength)
     {
-        var size = new FileInfo(path).Length;
+        long size = new FileInfo(path).Length;
         if (size > maxLength) throw new InvalidDataException("Oversized git metadata.");
         return File.ReadAllText(path, new UTF8Encoding(false, true));
     }

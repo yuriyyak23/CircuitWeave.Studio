@@ -61,14 +61,14 @@ public sealed record OpenRoadRunProvenanceV1(
             throw new InvalidDataException("OpenROAD provenance digest mismatch.");
         try
         {
-            using var document = JsonDocument.Parse(owned, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-            var root = document.RootElement;
+            using JsonDocument document = JsonDocument.Parse(owned, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            JsonElement root = document.RootElement;
             static bool Match(JsonElement root, string key, string expected) =>
-                root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
+                root.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
             if (root.ValueKind != JsonValueKind.Object || !Match(root, "schema", SchemaId) ||
                 !Match(root, "status", "EvidenceUnavailable") || !Match(root, "runStatus", "CompletedUnqualified"))
                 throw new InvalidDataException("Unsupported OpenROAD provenance.");
-            var value = root.Deserialize<OpenRoadRunProvenanceV1>(Options) ??
+            OpenRoadRunProvenanceV1 value = root.Deserialize<OpenRoadRunProvenanceV1>(Options) ??
                 throw new InvalidDataException("Missing OpenROAD provenance.");
             value.Validate();
             return value;

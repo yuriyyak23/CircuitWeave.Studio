@@ -23,7 +23,7 @@ internal static class CsrCaptureProjection
                receipt.Artifacts.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() == receipt.Artifacts.Count &&
                receipt.Artifacts.All(item =>
                {
-                   var artifact = session.Project.Artifacts.FirstOrDefault(entry => entry.Id == item.Id);
+                   StudioArtifactReference? artifact = session.Project.Artifacts.FirstOrDefault(entry => entry.Id == item.Id);
                    return artifact is not null && Pinned(session, revision, item.Id, item.Sha256, artifact.Kind);
                });
     }

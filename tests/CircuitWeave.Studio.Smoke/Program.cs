@@ -1520,13 +1520,13 @@ try
     }
     referenceClaim["rootProject"] = "not-captured";
     referenceClaim.Remove("sourceCaptureSha256");
-    var notCaptured = await LoadAnnotatedReferenceFixture();
+    StudioLoadResult<StudioWorkspaceSession> notCaptured = await LoadAnnotatedReferenceFixture();
     Check(notCaptured.Success && notCaptured.Value?.SourceInventory is
         { ProducerRootProjectStatus: "not-captured", SourceCaptureSha256: null, ProducerCheckedFiles: 2 } &&
         notCaptured.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
         "explicit not-captured report with no capture digest remains unqualified");
     referenceClaim["sourceCaptureSha256"] = null;
-    var explicitNullCapture = await LoadAnnotatedReferenceFixture();
+    StudioLoadResult<StudioWorkspaceSession> explicitNullCapture = await LoadAnnotatedReferenceFixture();
     Check(explicitNullCapture.Success && explicitNullCapture.Value?.SourceInventory is
         { ProducerRootProjectStatus: "not-captured", SourceCaptureSha256: null } &&
         explicitNullCapture.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,

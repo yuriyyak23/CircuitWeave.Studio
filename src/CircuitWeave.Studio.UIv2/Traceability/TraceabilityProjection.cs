@@ -148,7 +148,7 @@ public static class TraceabilityProjector
         Dictionary<string, int> nodeCounts = mappings.Where(m => m is not null &&
             !string.IsNullOrWhiteSpace(m.GraphNodeId)).GroupBy(m => m.GraphNodeId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var graphById = session.Graph.Nodes.ToLookup(n => n.Id, StringComparer.Ordinal);
+        ILookup<string, StudioGraphNode> graphById = session.Graph.Nodes.ToLookup(n => n.Id, StringComparer.Ordinal);
         HashSet<string> mapped = new(StringComparer.Ordinal);
         List<TraceRelationRow> rows = new();
         int total = 0;

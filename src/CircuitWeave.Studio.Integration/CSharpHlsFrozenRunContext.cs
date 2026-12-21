@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -158,7 +159,7 @@ public sealed class StudioCSharpHlsFrozenRunContext
         byte[] ReadArtifact(string id, string digest)
         {
             if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("Missing policy artifact identity.");
-            var matches = workspace.Artifacts.Where(a => a.Artifact.Id == id).Take(2).ToArray();
+            StudioArtifactInspection[] matches = workspace.Artifacts.Where(a => a.Artifact.Id == id).Take(2).ToArray();
             if (matches.Length != 1) throw new InvalidDataException("Missing or ambiguous policy artifact.");
             return CSharpHlsVerifiedPublicationArtifact.Read(workspace, matches[0],
                 CSharpHlsRunPolicyReader.MaximumBytes, digest);
@@ -168,11 +169,11 @@ public sealed class StudioCSharpHlsFrozenRunContext
             !MatchesBytes(snapshotBytes, RequestPins.SnapshotSha256))
             throw new InvalidDataException("Policy input bytes differ from the frozen request or snapshot.");
         Selection.OperationToken.ThrowIfCancellationRequested();
-        var session = ReadArtifact(pins.SessionArtifactId, RequestPins.SessionBytesSha256);
-        var result = ReadArtifact(pins.ResultArtifactId, pins.ResultBytesSha256);
+        byte[] session = ReadArtifact(pins.SessionArtifactId, RequestPins.SessionBytesSha256);
+        byte[] result = ReadArtifact(pins.ResultArtifactId, pins.ResultBytesSha256);
         // The pair reader already checks the exact session digest, mode and expected identity.
         if (!CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, result, RequestedMode,
-                RequestPins, out var pair, out _) || pair is null || pair.Session != ExpectedSession ||
+                RequestPins, out StudioRunPolicyPair? pair, out _) || pair is null || pair.Session != ExpectedSession ||
             pair.ReportedMode != pins.AppliedMode || pair.ResultBytesSha256 != pins.ResultBytesSha256)
             throw new InvalidDataException("Policy sidecars differ from the pinned run or requested mode.");
         Selection.OperationToken.ThrowIfCancellationRequested();
@@ -207,9 +208,9 @@ public sealed class StudioCSharpHlsFrozenRunContext
 
         // Only the existing diagnostic readers can construct a meaningful
         // observation today. A new success schema requires a producer-owned reader.
-        using var document = System.Text.Json.JsonDocument.Parse(frozen,
+        using JsonDocument document = System.Text.Json.JsonDocument.Parse(frozen,
             new System.Text.Json.JsonDocumentOptions { MaxDepth = 12, AllowDuplicateProperties = false });
-        var parsed = StudioPolicyRefusal.Read(document.RootElement, RequestPins.RequestSha256,
+        StudioPolicyRefusal parsed = StudioPolicyRefusal.Read(document.RootElement, RequestPins.RequestSha256,
             RequestPins.ProducerImageSha256, RequestPins.ProducerSourceSnapshotSha256);
         if (parsed.SemanticProfile is { } profile && profile != RequestPins.SemanticProfile)
             throw new InvalidDataException("Policy refusal semantic profile differs from the frozen request.");

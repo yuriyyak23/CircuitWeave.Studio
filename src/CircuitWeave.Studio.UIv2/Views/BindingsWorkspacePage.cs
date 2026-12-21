@@ -92,7 +92,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
 
         // A multi-artifact publication is not an invitation to join locks by filename
         // or first-match. This picker only lists the loader-accepted IDs.
-        var choices = BindingArtifactSelection.Inventory(session);
+        (StudioArtifactInspection[] Manifests, StudioArtifactInspection[] Locks, string? Refusal) choices = BindingArtifactSelection.Inventory(session);
         bool hasChoices = choices.Manifests.Length > 1 || choices.Locks.Length > 1 ||
             choices.Refusal is not null;
         string[] manifestLabels = choices.Manifests.Select((x, i) =>
@@ -111,8 +111,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             session, pickerRevision, choices.Manifests, chosenManifest);
         int selectedLock = BindingArtifactPickerSelection.SelectedIndex(
             session, pickerRevision, choices.Locks, chosenLock);
-        var manifestChoice = BindingArtifactPickerSelection.AtIndex(choices.Manifests, selectedManifest);
-        var lockChoice = BindingArtifactPickerSelection.AtIndex(choices.Locks, selectedLock);
+        StudioArtifactInspection? manifestChoice = BindingArtifactPickerSelection.AtIndex(choices.Manifests, selectedManifest);
+        StudioArtifactInspection? lockChoice = BindingArtifactPickerSelection.AtIndex(choices.Locks, selectedLock);
         bool hasExactPair = choices.Refusal is null && manifestChoice is not null &&
             (choices.Locks.Length == 0 || lockChoice is not null);
 
@@ -123,7 +123,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             StudioArtifactInspection[] items, Action<BindingArtifactPickerSelection?> setChoice)
         {
             if (!PickerContextCurrent() || index == previous) return;
-            var inspection = BindingArtifactPickerSelection.AtIndex(items, index);
+            StudioArtifactInspection? inspection = BindingArtifactPickerSelection.AtIndex(items, index);
             if (inspection is null && (items.Length <= 1 || index != 0)) return;
             Props.ChangeArtifactChoice();
             setChoice(inspection is null ? null : new(session, pickerRevision, inspection));
@@ -369,13 +369,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 .Width(width).FontSize(dense ? 11 : 13);
         string CompactTiming(BindingMatrixRow row)
         {
-            var timing = BindingMatrixLayoutProjection.DeclaredTiming(
+            (string Latency, string InitiationInterval) timing = BindingMatrixLayoutProjection.DeclaredTiming(
                 row.Entry.Hardware.LatencyCycles, row.Entry.Hardware.InitiationInterval);
             return timing.Latency + " / " + timing.InitiationInterval + " · protocol N/A";
         }
         Element WideTimingCell(BindingMatrixRow row)
         {
-            var timing = BindingMatrixLayoutProjection.DeclaredTiming(
+            (string Latency, string InitiationInterval) timing = BindingMatrixLayoutProjection.DeclaredTiming(
                 row.Entry.Hardware.LatencyCycles, row.Entry.Hardware.InitiationInterval);
             // Separate lines keep both declared values visible in the narrow table column.
             return VStack(1, Cell("L " + timing.Latency, 107),

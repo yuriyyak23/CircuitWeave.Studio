@@ -1,4 +1,5 @@
 using System.Globalization;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Analytics;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -17,7 +18,7 @@ internal sealed class DiagnosticsWorkspacePage : Component<SessionPageProps>
         (int section, Action<int>? setSection) = UseState(0);
         (AnalyticsCountSelection? selection, Action<AnalyticsCountSelection?>? setSelection) =
             UseState<AnalyticsCountSelection?>(null);
-        var session = Props.Session;
+        StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
         bool stale = Props.Stale;
         EngineeringAnalyticsSnapshot analytics = UseMemo(

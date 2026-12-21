@@ -344,7 +344,7 @@ public sealed class SourceWorkspaceIndex
 
     /// <summary>One exact accepted source key or null; duplicates never pick the first row.</summary>
     public SourceOutlineEntry? FindUniqueByKey(string? key) =>
-        key is not null && _uniqueEntriesByKey.TryGetValue(key, out var entry) ? entry : null;
+        key is not null && _uniqueEntriesByKey.TryGetValue(key, out SourceOutlineEntry? entry) ? entry : null;
 
     public bool IsAmbiguous(SourceOutlineEntry entry) => _ambiguousKeys.Contains(entry.Key);
 
@@ -358,7 +358,7 @@ public sealed class SourceWorkspaceIndex
         string key = entry.File.Length + ":" + entry.File + ":" + entry.FileSha256;
         lock (_documents)
         {
-            if (_documents.TryGetValue(key, out var cached))
+            if (_documents.TryGetValue(key, out SourceDocumentModel? cached))
             {
                 _recentDocuments.Remove(key);
                 _recentDocuments.AddLast(key);
@@ -371,7 +371,7 @@ public sealed class SourceWorkspaceIndex
         lock (_documents)
         {
             // Concurrent consumers may have populated this exact document.
-            if (_documents.TryGetValue(key, out var cached)) return cached;
+            if (_documents.TryGetValue(key, out SourceDocumentModel? cached)) return cached;
             _documents.Add(key, projected);
             _recentDocuments.AddLast(key);
             if (_recentDocuments.Count > MaxCachedDocuments)
@@ -401,17 +401,17 @@ public static class SourceHwirJump
             !entry.FileSha256.All(char.IsAsciiHexDigit) ||
             SourceDocumentIdentity.Capture(session, revision, entry) is null)
             return null;
-        var files = session.SourceInventory?.CapturedSourceFiles;
-        var matches = files?.Where(file => file.Path == entry.File &&
+        IReadOnlyList<StudioCapturedSourceFile>? files = session.SourceInventory?.CapturedSourceFiles;
+        StudioCapturedSourceFile[]? matches = files?.Where(file => file.Path == entry.File &&
             string.Equals(file.Sha256, entry.FileSha256, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (matches is not { Length: 1 } || files!.Count(file => file.RelativePath == matches[0].RelativePath) != 1)
             return null;
-        var entries = SourceWorkspaceIndex.ForAcceptedSession(session).Entries.Where(candidate =>
+        SourceOutlineEntry[] entries = SourceWorkspaceIndex.ForAcceptedSession(session).Entries.Where(candidate =>
             candidate.TextState == SourceTextState.Available && candidate.File == entry.File &&
             string.Equals(candidate.FileSha256, entry.FileSha256, StringComparison.OrdinalIgnoreCase) &&
             candidate.Line == entry.Line && candidate.Column == entry.Column).Take(2).ToArray();
         if (entries.Length != 1 || entries[0] != entry) return null;
-        var roots = index.Roots.Where(root => root.Status == "CandidateHwirPublished" &&
+        StudioCSharpHlsRoot[] roots = index.Roots.Where(root => root.Status == "CandidateHwirPublished" &&
             root.RtlStatus == "CandidateOnly" && root.ExactRtlLocation is { } location &&
             location.SourcePath == matches[0].RelativePath && location.SourceLine == entry.Line &&
             location.SourceColumn == entry.Column).Take(2).ToArray();

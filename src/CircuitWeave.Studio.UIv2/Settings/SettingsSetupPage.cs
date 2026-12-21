@@ -6,6 +6,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Settings;
 
@@ -27,8 +28,8 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
 {
     public override Element Render()
     {
-        var (query, setQuery) = UseState("");
-        var (viewportWidth, setViewportWidth) = UseState(0d);
+        (string? query, Action<string>? setQuery) = UseState("");
+        (double viewportWidth, Action<double>? setViewportWidth) = UseState(0d);
         int category = SettingsCategoryPolicy.Normalize(Props.Step);
         IReadOnlyList<int> matches = SettingsCategoryPolicy.Search(query);
         UiUserPreferences d = Props.Draft;
@@ -59,7 +60,7 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
         Element Choice(string title, UiCSharpHlsModePreference preference)
         {
             bool active = d.CSharpHlsRequestedMode == preference;
-            var requested = RunPolicyPresentation.ToCoordinatorMode(preference);
+            StudioCSharpHlsValidationMode? requested = RunPolicyPresentation.ToCoordinatorMode(preference);
             bool connected = requested is null || RunPolicyPresentation.Modes.Contains(requested.Value);
             return Button((active ? "● " : "○ ") + title, () =>
                 {

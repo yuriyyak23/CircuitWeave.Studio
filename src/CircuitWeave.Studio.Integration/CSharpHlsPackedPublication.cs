@@ -16,7 +16,7 @@ public static class CSharpHlsPackedPublication
 {
     public static void ValidateArtifacts(StudioWorkspaceSession session, CSharpHlsPackedRunPins? run = null)
     {
-        var packed = session.Artifacts.SingleOrDefault(item => item.Artifact.Id == "packed-transition");
+        StudioArtifactInspection? packed = session.Artifacts.SingleOrDefault(item => item.Artifact.Id == "packed-transition");
         if (packed is null)
         {
             if (run is not null) throw new InvalidDataException("Approved packed run omitted its companion.");
@@ -36,37 +36,37 @@ public static class CSharpHlsPackedPublication
                 throw new InvalidDataException("Packed host response differs from its pinned stdout bytes.");
         }
 
-        var catalog = CompiledDesignCatalog.Project(session);
+        CompiledDesignCatalog? catalog = CompiledDesignCatalog.Project(session);
         if (catalog is null || catalog.Designs is not [var design] ||
             design.Hwir?.RawSha256 is not { } hwirPin || catalog.CompanionSha256 is not { } companionPin)
             throw new InvalidDataException("Packed publication lacks a pinned catalog entry.");
-        var provenance = session.Artifacts.SingleOrDefault(item => item.Artifact.Id == "transition-provenance")
+        StudioArtifactInspection provenance = session.Artifacts.SingleOrDefault(item => item.Artifact.Id == "transition-provenance")
             ?? throw new InvalidDataException("Packed publication lacks transition provenance.");
         string snapshotDirectory = DirectoryOf(packed.Artifact.RelativePath);
         if (snapshotDirectory.Length == 0 || DirectoryOf(provenance.Artifact.RelativePath) != snapshotDirectory)
             throw new InvalidDataException("Packed companion and provenance belong to different publication directories.");
         ReadDesignArtifact(design.Hwir, StudioArtifactKind.HardwareIr);
         if (design.Rtl is { } rtl) ReadDesignArtifact(rtl, StudioArtifactKind.SystemVerilog);
-        var options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
+        JsonDocumentOptions options = new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false };
         try
         {
             byte[] companionBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, packed, 65536, companionPin);
             byte[] provenanceBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, provenance,
                 CSharpHlsTransitionResultReader.MaximumProvenanceBytes, provenance.ActualSha256!);
-            using var companion = JsonDocument.Parse(companionBytes, options);
-            using var evidence = JsonDocument.Parse(provenanceBytes, options);
-            var record = evidence.RootElement;
+            using JsonDocument companion = JsonDocument.Parse(companionBytes, options);
+            using JsonDocument evidence = JsonDocument.Parse(provenanceBytes, options);
+            JsonElement record = evidence.RootElement;
             if (run is not null)
             {
-                var expected = new StudioCSharpHlsTransitionExpectedV1(
+                StudioCSharpHlsTransitionExpectedV1 expected = new StudioCSharpHlsTransitionExpectedV1(
                     StudioCSharpHlsTransitionProfile.DirectPacked, run.RequestSha256.ToLowerInvariant(),
                     catalog.CoreSnapshotSha256!, companionPin, run.ProducerImageSha256.ToLowerInvariant(),
                     run.ProducerSourceSnapshotSha256.ToLowerInvariant(), run.CaptureSha256?.ToLowerInvariant(), null,
                     null, design.Rtl?.RawSha256 is not null)
                 { PackedCompanion = companionBytes };
-                var result = CSharpHlsTransitionResultReader.Read(run.HostExitCode, stdoutBytes!,
+                StudioCSharpHlsTransitionResultV1 result = CSharpHlsTransitionResultReader.Read(run.HostExitCode, stdoutBytes!,
                     provenanceBytes, expected);
-                using var responseDocument = JsonDocument.Parse(stdoutBytes!, options);
+                using JsonDocument responseDocument = JsonDocument.Parse(stdoutBytes!, options);
                 JsonElement responseRoot = responseDocument.RootElement;
                 if (responseRoot.ValueKind != JsonValueKind.Object ||
                     responseRoot.GetProperty("schema").GetString() != "circuitweave.csharp-hls-compilation-result/v1" ||
@@ -96,7 +96,7 @@ public static class CSharpHlsPackedPublication
 
         void ReadDesignArtifact(StudioCatalogArtifact artifact, StudioArtifactKind kind)
         {
-            var inspection = session.Artifacts.SingleOrDefault(item =>
+            StudioArtifactInspection? inspection = session.Artifacts.SingleOrDefault(item =>
                 item.Artifact.Id == artifact.ArtifactId && item.Artifact.Kind == kind);
             if (inspection is null || DirectoryOf(inspection.Artifact.RelativePath) != snapshotDirectory ||
                 artifact.RawSha256 is not { } pin)

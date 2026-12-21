@@ -157,7 +157,7 @@ public sealed class WaveformPreviewIndex
         // One linear pass on the existing worker. Each retained edge consumes
         // one event, so the total number of edge ticks is bounded by the preview.
         Dictionary<string, LogicEdgeTicks> edges = new(StringComparer.Ordinal);
-        foreach (var (code, changes) in grouped)
+        foreach ((string? code, List<StudioVcdTransition>? changes) in grouped)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (widths[code] != 1 || changes.Count < 2) continue;
@@ -255,8 +255,8 @@ public sealed class WaveformPreviewIndex
         if (signalNames.Count > VisibleRows)
             return new(ClockEdgeSnapshotStatus.InvalidSignalPage, tick, null, []);
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var rows = new List<ClockEdgeSignalObservation>(signalNames.Count);
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        List<ClockEdgeSignalObservation> rows = new List<ClockEdgeSignalObservation>(signalNames.Count);
         foreach (string name in signalNames)
         {
             if (string.IsNullOrEmpty(name) || !seen.Add(name) ||
@@ -284,7 +284,7 @@ public sealed class WaveformPreviewIndex
         ObservedLogicEdge polarity, bool forward)
     {
         if (FindSignal(exactSignalName) is not { Width: 1 } signal ||
-            !_logicEdges.TryGetValue(signal.VcdCode, out var edges)) return null;
+            !_logicEdges.TryGetValue(signal.VcdCode, out LogicEdgeTicks? edges)) return null;
         ulong[] ticks = polarity switch
         {
             ObservedLogicEdge.Rising => edges.Rising,
@@ -474,7 +474,7 @@ internal sealed class ClockIndexedQuery
         // Reuse the established identity/time/width validation. A point page
         // still needs both a complete strict predecessor and all same-tick
         // events; a complete null predecessor is Unknown, not a read failure.
-        var observed = new Dictionary<string, ClockEdgeSignalObservation>(StringComparer.Ordinal);
+        Dictionary<string, ClockEdgeSignalObservation> observed = new Dictionary<string, ClockEdgeSignalObservation>(StringComparer.Ordinal);
         foreach (WaveformIndexedRow row in WaveformIndexedViewport.Project(batch, token))
         {
             token.ThrowIfCancellationRequested();
@@ -487,7 +487,7 @@ internal sealed class ClockIndexedQuery
             string? after = count == 0 ? before : row.ObservedPage[^1].Value;
             ObservedLogicEdge? edge = count == 1 && row.Signal.Width == 1
                 ? WaveformPreviewIndex.ClassifyKnownEdge(before, after) : null;
-            var observation = new WaveformTickObservation(
+            WaveformTickObservation observation = new WaveformTickObservation(
                 count == 0 ? ObservedTickKind.NoEvent :
                 count == 1 ? ObservedTickKind.SingleEvent : ObservedTickKind.MultipleEvents,
                 before, after, count, edge);

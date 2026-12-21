@@ -30,7 +30,7 @@ public sealed record StudioRetainedRamPortMapping(string RequestSha256, string S
     {
         ArgumentNullException.ThrowIfNull(mapping);
         mapping = mapping with { Schedule = mapping.Schedule?.Clone() };
-        var result = new StudioRetainedRamPortMapping(request, snapshot, physical, parentIntentSha256,
+        StudioRetainedRamPortMapping result = new StudioRetainedRamPortMapping(request, snapshot, physical, parentIntentSha256,
             reportSha256, mapping, StudioRamPortLineage.MappingDigest(mapping));
         result.ValidateIdentity(request, snapshot, physical);
         return result;
@@ -81,8 +81,8 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
             Pin(mapping.ScheduleSha256) && Pin(mapping.ArchitectureCheckpointSha256) &&
             Pin(mapping.HwirCheckpointSha256) && Pin(mapping.HwirSha256) &&
             !string.IsNullOrWhiteSpace(mapping.SelectionId) && !mapping.Rows.IsDefault);
-        var element = mapping.Schedule.Value;
-        var typed = element.Deserialize<StudioRamPortSchedule>(Wire);
+        JsonElement element = mapping.Schedule.Value;
+        StudioRamPortSchedule? typed = element.Deserialize<StudioRamPortSchedule>(Wire);
         Require(typed is not null && typed.Policy is { WritePorts: >= 1 and <= 4 } &&
             StudioRamStagedPolicy.Parse(mapping.SelectionId)?.WritePorts == typed.Policy.WritePorts &&
             !typed.Accesses.IsDefault && typed.Accesses.Length is > 0 and <= 512 &&
@@ -96,14 +96,14 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
 
     internal static void ValidateMappedRows(StudioRamPortMapping mapping)
     {
-        var schedule = ReadMappedSchedule(mapping);
-        var path = mapping.Rows[0]?.InstancePathId;
+        StudioRamPortSchedule schedule = ReadMappedSchedule(mapping);
+        string? path = mapping.Rows[0]?.InstancePathId;
         Require(!string.IsNullOrWhiteSpace(path));
         (int Phase, int Order) previous = (0, -1);
         for (int i = 0; i < schedule.Accesses.Length; i++)
         {
-            var a = schedule.Accesses[i];
-            var row = mapping.Rows[i];
+            StudioRamPortScheduleAccess? a = schedule.Accesses[i];
+            StudioRamPortRow? row = mapping.Rows[i];
             Require(a is not null && row is not null && a.Bank is >= 0 and < 4 &&
             a.Phase is >= 1 and <= 64 && a.Order >= 0 && a.Cycle is >= 0 and < 128 &&
                 !string.IsNullOrWhiteSpace(a.Region) && !string.IsNullOrWhiteSpace(a.Address) &&
@@ -126,7 +126,7 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
                 Pin(origin.SourceSha256));
         }
         (int From, int To, bool AcrossIteration) previousDependency = (-1, -1, false);
-        foreach (var d in schedule.Dependencies)
+        foreach (StudioRamPortDependency? d in schedule.Dependencies)
         {
             Require(d is not null && d.From >= 0 && d.From < schedule.Accesses.Length &&
                 d.To >= 0 && d.To < schedule.Accesses.Length && d.Hazard is >= 0 and <= 2 &&
@@ -145,7 +145,7 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
     public static void ValidateCapability(ReadOnlyMemory<byte> bytes)
     {
         Require(bytes.Length is > 0 and <= 4096);
-        var expected = new Capability("circuitweave.ram-structural-capabilities/v4", ResultSchema, Format,
+        Capability expected = new Capability("circuitweave.ram-structural-capabilities/v4", ResultSchema, Format,
             "ram-structural-v3", "hwir", 8388608, 300, "Bir", "RegisterBankPorts", "NotRun");
         Require(JsonSerializer.Deserialize<Capability>(bytes.Span, Wire) == expected);
     }
@@ -156,8 +156,8 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
         ValidateMappedRows(mapping);
         Require(mapping.Schedule is { ValueKind: JsonValueKind.Object } && schedule.ValueKind == JsonValueKind.Object &&
             !string.IsNullOrWhiteSpace(topModule) && mapping.Rows.All(row => row.InstancePathId == topModule));
-        var projected = mapping.Schedule.Value.Deserialize<StudioRamPortSchedule>(Wire);
-        var retained = schedule.Deserialize<StudioRamPortSchedule>(RetainedWire);
+        StudioRamPortSchedule? projected = mapping.Schedule.Value.Deserialize<StudioRamPortSchedule>(Wire);
+        StudioRamPortSchedule? retained = schedule.Deserialize<StudioRamPortSchedule>(RetainedWire);
         Require(projected is not null && retained is not null && projected.Policy == retained.Policy &&
             !retained.Accesses.IsDefault && !retained.Dependencies.IsDefault &&
             projected.Accesses.SequenceEqual(retained.Accesses) && projected.Dependencies.SequenceEqual(retained.Dependencies));
@@ -175,17 +175,17 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
         Require(bytes.Length is > 0 and <= 8388608);
         try
         {
-            var envelope = JsonSerializer.Deserialize<Envelope>(bytes.Span, Wire)
+            Envelope envelope = JsonSerializer.Deserialize<Envelope>(bytes.Span, Wire)
                 ?? throw new InvalidDataException("Missing RAM port lineage.");
             Require(envelope.Schema == ResultSchema &&
                 envelope.ParentIntentSha256 == intent.IntentSha256() && !envelope.Mappings.IsDefault);
-            var report = StudioRamStructuralReportV3.Read(Encoding.UTF8.GetBytes(envelope.Report.GetRawText()),
+            StudioRamStructuralReportV3 report = StudioRamStructuralReportV3.Read(Encoding.UTF8.GetBytes(envelope.Report.GetRawText()),
                 request, checkpoint, intent, exitCode);
             Require(Pin(snapshot) && report.SnapshotSha256 == snapshot && envelope.Mappings.Length == report.Variants.Length);
             for (int i = 0; i < envelope.Mappings.Length; i++)
             {
-                var mapping = envelope.Mappings[i];
-                var variant = report.Variants[i];
+                StudioRamPortMapping? mapping = envelope.Mappings[i];
+                StudioRamStructuralReport.Variant variant = report.Variants[i];
                 Require(mapping is not null && mapping.SelectionId == variant.Selection &&
                     mapping.ArchitectureCheckpointSha256 == variant.ArchitectureCheckpointSha256 &&
                     mapping.HwirCheckpointSha256 == variant.HwirCheckpointSha256 &&
@@ -199,9 +199,9 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
                 }
                 Require(mapping.Disposition == "Mapped" && mapping.Reason is null &&
                     mapping.Schedule is { ValueKind: JsonValueKind.Object } && Pin(mapping.ScheduleSha256));
-                var raw = mapping.Schedule!.Value.GetRawText();
+                string raw = mapping.Schedule!.Value.GetRawText();
                 Require(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw))) == mapping.ScheduleSha256);
-                var schedule = JsonSerializer.Deserialize<StudioRamPortSchedule>(raw, Wire)
+                StudioRamPortSchedule schedule = JsonSerializer.Deserialize<StudioRamPortSchedule>(raw, Wire)
                     ?? throw new InvalidDataException("Missing RAM schedule.");
                 Require(schedule.Policy is { WritePorts: >= 1 and <= 4 } && !schedule.Accesses.IsDefault &&
                     !schedule.Dependencies.IsDefault && schedule.Accesses.Length <= 512 &&
@@ -209,28 +209,28 @@ public sealed record StudioRamPortLineage(string Schema, string ParentIntentSha2
                     mapping.Rows.Length == schedule.Accesses.Length &&
                     schedule.Accesses.Length == report.Banks.Sum(bank => bank.Accesses.Length));
                 (int From, int To, bool AcrossIteration) previousDependency = (-1, -1, false);
-                foreach (var dependency in schedule.Dependencies)
+                foreach (StudioRamPortDependency? dependency in schedule.Dependencies)
                 {
                     Require(dependency is not null && dependency.From >= 0 && dependency.From < schedule.Accesses.Length &&
                         dependency.To >= 0 && dependency.To < schedule.Accesses.Length && dependency.Hazard is >= 0 and <= 2 &&
                         previousDependency.CompareTo((dependency.From, dependency.To, dependency.AcrossIteration)) < 0);
                     previousDependency = (dependency.From, dependency.To, dependency.AcrossIteration);
                 }
-                var seen = new HashSet<(int Bank, int Phase, int Order)>();
+                HashSet<(int Bank, int Phase, int Order)> seen = new HashSet<(int Bank, int Phase, int Order)>();
                 (int Phase, int Order) previousAccess = (0, -1);
                 string? instancePathId = null;
                 for (int j = 0; j < mapping.Rows.Length; j++)
                 {
-                    var row = mapping.Rows[j];
-                    var access = schedule.Accesses[j];
+                    StudioRamPortRow? row = mapping.Rows[j];
+                    StudioRamPortScheduleAccess? access = schedule.Accesses[j];
                     Require(row is not null && access is not null && access.Bank >= 0 && access.Bank < report.Banks.Length &&
                         access.Phase > 0 && access.Phase <= report.Loop.Phases.Length && access.Order >= 0 &&
                         access.Cycle >= 0 && access.Cycle < report.StructuralRows[i].PhysicalPhases && access.Lane >= 0 &&
                         previousAccess.CompareTo((access.Phase, access.Order)) < 0 && seen.Add((access.Bank, access.Phase, access.Order)));
                     previousAccess = (access.Phase, access.Order);
                     instancePathId ??= row.InstancePathId;
-                    var bank = report.Banks[access.Bank];
-                    var source = bank.Accesses.SingleOrDefault(a => a.Phase == access.Phase && a.Order == access.Order);
+                    StudioRamStructuralReport.Bank bank = report.Banks[access.Bank];
+                    StudioRamStructuralReport.Access? source = bank.Accesses.SingleOrDefault(a => a.Phase == access.Phase && a.Order == access.Order);
                     bool write = access.OutputVersion.HasValue;
                     string resource = (write ? "write/" : "read/") + access.Region;
                     Require(source is not null && access.Region == bank.BackingRegion &&

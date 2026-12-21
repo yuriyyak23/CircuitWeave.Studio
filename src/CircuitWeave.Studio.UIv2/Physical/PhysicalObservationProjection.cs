@@ -412,11 +412,11 @@ internal static class FpgaQualificationProjection
         }
 
         // Generic/ASIC synthesis cannot be substituted for an HX-family experiment.
-        var sr = synth is null ? FpgaInputRelation.Missing :
+        FpgaInputRelation sr = synth is null ? FpgaInputRelation.Missing :
             stale ? FpgaInputRelation.Stale :
             synth.AnalysisMode != YosysWslAnalysisMode.Ice40HxSynthesis
                 ? FpgaInputRelation.Mismatched : Relation(synth.ArtifactId, synth.Top, synth.SourceSha256);
-        var pr = pnr is null ? FpgaInputRelation.Missing :
+        FpgaInputRelation pr = pnr is null ? FpgaInputRelation.Missing :
             Relation(pnr.ArtifactId, pnr.Top, pnr.SourceSha256);
         if (pr == FpgaInputRelation.MatchingInputOnly)
         {
@@ -432,7 +432,7 @@ internal static class FpgaQualificationProjection
 
         // Resolve only the selected host-bound report in this epoch. Never use
         // its target/device/constraint fields to fill gaps in the local experiment.
-        var report = selection?.Resolve(observations, session, revision, stale);
+        PhysicalObservedRun? report = selection?.Resolve(observations, session, revision, stale);
         if (report?.Pins.Implementation != PhysicalImplementationKind.Fpga ||
             report.Format != "nextpnr/fpga-text/v1")
             report = null;
@@ -541,7 +541,7 @@ internal static class AsicQualificationProjection
             (route?.NetlistSha256, sta?.NetlistSha256), (route?.LibertySha256, sta?.LibertySha256),
             (route?.TimingConstraintsSha256, sta?.SdcSha256));
 
-        var report = selection?.Resolve(observations, session, revision, stale);
+        PhysicalObservedRun? report = selection?.Resolve(observations, session, revision, stale);
         if (report is null || report.Pins.Implementation != PhysicalImplementationKind.Asic ||
             report.Format is not ("opensta/wns-tns-text/v1" or "openroad/placement-text/v1"))
             report = null;

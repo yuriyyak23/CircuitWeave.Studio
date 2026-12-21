@@ -83,8 +83,8 @@ public sealed class SourceExplorerIndex
              map.Mappings is null || map.Mappings.Count > MaxItems))
             throw new ArgumentException("Source map schema, snapshot or size mismatch.", nameof(map));
 
-        var graphNodes = graph.Nodes.ToArray();
-        var mappings = map?.Mappings.ToArray() ?? [];
+        StudioGraphNode[] graphNodes = graph.Nodes.ToArray();
+        StudioImportedSourceMapping[] mappings = map?.Mappings.ToArray() ?? [];
         ValidateBoundedInput(graphNodes, mappings, cancellationToken);
 
         Dictionary<string, StudioGraphNode[]> graphById = graphNodes.GroupBy(n => n.Id, StringComparer.Ordinal)
@@ -93,7 +93,7 @@ public sealed class SourceExplorerIndex
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
 
         // No case folding of paths or symbol identities: both are exact, case-sensitive data.
-        var origins = mappings.Select(m => (Mapping: m, Identity: Identity(m))).ToArray();
+        (StudioImportedSourceMapping Mapping, SourceIdentityKey Identity)[] origins = mappings.Select(m => (Mapping: m, Identity: Identity(m))).ToArray();
         HashSet<SourceIdentityKey> duplicateOriginKeys = origins.GroupBy(x => x.Identity)
             .Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet();
@@ -104,17 +104,17 @@ public sealed class SourceExplorerIndex
             .Select(g => g.Key).ToHashSet();
 
         List<SourceExplorerNode> result = new List<SourceExplorerNode>(graphNodes.Length + mappings.Length);
-        foreach (var node in graphNodes)
+        foreach (StudioGraphNode? node in graphNodes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!mapById.TryGetValue(node.Id, out var matches))
+            if (!mapById.TryGetValue(node.Id, out StudioImportedSourceMapping[]? matches))
             {
                 EnsureCapacity(result);
                 result.Add(new(node.Id, node.DisplayName, node.Kind, null,
                     SourceExplorerStatus.Absent, "No source-map entry for this graph node."));
                 continue;
             }
-            foreach (var mapping in matches)
+            foreach (StudioImportedSourceMapping mapping in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 EnsureCapacity(result);
@@ -129,12 +129,12 @@ public sealed class SourceExplorerIndex
         }
 
         // Preserve unmatched producer entries instead of silently linking them by name.
-        foreach (var mapping in mappings)
+        foreach (StudioImportedSourceMapping? mapping in mappings)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (graphById.ContainsKey(mapping.GraphNodeId)) continue;
             EnsureCapacity(result);
-            var origin = ToOrigin(mapping);
+            SourceExplorerOrigin? origin = ToOrigin(mapping);
             result.Add(new(mapping.GraphNodeId, mapping.Source?.Symbol ?? mapping.GraphNodeId,
                 StudioGraphNodeKind.Unknown, origin, SourceExplorerStatus.Absent,
                 "Source-map graphNodeId does not exist in the imported graph."));
@@ -146,7 +146,7 @@ public sealed class SourceExplorerIndex
     private static SourceExplorerNode Describe(
         StudioImportedSourceMapping mapping, StudioGraphNode graph, bool duplicate)
     {
-        var origin = ToOrigin(mapping);
+        SourceExplorerOrigin? origin = ToOrigin(mapping);
         if (mapping.Source is null || !IsSafeRelativePath(mapping.Source.RelativePath))
             return new(mapping.GraphNodeId, graph.DisplayName, graph.Kind, origin,
                 SourceExplorerStatus.Blocked, "Unsafe or missing source path.");
@@ -180,7 +180,7 @@ public sealed class SourceExplorerIndex
     private static SourceExplorerOrigin? ToOrigin(StudioImportedSourceMapping mapping)
     {
         if (mapping.Source is null) return null;
-        var s = mapping.Source;
+        StudioSourceLocation s = mapping.Source;
         return new(s.Repository, s.Commit, s.RelativePath, s.Line, s.Column,
             s.Symbol, IsQualifiedSymbolId(s.Symbol) ? s.Symbol : null,
             mapping.Assembly, mapping.Role, mapping.SourceIdentityDigest,
@@ -189,7 +189,7 @@ public sealed class SourceExplorerIndex
 
     private static SourceIdentityKey Identity(StudioImportedSourceMapping m)
     {
-        var s = m.Source;
+        StudioSourceLocation? s = m.Source;
         return new(s?.Repository, s?.Commit, NormalizePath(s?.RelativePath),
             s?.Line, s?.Column, s?.Symbol);
     }
@@ -208,7 +208,7 @@ public sealed class SourceExplorerIndex
         CancellationToken cancellationToken)
     {
         long chars = 0;
-        foreach (var node in graphNodes)
+        foreach (StudioGraphNode? node in graphNodes)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (node is null || string.IsNullOrWhiteSpace(node.Id) ||
@@ -223,7 +223,7 @@ public sealed class SourceExplorerIndex
             if (chars > MaxProjectionChars)
                 throw new ArgumentException("Graph/source metadata exceeds 16 Mi characters.");
         }
-        foreach (var mapping in mappings)
+        foreach (StudioImportedSourceMapping? mapping in mappings)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (mapping is null || string.IsNullOrWhiteSpace(mapping.GraphNodeId) ||
@@ -251,7 +251,7 @@ public sealed class SourceExplorerIndex
     {
         if (string.IsNullOrEmpty(symbol) || !symbol.StartsWith("M:", StringComparison.Ordinal) ||
             symbol.Length > 1024 || symbol.Any(char.IsWhiteSpace)) return false;
-        var open = symbol.IndexOf('(');
+        int open = symbol.IndexOf('(');
         return open > 2 && open < symbol.Length - 1 &&
             symbol[^1] == ')' && symbol.IndexOf(')', open) == symbol.Length - 1 &&
             symbol.IndexOf('(', open + 1) == -1;
@@ -269,7 +269,7 @@ public sealed class SourceExplorerIndex
         if (string.IsNullOrWhiteSpace(path) || path.Length > 4096 ||
             path[0] is '/' or '\\' || path.Contains(':') || path.Contains('%') ||
             path.Any(char.IsControl)) return false;
-        var parts = path.Replace('\\', '/').Split('/');
+        string[] parts = path.Replace('\\', '/').Split('/');
         return parts.All(segment =>
         {
             if (segment is "" or "." or ".." || segment.Length > 255 ||
@@ -279,7 +279,7 @@ public sealed class SourceExplorerIndex
                     c is '<' or '>' or '"' or '|' or '?' or '*'))
                 return false;
 
-            var stem = segment.Split('.')[0].ToUpperInvariant();
+            string stem = segment.Split('.')[0].ToUpperInvariant();
             if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$")
                 return false;
             return !(stem.Length == 4 &&
@@ -326,7 +326,7 @@ public sealed class SourceExplorerIndex
             filter.Line is <= 0)
             throw new ArgumentOutOfRangeException(nameof(filter), "Invalid search bounds.");
         cancellationToken.ThrowIfCancellationRequested();
-        var selectedPath = filter.RelativePath is null ? null : NormalizePath(filter.RelativePath);
+        string? selectedPath = filter.RelativePath is null ? null : NormalizePath(filter.RelativePath);
         IEnumerable<SourceExplorerNode> query = _nodes;
         if (filter.GraphNodeId is not null)
             query = _graphNodes.GetValueOrDefault(filter.GraphNodeId, []);
@@ -338,7 +338,7 @@ public sealed class SourceExplorerIndex
             query = _paths.GetValueOrDefault(selectedPath!, []);
 
         List<SourceExplorerNode> found = new List<SourceExplorerNode>();
-        foreach (var n in query)
+        foreach (SourceExplorerNode n in query)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (selectedPath is not null &&
@@ -365,7 +365,7 @@ public sealed class SourceExplorerIndex
                 .ThenBy(n => n.Origin?.Line ?? int.MaxValue)
                 .ThenBy(n => n.GraphNodeId, StringComparer.Ordinal)
         };
-        var sorted = filter.Descending ? ordered.Reverse() : ordered;
+        IEnumerable<SourceExplorerNode> sorted = filter.Descending ? ordered.Reverse() : ordered;
         return new SourceExplorerPage(Array.AsReadOnly(
             sorted.Skip(filter.Offset).Take(filter.PageSize).ToArray()),
             found.Count, filter.Offset, filter.PageSize);

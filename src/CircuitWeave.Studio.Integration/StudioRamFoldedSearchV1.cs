@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace CircuitWeave.Studio.Integration;
@@ -39,8 +40,8 @@ public sealed record StudioRamFoldedSearchV1(string Schema, StudioRamStructuralV
         if (bytes.Length is <= 0 or > 4096) throw new InvalidDataException("Invalid folded RAM capability size.");
         try
         {
-            using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
-            var expected = JsonSerializer.SerializeToNode(new
+            using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            JsonNode? expected = JsonSerializer.SerializeToNode(new
             {
                 schema = "circuitweave.ram-folded-search-capabilities/v" + (v2 ? "2" : "1"),
                 resultSchema = v2 ? ResultSchemaV2 : ResultSchema,
@@ -64,8 +65,8 @@ public sealed record StudioRamFoldedSearchV1(string Schema, StudioRamStructuralV
         if (bytes.Length is <= 0 or > 4096) throw new InvalidDataException("Invalid folded RAM cancellation capability size.");
         try
         {
-            using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
-            var expected = JsonSerializer.SerializeToElement(new
+            using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            JsonElement expected = JsonSerializer.SerializeToElement(new
             {
                 schema = "circuitweave.ram-folded-search-cancellation-capabilities/v1",
                 resultFormat = FormatV2, resultSchema = ResultSchemaV2, status = "Cancelled",
@@ -85,7 +86,7 @@ public sealed record StudioRamFoldedSearchV1(string Schema, StudioRamStructuralV
         try
         {
             EnvelopeV2? extended = v2 ? JsonSerializer.Deserialize<EnvelopeV2>(bytes.Span, Wire) : null;
-            var envelope = v2
+            Envelope? envelope = v2
                 ? extended is null ? null : new Envelope(extended.Schema, extended.Baseline, extended.Alternatives,
                     extended.Publication, extended.Verification)
                 : JsonSerializer.Deserialize<Envelope>(bytes.Span, Wire);
@@ -101,7 +102,7 @@ public sealed record StudioRamFoldedSearchV1(string Schema, StudioRamStructuralV
                   extended.Status == "SearchExhausted" ? exitCode != 2 || extended.CompletedCount >= extended.TotalCount :
                     extended.CompletedCount != extended.TotalCount || exitCode == 130)))
                 throw new InvalidDataException("Invalid folded RAM search progress.");
-            var baseline = StudioRamStructuralV5.Read(Encoding.UTF8.GetBytes(envelope.Baseline.GetRawText()),
+            StudioRamStructuralV5 baseline = StudioRamStructuralV5.Read(Encoding.UTF8.GetBytes(envelope.Baseline.GetRawText()),
                 request, snapshot, checkpoint, intent, extended?.Status is "SearchExhausted" or "Cancelled"
                     ? (extended.TotalCount > 0 ? 0 : 2) : exitCode);
             if (extended is not null && extended.TotalCount != baseline.Rows.Length ||
@@ -110,8 +111,8 @@ public sealed record StudioRamFoldedSearchV1(string Schema, StudioRamStructuralV
                 throw new InvalidDataException("Folded RAM alternative count differs from the baseline.");
             for (int i = 0; i < envelope.Alternatives.Length; i++)
             {
-                var row = envelope.Alternatives[i];
-                var parent = baseline.Rows[i];
+                StudioRamFoldedAlternativeV1? row = envelope.Alternatives[i];
+                StudioRamStructuralIdentityRow parent = baseline.Rows[i];
                 if (row is null || row.Selection != parent.Selection ||
                     row.ParentArchitectureCheckpointSha256 != parent.ArchitectureCheckpointSha256 ||
                     row.ParentHwirCheckpointSha256 != parent.HwirCheckpointSha256 || row.ParentHwirSha256 != parent.HwirSha256 ||

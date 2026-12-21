@@ -149,21 +149,21 @@ public sealed class OpenRoadWslPhysicalRun
             return owned;
         }
 
-        var provenance = evidence.Provenance;
+        OpenRoadRunProvenanceV1 provenance = evidence.Provenance;
         byte[] statsBytes = OwnReport(statistics, provenance.YosysStatisticsSha256, "Yosys statistics");
         byte[] metricsBytes = OwnReport(metrics, provenance.OpenRoadMetricsSha256, "OpenROAD metrics");
         byte[] timingBytes = OwnReport(timing, provenance.TimingReportSha256, "timing report");
         try
         {
-            var utf8 = new UTF8Encoding(false, true);
-            var (area, cells) = ValidateYosysStatistics(utf8.GetString(statsBytes), provenance.Top);
+            UTF8Encoding utf8 = new UTF8Encoding(false, true);
+            (double area, int cells) = ValidateYosysStatistics(utf8.GetString(statsBytes), provenance.Top);
             double utilization = ValidateMetrics(metricsBytes);
-            var (slack, startpoint, endpoint) = ValidateTimingReport(utf8.GetString(timingBytes).Trim());
+            (double slack, string? startpoint, string? endpoint) = ValidateTimingReport(utf8.GetString(timingBytes).Trim());
             if (area != result.CellAreaUm2 || cells != result.CellCount || utilization != result.UtilizationPercent ||
                 slack != result.ExperimentalWorstPathSlackNs || startpoint != result.ExperimentalStartpoint ||
                 endpoint != result.ExperimentalEndpoint)
                 throw new InvalidDataException("OpenROAD result metrics differ from the pinned reports.");
-            var exact = RamTargetObservationV1.Bind(evidence, observation.Candidate, area, utilization, cells, slack);
+            RamTargetObservationV1 exact = RamTargetObservationV1.Bind(evidence, observation.Candidate, area, utilization, cells, slack);
             if (exact.ObservationId != observation.ObservationId)
                 throw new InvalidDataException("RAM target observation differs from the pinned reports.");
             return exact;
@@ -406,7 +406,7 @@ public sealed class OpenRoadWslPhysicalRun
             if (routingStart < 0 || routingDrcStart < 0 || routingCoverageStart < 0 || routingWireLengthStart < 0 || routingDefStart < 0 || routingDefEnd <= routingDefStart ||
                 (activityPath is not null && (activityStart < 0 || powerStart < 0)))
                 throw new InvalidDataException("Isolated Yosys/OpenROAD report markers are missing.");
-            var strictUtf8 = new UTF8Encoding(false, true);
+            UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
             string mapped = strictUtf8.GetString(netlistBytes);
             string stats = strictUtf8.GetString(statisticsBytes);
             string timingReport = strictUtf8.GetString(timingReportBytes);
@@ -508,7 +508,7 @@ public sealed class OpenRoadWslPhysicalRun
                 throw new InvalidDataException("OpenROAD route DEF did not retain experimental PDN stripe geometry.");
             byte[] timingConstraintsBytes = Encoding.UTF8.GetBytes(ExperimentalSdc);
             string physicalRecipeSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(openRoadScript)));
-            var result = new OpenRoadWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
+            OpenRoadWslPhysicalResult result = new OpenRoadWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
                 "SKY130 HD ROUTING EXPERIMENT · sample-only virtual-clock STA smoke (10 ns period, 1 ns input/output delay, 0.10 ns input transition, 0.005 pF output load) · arbitrary 100×100 µm test die and 5 µm core margin · 25% placement target density · met1-met5 global + detailed route, max 10 detailed-route iterations; congestion/DRC are diagnostics, no target acceptance/PEX/signoff · lineage Unmapped · " +
                 WslCgroupProcessRunner.BoundaryDescription,
                 artifactId, topName, Convert.ToHexString(sourceHash), netlistSha,
@@ -562,8 +562,8 @@ public sealed class OpenRoadWslPhysicalRun
             string abcWrapperSha256 = Convert.ToHexStringLower(SHA256.HashData(abcWrapperBytes));
             byte[] executionRecipe = new OpenRoadExecutionRecipeV1(provenanceSha256,
                 yosysScriptSha256, abcWrapperSha256).Encode();
-            var evidence = ramCandidate is null ? null : RamTargetEvidenceV1.Bind(ramCandidate, provenance, provenanceSha256);
-            var observation = evidence is not null && candidatePin is not null
+            RamTargetEvidenceV1? evidence = ramCandidate is null ? null : RamTargetEvidenceV1.Bind(ramCandidate, provenance, provenanceSha256);
+            RamTargetObservationV1? observation = evidence is not null && candidatePin is not null
                 ? RamTargetObservationV1.Bind(evidence, candidatePin, cellArea, utilization, cellCount, worstPathSlackNs)
                 : null;
             cancellationToken.ThrowIfCancellationRequested();
@@ -731,7 +731,7 @@ public sealed class OpenRoadWslPhysicalRun
             start != output.LastIndexOf(begin, StringComparison.Ordinal) || end < 0 ||
             output.IndexOf(finish, StringComparison.Ordinal) != end || end != output.LastIndexOf(finish, StringComparison.Ordinal))
             throw new InvalidDataException($"Isolated guest returned missing or ambiguous {frame} framing.");
-        var encoded = output.AsSpan(start + begin.Length, end - start - begin.Length);
+        ReadOnlySpan<char> encoded = output.AsSpan(start + begin.Length, end - start - begin.Length);
         if (encoded.Length is < 4 or > 4 * ((MaximumOutputArtifactBytes + 2) / 3))
             throw new InvalidDataException($"Encoded guest artifact exceeds its byte limit: {frame}.");
         byte[] bytes = Convert.FromBase64String(encoded.ToString());

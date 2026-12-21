@@ -61,7 +61,7 @@ public static partial class CSharpHlsProducerHost
                 : failedSelection is not null && failedSelection != (intent.SharedOpcode ?? "dedicated")))
             throw new InvalidDataException("RAM stage lineage differs from the approved input.");
 
-        var lineage = await ReadRamLineageAsync(root, partial.Bir.CheckpointSha256, partial.Architecture.CheckpointSha256,
+        RamLineage lineage = await ReadRamLineageAsync(root, partial.Bir.CheckpointSha256, partial.Architecture.CheckpointSha256,
             partial.Hwir.CheckpointSha256, partial.ArtifactSha256,
             intent.Search is null ? intent.SharedOpcode : failedSelection == "dedicated" ? null : failedSelection,
             MaximumPartialStageBytes, token, expectedBir: intent.PhysicalPlan?.Metrics.BirSha256).ConfigureAwait(false);
@@ -85,14 +85,14 @@ public static partial class CSharpHlsProducerHost
         int verifyCount = maximumVerifiedRows ?? report.Variants.Length;
         if (verifyCount < 0 || verifyCount > report.Variants.Length)
             throw new InvalidDataException("Invalid RAM comparison prefix length.");
-        var pins = new List<StudioRamPhysicalPins>(verifyCount);
+        List<StudioRamPhysicalPins> pins = new List<StudioRamPhysicalPins>(verifyCount);
         const string budgetExhausted = "The approved search time budget expired during checkpoint verification.";
         string? reason = verifyCount > 0 && remaining <= TimeSpan.Zero ? budgetExhausted : null;
         if (reason is null && verifyCount > 0)
         {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(token);
             budget.CancelAfter(remaining);
-            foreach (var row in report.Variants.Take(verifyCount))
+            foreach (StudioRamStructuralReport.Variant? row in report.Variants.Take(verifyCount))
             {
                 try
                 {
@@ -136,21 +136,21 @@ public static partial class CSharpHlsProducerHost
              identity.HwirCheckpointSha256 != hwirPin || identity.HwirSha256 != artifactPin))
             throw new InvalidDataException("RAM structural identity differs from the requested checkpoint lineage.");
 
-        var bir = await ReadAsync(birPin, [0, 1]).ConfigureAwait(false);
-        var architecture = await ReadAsync(architecturePin, [0, 1, 2]).ConfigureAwait(false);
-        var hwir = await ReadAsync(hwirPin, [0, 1, 2, 4]).ConfigureAwait(false);
+        (string[] Keys, byte[] Payload, byte[] Manifest) bir = await ReadAsync(birPin, [0, 1]).ConfigureAwait(false);
+        (string[] Keys, byte[] Payload, byte[] Manifest) architecture = await ReadAsync(architecturePin, [0, 1, 2]).ConfigureAwait(false);
+        (string[] Keys, byte[] Payload, byte[] Manifest) hwir = await ReadAsync(hwirPin, [0, 1, 2, 4]).ConfigureAwait(false);
         if (!architecture.Keys.Take(bir.Keys.Length).SequenceEqual(bir.Keys) ||
             !hwir.Keys.Take(architecture.Keys.Length).SequenceEqual(architecture.Keys))
             throw new InvalidDataException("RAM checkpoints do not form a single stage lineage.");
 
-        using var architectureDoc = JsonDocument.Parse(architecture.Payload, PartialStageJson);
-        var physical = architectureDoc.RootElement;
+        using JsonDocument architectureDoc = JsonDocument.Parse(architecture.Payload, PartialStageJson);
+        JsonElement physical = architectureDoc.RootElement;
         if (physical.EnumerateObject().Count() != (policy is null ? 4 : 5) ||
             physical.GetProperty("Schema").GetString() != "circuitweave.memory-architecture-checkpoint/v3" ||
             physical.GetProperty("Allocation") is not { ValueKind: JsonValueKind.Object } allocation ||
             allocation.GetProperty("Opcode").GetString() != policy ||
             expectedBir is not null && !EqualDigest(allocation.GetProperty("BirSha256").GetString() ?? "", expectedBir) ||
-            allocation.TryGetProperty("MemorySchedule", out var schedule) != (StudioRamStagedPolicy.Parse(policy)?.WritePorts is not null) ||
+            allocation.TryGetProperty("MemorySchedule", out JsonElement schedule) != (StudioRamStagedPolicy.Parse(policy)?.WritePorts is not null) ||
             schedule.ValueKind != JsonValueKind.Undefined &&
                 (schedule.ValueKind != JsonValueKind.Object || schedule.EnumerateObject().Count() != 3 ||
                  schedule.GetProperty("Policy").GetProperty("WritePorts").GetInt32() != StudioRamStagedPolicy.Parse(policy)?.WritePorts ||
@@ -158,13 +158,13 @@ public static partial class CSharpHlsProducerHost
                  schedule.GetProperty("Dependencies").ValueKind != JsonValueKind.Array) ||
             physical.GetProperty("Implementation").GetString() != "transaction-fsm/v1" ||
             !EqualDigest(physical.GetProperty("Bir").GetString() ?? "", birPin) ||
-            (physical.TryGetProperty("TemporalUnit", out var opcode) ? opcode.GetString() : null) !=
+            (physical.TryGetProperty("TemporalUnit", out JsonElement opcode) ? opcode.GetString() : null) !=
                 policy)
             throw new InvalidDataException("RAM Architecture does not bind the approved allocation and BIR.");
-        using var hwirDoc = JsonDocument.Parse(hwir.Payload, PartialStageJson);
+        using JsonDocument hwirDoc = JsonDocument.Parse(hwir.Payload, PartialStageJson);
         if (identity is not null)
             StudioRamStructuralV5.ValidateRetainedSchedule(schedule, identity.ScheduleSha256);
-        var retainedHwir = hwirDoc.RootElement;
+        JsonElement retainedHwir = hwirDoc.RootElement;
         if (retainedHwir.EnumerateObject().Count() != 5 ||
             retainedHwir.GetProperty("Ports").ValueKind != JsonValueKind.Array ||
             retainedHwir.GetProperty("Nodes").ValueKind != JsonValueKind.Array ||
@@ -172,7 +172,7 @@ public static partial class CSharpHlsProducerHost
             !EqualDigest(retainedHwir.GetProperty("Architecture").GetString() ?? "", architecturePin))
             throw new InvalidDataException("RAM HWIR does not bind the retained Architecture.");
         byte[] artifact = ReadPinnedPayload(retainedHwir.GetProperty("Bytes"), artifactPin);
-        using var artifactDoc = JsonDocument.Parse(artifact, PartialStageJson);
+        using JsonDocument artifactDoc = JsonDocument.Parse(artifact, PartialStageJson);
         if (artifactDoc.RootElement.GetProperty("schemaVersion").GetString() != "hwir/v0.1")
             throw new InvalidDataException("RAM HWIR has an unsupported schema.");
         if (comparisonRow is not null)
@@ -204,20 +204,20 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("RAM stage exceeds the manifest size limit.");
             if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(bytes)), pin))
                 throw new InvalidDataException("RAM checkpoint bytes differ from their reported pin.");
-            using var document = JsonDocument.Parse(bytes, PartialStageJson);
-            var entry = document.RootElement;
+            using JsonDocument document = JsonDocument.Parse(bytes, PartialStageJson);
+            JsonElement entry = document.RootElement;
             if (entry.EnumerateObject().Count() != 4 || entry.GetProperty("Graph").EnumerateObject().Count() != 1 ||
                 entry.GetProperty("Schema").GetString() != "circuitweave.compiler-stage-manifest/v1")
                 throw new InvalidDataException("Unsupported RAM checkpoint envelope.");
-            var graph = entry.GetProperty("Graph").GetProperty("Keys");
+            JsonElement graph = entry.GetProperty("Graph").GetProperty("Keys");
             if (graph.GetArrayLength() != steps.Length)
                 throw new InvalidDataException("RAM checkpoint stage count differs from its lineage.");
-            var keys = new string[steps.Length];
+            string[] keys = new string[steps.Length];
             for (int i = 0; i < keys.Length; i++)
             {
-                var row = graph[i];
+                JsonElement row = graph[i];
                 string? key = row.GetProperty("Digest").GetString();
-                var parents = row.GetProperty("Dependencies");
+                JsonElement parents = row.GetProperty("Dependencies");
                 if (row.EnumerateObject().Count() != 3 || row.GetProperty("Step").GetInt32() != steps[i] ||
                     key is not { Length: 64 } || !key.All(char.IsAsciiHexDigitLower) ||
                     keys.Take(i).Contains(key, StringComparer.Ordinal) ||
@@ -233,15 +233,15 @@ public static partial class CSharpHlsProducerHost
     private static void RequireRetainedStructuralFacts(JsonElement design, StudioRamStructuralReport.Row row,
         CancellationToken token)
     {
-        var modules = design.GetProperty("modules");
+        JsonElement modules = design.GetProperty("modules");
         if (modules.GetArrayLength() != 1 ||
             !modules[0].GetProperty("id").ValueEquals(design.GetProperty("topModule").GetString()))
             throw new InvalidDataException("RAM comparison requires the retained standalone HWIR module.");
-        var module = modules[0];
-        var timing = module.GetProperty("contract").GetProperty("timing");
-        var nodes = module.GetProperty("nodes");
+        JsonElement module = modules[0];
+        JsonElement timing = module.GetProperty("contract").GetProperty("timing");
+        JsonElement nodes = module.GetProperty("nodes");
         int ops = 0, registers = 0, muxes = 0, add = 0, mul = 0;
-        foreach (var node in nodes.EnumerateArray())
+        foreach (JsonElement node in nodes.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             switch (node.GetProperty("kind").GetString())
@@ -266,25 +266,25 @@ public static partial class CSharpHlsProducerHost
 
     private static void ValidatePortOrigins(StudioRamPortMapping mapping, byte[] birPayload, CancellationToken token)
     {
-        using var envelope = JsonDocument.Parse(birPayload, PartialStageJson);
-        var root = envelope.RootElement;
+        using JsonDocument envelope = JsonDocument.Parse(birPayload, PartialStageJson);
+        JsonElement root = envelope.RootElement;
         if (root.GetProperty("Schema").GetString() == "circuitweave.memory-bir-snapshot/v1")
             root = root.GetProperty("Input");
         if (root.GetProperty("Schema").GetString() is not ("circuitweave.memory-materialization-input/v1" or
             "circuitweave.memory-materialization-input/v2" or "circuitweave.memory-semantic-input/v1"))
             throw new InvalidDataException("Unsupported RAM BIR materialization input.");
-        var input = root;
-        using var document = JsonDocument.Parse(input.GetProperty("Boundary").GetBytesFromBase64(), PartialStageJson);
-        var boundary = document.RootElement;
-        var blocks = boundary.GetProperty("body").GetProperty("blocks");
-        var targets = boundary.GetProperty("memoryTargets");
-        var operations = boundary.GetProperty("memoryOperations");
-        var accesses = mapping.Schedule?.GetProperty("accesses") ?? throw new InvalidDataException("Missing RAM schedule.");
+        JsonElement input = root;
+        using JsonDocument document = JsonDocument.Parse(input.GetProperty("Boundary").GetBytesFromBase64(), PartialStageJson);
+        JsonElement boundary = document.RootElement;
+        JsonElement blocks = boundary.GetProperty("body").GetProperty("blocks");
+        JsonElement targets = boundary.GetProperty("memoryTargets");
+        JsonElement operations = boundary.GetProperty("memoryOperations");
+        JsonElement accesses = mapping.Schedule?.GetProperty("accesses") ?? throw new InvalidDataException("Missing RAM schedule.");
         if (boundary.GetProperty("schemaVersion").GetInt32() != 3 || operations.GetArrayLength() != mapping.Rows.Length ||
             accesses.GetArrayLength() != mapping.Rows.Length)
             throw new InvalidDataException("RAM port source inventory differs from the retained BIR.");
-        var origins = new Dictionary<(string? Block, int Order), JsonElement>();
-        foreach (var operation in operations.EnumerateArray())
+        Dictionary<(string? Block, int Order), JsonElement> origins = new Dictionary<(string? Block, int Order), JsonElement>();
+        foreach (JsonElement operation in operations.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             if (!origins.TryAdd((operation.GetProperty("blockId").GetString(), operation.GetProperty("order").GetInt32()), operation))
@@ -292,11 +292,11 @@ public static partial class CSharpHlsProducerHost
         }
         for (int i = 0; i < mapping.Rows.Length; i++)
         {
-            var row = mapping.Rows[i];
-            var access = accesses[i];
+            StudioRamPortRow row = mapping.Rows[i];
+            JsonElement access = accesses[i];
             token.ThrowIfCancellationRequested();
             if ((uint)(row.Phase - 1) >= blocks.GetArrayLength() || (uint)row.Bank >= targets.GetArrayLength() ||
-                !origins.Remove((blocks[row.Phase - 1].GetProperty("id").GetString(), row.Order), out var operation) ||
+                !origins.Remove((blocks[row.Phase - 1].GetProperty("id").GetString(), row.Order), out JsonElement operation) ||
                 operation.GetProperty("targetId").GetString() != targets[row.Bank].GetProperty("id").GetString() ||
                 targets[row.Bank].GetProperty("backingRegionId").GetString() != row.BackingId ||
                 access.GetProperty("bank").GetInt32() != row.Bank || access.GetProperty("phase").GetInt32() != row.Phase ||
@@ -309,7 +309,7 @@ public static partial class CSharpHlsProducerHost
                 operation.GetProperty(row.OutputVersion.HasValue ? "valueId" : "resultValueId").GetString() != access.GetProperty("data").GetString() ||
                 operation.GetProperty("guardValueId").GetString() != access.GetProperty("guard").GetString())
                 throw new InvalidDataException("RAM port access differs from the retained BIR identity.");
-            var origin = operation.GetProperty("origin");
+            JsonElement origin = operation.GetProperty("origin");
             if (!origin.GetProperty("path").ValueEquals(row.SourceOrigin.FileId) ||
                 !origin.GetProperty("sourceSha256").ValueEquals(row.SourceOrigin.SourceSha256) ||
                 origin.GetProperty("start").GetInt32() != row.SourceOrigin.SpanStart ||
@@ -325,15 +325,15 @@ public static partial class CSharpHlsProducerHost
         bool readPortScheduleIdentity = false)
     {
         if (artifact is null) throw new InvalidDataException("The approved plan has no published allocation.");
-        using var entry = JsonDocument.Parse(manifest, PartialStageJson);
-        var root = entry.RootElement;
-        using var checkpoint = JsonDocument.Parse(ReadPinnedPayload(root.GetProperty("Payload"),
+        using JsonDocument entry = JsonDocument.Parse(manifest, PartialStageJson);
+        JsonElement root = entry.RootElement;
+        using JsonDocument checkpoint = JsonDocument.Parse(ReadPinnedPayload(root.GetProperty("Payload"),
             root.GetProperty("PayloadSha256").GetString()!), PartialStageJson);
-        using var published = JsonDocument.Parse(artifact, PartialStageJson);
-        var allocation = checkpoint.RootElement.GetProperty("Allocation");
+        using JsonDocument published = JsonDocument.Parse(artifact, PartialStageJson);
+        JsonElement allocation = checkpoint.RootElement.GetProperty("Allocation");
         Compare(allocation, published.RootElement.GetProperty("allocation"));
         if (!readPortScheduleIdentity) return null;
-        allocation.TryGetProperty("MemorySchedule", out var schedule);
+        allocation.TryGetProperty("MemorySchedule", out JsonElement schedule);
         return StudioRamStructuralV5.ComputeRetainedScheduleDigest(schedule);
 
         static void Compare(JsonElement stage, JsonElement output)
@@ -343,7 +343,7 @@ public static partial class CSharpHlsProducerHost
                 if (stage.ValueKind == JsonValueKind.Object &&
                     stage.EnumerateObject().Count() == output.EnumerateObject().Count())
                 {
-                    foreach (var property in stage.EnumerateObject())
+                    foreach (JsonProperty property in stage.EnumerateObject())
                     {
                         if (property.Name.Length == 0 || !char.IsAsciiLetterUpper(property.Name[0]))
                             throw new InvalidDataException("Noncanonical Architecture allocation field.");
@@ -353,8 +353,8 @@ public static partial class CSharpHlsProducerHost
                 }
                 if (stage.ValueKind == JsonValueKind.Array && stage.GetArrayLength() == output.GetArrayLength())
                 {
-                    var items = output.EnumerateArray();
-                    foreach (var item in stage.EnumerateArray())
+                    JsonElement.ArrayEnumerator items = output.EnumerateArray();
+                    foreach (JsonElement item in stage.EnumerateArray())
                     {
                         items.MoveNext();
                         Compare(item, items.Current);

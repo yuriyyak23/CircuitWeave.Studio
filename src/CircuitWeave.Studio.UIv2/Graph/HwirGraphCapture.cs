@@ -32,11 +32,11 @@ public sealed record HwirGraphCapture(
         // Node IDs identify graph endpoints, not (ID, kind) pairs. Counting
         // only modules would let a register/port with the same ID hide an
         // ambiguous top from the capture gate and downstream navigation.
-        var topNodes = session.Graph.Nodes.Where(n => n.Id == session.Graph.TopModuleId)
+        StudioGraphNode[] topNodes = session.Graph.Nodes.Where(n => n.Id == session.Graph.TopModuleId)
             .Take(2).ToArray();
         if (topNodes.Length != 1 || topNodes[0].Kind != StudioGraphNodeKind.Module)
             return (null, "Unsupported: TopModule is absent or ambiguous.");
-        var top = topNodes[0];
+        StudioGraphNode top = topNodes[0];
 
         // The loader's canonical override is a separate inspected artifact,
         // never the preview's SHA and never inferred from a module display name.
@@ -53,7 +53,7 @@ public sealed record HwirGraphCapture(
                 return (null, "Blocked: selected root is not bound to the inspected graph and RTL view.");
             if (string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId))
                 return (null, "Blocked: selected root has no unique published HWIR identity.");
-            var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
+            StudioCSharpHlsRoot[]? roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
                 root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
             if (roots is not { Length: 1 } ||
                 roots[0].Status != "CandidateHwirPublished" ||

@@ -29,8 +29,8 @@ public static class BindingsManifestInspector
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var manifest = ParseManifest(manifestJson, cancellationToken);
-        var diagnostics = new List<string>
+        BindingsManifestDocument manifest = ParseManifest(manifestJson, cancellationToken);
+        List<string> diagnostics = new List<string>
         {
             "Authoring manifest only: attribute metadata and resolver owner were not published.",
             "NOT RUN / UNQUALIFIED: digest matching and producer status are NOT independently verified hardware evidence."
@@ -46,7 +46,7 @@ public static class BindingsManifestInspector
             };
         }
 
-        var bindingLock = ParseLock(lockJson, cancellationToken);
+        BindingsLockDocument bindingLock = ParseLock(lockJson, cancellationToken);
         bool globalStale =
             bindingLock.ManifestDigest != manifest.ManifestDigest ||
             bindingLock.ToolchainDigest != manifest.ToolchainDigest;
@@ -56,13 +56,13 @@ public static class BindingsManifestInspector
             diagnostics.Add("STALE LOCK: pinned toolchain digest does not match.");
 
         bool degraded = globalStale;
-        var rows = new List<BindingInspectorEntry>(manifest.Entries.Count);
-        var manifestIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in manifest.Entries)
+        List<BindingInspectorEntry> rows = new List<BindingInspectorEntry>(manifest.Entries.Count);
+        HashSet<string> manifestIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (BindingInspectorEntry entry in manifest.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             manifestIds.Add(entry.BindingId);
-            if (!bindingLock.Bindings.TryGetValue(entry.BindingId, out var locked))
+            if (!bindingLock.Bindings.TryGetValue(entry.BindingId, out BindingLockDetails? locked))
             {
                 degraded = true;
                 diagnostics.Add("MISSING LOCK ENTRY: " + entry.BindingId);
@@ -100,7 +100,7 @@ public static class BindingsManifestInspector
             });
         }
 
-        foreach (var extra in bindingLock.Bindings.Keys.Order(StringComparer.Ordinal))
+        foreach (string? extra in bindingLock.Bindings.Keys.Order(StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!manifestIds.Contains(extra))
@@ -126,27 +126,27 @@ public static class BindingsManifestInspector
     public static BindingsManifestDocument ParseManifest(
         string json, CancellationToken cancellationToken = default)
     {
-        using var document = ParseJson(json);
-        var root = document.RootElement;
+        using JsonDocument document = ParseJson(json);
+        JsonElement root = document.RootElement;
         CheckObject(root, "$", ["schemaVersion", "generatorTargetFramework", "toolchain", "bindings"]);
         if (Text(root, "schemaVersion") != ManifestVersion)
             Refuse(BindingsInspectorCodes.InvalidSchema, "Unsupported hwbindings manifest version.");
         if (Text(root, "generatorTargetFramework") != "net11.0")
             Refuse(BindingsInspectorCodes.InvalidSchema, "Unsupported generatorTargetFramework.");
-        var framework = Text(root, "generatorTargetFramework");
+        string framework = Text(root, "generatorTargetFramework");
 
-        var tool = root.GetProperty("toolchain");
+        JsonElement tool = root.GetProperty("toolchain");
         CheckObject(tool, "$.toolchain",
             ["sdkPin", "languageVersion", "hardwareLanguageProfile", "backend"]);
 
-        var bindings = Array(root, "bindings", 1, MaxEntries);
-        var entries = new List<BindingInspectorEntry>(bindings.GetArrayLength());
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        var selectors = new Dictionary<string, BindingSourceIdentity>(StringComparer.Ordinal);
-        foreach (var (item, index) in bindings.EnumerateArray().Select((item, i) => (item, i)))
+        JsonElement bindings = Array(root, "bindings", 1, MaxEntries);
+        List<BindingInspectorEntry> entries = new List<BindingInspectorEntry>(bindings.GetArrayLength());
+        HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, BindingSourceIdentity> selectors = new Dictionary<string, BindingSourceIdentity>(StringComparer.Ordinal);
+        foreach ((JsonElement item, int index) in bindings.EnumerateArray().Select((item, i) => (item, i)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var location = "$.bindings[" + index + "]";
+            string location = "$.bindings[" + index + "]";
             CheckObject(item, location,
                 ["bindingId", "revision", "status", "source", "hardware",
                  "implementation", "policy", "evidence"], ["blockReason"]);
@@ -159,15 +159,15 @@ public static class BindingsManifestInspector
             if (status == "blocked" && blockReason is null)
                 Refuse(BindingsInspectorCodes.InvalidData, id + ": blocked requires blockReason.");
 
-            var s = item.GetProperty("source");
+            JsonElement s = item.GetProperty("source");
             CheckObject(s, location + ".source",
                 ["repository", "commit", "path", "type", "member", "memberKind",
                  "parameterTypes", "returnType", "genericArity"],
                 ["assembly", "sourceDigest", "symbolDigest"]);
             string commit = Hex(Text(s, "commit"), 40);
             string relativePath = RepositoryPath(Text(s, "path"));
-            var parameterTypes = Strings(Array(s, "parameterTypes", 0, 128));
-            var source = new BindingSourceIdentity(
+            string[] parameterTypes = Strings(Array(s, "parameterTypes", 0, 128));
+            BindingSourceIdentity source = new BindingSourceIdentity(
                 Text(s, "repository"), commit, relativePath, OptionalText(s, "assembly"),
                 Text(s, "type"), Text(s, "member"),
                 Choice(Text(s, "memberKind"), "type", "field", "method"),
@@ -182,7 +182,7 @@ public static class BindingsManifestInspector
                 source.DeclaringType, source.Member, source.MemberKind,
                 source.ParameterTypes, source.ReturnType, source.GenericArity
             });
-            if (selectors.TryGetValue(selector, out var previous))
+            if (selectors.TryGetValue(selector, out BindingSourceIdentity? previous))
             {
                 // Multiple distinct binding IDs may nominate the *same* owned
                 // source symbol (e.g. different target policies). The producer
@@ -200,12 +200,12 @@ public static class BindingsManifestInspector
             else
                 selectors.Add(selector, source);
 
-            var h = item.GetProperty("hardware");
+            JsonElement h = item.GetProperty("hardware");
             CheckObject(h, location + ".hardware",
                 ["moduleName", "kind", "semanticId"],
                 ["resultWidth", "signedness", "overflow", "latencyCycles",
                  "initiationInterval", "clock", "reset"]);
-            var hardware = new BindingHardwareIntent(
+            BindingHardwareIntent hardware = new BindingHardwareIntent(
                 Text(h, "moduleName"),
                 Choice(Text(h, "kind"), "combinational", "clocked", "memory", "externalIp"),
                 Text(h, "semanticId"), OptionalNumber(h, "resultWidth", 1),
@@ -215,30 +215,30 @@ public static class BindingsManifestInspector
                 OptionalNumber(h, "initiationInterval", 1),
                 OptionalText(h, "clock"), OptionalText(h, "reset"));
 
-            var i = item.GetProperty("implementation");
+            JsonElement i = item.GetProperty("implementation");
             CheckObject(i, location + ".implementation", ["kind"],
                 ["componentType", "providerId", "providerVersion", "moduleTop"]);
-            var implementation = new BindingImplementationIntent(
+            BindingImplementationIntent implementation = new BindingImplementationIntent(
                 Choice(Text(i, "kind"), "extracted", "component", "externalIp"),
                 OptionalText(i, "componentType"), OptionalText(i, "providerId"),
                 OptionalText(i, "providerVersion"), OptionalText(i, "moduleTop"));
 
-            var p = item.GetProperty("policy");
+            JsonElement p = item.GetProperty("policy");
             CheckObject(p, location + ".policy",
                 ["languageProfile", "target", "requiredLadder"]);
-            var ladder = Strings(Array(p, "requiredLadder", 1, 128));
+            string[] ladder = Strings(Array(p, "requiredLadder", 1, 128));
             if (ladder.Distinct(StringComparer.Ordinal).Count() != ladder.Length)
                 Refuse(BindingsInspectorCodes.InvalidData, "Duplicate policy ladder level.");
-            var policy = new BindingPolicyIntent(
+            BindingPolicyIntent policy = new BindingPolicyIntent(
                 Text(p, "languageProfile"), Text(p, "target"), ladder);
 
-            var evidences = Array(item, "evidence", 0, 1024);
-            var evidenceIds = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var evidence in evidences.EnumerateArray())
+            JsonElement evidences = Array(item, "evidence", 0, 1024);
+            HashSet<string> evidenceIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonElement evidence in evidences.EnumerateArray())
             {
                 CheckObject(evidence, location + ".evidence",
                     ["evidenceId", "digest", "level"]);
-                var evidenceId = Text(evidence, "evidenceId");
+                string evidenceId = Text(evidence, "evidenceId");
                 if (!evidenceIds.Add(evidenceId))
                     Refuse(BindingsInspectorCodes.InvalidData,
                         location + ": duplicate evidenceId " + evidenceId);
@@ -253,8 +253,8 @@ public static class BindingsManifestInspector
                 policy, evidences.GetArrayLength(), HashDomain("implementation", i),
                 BindingLockMatch.Missing, null));
         }
-        var canonical = Canonical(root, sortBindings: true);
-        var toolchainCanonical = JsonSerializer.SerializeToElement(new
+        string canonical = Canonical(root, sortBindings: true);
+        JsonElement toolchainCanonical = JsonSerializer.SerializeToElement(new
         {
             GeneratorTargetFramework = framework,
             SdkPin = Text(tool, "sdkPin"),
@@ -272,26 +272,26 @@ public static class BindingsManifestInspector
     public static BindingsLockDocument ParseLock(
         string json, CancellationToken cancellationToken = default)
     {
-        using var document = ParseJson(json);
-        var root = document.RootElement;
+        using JsonDocument document = ParseJson(json);
+        JsonElement root = document.RootElement;
         CheckObject(root, "$",
             ["schemaVersion", "manifestDigest", "sourceClosureDigest",
              "toolchainDigest", "targetDigest", "bindings"]);
         if (Text(root, "schemaVersion") != LockVersion)
             Refuse(BindingsInspectorCodes.InvalidSchema, "Unsupported hwbindings lock version.");
-        var manifestDigest = Hex(Text(root, "manifestDigest"), 64);
-        var closureDigest = Hex(Text(root, "sourceClosureDigest"), 64);
-        var toolchainDigest = Hex(Text(root, "toolchainDigest"), 64);
-        var targetDigest = Hex(Text(root, "targetDigest"), 64);
-        var bindings = Array(root, "bindings", 1, MaxEntries);
-        var map = new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal);
-        foreach (var entry in bindings.EnumerateArray())
+        string manifestDigest = Hex(Text(root, "manifestDigest"), 64);
+        string closureDigest = Hex(Text(root, "sourceClosureDigest"), 64);
+        string toolchainDigest = Hex(Text(root, "toolchainDigest"), 64);
+        string targetDigest = Hex(Text(root, "targetDigest"), 64);
+        JsonElement bindings = Array(root, "bindings", 1, MaxEntries);
+        Dictionary<string, BindingLockDetails> map = new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal);
+        foreach (JsonElement entry in bindings.EnumerateArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
             CheckObject(entry, "$.bindings[]",
                 ["bindingId", "sourceSymbolDigest", "semanticContractDigest",
                  "implementationDigest", "status"]);
-            var id = Text(entry, "bindingId");
+            string id = Text(entry, "bindingId");
             if (!map.TryAdd(id, new BindingLockDetails(
                 Hex(Text(entry, "sourceSymbolDigest"), 64),
                 Hex(Text(entry, "semanticContractDigest"), 64),
@@ -320,8 +320,8 @@ public static class BindingsManifestInspector
     {
         if (obj.ValueKind != JsonValueKind.Object)
             Refuse(BindingsInspectorCodes.InvalidData, path + " must be object.");
-        var found = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var prop in obj.EnumerateObject())
+        HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty prop in obj.EnumerateObject())
         {
             if (!found.Add(prop.Name))
                 Refuse(BindingsInspectorCodes.InvalidData, path + ": duplicate JSON property " + prop.Name);
@@ -329,14 +329,14 @@ public static class BindingsManifestInspector
                 !(optional?.Contains(prop.Name, StringComparer.Ordinal) ?? false))
                 Refuse(BindingsInspectorCodes.InvalidSchema, path + ": unknown field " + prop.Name);
         }
-        foreach (var name in required)
+        foreach (string name in required)
             if (!found.Contains(name))
                 Refuse(BindingsInspectorCodes.InvalidData, path + ": missing " + name);
     }
 
     private static JsonElement Array(JsonElement parent, string name, int min, int max)
     {
-        var value = parent.GetProperty(name);
+        JsonElement value = parent.GetProperty(name);
         if (value.ValueKind != JsonValueKind.Array ||
             value.GetArrayLength() < min || value.GetArrayLength() > max)
             Refuse(BindingsInspectorCodes.InvalidData, name + ": invalid list size.");
@@ -345,8 +345,8 @@ public static class BindingsManifestInspector
 
     private static string[] Strings(JsonElement array)
     {
-        var list = new List<string>();
-        foreach (var item in array.EnumerateArray())
+        List<string> list = new List<string>();
+        foreach (JsonElement item in array.EnumerateArray())
             list.Add(CheckedText(item));
         return list.ToArray();
     }
@@ -358,7 +358,7 @@ public static class BindingsManifestInspector
     {
         if (value.ValueKind != JsonValueKind.String)
             Refuse(BindingsInspectorCodes.InvalidData, "Expected a nonempty JSON string.");
-        var result = value.GetString();
+        string? result = value.GetString();
         if (string.IsNullOrWhiteSpace(result) ||
             result.Length > 8192 ||
             !result.IsNormalized(NormalizationForm.FormC))
@@ -367,7 +367,7 @@ public static class BindingsManifestInspector
     }
 
     private static string? OptionalText(JsonElement parent, string name) =>
-        parent.TryGetProperty(name, out var element) ? CheckedText(element) : null;
+        parent.TryGetProperty(name, out JsonElement element) ? CheckedText(element) : null;
 
     private static string Hex(string candidate, int length)
     {
@@ -379,7 +379,7 @@ public static class BindingsManifestInspector
     }
 
     private static string? OptionalHex(JsonElement parent, string name) =>
-        parent.TryGetProperty(name, out var element) ? Hex(CheckedText(element), 64) : null;
+        parent.TryGetProperty(name, out JsonElement element) ? Hex(CheckedText(element), 64) : null;
 
     private static string RepositoryPath(string path)
     {
@@ -392,7 +392,7 @@ public static class BindingsManifestInspector
 
     private static int Number(JsonElement parent, string name, int minimum)
     {
-        var value = parent.GetProperty(name);
+        JsonElement value = parent.GetProperty(name);
         int result = 0;
         if (value.ValueKind != JsonValueKind.Number ||
             !value.TryGetInt32(out result) || result < minimum)
@@ -417,8 +417,8 @@ public static class BindingsManifestInspector
     // only an array named "bindings" sorted by bindingId, numeric fields int32.
     private static string Canonical(JsonElement value, bool sortBindings)
     {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream))
+        using MemoryStream stream = new MemoryStream();
+        using (Utf8JsonWriter writer = new Utf8JsonWriter(stream))
             WriteCanonical(writer, value, "", sortBindings);
         return Encoding.UTF8.GetString(stream.ToArray());
     }
@@ -430,7 +430,7 @@ public static class BindingsManifestInspector
         {
             case JsonValueKind.Object:
                 writer.WriteStartObject();
-                foreach (var field in value.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+                foreach (JsonProperty field in value.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
                 {
                     writer.WritePropertyName(field.Name);
                     WriteCanonical(writer, field.Value, field.Name, sortBindings);
@@ -439,11 +439,11 @@ public static class BindingsManifestInspector
                 break;
             case JsonValueKind.Array:
                 writer.WriteStartArray();
-                var items = value.EnumerateArray().ToArray();
+                JsonElement[] items = value.EnumerateArray().ToArray();
                 if (sortBindings && property == "bindings")
                     items = items.OrderBy(e => e.GetProperty("bindingId").GetString(),
                         StringComparer.Ordinal).ToArray();
-                foreach (var item in items)
+                foreach (JsonElement item in items)
                     WriteCanonical(writer, item, "", sortBindings);
                 writer.WriteEndArray();
                 break;

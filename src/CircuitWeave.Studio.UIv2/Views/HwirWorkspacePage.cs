@@ -206,7 +206,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             setGraphvizRunning(false);
             return () =>
             {
-                var old = _graphvizStop;
+                CancellationTokenSource? old = _graphvizStop;
                 _graphvizStop = null;
                 old?.Cancel();
             };

@@ -53,7 +53,7 @@ public sealed class StudioProjectWatcher : IDisposable
                 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) continue;
             AddTracked(fullPath);
         }
-        var watchers = new List<FileSystemWatcher>(_trackedNamesByDirectory.Count);
+        List<FileSystemWatcher> watchers = new List<FileSystemWatcher>(_trackedNamesByDirectory.Count);
         try
         {
             foreach (string watchedDirectory in _trackedNamesByDirectory.Keys)
@@ -79,7 +79,7 @@ public sealed class StudioProjectWatcher : IDisposable
         {
             string parent = Path.GetDirectoryName(fullPath)
                 ?? throw new ArgumentException("Watched path has no directory.", nameof(additionalExactPaths));
-            if (!_trackedNamesByDirectory.TryGetValue(parent, out var names))
+            if (!_trackedNamesByDirectory.TryGetValue(parent, out HashSet<string>? names))
                 _trackedNamesByDirectory.Add(parent, names = new HashSet<string>(
                     OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
             names.Add(Path.GetFileName(fullPath));
@@ -87,7 +87,7 @@ public sealed class StudioProjectWatcher : IDisposable
 
         FileSystemWatcher CreateWatcher(string watchedDirectory)
         {
-            var watcher = new FileSystemWatcher(watchedDirectory)
+            FileSystemWatcher watcher = new FileSystemWatcher(watchedDirectory)
             {
                 IncludeSubdirectories = false,
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size |
@@ -117,7 +117,7 @@ public sealed class StudioProjectWatcher : IDisposable
 
     private bool IsTracked(object sender, string? name) =>
         name is not null && sender is FileSystemWatcher watcher &&
-        _trackedNamesByDirectory.TryGetValue(watcher.Path, out var names) && names.Contains(name);
+        _trackedNamesByDirectory.TryGetValue(watcher.Path, out HashSet<string>? names) && names.Contains(name);
 
     private void Error(object sender, ErrorEventArgs args)
         => PublishFault(args.GetException());

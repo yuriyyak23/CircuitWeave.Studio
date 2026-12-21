@@ -284,7 +284,7 @@ public static class CSharpHlsGeneratorRouteHost
         foreach ((string relative, (long bytes, string sha)) in producer.Files)
         {
             string routeRelative = "core/" + relative;
-            if (!runtime.Files.TryGetValue(routeRelative, out var routeFile) || routeFile.Bytes != bytes ||
+            if (!runtime.Files.TryGetValue(routeRelative, out (long Bytes, string Sha256) routeFile) || routeFile.Bytes != bytes ||
                 !EqualDigest(routeFile.Sha256, sha))
                 throw new InvalidDataException("Composed generator route runtime Core file differs from the separately pinned producer image: " +
                     relative + " · producer=" + bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + sha +
@@ -943,7 +943,7 @@ public static class CSharpHlsGeneratorRouteHost
     }
 
     private static string GetRuntimePin(CSharpHlsGeneratorRouteRuntimeSnapshot snapshot, string relative) =>
-        snapshot.Files.TryGetValue(relative, out var file) ? file.Sha256 :
+        snapshot.Files.TryGetValue(relative, out (long Bytes, string Sha256) file) ? file.Sha256 :
             throw new InvalidDataException("Generator route runtime lock does not include the Core CLI.");
 
     private static async Task<byte[]> ReadPinnedFileAsync(string path, string expectedSha, int maximumBytes,
@@ -1217,7 +1217,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             if (encodedPaths) ValidateDecodedRuntimeRelative(runtimePath);
             else ValidateRuntimeRelative(runtimePath);
             if ((priorPath.Length > 0 && string.CompareOrdinal(priorPath, path) >= 0) ||
-                !seenPaths.Add(path) || !files.TryGetValue(runtimePath, out var row))
+                !seenPaths.Add(path) || !files.TryGetValue(runtimePath, out (long Bytes, string Sha256) row))
                 throw new InvalidDataException("Generator route v2 Python closure paths must be unique, sorted, and present in the file lock.");
             pythonInventory.Add(new { path, bytes = row.Bytes, sha256 = row.Sha256.ToLowerInvariant() });
             priorPath = path;
@@ -1300,7 +1300,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
                 !helperRows.TryAdd(path, (bytes, sha.ToLowerInvariant())))
                 throw new InvalidDataException("Generator route cgroup-helper runtime lock rows are invalid, duplicated or unsorted.");
             totalBytes = checked(totalBytes + bytes);
-            if (!files.TryGetValue(path, out var routeRow) || routeRow.Bytes != bytes || !Equal(routeRow.Sha256, sha))
+            if (!files.TryGetValue(path, out (long Bytes, string Sha256) routeRow) || routeRow.Bytes != bytes || !Equal(routeRow.Sha256, sha))
                 throw new InvalidDataException("Generator route cgroup-helper lock row differs from the composed runtime file row: " + path);
             previous = path;
         }
@@ -1514,7 +1514,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             string path = RequiredText(entry, "path");
             long length = entry.GetProperty("length").GetInt64();
             string sha = RequiredText(entry, "sha256");
-            if (!inventoryFiles.TryGetValue(path, out var row) || row.Bytes != length || !Equal(row.Sha256, sha))
+            if (!inventoryFiles.TryGetValue(path, out (long Bytes, string Sha256) row) || row.Bytes != length || !Equal(row.Sha256, sha))
                 throw new InvalidDataException("System package-file inventory does not cover a system-lock row: " + path);
         }
     }
@@ -1525,7 +1525,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
     private static byte[] ReadProvenanceFile(string runtimeDirectory,
         IReadOnlyDictionary<string, (long Bytes, string Sha256)> files, string relative, string expectedSha, int maximumBytes)
     {
-        if (!files.TryGetValue(relative, out var row) || row.Bytes is < 1 || row.Bytes > maximumBytes || !IsSha(expectedSha) ||
+        if (!files.TryGetValue(relative, out (long Bytes, string Sha256) row) || row.Bytes is < 1 || row.Bytes > maximumBytes || !IsSha(expectedSha) ||
             !Equal(row.Sha256, expectedSha))
             throw new InvalidDataException("Generator route v4 system provenance row is absent, oversized or has a mismatched SHA: " + relative);
         string path = Path.Combine(runtimeDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -1555,7 +1555,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
                 throw new InvalidDataException("Generator route v9 cgroup-helper binary must not be part of the system package lock.");
             if (length is < 0 or > MaximumFileBytes || !IsSha(sha) ||
                 (previous.Length > 0 && string.CompareOrdinal(previous, path) >= 0) ||
-                !files.TryGetValue(path, out var runtimeRow) || runtimeRow.Bytes != length || !Equal(runtimeRow.Sha256, sha))
+                !files.TryGetValue(path, out (long Bytes, string Sha256) runtimeRow) || runtimeRow.Bytes != length || !Equal(runtimeRow.Sha256, sha))
                 throw new InvalidDataException("Generator route v4 system lock row is unsorted or differs from locked runtime bytes: " + path);
             previous = path;
         }
@@ -1610,8 +1610,8 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             throw new InvalidDataException("Generator route v4 system package manifest/receipt rows are malformed.");
         long totalFiles = 0, totalBytes = 0;
         HashSet<string> packagePins = new(StringComparer.Ordinal);
-        using var manifestEnumerator = manifestPackages.EnumerateArray();
-        using var receiptEnumerator = receiptPackages.EnumerateArray();
+        using JsonElement.ArrayEnumerator manifestEnumerator = manifestPackages.EnumerateArray();
+        using JsonElement.ArrayEnumerator receiptEnumerator = receiptPackages.EnumerateArray();
         while (manifestEnumerator.MoveNext() && receiptEnumerator.MoveNext())
         {
             JsonElement expected = manifestEnumerator.Current;

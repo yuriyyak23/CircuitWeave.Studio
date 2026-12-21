@@ -92,7 +92,7 @@ public sealed class GraphNavigationIndex
         // Check counts before enumerating untrusted collections (including 500k+ pressure inputs).
         if (snapshot.Nodes.Count > MaximumNodes || snapshot.Edges.Count > MaximumEdges)
             throw new InvalidDataException("Graph exceeds navigation node/edge capacity.");
-        var nodes = new GraphNavNode[snapshot.Nodes.Count];
+        GraphNavNode[] nodes = new GraphNavNode[snapshot.Nodes.Count];
         for (var i = 0; i < nodes.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
@@ -107,7 +107,7 @@ public sealed class GraphNavigationIndex
         }
         Array.Sort(nodes, static (a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
         cancellationToken.ThrowIfCancellationRequested();
-        var lookup = new Dictionary<string, int>(nodes.Length, StringComparer.Ordinal);
+        Dictionary<string, int> lookup = new Dictionary<string, int>(nodes.Length, StringComparer.Ordinal);
         for (var i = 0; i < nodes.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
@@ -118,7 +118,7 @@ public sealed class GraphNavigationIndex
             nodes[top].Kind != StudioGraphNodeKind.Module)
             throw new InvalidDataException("TopModuleId must identify a module node.");
 
-        var edges = new GraphNavEdge[snapshot.Edges.Count];
+        GraphNavEdge[] edges = new GraphNavEdge[snapshot.Edges.Count];
         for (var i = 0; i < edges.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
@@ -134,7 +134,7 @@ public sealed class GraphNavigationIndex
         }
         Array.Sort(edges, static (a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
         cancellationToken.ThrowIfCancellationRequested();
-        var edgeLookup = new Dictionary<string, int>(edges.Length, StringComparer.Ordinal);
+        Dictionary<string, int> edgeLookup = new Dictionary<string, int>(edges.Length, StringComparer.Ordinal);
         var from = new int[edges.Length];
         var to = new int[edges.Length];
         for (var i = 0; i < edges.Length; i++)
@@ -196,7 +196,7 @@ public sealed class GraphNavigationIndex
 
         // Iterative parent-chain validation avoids recursion on adversarial deep graphs.
         var marks = new byte[nodes.Length];
-        var path = new List<int>();
+        List<int> path = new List<int>();
         for (var i = 0; i < nodes.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
@@ -217,9 +217,9 @@ public sealed class GraphNavigationIndex
 
         // Reject recursive module instantiation references even though these references
         // are not expanded as tree children. This is a structural guard, not HWIR proof.
-        var references = new List<int>?[nodes.Length];
+        List<int>?[] references = new List<int>?[nodes.Length];
         var indegrees = new int[nodes.Length];
-        var instanceTargets = new Dictionary<int, int>();
+        Dictionary<int, int> instanceTargets = new Dictionary<int, int>();
         for (var i = 0; i < edges.Length; i++)
         {
             CheckCancellation(cancellationToken, i);
@@ -240,7 +240,7 @@ public sealed class GraphNavigationIndex
             (references[moduleOwner] ??= new List<int>()).Add(to[i]);
             indegrees[to[i]]++;
         }
-        var queue = new Queue<int>();
+        Queue<int> queue = new Queue<int>();
         var moduleCount = 0;
         for (var i = 0; i < nodes.Length; i++)
         {
@@ -262,7 +262,7 @@ public sealed class GraphNavigationIndex
 
         // CSR child index: exactly N slots for owners, sorted by stable node ID.
         var childOffsets = new int[nodes.Length + 1];
-        var roots = new List<int>();
+        List<int> roots = new List<int>();
         for (var i = 0; i < nodes.Length; i++)
         {
             if (parents[i] < 0) roots.Add(i);
@@ -352,7 +352,7 @@ public sealed class GraphNavigationIndex
     public ImmutableArray<string> GetPath(string nodeId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var chain = new List<string>();
+        List<string> chain = new List<string>();
         for (var index = RequireNode(nodeId); index >= 0; index = _parents[index])
         {
             CheckCancellation(cancellationToken, chain.Count);

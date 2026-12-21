@@ -56,7 +56,7 @@ public static partial class CSharpHlsRamWritebackReader
         token.ThrowIfCancellationRequested();
         if (!Digest(pin) || expected is not { Count: > 0 and <= 512 }) throw Invalid();
         if (Sha(bytes) != pin) throw Invalid();
-        var wire = JsonSerializer.Deserialize<StudioRamWritebackMemoryMapping>(bytes, Wire) ?? throw Invalid();
+        StudioRamWritebackMemoryMapping wire = JsonSerializer.Deserialize<StudioRamWritebackMemoryMapping>(bytes, Wire) ?? throw Invalid();
         if (wire.Schema != "circuitweave.ram-writeback-memory-mapping/" + (sharedSelection is null ? "v1" : "v2") || wire.RequestSha256 != stage.RequestSha256 ||
             wire.SnapshotSha256 != stage.SnapshotSha256 || wire.BirSha256 != stage.Plan.BirSha256 ||
             wire.PlanSha256 != stage.PlanSha256 || wire.CertificateSha256 != stage.CertificateSha256 ||
@@ -64,18 +64,18 @@ public static partial class CSharpHlsRamWritebackReader
             wire.Scope != "PeriodicBankImages" || wire.TimingUnit != "enabledEdges" || wire.Rows?.Count != expected.Count)
             throw Invalid();
 
-        using var document = JsonDocument.Parse(stage.Hwir, new JsonDocumentOptions { MaxDepth = 48 });
+        using JsonDocument document = JsonDocument.Parse(stage.Hwir, new JsonDocumentOptions { MaxDepth = 48 });
         string? top = document.RootElement.GetProperty("topModule").GetString();
         if (string.IsNullOrWhiteSpace(top)) throw Invalid();
         string path = "instance-path:" + Sha(JsonSerializer.SerializeToUtf8Bytes(new[] { top }));
-        var assignments = stage.Certificate.Schedule.Assignments.ToDictionary(a => a.OperationId, StringComparer.Ordinal);
-        var inventory = expected.OrderBy(row => row.Bank).ThenBy(row => row.Phase).ThenBy(row => row.Order).ToArray();
-        var identities = new HashSet<(int Phase, int Order)>();
+        Dictionary<string, StudioRamWritebackAssignment> assignments = stage.Certificate.Schedule.Assignments.ToDictionary(a => a.OperationId, StringComparer.Ordinal);
+        StudioRamWritebackAccessPin[] inventory = expected.OrderBy(row => row.Bank).ThenBy(row => row.Phase).ThenBy(row => row.Order).ToArray();
+        HashSet<(int Phase, int Order)> identities = new HashSet<(int Phase, int Order)>();
         for (int i = 0; i < inventory.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            var input = inventory[i];
-            var row = wire.Rows[i];
+            StudioRamWritebackAccessPin input = inventory[i];
+            StudioRamWritebackMemoryRow? row = wire.Rows[i];
             string logical = FormattableString.Invariant($"bir:{input.Phase}:{input.Order}");
             if (input.Bank is < 0 or > 3 || input.Phase < 1 || input.Order < 0 || input.InputVersion < 0 ||
                 input.OutputVersion is < 0 || string.IsNullOrWhiteSpace(input.BackingId) ||
@@ -109,7 +109,7 @@ public static partial class CSharpHlsRamWritebackReader
         return stage with { MemoryMapping = wire with { Rows = Array.AsReadOnly(wire.Rows.ToArray()) }, MemoryMappingSha256 = pin };
 
         bool Matches(StudioRamWritebackPlacement? row, string operation, string resource, int latency) =>
-            row is not null && assignments.TryGetValue(operation, out var assignment) && assignment.ResourceId == resource &&
+            row is not null && assignments.TryGetValue(operation, out StudioRamWritebackAssignment? assignment) && assignment.ResourceId == resource &&
             assignment.ResourceInstance == 0 && row.OperationId == operation && row.ResourceId == resource &&
             row.PortId == resource + "#0" && row.Cycle == assignment.StartCycle && row.LatencyCycles == latency &&
             row.OccupancyCycles == 1 && row.IssueIntervalCycles == 1;

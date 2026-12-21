@@ -25,8 +25,8 @@ public sealed record ComparisonScope(SnapshotSide Left, SnapshotSide Right)
     {
         get
         {
-            var (a, _) = HwirGraphCapture.Inspect(Left.Session, Left.AcceptedRevision);
-            var (b, _) = HwirGraphCapture.Inspect(Right.Session, Right.AcceptedRevision);
+            (HwirGraphCapture? a, string _) = HwirGraphCapture.Inspect(Left.Session, Left.AcceptedRevision);
+            (HwirGraphCapture? b, string _) = HwirGraphCapture.Inspect(Right.Session, Right.AcceptedRevision);
             return a is not null && b is not null &&
                 ExactGraph(side: Left, capture: a) && ExactGraph(side: Right, capture: b) &&
                 string.Equals(a.ProjectId, b.ProjectId, StringComparison.Ordinal) &&
@@ -38,7 +38,7 @@ public sealed record ComparisonScope(SnapshotSide Left, SnapshotSide Right)
 
     private static bool ExactGraph(SnapshotSide side, HwirGraphCapture capture)
     {
-        var matches = side.Session.Artifacts.Where(x =>
+        StudioArtifactInspection[] matches = side.Session.Artifacts.Where(x =>
             x.Artifact.Id == capture.ArtifactId &&
             x.ActualSize == capture.Size &&
             string.Equals(x.ActualSha256, capture.Sha256, StringComparison.OrdinalIgnoreCase))

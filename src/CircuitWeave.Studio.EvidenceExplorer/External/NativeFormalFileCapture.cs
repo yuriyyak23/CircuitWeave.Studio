@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using System.Text;
 
 namespace CircuitWeave.Studio.EvidenceExplorer.External;
 
@@ -29,21 +30,21 @@ public sealed class NativeFormalFileCapture
 
     public static string ValidateRoot(string rootPath)
     {
-        var root = Canonical(rootPath);
+        string root = Canonical(rootPath);
         CheckNoLinks(root, true);
         return root;
     }
 
     public static IReadOnlyList<string> MapSelectedFiles(string rootPath, IReadOnlyList<string> selected)
     {
-        var root = ValidateRoot(rootPath);
+        string root = ValidateRoot(rootPath);
         if (selected is null || selected.Count is < 1 or > NativeFormalSnapshot.MaxFiles)
             throw new ArgumentException("Select 1–128 report files.");
-        var paths = new List<string>(selected.Count);
-        foreach (var item in selected)
+        List<string> paths = new List<string>(selected.Count);
+        foreach (string item in selected)
         {
-            var path = Canonical(item);
-            var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
+            string path = Canonical(item);
+            string relative = Path.GetRelativePath(root, path).Replace('\\', '/');
             if (!NativeFormalSnapshot.SafePath(relative))
                 throw new InvalidDataException("A selected report file is outside the root or has an unsafe path.");
             CheckNoLinks(path, false);
@@ -57,7 +58,7 @@ public sealed class NativeFormalFileCapture
     public static async Task<NativeFormalFileCapture> LoadAsync(string rootPath, IReadOnlyList<string> relativePaths,
         CancellationToken token = default)
     {
-        var root = ValidateRoot(rootPath);
+        string root = ValidateRoot(rootPath);
         if (relativePaths is null || relativePaths.Count is < 1 or > NativeFormalSnapshot.MaxFiles)
             throw new ArgumentException("Select 1–128 distinct safe relative report paths.");
         // IReadOnlyList can be backed by a mutable list; capture before the first await.
@@ -66,18 +67,18 @@ public sealed class NativeFormalFileCapture
             relativePaths.Any(p => !NativeFormalSnapshot.SafePath(p)) ||
             relativePaths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != relativePaths.Count)
             throw new ArgumentException("Select 1–128 distinct safe relative report paths.");
-        var bytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, byte[]> bytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.Ordinal);
         long total = 0;
-        foreach (var relative in relativePaths)
+        foreach (string relative in relativePaths)
         {
-            var data = await ReadAsync(root, relative, token);
+            byte[] data = await ReadAsync(root, relative, token);
             total += data.Length;
             if (total > NativeFormalSnapshot.MaxTotalBytes) throw new InvalidDataException("Formal report exceeds 2 MiB.");
             bytes.Add(relative, data);
             hashes.Add(relative, Convert.ToHexString(SHA256.HashData(data)));
         }
-        var capture = new NativeFormalFileCapture(root, new NativeFormalSnapshot(bytes), hashes);
+        NativeFormalFileCapture capture = new NativeFormalFileCapture(root, new NativeFormalSnapshot(bytes), hashes);
         await capture.RequireCurrentAsync(token);
         return capture;
     }
@@ -85,9 +86,9 @@ public sealed class NativeFormalFileCapture
     public async Task RequireCurrentAsync(CancellationToken token = default)
     {
         CheckNoLinks(root, true);
-        foreach (var (relative, expected) in hashes)
+        foreach ((string? relative, string? expected) in hashes)
         {
-            var current = await ReadAsync(root, relative, token);
+            byte[] current = await ReadAsync(root, relative, token);
             if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(current), Convert.FromHexString(expected)))
                 throw new InvalidDataException("STALE: selected formal report changed.");
         }
@@ -98,7 +99,7 @@ public sealed class NativeFormalFileCapture
     {
         await RequireCurrentAsync(token);
         token.ThrowIfCancellationRequested();
-        var text = Snapshot.PreviewText(path);
+        string text = Snapshot.PreviewText(path);
         await RequireCurrentAsync(token);
         return text;
     }
@@ -107,7 +108,7 @@ public sealed class NativeFormalFileCapture
     {
         await RequireCurrentAsync(token);
         token.ThrowIfCancellationRequested();
-        var page = Snapshot.PreviewTextPage(path, offset);
+        FormalTextPage page = Snapshot.PreviewTextPage(path, offset);
         await RequireCurrentAsync(token);
         return page;
     }
@@ -115,8 +116,8 @@ public sealed class NativeFormalFileCapture
     /// <summary>With absent independent anchors, the result remains Blocked even for PASS.</summary>
     public FormalReportInspection InspectWithoutScope(string tool, CancellationToken token = default)
     {
-        var scope = new FormalReportScope("", "", "", "", "", "", "", []);
-        var request = new ExternalFormalReportRequest(Snapshot.Digest, tool, NativeFormalReportReader.Format, "", "")
+        FormalReportScope scope = new FormalReportScope("", "", "", "", "", "", "", []);
+        ExternalFormalReportRequest request = new ExternalFormalReportRequest(Snapshot.Digest, tool, NativeFormalReportReader.Format, "", "")
         { SbyRunDirectoryName = ReportDirectoryName };
         return NativeFormalReportReader.Inspect(request, Snapshot, scope, token);
     }
@@ -124,20 +125,20 @@ public sealed class NativeFormalFileCapture
     private static async Task<byte[]> ReadAsync(string root, string relative, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var path = Canonical(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-        var rel = Path.GetRelativePath(root, path);
+        string path = Canonical(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+        string rel = Path.GetRelativePath(root, path);
         if (Path.IsPathRooted(rel) || rel == ".." || rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new InvalidDataException("Report path escapes the selected root.");
         CheckNoLinks(path, false);
 #if DEBUG
         BeforeOpenProbe?.Invoke(path);
 #endif
-        await using var file = OpenPinnedFile(path);
+        await using FileStream file = OpenPinnedFile(path);
 #if DEBUG
         AfterOpenProbe?.Invoke(file.SafeFileHandle);
 #endif
         if (file.Length > NativeFormalSnapshot.MaxFileBytes) throw new InvalidDataException("Report file exceeds 256 KiB.");
-        var data = new byte[(int)file.Length];
+        byte[] data = new byte[(int)file.Length];
         await file.ReadExactlyAsync(data, token);
         if (file.ReadByte() != -1) throw new InvalidDataException("Report file changed while reading.");
         RequireSameHandlePath(file.SafeFileHandle, path);
@@ -197,7 +198,7 @@ public sealed class NativeFormalFileCapture
         uint capacity = 512;
         while (true)
         {
-            var buffer = new System.Text.StringBuilder(checked((int)capacity));
+            StringBuilder buffer = new System.Text.StringBuilder(checked((int)capacity));
             uint length = Native.GetFinalPathNameByHandleW(handle, buffer, capacity, 0);
             if (length == 0)
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not resolve the selected formal report handle path.");
@@ -218,8 +219,8 @@ public sealed class NativeFormalFileCapture
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) ||
             (OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal)))
             throw new ArgumentException("Choose an absolute local path.");
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!string.Equals(Path.TrimEndingDirectorySeparator(path), full, comparison))
             throw new ArgumentException("Report path must be canonical.");
         return full;
@@ -227,11 +228,11 @@ public sealed class NativeFormalFileCapture
 
     private static void CheckNoLinks(string path, bool directory)
     {
-        var root = Path.GetPathRoot(path) ?? throw new IOException("Missing volume root.");
+        string root = Path.GetPathRoot(path) ?? throw new IOException("Missing volume root.");
         if (OperatingSystem.IsWindows() && new DriveInfo(root).DriveType == DriveType.Network)
             throw new IOException("Network drives are not supported.");
-        var current = root;
-        foreach (var part in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        string current = root;
+        foreach (string part in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, part);
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)

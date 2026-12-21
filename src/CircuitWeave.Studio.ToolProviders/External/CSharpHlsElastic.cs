@@ -23,11 +23,11 @@ public static partial class CSharpHlsProducerHost
     private static bool SupportsElastic(byte[] bytes)
     {
         if (bytes.Length is < 1 or > 16384) return false;
-        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-        var r = doc.RootElement;
-        bool Match(string field, string expected) => r.TryGetProperty(field, out var item) &&
+        using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        JsonElement r = doc.RootElement;
+        bool Match(string field, string expected) => r.TryGetProperty(field, out JsonElement item) &&
             item.ValueKind == JsonValueKind.String && item.ValueEquals(expected);
-        bool Number(string field, int expected) => r.TryGetProperty(field, out var item) &&
+        bool Number(string field, int expected) => r.TryGetProperty(field, out JsonElement item) &&
             item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out int value) && value == expected;
         return r.ValueKind == JsonValueKind.Object && r.EnumerateObject().Count() == 15 &&
             Match("schema", "circuitweave.elastic-capabilities/v1") &&
@@ -47,11 +47,11 @@ public static partial class CSharpHlsProducerHost
         if (bytes.Length is < 1 or > 16384) return false;
         try
         {
-            using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-            var r = doc.RootElement;
-            bool Match(string field, string expected) => r.TryGetProperty(field, out var item) &&
+            using JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            JsonElement r = doc.RootElement;
+            bool Match(string field, string expected) => r.TryGetProperty(field, out JsonElement item) &&
                 item.ValueKind == JsonValueKind.String && item.ValueEquals(expected);
-            bool Number(string field, int expected) => r.TryGetProperty(field, out var item) &&
+            bool Number(string field, int expected) => r.TryGetProperty(field, out JsonElement item) &&
                 item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out int value) && value == expected;
             return r.ValueKind == JsonValueKind.Object && r.EnumerateObject().Count() == 19 &&
                 Match("schema", "circuitweave.elastic-capabilities/v2") &&
@@ -60,11 +60,11 @@ public static partial class CSharpHlsProducerHost
                 Match("stopAfter", "rtl") && Match("clockedRtl", "CandidateOnly") && Match("flowControl", "GlobalStall") &&
                 Match("wrapperOption", "--elastic-module") && Match("outputStagesOption", "--elastic-stages") &&
                 Number("minimumOutputStages", 0) && Number("maximumOutputStages", 16) &&
-                r.TryGetProperty("stageStoreRequired", out var store) && store.ValueKind == JsonValueKind.True &&
+                r.TryGetProperty("stageStoreRequired", out JsonElement store) && store.ValueKind == JsonValueKind.True &&
                 Match("replayOption", "--resume-elastic") && Match("checkpointSchema", "circuitweave.elastic-checkpoint/v1") &&
                 Match("sidecarSchema", "circuitweave.fixed-pipeline-elastic/v1") &&
                 Match("coreFailureSchema", "circuitweave.compiler-stage-result/v2") &&
-                r.TryGetProperty("coreFailureOutcomes", out var outcomes) && outcomes.ValueKind == JsonValueKind.Array &&
+                r.TryGetProperty("coreFailureOutcomes", out JsonElement outcomes) && outcomes.ValueKind == JsonValueKind.Array &&
                 outcomes.EnumerateArray().Select(x => x.GetString()).SequenceEqual(new[] { "BackendFailed", "Refused" }) &&
                 Match("publication", "NotRun") && Match("verification", "NotRun");
         }
@@ -80,7 +80,7 @@ public static partial class CSharpHlsProducerHost
         }
         string Pin(string name) => row.GetProperty(name).GetString() is { Length: 64 } pin &&
             pin.All(char.IsAsciiHexDigitLower) ? pin : throw new InvalidDataException("Invalid elastic digest: " + name);
-        var invocation = row.GetProperty("invocation").GetGuid();
+        Guid invocation = row.GetProperty("invocation").GetGuid();
         bool replayed = row.GetProperty("replayed").GetBoolean();
         Require(row.GetProperty("schema").ValueEquals("circuitweave.elastic-stage-result/v2") &&
             row.GetProperty("stage").ValueEquals("Elastic") && row.GetProperty("status").ValueEquals("CandidateOnly") &&
@@ -94,15 +94,15 @@ public static partial class CSharpHlsProducerHost
             EqualDigest(Pin("producerSourceSnapshotSha256"), preview.ProducerSourceSnapshotSha256) &&
             replayed == (intent.ReplaySha256 is not null) &&
             (intent.ReplaySha256 is null || EqualDigest(Pin("checkpointSha256"), intent.ReplaySha256)));
-        var keys = ReadElasticKeys(row, Pin("coreArchitectureId"));
+        IReadOnlyList<CSharpHlsStageKey> keys = ReadElasticKeys(row, Pin("coreArchitectureId"));
         string checkpoint = Pin("checkpointSha256");
         string parent = Pin("coreCheckpointSha256");
         Require(!replayed || preview.Schedule?.ElasticParent is { } approvedParent &&
             parent == approvedParent.Sha256);
         byte[] handshake = row.GetProperty("handshakeBase64").GetBytesFromBase64();
         Require(EqualDigest(Convert.ToHexString(SHA256.HashData(handshake)), Pin("handshakeSha256")));
-        using var doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-        var plan = doc.RootElement;
+        using JsonDocument doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        JsonElement plan = doc.RootElement;
         int stages = row.GetProperty("outputStages").GetInt32(), edges = row.GetProperty("unstalledEdges").GetInt32(),
             capacity = row.GetProperty("maximumInflight").GetInt32();
         Require(plan.GetProperty("schema").ValueEquals("circuitweave.fixed-pipeline-elastic/v1") &&
@@ -110,7 +110,7 @@ public static partial class CSharpHlsProducerHost
             stages == intent.OutputStages && plan.GetProperty("outputStages").GetInt32() == stages &&
             row.GetProperty("bufferTopology").GetArrayLength() == stages && capacity > 0 && edges > 0 &&
             plan.GetProperty("maximumInflight").GetInt32() == capacity && plan.GetProperty("unstalledEdges").GetInt32() == edges);
-        foreach (var name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
+        foreach (string? name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
             Require(plan.GetProperty(name).ValueEquals(Pin(name)));
         return new(CSharpHlsStopStage.Rtl, invocation, Pin("requestSha256"), Pin("snapshotSha256"),
             Pin("semanticId"), Pin("birId"), Pin("coreArchitectureId"), Pin("coreHwirSha256"), Pin("coreRtlSha256"), stdout, nonce)
@@ -131,10 +131,10 @@ public static partial class CSharpHlsProducerHost
         {
             if (!valid) throw new InvalidDataException("Elastic stage lacks its exact RTL parent.");
         }
-        var graph = row.GetProperty("stages").GetProperty("keys");
+        JsonElement graph = row.GetProperty("stages").GetProperty("keys");
         Require(graph.ValueKind == JsonValueKind.Array && graph.GetArrayLength() == 7);
-        var keys = ReadApprovedStageKeys(graph, CSharpHlsStopStage.Rtl, architecture, elastic: true);
-        var last = graph[6];
+        IReadOnlyList<CSharpHlsStageKey> keys = ReadApprovedStageKeys(graph, CSharpHlsStopStage.Rtl, architecture, elastic: true);
+        JsonElement last = graph[6];
         Require(last.GetProperty("step").GetInt32() == 7 &&
             last.GetProperty("digest").GetString() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigitLower) &&
             !keys.Any(k => EqualDigest(k.Sha256, digest)) &&
@@ -155,13 +155,13 @@ public static partial class CSharpHlsProducerHost
         static string Signal(JsonElement slot, string name) =>
             slot.GetProperty(name).GetString() is { Length: > 0 } signal && !string.IsNullOrWhiteSpace(signal)
                 ? signal : throw new InvalidDataException("Missing elastic signal.");
-        var allPorts = plan.GetProperty("ports").EnumerateArray().ToArray();
+        JsonElement[] allPorts = plan.GetProperty("ports").EnumerateArray().ToArray();
         // HwPortDirection.Input = 0, HwSignalKind.Clock = 1 in the pinned sidecar.
-        var clocks = allPorts.Where(p => p.GetProperty("Direction").GetInt32() == 0 &&
+        JsonElement[] clocks = allPorts.Where(p => p.GetProperty("Direction").GetInt32() == 0 &&
             p.GetProperty("Kind").GetInt32() == 1).ToArray();
         Check(topology.GetArrayLength() == 0 || clocks.Length == 1 &&
             clocks[0].GetProperty("Type").GetProperty("Width").GetInt32() == 1);
-        var ports = allPorts
+        JsonElement[] ports = allPorts
             .Where(p => p.GetProperty("Direction").GetInt32() == 1 &&
                 p.GetProperty("Name").GetString() is not ("in_ready" or "out_valid")).ToArray();
         int count = topology.GetArrayLength();
@@ -171,11 +171,11 @@ public static partial class CSharpHlsProducerHost
         Check(count is >= 0 and <= 16 && plan.GetProperty("outputRegisterBits").GetInt64() == checked(count * bits) &&
             plan.GetProperty("unstalledEdges").GetInt32() == plan.GetProperty("validStages").GetArrayLength() + count &&
             plan.GetProperty("maximumInflight").GetInt32() == plan.GetProperty("unstalledEdges").GetInt32());
-        var summary = new List<string>();
-        var signals = new HashSet<string>(StringComparer.Ordinal);
+        List<string> summary = new List<string>();
+        HashSet<string> signals = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < topology.GetArrayLength(); i++)
         {
-            var slot = topology[i];
+            JsonElement slot = topology[i];
             string full = Signal(slot, "full"), ready = Signal(slot, "ready");
             string valid = Signal(slot, "inputValid"), downstream = Signal(slot, "downstreamReady");
             Check(slot.GetProperty("index").GetInt32() == i && signals.Add(full) && signals.Add(ready) &&
@@ -183,13 +183,13 @@ public static partial class CSharpHlsProducerHost
                 Signal(slot, "clock") == "\\" + Signal(clocks[0], "Name") + " " &&
                 (i == 0 || valid == Signal(topology[i - 1], "full")) &&
                 downstream == (i + 1 == topology.GetArrayLength() ? "out_ready" : Signal(topology[i + 1], "ready")));
-            var fields = slot.GetProperty("fields");
+            JsonElement fields = slot.GetProperty("fields");
             Check(ports.Length > 0 && fields.GetArrayLength() == ports.Length);
             for (int j = 0; j < ports.Length; j++)
             {
-                var field = fields[j];
-                var type = field.GetProperty("type");
-                var expected = ports[j].GetProperty("Type");
+                JsonElement field = fields[j];
+                JsonElement type = field.GetProperty("type");
+                JsonElement expected = ports[j].GetProperty("Type");
                 string port = Signal(field, "port");
                 string input = Signal(field, "input"), output = Signal(field, "output");
                 Check(ports[j].GetProperty("Name").ValueEquals(port) &&
@@ -215,11 +215,11 @@ public static partial class CSharpHlsProducerHost
             ? pin : throw new InvalidDataException("Invalid elastic digest: " + name);
         byte[] Artifact(string role)
         {
-            var bytes = row.GetProperty(role + "Base64").GetBytesFromBase64();
+            byte[] bytes = row.GetProperty(role + "Base64").GetBytesFromBase64();
             Require(bytes.Length > 0 && EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), Pin(role + "Sha256")));
             return bytes;
         }
-        var invocation = row.GetProperty("invocation").GetGuid();
+        Guid invocation = row.GetProperty("invocation").GetGuid();
         Require(row.GetProperty("schema").ValueEquals("circuitweave.elastic-stage-result/v1") &&
             row.GetProperty("stage").ValueEquals("Rtl") && row.GetProperty("status").ValueEquals("CandidateOnly") &&
             row.GetProperty("publication").ValueEquals("NotRun") && row.GetProperty("verification").ValueEquals("NotRun") &&
@@ -230,11 +230,11 @@ public static partial class CSharpHlsProducerHost
             EqualDigest(Pin("scheduleInputSha256"), preview.ScheduleSha256!) &&
             EqualDigest(Pin("producerImageSha256"), preview.ProducerImageSha256) &&
             EqualDigest(Pin("producerSourceSnapshotSha256"), preview.ProducerSourceSnapshotSha256));
-        var keys = ReadApprovedStageKeys(row.GetProperty("coreStages").GetProperty("keys"),
+        IReadOnlyList<CSharpHlsStageKey> keys = ReadApprovedStageKeys(row.GetProperty("coreStages").GetProperty("keys"),
             CSharpHlsStopStage.Rtl, Pin("coreArchitectureId"));
-        var handshake = Artifact("handshake");
-        using var doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-        var plan = doc.RootElement;
+        byte[] handshake = Artifact("handshake");
+        using JsonDocument doc = JsonDocument.Parse(handshake, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        JsonElement plan = doc.RootElement;
         int stages = row.GetProperty("outputStages").GetInt32();
         int edges = row.GetProperty("unstalledEdges").GetInt32();
         int capacity = row.GetProperty("maximumInflight").GetInt32();
@@ -245,9 +245,9 @@ public static partial class CSharpHlsProducerHost
             row.GetProperty("bufferTopology").GetArrayLength() == stages &&
             bits >= 0 && capacity > 0 && edges > 0 && plan.GetProperty("maximumInflight").GetInt32() == capacity &&
             plan.GetProperty("unstalledEdges").GetInt32() == edges);
-        foreach (var name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
+        foreach (string? name in new[] { "requestSha256", "snapshotSha256", "architectureSha256", "coreHwirSha256", "wrapperSha256", "coreRtlSha256" })
             Require(plan.GetProperty(name).ValueEquals(Pin(name)));
-        var utf8 = new UTF8Encoding(false, true);
+        UTF8Encoding utf8 = new UTF8Encoding(false, true);
         return new(CSharpHlsStopStage.Rtl, invocation, Pin("requestSha256"), Pin("snapshotSha256"),
             Pin("semanticId"), Pin("birId"), Pin("coreArchitectureId"), Pin("coreHwirSha256"), Pin("coreRtlSha256"), stdout, nonce)
         {

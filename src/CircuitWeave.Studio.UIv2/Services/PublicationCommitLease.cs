@@ -30,7 +30,7 @@ internal sealed class PublicationCommitLease : IDisposable
     public static Task<PublicationCommitLease> AcquireAsync(StudioWorkspaceSession session,
         CancellationToken token) => Task.Run(async () =>
     {
-        var lease = new PublicationCommitLease(session);
+        PublicationCommitLease lease = new PublicationCommitLease(session);
         try
         {
             token.ThrowIfCancellationRequested();

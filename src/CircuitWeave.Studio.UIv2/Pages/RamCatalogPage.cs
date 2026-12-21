@@ -23,7 +23,7 @@ internal sealed class RamDetails : Component<RamDetailsProps>
         (bool expanded, Action<bool> expand) = UseState(false);
         if (Props.ComparisonLabel is { } label && !expanded)
             return Button("Inspect allocation · " + label, () => expand(true));
-        var rows = Props.Rows.Skip(offset).Take(size + 1).ToArray();
+        string[] rows = Props.Rows.Skip(offset).Take(size + 1).ToArray();
         return VStack(4,
             Props.ComparisonLabel is null ? Empty() : Button("Hide allocation", () => expand(false)),
             offset > 0 || rows.Length > size ? HStack(6,
@@ -58,7 +58,7 @@ internal static class RamCatalogPage
             Rtl: { PinStatus: StudioCatalogArtifactPinStatus.Pinned, RawSha256: { } rtl } }) return null;
         try
         {
-            var subject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
+            StudioRamTargetSubject subject = StudioRamTargetSubject.FromPinnedComparison(physical, comparison);
             return subject.RtlSha256 == rtl ? subject : null;
         }
         catch (InvalidDataException) { return null; }
@@ -151,12 +151,12 @@ internal static class RamCatalogPage
         static Element MissingAuthority() =>
             TextBlock($"Resume unavailable · HB {CSharpHlsProducerHost.BridgeStatus} · the saved locator requires its original authority.")
                 .TextWrapping(TextWrapping.Wrap);
-        var compatible = stage == 4 && openedVariants is not null
+        StudioSavedRamVariant[] compatible = stage == 4 && openedVariants is not null
             ? openedVariants.Where(item => CompiledDesignCatalog.CanCompareRam(design, item.Design)).ToArray()
             : Array.Empty<StudioSavedRamVariant>();
         string? package = Path.GetDirectoryName(Path.GetDirectoryName(session.ProjectPath));
         StudioSavedRamVariant currentEntry = new(package is null ? null : Path.Combine(package, "variant.cw-ram"), design);
-        var details = Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(
+        ComponentElement<RamDetailsProps> details = Microsoft.UI.Reactor.Factories.Component<RamDetails, RamDetailsProps>(
             new(lines, PortMapping: stage == 4 ? design.PortMapping : null))
             .WithKey($"ram-details:{stage}:{design.Key.ManifestSha256}:{design.RamRecordSha256}");
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
@@ -189,7 +189,7 @@ internal static class RamCatalogPage
                         : "Compatible variants · CandidateOnly").Bold(),
                     ForEach(compatible, entry =>
                     {
-                        var variant = entry.Design.RamArchitecture!;
+                        StudioRamArchitecture variant = entry.Design.RamArchitecture!;
                         bool current = entry.Design.Key == design.Key &&
                             entry.Design.RamRecordSha256 == design.RamRecordSha256;
                         string selection = entry.Design.RamPhysicalPins?.Selection ?? variant.SharedOpcode ?? "dedicated";

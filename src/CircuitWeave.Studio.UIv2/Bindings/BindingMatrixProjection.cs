@@ -256,7 +256,7 @@ public static class BindingMatrixProjection
         int pages = Math.Max(1, (count + PageSize - 1) / PageSize);
         int index = Math.Clamp(page, 0, pages - 1);
         int start = index * PageSize;
-        var visible = new BindingMatrixRow[Math.Min(PageSize, count - start)];
+        BindingMatrixRow[] visible = new BindingMatrixRow[Math.Min(PageSize, count - start)];
         for (int i = 0; i < visible.Length; i++)
             visible[i] = ordered[start + i];
         return new(count, pages, index, visible);

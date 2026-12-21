@@ -88,12 +88,12 @@ public sealed class SchematicHandoffPackage : IExternalSchematicSelectionMap
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!string.Equals(netlistDigest, NetlistDigest, StringComparison.OrdinalIgnoreCase) ||
-            rendererElementId is null || !_byId.TryGetValue(rendererElementId, out var entry))
+            rendererElementId is null || !_byId.TryGetValue(rendererElementId, out SchematicHandoffIdentity? entry))
             return Task.FromResult<ExternalSchematicSelection?>(null);
         // Only a real HDL-declared port/net bit has an HDL index. A cell pin's
         // bit ordinal is deliberately separate and MUST NOT become BitRange.
         // Numeric wire IDs and actual constants remain in the host identity map.
-        var bitRange = (entry.Kind is SchematicHandoffIdentityKind.PortBit or
+        string? bitRange = (entry.Kind is SchematicHandoffIdentityKind.PortBit or
             SchematicHandoffIdentityKind.NetBit) && entry.HdlBitIndex is int bit
             ? "[" + bit.ToString(CultureInfo.InvariantCulture) + "]" : null;
         return Task.FromResult<ExternalSchematicSelection?>(
@@ -130,11 +130,11 @@ public sealed class BoundedYosysSchematicHandoff
 
         // Copy first: subsequent mutation of the caller's input cannot change the
         // artifact for which the selection map and digest were computed.
-        var owned = netlistJson.ToArray();
-        var shaBytes = SHA256.HashData(owned);
+        byte[] owned = netlistJson.ToArray();
+        byte[] shaBytes = SHA256.HashData(owned);
         if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(provided), shaBytes))
             throw new SchematicHandoffRejectedException("Netlist SHA-256 mismatch.");
-        var digest = Convert.ToHexString(shaBytes).ToLowerInvariant();
+        string digest = Convert.ToHexString(shaBytes).ToLowerInvariant();
 
         SchematicSnapshot snapshot;
         try { snapshot = _inspector.Parse(owned, request.TopModule, cancellationToken); }
@@ -147,21 +147,21 @@ public sealed class BoundedYosysSchematicHandoff
         // JSON, including creator/attributes the schematic snapshot omits.
         RejectUnsafeJsonStrings(owned, cancellationToken);
 
-        var rootPath = CanonicalSegment(snapshot.TopModule);
-        var selectedPath = request.SelectedHierarchyPath;
+        string rootPath = CanonicalSegment(snapshot.TopModule);
+        string selectedPath = request.SelectedHierarchyPath;
         if (string.IsNullOrEmpty(selectedPath) || selectedPath.Length > MaximumHierarchyPathLength ||
             !(selectedPath.Equals(rootPath, StringComparison.Ordinal) ||
               selectedPath.StartsWith(rootPath + "/", StringComparison.Ordinal)))
             throw new SchematicHandoffRejectedException("Noncanonical or out-of-root hierarchy selection.");
 
-        var modules = snapshot.Modules.ToDictionary(m => m.Name, StringComparer.Ordinal);
-        var root = modules[snapshot.TopModule];
-        var identities = new List<SchematicHandoffIdentity>();
-        var seenIds = new HashSet<string>(StringComparer.Ordinal);
-        var stack = new Stack<(SchematicModule Module, string Path)>();
+        Dictionary<string, SchematicModule> modules = snapshot.Modules.ToDictionary(m => m.Name, StringComparer.Ordinal);
+        SchematicModule root = modules[snapshot.TopModule];
+        List<SchematicHandoffIdentity> identities = new List<SchematicHandoffIdentity>();
+        HashSet<string> seenIds = new HashSet<string>(StringComparer.Ordinal);
+        Stack<(SchematicModule Module, string Path)> stack = new Stack<(SchematicModule Module, string Path)>();
         stack.Push((root, rootPath));
-        var instances = 0;
-        var matched = false;
+        int instances = 0;
+        bool matched = false;
 
         void Add(SchematicHandoffIdentityKind kind, string path, string moduleId,
             string elementId, string name, string? netName = null,
@@ -172,12 +172,12 @@ public sealed class BoundedYosysSchematicHandoff
             CheckName(name);
             if (identities.Count >= request.MaximumVisibleElements)
                 throw new SchematicHandoffRejectedException("Visible selection budget exceeded.");
-            var material = string.Join("\n", "cwstudio.ext02.selection/v2", digest,
+            string material = string.Join("\n", "cwstudio.ext02.selection/v2", digest,
                 kind.ToString(), path, moduleId, elementId, name, netName ?? "",
                 hdlIndex?.ToString(CultureInfo.InvariantCulture) ?? "", bit?.Id ?? "",
                 direction?.ToString() ?? "", cellType ?? "", referencedModule ?? "",
                 pinBitOrdinal?.ToString(CultureInfo.InvariantCulture) ?? "");
-            var id = "ext02:" + Hash(Encoding.UTF8.GetBytes(material));
+            string id = "ext02:" + Hash(Encoding.UTF8.GetBytes(material));
             if (!seenIds.Add(id))
                 throw new SchematicHandoffRejectedException("Duplicate schematic selection identity.");
             identities.Add(new SchematicHandoffIdentity(id, kind, path, moduleId,
@@ -188,40 +188,40 @@ public sealed class BoundedYosysSchematicHandoff
         while (stack.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (module, path) = stack.Pop();
+            (SchematicModule? module, string? path) = stack.Pop();
             if (++instances > MaximumInstanceCount)
                 throw new SchematicHandoffRejectedException("Hierarchy expansion budget exceeded.");
             CheckName(module.Name);
-            var isVisible = path == selectedPath ||
+            bool isVisible = path == selectedPath ||
                 path.StartsWith(selectedPath + "/", StringComparison.Ordinal);
             if (path == selectedPath) matched = true;
             if (isVisible)
             {
                 Add(SchematicHandoffIdentityKind.Module, path, module.Id, module.Id, module.Name);
-                foreach (var port in module.Ports)
+                foreach (SchematicPort port in module.Ports)
                 {
                     Add(SchematicHandoffIdentityKind.Port, path, module.Id, port.Id,
                         port.Vector.Name, direction: port.Direction);
                     AddVectorBits(SchematicHandoffIdentityKind.PortBit, path, module.Id,
                         port.Id, port.Vector, null, port.Direction);
                 }
-                foreach (var net in module.Nets)
+                foreach (SchematicNet net in module.Nets)
                 {
                     Add(SchematicHandoffIdentityKind.Net, path, module.Id, net.Id,
                         net.Vector.Name, netName: net.Vector.Name);
                     AddVectorBits(SchematicHandoffIdentityKind.NetBit, path, module.Id,
                         net.Id, net.Vector, net.Vector.Name, null);
                 }
-                foreach (var cell in module.Cells)
+                foreach (SchematicCell cell in module.Cells)
                 {
-                    var cellPath = AppendInstancePath(path, cell.Name);
+                    string cellPath = AppendInstancePath(path, cell.Name);
                     Add(SchematicHandoffIdentityKind.Cell, cellPath, module.Id, cell.Id,
                         cell.Name, cellType: cell.Type, referencedModule: cell.ModuleReference);
-                    foreach (var pin in cell.Pins)
+                    foreach (SchematicPin pin in cell.Pins)
                     {
                         Add(SchematicHandoffIdentityKind.CellPin, cellPath, module.Id,
                             pin.Id, pin.Name, direction: pin.Direction);
-                        for (var i = 0; i < pin.Bits.Count; ++i)
+                        for (int i = 0; i < pin.Bits.Count; ++i)
                             Add(SchematicHandoffIdentityKind.CellPinBit, cellPath, module.Id,
                                 pin.Id, pin.Name, bit: pin.Bits[i],
                                 direction: pin.Direction, pinBitOrdinal: i);
@@ -230,9 +230,9 @@ public sealed class BoundedYosysSchematicHandoff
             }
             // Instantiation, not declaration, is the identity scope. A reused module
             // therefore has distinct selection IDs for each instance of every net.
-            for (var i = module.Cells.Count - 1; i >= 0; --i)
+            for (int i = module.Cells.Count - 1; i >= 0; --i)
             {
-                var cell = module.Cells[i];
+                SchematicCell cell = module.Cells[i];
                 if (cell.ModuleReference is string child)
                     stack.Push((modules[child], AppendInstancePath(path, cell.Name)));
             }
@@ -240,11 +240,11 @@ public sealed class BoundedYosysSchematicHandoff
 
         if (!matched)
             throw new SchematicHandoffRejectedException("Selected hierarchy instance does not exist.");
-        var array = identities.ToArray();
-        var mapData = "cwstudio.ext02.map/v2\n" + digest + "\n" + selectedPath + "\n" +
+        SchematicHandoffIdentity[] array = identities.ToArray();
+        string mapData = "cwstudio.ext02.map/v2\n" + digest + "\n" + selectedPath + "\n" +
             string.Join("\n", array.Select(x => x.SelectionId));
         // Requests accepted in uppercase must work with the returned LookupAsync.
-        var canonicalRequest = request with { NetlistDigest = digest };
+        ExternalSchematicViewRequest canonicalRequest = request with { NetlistDigest = digest };
         return new SchematicHandoffPackage(owned, canonicalRequest, digest,
             Hash(Encoding.UTF8.GetBytes(mapData)), array);
 
@@ -252,9 +252,9 @@ public sealed class BoundedYosysSchematicHandoff
             string ownerId, SchematicVector vector, string? netName,
             SchematicDirection? direction)
         {
-            for (var i = 0; i < vector.Bits.Count; ++i)
+            for (int i = 0; i < vector.Bits.Count; ++i)
             {
-                var hdlIndex = vector.Offset + (vector.Upto ? vector.Width - 1 - i : i);
+                int hdlIndex = vector.Offset + (vector.Upto ? vector.Width - 1 - i : i);
                 Add(kind, path, moduleId, ownerId, vector.Name,
                     netName, hdlIndex, vector.Bits[i], direction);
             }
@@ -268,8 +268,8 @@ public sealed class BoundedYosysSchematicHandoff
     // escaped \u003c / \u0026 as decoded text. No SVG/HTML parser is introduced.
     private static void RejectUnsafeJsonStrings(ReadOnlySpan<byte> json, CancellationToken ct)
     {
-        var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = 32 });
-        var count = 0;
+        Utf8JsonReader reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = 32 });
+        int count = 0;
         while (reader.Read())
         {
             if ((++count & 1023) == 0) ct.ThrowIfCancellationRequested();
@@ -284,7 +284,7 @@ public sealed class BoundedYosysSchematicHandoff
         CheckName(name);
         if (name is "." or "..")
             throw new SchematicHandoffRejectedException("Dot path segments are forbidden.");
-        var segment = Uri.EscapeDataString(name);
+        string segment = Uri.EscapeDataString(name);
         if (segment.Length > MaximumHierarchyPathLength)
             throw new SchematicHandoffRejectedException("Hierarchy path length budget exceeded.");
         return segment;
@@ -292,7 +292,7 @@ public sealed class BoundedYosysSchematicHandoff
 
     private static string AppendInstancePath(string parent, string name)
     {
-        var segment = CanonicalSegment(name);
+        string segment = CanonicalSegment(name);
         if (parent.Length + 1L + segment.Length > MaximumHierarchyPathLength)
             throw new SchematicHandoffRejectedException("Hierarchy path length budget exceeded.");
         return parent + "/" + segment;

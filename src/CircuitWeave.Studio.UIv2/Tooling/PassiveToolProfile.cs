@@ -201,7 +201,7 @@ public sealed record ToolExecutableDiagnostic(string Id, ToolExecutableOutcome O
         DeclaredExecutableObservation observed)
     {
         bool identity = ExternalToolProfileReader.MatchesObservation(pin, pin.Id, observed);
-        var outcome = !identity ? ToolExecutableOutcome.IdentityMismatch
+        ToolExecutableOutcome outcome = !identity ? ToolExecutableOutcome.IdentityMismatch
             : !observed.WindowsX64Pe ? ToolExecutableOutcome.UnsupportedPe : ToolExecutableOutcome.Matched;
         string reason = outcome switch
         {
@@ -311,7 +311,7 @@ internal sealed class ToolCenterProfileOwner
         bool visible, bool automatic)
     {
         if (HasActiveBatch || !Matches(epoch, snapshot)) return null;
-        var plan = PassiveToolInspectionPlan.Create(snapshot);
+        PassiveToolInspectionPlan? plan = PassiveToolInspectionPlan.Create(snapshot);
         if (plan is null) return null;
         if (!_automatic.TryClaim(visible, epoch, eligible: true) && automatic) return null;
         _activePlan = plan;
@@ -352,7 +352,7 @@ internal sealed class ToolCenterProfileOwner
         DeclaredExecutableObservation observation)
     {
         if (HasActiveBatch || !Matches(epoch, snapshot)) return false;
-        var next = PassiveToolProfile.RecordInspection(snapshot, id, observation);
+        ToolProfileSnapshot next = PassiveToolProfile.RecordInspection(snapshot, id, observation);
         if (ReferenceEquals(snapshot, next)) return false;
         State = State with { Snapshot = next };
         return true;
@@ -361,7 +361,7 @@ internal sealed class ToolCenterProfileOwner
     internal bool TryRefuseInspection(long epoch, ToolProfileSnapshot snapshot, string id, string reason)
     {
         if (HasActiveBatch || !Matches(epoch, snapshot)) return false;
-        var next = PassiveToolProfile.RefuseInspection(snapshot, id, reason);
+        ToolProfileSnapshot next = PassiveToolProfile.RefuseInspection(snapshot, id, reason);
         if (ReferenceEquals(snapshot, next)) return false;
         State = State with { Snapshot = next };
         return true;
@@ -397,10 +397,10 @@ internal sealed class PassiveToolInspectionPlan
             profile.Tools.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != profile.Tools.Count)
             return null;
 
-        var entries = new List<ExternalToolProfileEntry>();
+        List<ExternalToolProfileEntry> entries = new List<ExternalToolProfileEntry>();
         foreach (ToolProfileRow row in snapshot.Pins)
         {
-            var entry = profile.Tools.SingleOrDefault(p =>
+            ExternalToolProfileEntry? entry = profile.Tools.SingleOrDefault(p =>
                 string.Equals(p.Id, row.Id, StringComparison.OrdinalIgnoreCase));
             // Bind to exact provider-supplied pin, not a path supplied by a UI event or install report.
             if (entry is null || !string.Equals(entry.Id, row.Id, StringComparison.Ordinal) ||
@@ -453,9 +453,9 @@ internal static class PassiveToolInspectionBatch
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(inspect);
-        using var batchDeadline = new CancellationTokenSource(batchTimeout);
-        using var batchStop = CancellationTokenSource.CreateLinkedTokenSource(token, batchDeadline.Token);
-        var rows = plan.Entries.Select(entry => ToolExecutableDiagnostic.Failure(entry.Id,
+        using CancellationTokenSource batchDeadline = new CancellationTokenSource(batchTimeout);
+        using CancellationTokenSource batchStop = CancellationTokenSource.CreateLinkedTokenSource(token, batchDeadline.Token);
+        ToolExecutableDiagnostic[] rows = plan.Entries.Select(entry => ToolExecutableDiagnostic.Failure(entry.Id,
             ToolExecutableOutcome.NotRun, "TOOL_INSPECTION_NOT_RUN")).ToArray();
 
         // Each slot is written by exactly one worker. Do not cancel the scheduler itself:
@@ -466,8 +466,8 @@ internal static class PassiveToolInspectionBatch
             {
                 if (batchStop.IsCancellationRequested) return;
                 ExternalToolProfileEntry entry = plan.Entries[index];
-                using var pinDeadline = new CancellationTokenSource(pinTimeout);
-                using var stop = CancellationTokenSource.CreateLinkedTokenSource(batchStop.Token, pinDeadline.Token);
+                using CancellationTokenSource pinDeadline = new CancellationTokenSource(pinTimeout);
+                using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(batchStop.Token, pinDeadline.Token);
 
                 ToolExecutableDiagnostic Interrupted() => token.IsCancellationRequested
                     ? ToolExecutableDiagnostic.Failure(entry.Id, ToolExecutableOutcome.Cancelled, "TOOL_INSPECTION_CANCELLED")
@@ -476,7 +476,7 @@ internal static class PassiveToolInspectionBatch
                 try
                 {
                     stop.Token.ThrowIfCancellationRequested();
-                    var observed = await inspect(entry.ExecutablePath, stop.Token).ConfigureAwait(false);
+                    DeclaredExecutableObservation observed = await inspect(entry.ExecutablePath, stop.Token).ConfigureAwait(false);
                     diagnostic = stop.IsCancellationRequested ? Interrupted()
                         : ToolExecutableDiagnostic.FromObservation(entry, observed);
                 }
@@ -486,7 +486,7 @@ internal static class PassiveToolInspectionBatch
                     System.Security.SecurityException or ArgumentException or InvalidDataException or
                     NotSupportedException or System.Security.Cryptography.CryptographicException)
                 {
-                    var outcome = ex switch
+                    ToolExecutableOutcome outcome = ex switch
                     {
                         FileNotFoundException or DirectoryNotFoundException => ToolExecutableOutcome.NotFound,
                         UnauthorizedAccessException or System.Security.SecurityException => ToolExecutableOutcome.AccessDenied,
@@ -557,12 +557,12 @@ internal static class PassiveToolInspectionProjection
     internal static ToolProfileSnapshot ApplyCurrent(ToolProfileSnapshot current, PassiveToolInspectionResult result)
     {
         if (result.Cancelled || !IsCurrent(current, result)) return current;
-        var observations = result.Rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
+        Dictionary<string, ToolExecutableDiagnostic> observations = result.Rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
         return current with
         {
             Pins = current.Pins.Select(pin =>
             {
-                if (!observations.TryGetValue(pin.Id, out var diagnostic)) return pin;
+                if (!observations.TryGetValue(pin.Id, out ToolExecutableDiagnostic? diagnostic)) return pin;
                 // Unstarted deadline rows must not display an old match as if
                 // observed in this batch. Do not promote blocked route readiness.
                 if (diagnostic.Outcome == ToolExecutableOutcome.NotRun)

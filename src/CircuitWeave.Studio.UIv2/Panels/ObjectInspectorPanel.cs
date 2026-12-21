@@ -31,7 +31,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             const int pageSize = 12;
             (int offset, Action<int> move) = UseState(0);
             (string? focus, Action<string?> select) = UseState<string?>(null);
-            var positions = focus is null ? null : Props.Occurrences?.GetValueOrDefault(focus);
+            IReadOnlyList<int>? positions = focus is null ? null : Props.Occurrences?.GetValueOrDefault(focus);
             int count = positions?.Count ?? Props.Rows.Count;
             int start = Math.Clamp(offset, 0, Math.Max(0, (count - 1) / pageSize * pageSize));
             void Show(string? path) { move(0); select(path); }
@@ -44,7 +44,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                 ForEach(Enumerable.Range(start, Math.Min(pageSize, count - start)), (index, _) =>
                 {
                     int ordinal = positions?[index] ?? index;
-                    var row = Props.Rows[ordinal];
+                    ObjectInspectorProjection.HierarchyRow row = Props.Rows[ordinal];
                     string? path = row.Instance?.InstancePathId ?? row.Channel?.InstancePathId ?? row.Port?.InstancePathId;
                     return VStack(3, TextBlock(row.Describe()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                             .IsTextSelectionEnabled(),

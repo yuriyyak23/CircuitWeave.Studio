@@ -11,23 +11,23 @@ public sealed record CSharpHlsRamExplorationCapabilities(int MaximumPairs, Immut
     {
         if (bytes.Length is < 1 or > 4096)
             throw new InvalidDataException("RAM capabilities exceed the supported envelope size.");
-        using var document = JsonDocument.Parse(bytes,
+        using JsonDocument document = JsonDocument.Parse(bytes,
             new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 3 });
-        var root = document.RootElement;
+        JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 11 ||
             !Matches("schema", "circuitweave.ram-exploration-capabilities/v1") ||
-            !root.TryGetProperty("maximumPairs", out var maximum) || maximum.ValueKind != JsonValueKind.Number ||
+            !root.TryGetProperty("maximumPairs", out JsonElement maximum) || maximum.ValueKind != JsonValueKind.Number ||
             !maximum.TryGetInt32(out int pairs) || pairs is < 1 or > 256 ||
-            !root.TryGetProperty("baseSelections", out var selections) || selections.ValueKind != JsonValueKind.Array ||
+            !root.TryGetProperty("baseSelections", out JsonElement selections) || selections.ValueKind != JsonValueKind.Array ||
             selections.GetArrayLength() != 3 ||
             !Matches("defaultChannels", "add2,mul2") || !Matches("channelPattern", "addN,mulM") ||
             !Matches("searchPattern", "auto:addMin-addMax,mulMin-mulMax") ||
             !Matches("operatorBudgetPattern", "addN,mulM") || !Matches("budgetScope", "allHwirAddMulOperators") ||
-            !root.TryGetProperty("budgetPublication", out var publication) || publication.ValueKind != JsonValueKind.False ||
+            !root.TryGetProperty("budgetPublication", out JsonElement publication) || publication.ValueKind != JsonValueKind.False ||
             !Matches("timing", "maximumEnabledEdges") || !Matches("budgetResponseSchema", "circuitweave.ram-budget-exploration/v1"))
             throw new InvalidDataException("Unsupported Core RAM exploration capabilities.");
 
-        var basis = selections.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String
+        ImmutableArray<string> basis = selections.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String
             ? item.GetString()! : throw new InvalidDataException("Invalid RAM base selection.")).ToImmutableArray();
         if (!basis.SequenceEqual(["dedicated", "add,mul", "mul3"], StringComparer.Ordinal))
             throw new InvalidDataException("Unsupported Core RAM base selection order.");
@@ -35,7 +35,7 @@ public sealed record CSharpHlsRamExplorationCapabilities(int MaximumPairs, Immut
             Text("timing"), Text("budgetResponseSchema"));
 
         string Text(string name) => root.GetProperty(name).GetString()!;
-        bool Matches(string name, string expected) => root.TryGetProperty(name, out var value) &&
+        bool Matches(string name, string expected) => root.TryGetProperty(name, out JsonElement value) &&
             value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
     }
 }

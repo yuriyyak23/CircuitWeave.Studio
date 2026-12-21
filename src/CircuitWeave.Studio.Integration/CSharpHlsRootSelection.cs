@@ -59,7 +59,7 @@ public static class CSharpHlsRootSelection
                 ? new(admission.Graph, null)
                 : new HwirGraphImport().ReadVerifiedSnapshot(bytes, token);
         if (!graph.Success || graph.Value is null) return new(null, graph.Error ?? "Selected HWIR was rejected.");
-        var top = graph.Value.Nodes.Where(n => n.Id == graph.Value.TopModuleId).Take(2).ToArray();
+        StudioGraphNode[] top = graph.Value.Nodes.Where(n => n.Id == graph.Value.TopModuleId).Take(2).ToArray();
         if (top is not [{ Kind: StudioGraphNodeKind.Module }] || string.IsNullOrWhiteSpace(root.ModuleName) ||
             top[0].DisplayName != root.ModuleName)
             return new(null, "The selected root does not match the unique HWIR top module.");

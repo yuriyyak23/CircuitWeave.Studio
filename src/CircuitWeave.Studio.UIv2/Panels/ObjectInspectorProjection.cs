@@ -59,8 +59,8 @@ internal static class ObjectInspectorProjection
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(node);
         token.ThrowIfCancellationRequested();
-        var graph = session.Graph;
-        var mapping = session.ScheduledCandidate?.Lineage?.FixedMapping;
+        StudioGraphSnapshot graph = session.Graph;
+        FixedMappingObservation? mapping = session.ScheduledCandidate?.Lineage?.FixedMapping;
         if (mapping is null || graph.SchemaVersion != StudioContractVersions.GraphV2 ||
             graph.Hierarchy is not { } hierarchy || graph.Provenance?.HwirDigest is not { } graphHwir ||
             mapping.MaterializedHwirSha256 is not { } materializedHwir ||
@@ -70,7 +70,7 @@ internal static class ObjectInspectorProjection
 
         string? topPath = null;
         int topCount = 0;
-        foreach (var instance in hierarchy.Instances)
+        foreach (StudioHierarchyInstance instance in hierarchy.Instances)
         {
             token.ThrowIfCancellationRequested();
             if (instance.ParentInstancePathId is null && instance.ModuleId == node.ModuleId)
@@ -83,8 +83,8 @@ internal static class ObjectInspectorProjection
             mapping.MaterializedInstancePathId != topPath)
             return [];
 
-        var rows = new List<FixedMappingRow>(VisibleEdgeLimit + 1);
-        foreach (var row in mapping.Rows)
+        List<FixedMappingRow> rows = new List<FixedMappingRow>(VisibleEdgeLimit + 1);
+        foreach (FixedMappingRow? row in mapping.Rows)
         {
             token.ThrowIfCancellationRequested();
             if (row is null || row.PhysicalNodeId is not { Length: > 0 } physicalNode ||
@@ -125,26 +125,26 @@ internal static class ObjectInspectorProjection
             if (incident.Count > VisibleEdgeLimit) break;
         }
         token.ThrowIfCancellationRequested();
-        var facts = new Facts(selected, false, incident.ToArray());
+        Facts facts = new Facts(selected, false, incident.ToArray());
         if (graph.Hierarchy is not { } hierarchy)
             return facts;
 
-        var byPath = new Dictionary<string, StudioHierarchyInstance>(StringComparer.Ordinal);
-        foreach (var instance in hierarchy.Instances)
+        Dictionary<string, StudioHierarchyInstance> byPath = new Dictionary<string, StudioHierarchyInstance>(StringComparer.Ordinal);
+        foreach (StudioHierarchyInstance instance in hierarchy.Instances)
         {
             token.ThrowIfCancellationRequested();
             if (!byPath.TryAdd(instance.InstancePathId, instance))
                 return facts with { HierarchyStatus = "Hierarchy unavailable · duplicate occurrence path." };
         }
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var instance in hierarchy.Instances)
+        HashSet<string> paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StudioHierarchyInstance instance in hierarchy.Instances)
         {
             token.ThrowIfCancellationRequested();
             bool matches = selected.Kind switch
             {
                 StudioGraphNodeKind.Module => selected.Id == $"module:{instance.ModuleId}",
                 StudioGraphNodeKind.Instance or StudioGraphNodeKind.IpBlock =>
-                    instance.ParentInstancePathId is { } parent && byPath.TryGetValue(parent, out var owner) &&
+                    instance.ParentInstancePathId is { } parent && byPath.TryGetValue(parent, out StudioHierarchyInstance? owner) &&
                     selected.Id == $"instance:{owner.ModuleId}:{instance.InstanceId}",
                 _ => false
             };
@@ -152,8 +152,8 @@ internal static class ObjectInspectorProjection
         }
         // Store references to the admitted, bounded hierarchy. Format only the
         // visible page on the UI thread.
-        var rows = new List<HierarchyRow>();
-        foreach (var instance in hierarchy.Instances)
+        List<HierarchyRow> rows = new List<HierarchyRow>();
+        foreach (StudioHierarchyInstance instance in hierarchy.Instances)
         {
             token.ThrowIfCancellationRequested();
             if (!paths.Contains(instance.InstancePathId)) continue;
@@ -161,28 +161,28 @@ internal static class ObjectInspectorProjection
         }
         // Only a published child port can cross this boundary. A reused module
         // has the same logical signal IDs but different parent signals per path.
-        var boundPorts = new Dictionary<(string Path, string Port), StudioHierarchyPortBinding>();
-        foreach (var binding in hierarchy.PortBindings)
+        Dictionary<(string Path, string Port), StudioHierarchyPortBinding> boundPorts = new Dictionary<(string Path, string Port), StudioHierarchyPortBinding>();
+        foreach (StudioHierarchyPortBinding binding in hierarchy.PortBindings)
         {
             token.ThrowIfCancellationRequested();
             if (hierarchy.Channels.Count != 0 && binding.Disposition == "Bound" &&
                 !boundPorts.TryAdd((binding.InstancePathId, binding.PortId), binding))
                 return facts with { HierarchyStatus = "Hierarchy unavailable · duplicate instance port." };
-            bool parentSignal = byPath.TryGetValue(binding.ParentInstancePathId, out var parent) &&
+            bool parentSignal = byPath.TryGetValue(binding.ParentInstancePathId, out StudioHierarchyInstance? parent) &&
                 parent.ModuleId == selected.ModuleId && binding.ParentSignalId == selected.Id &&
                 selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or StudioGraphNodeKind.IpBlock);
             bool childPort = binding.Disposition == "Bound" &&
                 selected.Kind is StudioGraphNodeKind.InputPort or StudioGraphNodeKind.OutputPort &&
-                byPath.TryGetValue(binding.InstancePathId, out var child) && child.ModuleId == selected.ModuleId &&
+                byPath.TryGetValue(binding.InstancePathId, out StudioHierarchyInstance? child) && child.ModuleId == selected.ModuleId &&
                 selected.Id == $"port:{child.ModuleId}:{binding.PortId}";
             if (!paths.Contains(binding.InstancePathId) && !parentSignal && !childPort &&
                 !(selected.Kind == StudioGraphNodeKind.Module && paths.Contains(binding.ParentInstancePathId))) continue;
             rows.Add(new(null, binding, null));
         }
-        foreach (var channel in hierarchy.Channels)
+        foreach (StudioHierarchyChannel channel in hierarchy.Channels)
         {
             token.ThrowIfCancellationRequested();
-            bool signal = byPath.TryGetValue(channel.InstancePathId, out var owner) &&
+            bool signal = byPath.TryGetValue(channel.InstancePathId, out StudioHierarchyInstance? owner) &&
                 owner.ModuleId == selected.ModuleId &&
                 (selected.Id == channel.LogicalNodeId || selected.Id == channel.ValidSignalId ||
                     selected.Id == channel.ReadySignalId);
@@ -192,7 +192,7 @@ internal static class ObjectInspectorProjection
                 if (owner is null || owner.IpBindingId is not null || owner.ParentInstancePathId is null) return null;
                 string prefix = $"port:{owner.ModuleId}:";
                 if (!signalId.StartsWith(prefix, StringComparison.Ordinal) ||
-                    !boundPorts.TryGetValue((channel.InstancePathId, signalId[prefix.Length..]), out var binding) ||
+                    !boundPorts.TryGetValue((channel.InstancePathId, signalId[prefix.Length..]), out StudioHierarchyPortBinding? binding) ||
                     binding.ParentInstancePathId != owner.ParentInstancePathId) return null;
                 return binding;
             }
@@ -204,16 +204,16 @@ internal static class ObjectInspectorProjection
         }
         if (rows.Count == 0 && selected.Kind is not (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance or
             StudioGraphNodeKind.IpBlock or StudioGraphNodeKind.Channel)) return facts;
-        var index = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        Dictionary<string, List<int>> index = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         void Include(string path, int ordinal)
         {
-            if (!index.TryGetValue(path, out var positions)) index.Add(path, positions = []);
+            if (!index.TryGetValue(path, out List<int>? positions)) index.Add(path, positions = []);
             positions.Add(ordinal);
         }
         for (int ordinal = 0; ordinal < rows.Count; ++ordinal)
         {
             token.ThrowIfCancellationRequested();
-            var row = rows[ordinal];
+            HierarchyRow row = rows[ordinal];
             if (row.Instance is { } occurrence) Include(occurrence.InstancePathId, ordinal);
             if (row.Channel is { } channel) Include(channel.InstancePathId, ordinal);
             if (row.Port is { } port)

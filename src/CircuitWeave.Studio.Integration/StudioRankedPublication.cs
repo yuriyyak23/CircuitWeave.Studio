@@ -25,7 +25,7 @@ public sealed class StudioRankedPublication
     public static void ValidateCapability(ReadOnlyMemory<byte> bytes)
     {
         Require(bytes.Length is > 0 and <= 16384);
-        using var document = JsonDocument.Parse(bytes, Options);
+        using JsonDocument document = JsonDocument.Parse(bytes, Options);
         var expected = new
         {
             schema = "circuitweave.ram-ranked-publication-capabilities/v1",
@@ -41,8 +41,8 @@ public sealed class StudioRankedPublication
     public static bool ReadPointerCasCapability(ReadOnlyMemory<byte> bytes, int exitCode)
     {
         Require(bytes.Length is > 0 and <= 16384);
-        using var document = JsonDocument.Parse(bytes, Options);
-        var root = document.RootElement;
+        using JsonDocument document = JsonDocument.Parse(bytes, Options);
+        JsonElement root = document.RootElement;
         if (exitCode == 0)
         {
             var expected = new
@@ -57,10 +57,10 @@ public sealed class StudioRankedPublication
         }
 
         static bool Match(JsonElement value, string name, string expected) =>
-            value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) &&
+            value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement field) &&
             field.ValueKind == JsonValueKind.String && field.ValueEquals(expected);
         Require(Match(root, "command", "csharp-hls architecture-capabilities") &&
-            root.TryGetProperty("diagnostic", out var diagnostic) &&
+            root.TryGetProperty("diagnostic", out JsonElement diagnostic) &&
             (exitCode == 3 && Match(root, "schema", "cwcli.stage-report/v1") && Match(root, "status", "Blocked") &&
                 Match(diagnostic, "code", "CWINT0201") ||
              exitCode == 2 && Match(root, "schemaVersion", "cwcli.stage-report/v1") && Match(root, "status", "refused") &&
@@ -72,12 +72,12 @@ public sealed class StudioRankedPublication
     {
         StudioArchitectureCapabilities.Fields(response, "schema status reportSha256 searchInvocation replayInvocation rankingLineageSha256 manifestSha256 compilation");
         Require(response.GetProperty("schema").ValueEquals(Schema) && response.GetProperty("status").ValueEquals("CandidateOnly"));
-        var search = response.GetProperty("searchInvocation").GetGuid();
-        var replay = response.GetProperty("replayInvocation").GetGuid();
+        Guid search = response.GetProperty("searchInvocation").GetGuid();
+        Guid replay = response.GetProperty("replayInvocation").GetGuid();
         Require(search != Guid.Empty && replay != Guid.Empty && search != replay);
-        foreach (var key in new[] { "reportSha256", "rankingLineageSha256", "manifestSha256" })
+        foreach (string? key in new[] { "reportSha256", "rankingLineageSha256", "manifestSha256" })
             Require(response.GetProperty(key).GetString() is { Length: 64 } pin && pin.All(char.IsAsciiHexDigit));
-        var inner = response.GetProperty("compilation");
+        JsonElement inner = response.GetProperty("compilation");
         Require(inner.GetProperty("schema").ValueEquals(CSharpHlsTransitionResultReader.RamCompilationSchemaV2));
         Same(response, inner, "manifestSha256");
         Require(approvedReport.Length is > 0 and <= ReportLimit && response.GetProperty("reportSha256")
@@ -111,18 +111,18 @@ public sealed class StudioRankedPublication
     {
         ArgumentNullException.ThrowIfNull(expected);
         Require(envelope.GetProperty("rankingLineageSha256").ValueEquals(inspectedLineageSha256.ToLowerInvariant()));
-        var physical = envelope.GetProperty("compilation").GetProperty("physical");
-        var selected = inventory.Selected;
+        JsonElement physical = envelope.GetProperty("compilation").GetProperty("physical");
+        StudioRamStructuralReport.Variant selected = inventory.Selected;
         Require(selected.Selection == expected.Selection && selected.BirSha256 == expected.BirSha256 &&
             selected.BirCheckpointSha256 == expected.BirCheckpointSha256 &&
             selected.ArchitectureCheckpointSha256 == expected.ArchitectureCheckpointSha256 &&
             selected.HwirCheckpointSha256 == expected.HwirCheckpointSha256 && selected.HwirSha256 == expected.HwirSha256);
         string constraints = inventory.ParentIntentSha256;
         string? rtl = physical.GetProperty("rtlSha256").GetString();
-        var projected = new StudioRamVariantRowV1(selected.Selection, selected.ArchitectureCheckpointSha256,
+        StudioRamVariantRowV1 projected = new StudioRamVariantRowV1(selected.Selection, selected.ArchitectureCheckpointSha256,
             selected.HwirCheckpointSha256, constraints, inventory.Metrics, null)
             { HwirSha256 = selected.HwirSha256, ScheduleSha256 = scheduleSha256, RtlSha256 = rtl };
-        var result = new StudioRamVariantComparisonV1(StudioRamVariantComparisonReaderV1.Schema, "CandidateOnly",
+        StudioRamVariantComparisonV1 result = new StudioRamVariantComparisonV1(StudioRamVariantComparisonReaderV1.Schema, "CandidateOnly",
             report.GetProperty("requestSha256").GetString()!, report.GetProperty("snapshotSha256").GetString()!,
             selected.BirSha256, [projected], "EvidenceUnavailable");
         return StudioRamVariantComparisonReaderV1.Read(result, result.RequestSha256, result.SnapshotSha256,
@@ -133,15 +133,15 @@ public sealed class StudioRankedPublication
     {
         static string List(JsonElement items)
         {
-            var names = items.EnumerateArray().Take(12).Select(x => x.GetString());
+            IEnumerable<string?> names = items.EnumerateArray().Take(12).Select(x => x.GetString());
             return string.Join(", ", names) + (items.GetArrayLength() > 12 ? $" … ({items.GetArrayLength()} total)" : "");
         }
         string Limit(string name) => report.GetProperty(name) is { ValueKind: JsonValueKind.Null } ? "unbounded" :
             report.GetProperty(name).GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var budget = report.GetProperty("operatorBudget");
+        JsonElement budget = report.GetProperty("operatorBudget");
         string operators = budget.ValueKind == JsonValueKind.Null ? "unbounded" :
             $"add {budget.GetProperty("add")} · mul {budget.GetProperty("mul")}";
-        var summary = new StringBuilder()
+        StringBuilder summary = new StringBuilder()
             .AppendLine($"Core selected {report.GetProperty("selected").GetProperty("selection")} · {report.GetProperty("reason")}")
             .AppendLine($"Priorities {List(report.GetProperty("priorities"))} · operator budget {operators}")
             .AppendLine($"Maximum enabled edges {Limit("maximumEnabledEdges")} · declared II ceiling (enabled edges) {Limit("maximumInitiationInterval")}")
@@ -149,7 +149,7 @@ public sealed class StudioRankedPublication
         summary.AppendLine($"Search {envelope.GetProperty("searchInvocation")} · replay {envelope.GetProperty("replayInvocation")}")
             .AppendLine($"Winner HWIR {report.GetProperty("hwirSha256")} · RTL {report.GetProperty("rtlSha256")}")
             .Append(inventory.Summary);
-        foreach (var group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
+        foreach (IGrouping<string?, JsonElement> group in report.GetProperty("rejected").EnumerateArray().GroupBy(r => r.GetProperty("reasonCode").GetString()))
         {
             string reason = group.Key switch
             {
@@ -158,7 +158,7 @@ public sealed class StudioRankedPublication
                 "declaredTimingExceeded" => "Timing refusal · declared bound exceeded",
                 _ => $"Refused · {group.Key}"
             };
-            foreach (var row in group)
+            foreach (JsonElement row in group)
             {
                 string detail = row.GetProperty("reason").GetString()!;
                 if (detail.Length > 512) detail = detail[..512] + "…";
@@ -177,16 +177,16 @@ public sealed class StudioRankedPublication
             lineage.GetProperty("targetMeasurements").ValueEquals("NotRun") &&
             lineage.GetProperty("policy").ValueEquals("NotEstablished"));
         Same(envelope, lineage, "reportSha256", "searchInvocation", "replayInvocation");
-        var result = envelope.GetProperty("compilation");
+        JsonElement result = envelope.GetProperty("compilation");
         Same(result, lineage, "requestSha256", "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256");
-        var physical = result.GetProperty("physical");
+        JsonElement physical = result.GetProperty("physical");
         Same(physical, lineage, "rtlSha256");
         Same(physical, lineage.GetProperty("selected"), "selection", "birSha256", "birCheckpointSha256",
             "architectureCheckpointSha256", "hwirCheckpointSha256", "hwirSha256");
         Same(report, lineage, "selected", "priorities", "objectives", "requestSha256",
             "snapshotSha256", "producerImageSha256", "producerSourceSnapshotSha256",
             "verification", "targetMeasurements", "policy");
-        var constraints = lineage.GetProperty("constraints");
+        JsonElement constraints = lineage.GetProperty("constraints");
         StudioArchitectureCapabilities.Fields(constraints, "requestedSelections operatorBudget maximumEnabledEdges maximumInitiationInterval");
         Same(report, constraints, "requestedSelections", "operatorBudget", "maximumEnabledEdges", "maximumInitiationInterval");
     }

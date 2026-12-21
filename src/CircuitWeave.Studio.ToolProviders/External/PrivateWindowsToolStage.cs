@@ -2,6 +2,7 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -39,7 +40,7 @@ internal static class PrivateWindowsToolStage
     internal static DirectoryInfo CreateOwned(string prefix, bool compactPath = false)
     {
         DirectoryInfo stage = Create(prefix, compactPath);
-        var lease = PinnedRuntimeLease.HoldStageRoot(stage.FullName);
+        SafeFileHandle lease = PinnedRuntimeLease.HoldStageRoot(stage.FullName);
         if (OwnedRoots.TryAdd(stage.FullName, lease)) return stage;
         lease.Dispose();
         throw new IOException("Duplicate private tool stage ownership.");
@@ -48,7 +49,7 @@ internal static class PrivateWindowsToolStage
     // Never walk or delete a stage while a guest process could still be writing to it.
     internal static void AbandonOwned(string path)
     {
-        if (OwnedRoots.TryRemove(path, out var handle)) handle.Dispose();
+        if (OwnedRoots.TryRemove(path, out SafeFileHandle? handle)) handle.Dispose();
     }
 
     internal static async Task ReleaseStageAsync(string? stageRoot, bool processCleanupConfirmed,
@@ -80,7 +81,7 @@ internal static class PrivateWindowsToolStage
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("RAM package staging requires Windows ACLs.");
         SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
-        using var identity = WindowsIdentity.GetCurrent();
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         VerifyNoUntrustedWriters(new DirectoryInfo(path),
             identity.User ?? throw new UnauthorizedAccessException("Missing user identity."),
             new(WellKnownSidType.LocalSystemSid, null), new(WellKnownSidType.BuiltinAdministratorsSid, null));
@@ -90,7 +91,7 @@ internal static class PrivateWindowsToolStage
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Private tool staging requires Windows ACLs.");
-        if (!OwnedRoots.TryRemove(path, out var lease))
+        if (!OwnedRoots.TryRemove(path, out SafeFileHandle? lease))
             throw new UnauthorizedAccessException("No live private tool stage lease.");
         RemoveLeasedDirectory(path, lease);
     }
@@ -106,16 +107,16 @@ internal static class PrivateWindowsToolStage
             // Refuse the whole tree before deleting anything. Default enumeration includes hidden files.
             Stack<DirectoryInfo> pending = new();
             pending.Push(root);
-            while (pending.TryPop(out var parent))
+            while (pending.TryPop(out DirectoryInfo? parent))
             {
-                foreach (var entry in parent.EnumerateFileSystemInfos())
+                foreach (FileSystemInfo entry in parent.EnumerateFileSystemInfos())
                 {
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                         throw new UnauthorizedAccessException("Reparse point in private tool stage.");
                     if (entry is DirectoryInfo child) pending.Push(child);
                 }
             }
-            foreach (var entry in root.EnumerateFileSystemInfos())
+            foreach (FileSystemInfo entry in root.EnumerateFileSystemInfos())
             {
                 if (entry is DirectoryInfo directory) directory.Delete(recursive: true);
                 else entry.Delete();
