@@ -93,6 +93,23 @@ internal static class HierarchyIdentitySmoke
         Refuse(graph with { Hierarchy = hierarchy with { TopInstancePathId = leftPath } }, "child occurrence cannot replace root occurrence");
         RefusePort(ports[0] with { ParentSignalId = "port:top:b" }, "same-type port from another occurrence connection is refused");
         RefusePort(ports[0] with { PortId = "y" }, "undeclared child port is refused");
+        foreach (string mutation in new[] { "output-parent", "wrong-width", "wrong-signedness", "internal-net" })
+        {
+            JsonNode changed = JsonNode.Parse(hwir.RootElement.GetRawText())!;
+            JsonNode parent = changed["modules"]![0]!["ports"]![0]!;
+            switch (mutation)
+            {
+                case "output-parent": parent["direction"] = "Output"; break;
+                case "wrong-width": changed["modules"]![1]!["ports"]![0]!["type"]!["width"] = 16; break;
+                case "wrong-signedness": changed["modules"]![1]!["ports"]![0]!["type"]!["signedness"] = "Signed"; break;
+                case "internal-net": changed["modules"]![0]!["ports"]!.AsArray().RemoveAt(0); break;
+            }
+            using var invalid = JsonDocument.Parse(changed.ToJsonString());
+            bool refused = false;
+            try { _ = StudioHierarchyValidator.Validate(graph, invalid.RootElement, CancellationToken.None); }
+            catch (InvalidDataException) { refused = true; }
+            check(refused, mutation + " hierarchy binding refused");
+        }
 
         void RefusePort(StudioHierarchyPortBinding changed, string message) => Refuse(graph with
         {

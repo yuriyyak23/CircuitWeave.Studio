@@ -20,6 +20,13 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
         Action<string>? afterPathCheckForTest = null,
         Func<string, long?>? expectedLength = null)
     {
+        // The largest supported closure is the generator route (8 GiB).
+        const int maximumFiles = 32_768;
+        const long maximumFileBytes = 512L * 1024 * 1024;
+        const long maximumTotalBytes = 8L * 1024 * 1024 * 1024;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (pins.Count is < 1 or > maximumFiles)
+            throw new InvalidDataException("Staged runtime file inventory exceeds its limit.");
         List<FileStream> streams = new(pins.Count);
         List<SafeFileHandle> directories = new();
         var lease = new PinnedRuntimeLease(streams, directories);
@@ -41,10 +48,19 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
 
             HashSet<string> openedDirectories = new(StringComparer.OrdinalIgnoreCase)
             { canonicalRuntimeRoot };
+            long totalBytes = 0;
+            HashSet<string> observedPaths = new(StringComparer.OrdinalIgnoreCase);
             foreach ((string relative, string expectedDigest) in pins.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string path = Path.Combine(runtimeRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (string.IsNullOrEmpty(relative) || relative.Contains('\\') || relative.Contains(':') ||
+                    relative.Split('/').Any(part => part is "" or "." or "..") ||
+                    !observedPaths.Add(relative))
+                    throw new InvalidDataException("Invalid or colliding staged runtime path.");
+                string path = SafeToolPaths.RequireCanonicalAbsolute(
+                    Path.Combine(canonicalRuntimeRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
+                if (!SafeToolPaths.IsWithin(canonicalRuntimeRoot, path))
+                    throw new InvalidDataException("Staged runtime path escapes its approved root.");
                 string parent = Path.GetDirectoryName(path) ?? throw new IOException("Runtime file has no parent.");
                 Stack<string> missingParents = new();
                 for (string directory = parent; !openedDirectories.Contains(directory);
@@ -59,11 +75,14 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
                 afterPathCheckForTest?.Invoke(path);
                 FileStream stream = OpenPinnedInput(path);
                 streams.Add(stream);
-                if (expectedLength?.Invoke(relative) is long bytes && stream.Length != bytes)
-                    throw new InvalidDataException("STALE: staged file size differs from the approved inventory.");
+                long length = stream.Length;
+                if (length < 0 || length > maximumFileBytes || length > maximumTotalBytes - totalBytes ||
+                    expectedLength?.Invoke(relative) is long bytes && length != bytes)
+                    throw new InvalidDataException("STALE: staged file size differs from the approved inventory or byte limit.");
+                totalBytes += length;
                 string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)
                     .ConfigureAwait(false));
-                if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(digest),
+                if (stream.Length != length || !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(digest),
                         Convert.FromHexString(expectedDigest)))
                     throw new InvalidDataException("STALE: staged runtime changed before its read-only execution lease.");
             }
