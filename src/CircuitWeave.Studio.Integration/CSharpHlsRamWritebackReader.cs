@@ -277,6 +277,11 @@ public static partial class CSharpHlsRamWritebackReader
             if (document.RootElement.ValueKind != JsonValueKind.Object || JsonObject.Create(document.RootElement) is not { } node ||
                 node["selection"] is not JsonValue selected || !selected.TryGetValue<string>(out string? selectedPolicy))
                 throw Invalid();
+            // Full BIR permits at most 1024 instructions, with at least two
+            // distinct uses per combinational unit (including boundary uses).
+            if (fullBir && (allocation.ControlPhases is not { Count: >= 2 and <= 32 } ||
+                allocation.Units is not { Count: <= 512 } || allocation.Banks is not { Count: >= 1 and <= 4 }))
+                throw Invalid();
             if (allocation.BirSha256 != pins.BirSha256 || (dedicatedFullBir
                 ? selectedPolicy != "dedicated" || allocation.Opcode is not null || allocation.Units.Count != 0
                 : string.IsNullOrEmpty(selectedPolicy) || selectedPolicy != allocation.Opcode ||
@@ -455,6 +460,9 @@ public static partial class CSharpHlsRamWritebackReader
         StudioRamWritebackCertificate certificate, StudioRamAllocation allocation, StudioRamWritebackPins pins, CancellationToken token, bool headerFusion = false)
     {
         if (pins.BirOperations is not { Count: > 0 and <= 1024 } operations) return false;
+        int phaseNumber = 0;
+        foreach (StudioRamControlPhase? phase in allocation.ControlPhases)
+            if (phase is null || phase.Phase != ++phaseNumber || string.IsNullOrEmpty(phase.Block)) return false;
         Dictionary<int, StudioRamControlPhase> phases = new Dictionary<int, StudioRamControlPhase>();
         Dictionary<string, StudioRamControlPhase> blocks = new Dictionary<string, StudioRamControlPhase>(StringComparer.Ordinal);
         foreach (StudioRamControlPhase? phase in allocation.ControlPhases)
@@ -480,10 +488,13 @@ public static partial class CSharpHlsRamWritebackReader
         // also name an operation in the retained loop inventory.
         HashSet<string> results = new(StringComparer.Ordinal);
         HashSet<string> originals = new(StringComparer.Ordinal);
+        bool combined = allocation.Opcode == "add,mul" || StudioRamChannelCapacity.Parse(allocation.Opcode) is not null;
         foreach (StudioRamSharedUnit unit in allocation.Units)
         {
             token.ThrowIfCancellationRequested();
-            if (unit.Uses.Count < 2 || unit.Uses.Count > phases.Count) return false;
+            if (unit.Width is < 1 or > 64 || unit.Uses.Count < 2 || unit.Uses.Count > phases.Count ||
+                (combined ? unit.Opcode is not ("add" or "mul") :
+                    unit.Opcode is not null && unit.Opcode != allocation.Opcode)) return false;
             int previous = 0;
             foreach (StudioRamUnitUse? use in unit.Uses)
             {
