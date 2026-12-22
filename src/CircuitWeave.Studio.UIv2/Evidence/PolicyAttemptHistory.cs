@@ -5,17 +5,22 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Settings;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Evidence;
 
 internal sealed record PolicyHistoryEvidence(string ArtifactId, string Sha256);
+internal sealed record PolicyHistoryHostPins(string RequestSha256, string ResponseSha256);
+internal sealed record PolicyHistoryBackendFailure(string RequestSha256, string SnapshotSha256, string? PartialHwirSha256);
 internal sealed record PolicyHistoryProvenance(string RootId, string RequestSha256, string SnapshotSha256,
     string ProducerImageSha256, string ProducerSourceSnapshotSha256, string ProducerReceiptSha256);
 
 internal sealed record PolicyHistoryEntry(int Version, string WorkspaceKey, Guid AttemptId,
     long ProjectRevision, DateTimeOffset ObservedUtc, string Mode, string Profile, string AppliedPolicy,
     string Compilation, string Qualification, string Refusal, string? ImplementationSha256,
-    PolicyHistoryEvidence[] Evidence, string? ManifestSha256 = null, PolicyHistoryProvenance? Provenance = null);
+    PolicyHistoryEvidence[] Evidence, string? ManifestSha256 = null, PolicyHistoryProvenance? Provenance = null,
+    string? TransitionProvenanceSha256 = null, PolicyHistoryHostPins? HostPins = null,
+    PolicyHistoryBackendFailure? BackendFailure = null);
 
 internal sealed record PolicyHistoryPage(IReadOnlyList<PolicyHistoryEntry> Entries, string? OlderThan, int UnavailableCount);
 
@@ -61,9 +66,47 @@ internal static class PolicyAttemptHistory
             hasProvenance ? provenance : null));
     }
 
+    internal static void RecordBackendFailure(StudioWorkspaceSession session, StudioCSharpHlsBackendFailure failure,
+        long projectRevision)
+    {
+        if (failure.Invocation == Guid.Empty || failure.SnapshotBinding != StudioCSharpHlsFailureSnapshotBinding.MatchedExpected ||
+            failure.Publication != "NotRun" || failure.Verification != "NotRun" ||
+            !ValidDigest(failure.RequestSha256) || !ValidDigest(failure.SnapshotSha256) ||
+            failure.HwirSha256 is { } hwir && !ValidDigest(hwir))
+            return;
+        Append(new PolicyHistoryEntry(8, WorkspaceKey(session), failure.Invocation, projectRevision, DateTimeOffset.UtcNow,
+            "LegacyStrict", "Unknown", "Unknown", "BackendFailed", "NotRun", "", null, [],
+            BackendFailure: new(failure.RequestSha256, failure.SnapshotSha256, failure.HwirSha256)));
+    }
+
     private static bool ContainsPin(StudioWorkspaceSession session, string artifactId, string sha256) =>
         session.Artifacts.Any(item => item.Artifact.Id == artifactId &&
             string.Equals(item.ActualSha256, sha256, StringComparison.OrdinalIgnoreCase));
+
+    internal static void RecordScheduledPublication(StudioWorkspaceSession session,
+        CSharpHlsAuthenticatedCommitEvidence commit, long projectRevision)
+    {
+        if (commit is not { ProcessExitCode: 0, OutputTruncated: false, PublicationClaimAttemptId: { } attempt } ||
+            attempt == Guid.Empty || session.ScheduledCandidate is not
+                { PublicationStatus: StudioCSharpHlsTransitionPublicationStatus.CandidateOnly,
+                  EvidenceStatus: StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched } result ||
+            !string.Equals(session.ProjectManifestSha256, commit.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(result.RequestSha256, commit.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(result.StdoutBytesSha256, commit.ResponseSha256, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        PolicyHistoryEvidence[] pins = result.RtlSha256 is { } rtl
+            ? [new("transition-design", result.HwirSha256), new("transition-rtl", rtl)]
+            : [new("transition-design", result.HwirSha256)];
+        if (!pins.All(pin => ValidDigest(pin.Sha256) && ContainsPin(session, pin.ArtifactId, pin.Sha256)))
+            return;
+        if (!ValidDigest(result.ProvenanceSha256) || !ContainsPin(session, "transition-provenance", result.ProvenanceSha256))
+            return;
+        Append(new PolicyHistoryEntry(6, WorkspaceKey(session), attempt, projectRevision, DateTimeOffset.UtcNow,
+            "LegacyStrict", "Unknown", "Unknown", "CandidateOnly", "Unknown", "", pins[^1].Sha256,
+            pins, commit.ManifestSha256, TransitionProvenanceSha256: result.ProvenanceSha256,
+            HostPins: new(commit.RequestSha256.ToLowerInvariant(), commit.ResponseSha256.ToLowerInvariant())));
+    }
 
     private static void Append(PolicyHistoryEntry entry)
     {
@@ -85,6 +128,40 @@ internal static class PolicyAttemptHistory
         finally { appendGate.ReleaseMutex(); }
     }
 
+    internal static void RecordPackedPublication(StudioWorkspaceSession session, CSharpHlsPackedRunPins run,
+        CSharpHlsAuthenticatedCommitEvidence commit, long projectRevision)
+    {
+        if (commit is not { ProcessExitCode: 0, OutputTruncated: false, PublicationClaimAttemptId: { } attempt } ||
+            attempt == Guid.Empty || run.HostExitCode != 0 ||
+            !string.Equals(session.ProjectManifestSha256, commit.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(run.ManifestSha256, commit.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(run.RequestSha256, commit.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(run.HostResponseSha256, commit.ResponseSha256, StringComparison.OrdinalIgnoreCase) ||
+            PackedEvidence(session) is not { } pins)
+            return;
+
+        string? provenance = session.Artifacts.SingleOrDefault(item =>
+            item.Artifact.Id == "transition-provenance" &&
+            item.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.CandidateRunProvenance)?.ActualSha256;
+        if (!ValidDigest(provenance)) return;
+        Append(new PolicyHistoryEntry(7, WorkspaceKey(session), attempt, projectRevision, DateTimeOffset.UtcNow,
+            "LegacyStrict", "Unknown", "Unknown", "CandidateOnly", "Unknown", "", pins[1].Sha256,
+            pins, commit.ManifestSha256, TransitionProvenanceSha256: provenance,
+            HostPins: new(commit.RequestSha256.ToLowerInvariant(), commit.ResponseSha256.ToLowerInvariant())));
+    }
+
+    internal static PolicyHistoryEvidence[]? PackedEvidence(StudioWorkspaceSession session)
+    {
+        if (!session.Artifacts.Any(item => item.Artifact.Id == "packed-transition") ||
+            CompiledDesignCatalog.Project(session)?.Designs is not [var design] ||
+            design.Hwir is not { ArtifactId: { } hwirId, RawSha256: { } hwirSha } ||
+            design.Rtl is not { ArtifactId: { } rtlId, RawSha256: { } rtlSha } ||
+            hwirId == rtlId || !ValidDigest(hwirSha) || !ValidDigest(rtlSha) ||
+            !ContainsPin(session, hwirId, hwirSha) || !ContainsPin(session, rtlId, rtlSha))
+            return null;
+        return [new(hwirId, hwirSha), new(rtlId, rtlSha)];
+    }
+
     private static void PublishEntry(string directory, PolicyHistoryEntry entry)
     {
         foreach (string previous in Directory.EnumerateFiles(directory, "*-" + entry.AttemptId.ToString("N") + ".json"))
@@ -95,6 +172,10 @@ internal static class PolicyAttemptHistory
                 string.Equals(existing.ManifestSha256, entry.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(existing.ImplementationSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
                 existing.Evidence.SequenceEqual(entry.Evidence) &&
+                existing.BackendFailure == entry.BackendFailure &&
+                (existing.HostPins is null || existing.HostPins == entry.HostPins) &&
+                (existing.TransitionProvenanceSha256 is null ||
+                    string.Equals(existing.TransitionProvenanceSha256, entry.TransitionProvenanceSha256, StringComparison.OrdinalIgnoreCase)) &&
                 (existing.Version < entry.Version || existing.Provenance == entry.Provenance))
                 return;
             throw new InvalidDataException("This policy attempt already has a different history entry.");
@@ -124,7 +205,7 @@ internal static class PolicyAttemptHistory
     }
 
     internal static PolicyHistoryPage Read(StudioWorkspaceSession session, string? before,
-        CancellationToken token)
+        string? identity, CancellationToken token)
     {
         string key = WorkspaceKey(session);
         string directory = DirectoryFor(key);
@@ -132,23 +213,51 @@ internal static class PolicyAttemptHistory
         if (!Directory.Exists(directory)) return new([], null, 0);
 
         var latest = new SortedSet<string>(StringComparer.Ordinal);
+        Guid? attempt = Guid.TryParseExact(identity, "N", out Guid parsed) ? parsed : null;
+        string? attemptSuffix = attempt is { } id ? "-" + id.ToString("N") + ".json" : null;
+        int unavailable = 0;
         foreach (string file in Directory.EnumerateFiles(directory, "*.json"))
         {
             token.ThrowIfCancellationRequested();
             string name = Path.GetFileName(file);
             if (name.Length != 57 || before is not null && string.CompareOrdinal(name, before) >= 0)
                 continue;
+            if (attemptSuffix is not null && !name.EndsWith(attemptSuffix, StringComparison.Ordinal))
+                continue;
+            if (identity is not null && attempt is null)
+            {
+                try
+                {
+                    if (!string.Equals(ReadEntry(file, key).ImplementationSha256, identity, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+                {
+                    unavailable++;
+                    continue;
+                }
+            }
             latest.Add(file);
             if (latest.Count > MaximumVisibleEntries + 1) latest.Remove(latest.Min!);
         }
         var entries = new List<PolicyHistoryEntry>(Math.Min(latest.Count, MaximumVisibleEntries));
-        int unavailable = 0;
         string? last = null;
         foreach (string path in latest.Reverse().Take(MaximumVisibleEntries))
         {
             token.ThrowIfCancellationRequested();
             last = Path.GetFileName(path);
-            try { entries.Add(ReadEntry(path, key)); }
+            try
+            {
+                PolicyHistoryEntry entry = ReadEntry(path, key);
+                if (attempt is { } expectedAttempt && entry.AttemptId != expectedAttempt ||
+                    attempt is null && identity is not null &&
+                    !string.Equals(entry.ImplementationSha256, identity, StringComparison.OrdinalIgnoreCase))
+                {
+                    unavailable++;
+                    continue;
+                }
+                entries.Add(entry);
+            }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
             {
                 unavailable++;
@@ -170,7 +279,17 @@ internal static class PolicyAttemptHistory
         var entry = JsonSerializer.Deserialize<PolicyHistoryEntry>(bytes);
         if (entry is null || entry.WorkspaceKey != key ||
             entry.AttemptId == Guid.Empty || entry.ProjectRevision < 0 ||
-            !(entry.Version == Version ? IsRefusal(entry) : IsScalarPublication(entry)) ||
+            !(entry.Version is 6 or 7 ? ValidDigest(entry.TransitionProvenanceSha256) :
+                entry.TransitionProvenanceSha256 is null && entry.HostPins is null) ||
+            entry.HostPins is { } host && (!ValidDigest(host.RequestSha256) || !ValidDigest(host.ResponseSha256)) ||
+            (entry.Version != 8 && entry.BackendFailure is not null) ||
+            !(entry.Version switch
+            {
+                Version => IsRefusal(entry),
+                4 or 6 => IsScheduledPublication(entry),
+                8 => IsBackendFailure(entry),
+                _ => IsScalarPublication(entry)
+            }) ||
             !Path.GetFileName(path).Equals(FileName(entry), StringComparison.Ordinal))
             throw new InvalidDataException("Policy attempt history entry differs from its stored identity.");
         return entry;
@@ -189,7 +308,7 @@ internal static class PolicyAttemptHistory
         entry.ImplementationSha256 is null && entry.Evidence is { Length: 0 };
 
     private static bool IsScalarPublication(PolicyHistoryEntry entry) =>
-        (entry.Version == 2 && entry.Provenance is null ||
+        (entry.Version is 2 or 5 or 7 && entry.Provenance is null ||
             entry.Version == 3 && entry.Provenance is { } provenance && ValidProvenance(provenance)) &&
         entry.Mode == "LegacyStrict" && entry.Profile == "Unknown" &&
         entry.AppliedPolicy == "Unknown" && entry.Compilation == "CandidateOnly" && entry.Qualification == "Unknown" &&
@@ -198,7 +317,24 @@ internal static class PolicyAttemptHistory
         evidence.All(pin => pin is { ArtifactId.Length: > 0 and <= 256 } && ValidDigest(pin.Sha256)) &&
         evidence[0].ArtifactId != evidence[1].ArtifactId && evidence[1].Sha256 == entry.ImplementationSha256;
 
+    private static bool IsScheduledPublication(PolicyHistoryEntry entry) =>
+        entry.Provenance is null && entry.Mode == "LegacyStrict" && entry.Profile == "Unknown" &&
+        entry.AppliedPolicy == "Unknown" && entry.Compilation == "CandidateOnly" && entry.Qualification == "Unknown" &&
+        entry.Refusal == "" && ValidDigest(entry.ManifestSha256) &&
+        entry.Evidence is { Length: 1 or 2 } evidence &&
+        evidence[0] is { ArtifactId: "transition-design" } &&
+        (evidence.Length == 1 || evidence[1] is { ArtifactId: "transition-rtl" }) &&
+        evidence.All(pin => ValidDigest(pin.Sha256)) && evidence[^1].Sha256 == entry.ImplementationSha256;
+
     private static bool ValidDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+
+    private static bool IsBackendFailure(PolicyHistoryEntry entry) =>
+        entry.Mode == "LegacyStrict" && entry.Profile == "Unknown" && entry.AppliedPolicy == "Unknown" &&
+        entry.Compilation == "BackendFailed" && entry.Qualification == "NotRun" && entry.Refusal == "" &&
+        entry.ManifestSha256 is null && entry.Provenance is null && entry.ImplementationSha256 is null &&
+        entry.Evidence is { Length: 0 } && entry.BackendFailure is { } failure &&
+        ValidDigest(failure.RequestSha256) && ValidDigest(failure.SnapshotSha256) &&
+        (failure.PartialHwirSha256 is null || ValidDigest(failure.PartialHwirSha256));
 
     private static bool ValidProvenance(PolicyHistoryProvenance provenance) =>
         provenance.RootId is { Length: > 0 and <= 256 } && !provenance.RootId.Any(char.IsControl) &&

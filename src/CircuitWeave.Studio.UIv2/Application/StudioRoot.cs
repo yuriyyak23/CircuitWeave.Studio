@@ -1917,6 +1917,16 @@ internal sealed class StudioRoot : Component
                     setMessage("HardwareBridge revision changed · previous workspace retained · reopen required.");
                 }
             }
+            void RecordPublicationHistory(Action write)
+            {
+                try { write(); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or NotSupportedException)
+                {
+                    if (!_closing && _gates.Load.IsCurrent(producerTicket))
+                        setMessage("Publication accepted · persistent attempt history unavailable.");
+                }
+            }
             try
             {
                 await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
@@ -1929,15 +1939,8 @@ internal sealed class StudioRoot : Component
                         bool accepted = await DeliverAsync(new(scalar.Session.ProjectPath, OpenSources: true,
                             PreparedScalar: scalar), token, retain);
                         if (accepted && dialogIdentity.Session is { } historyWorkspace)
-                        {
-                            try { PolicyAttemptHistory.RecordScalarPublication(historyWorkspace, scalar, originalRevision); }
-                            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
-                                System.Security.SecurityException or ArgumentException or NotSupportedException)
-                            {
-                                if (!_closing && _gates.Load.IsCurrent(producerTicket))
-                                    setMessage("Publication accepted · persistent attempt history unavailable.");
-                            }
-                        }
+                            RecordPublicationHistory(() => PolicyAttemptHistory.RecordScalarPublication(
+                                historyWorkspace, scalar, originalRevision));
                         return accepted;
                     },
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
@@ -1949,8 +1952,24 @@ internal sealed class StudioRoot : Component
                     () => _gates.Load.IsCurrent(producerTicket) &&
                         dialogIdentity.Matches(_acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Revision),
                     RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
-                    (path, scheduled, retain, token) => DeliverAsync(new(path, OpenSources: true, Scheduled: scheduled), token, retain),
-                    (path, packed, retain, token) => DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain),
+                    async (path, scheduled, commit, retain, token) =>
+                    {
+                        long originalRevision = dialogIdentity.Revision;
+                        bool accepted = await DeliverAsync(new(path, OpenSources: true, Scheduled: scheduled), token, retain);
+                        if (accepted && commit is not null && dialogIdentity.Session is { } historyWorkspace)
+                            RecordPublicationHistory(() => PolicyAttemptHistory.RecordScheduledPublication(
+                                historyWorkspace, commit, originalRevision));
+                        return accepted;
+                    },
+                    async (path, packed, commit, retain, token) =>
+                    {
+                        long originalRevision = dialogIdentity.Revision;
+                        bool accepted = await DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain);
+                        if (accepted && commit is not null && dialogIdentity.Session is { } historyWorkspace)
+                            RecordPublicationHistory(() => PolicyAttemptHistory.RecordPackedPublication(
+                                historyWorkspace, packed, commit, originalRevision));
+                        return accepted;
+                    },
                     observeRejectedDelivery: ObserveRejectedDelivery,
                     requestedProfile: preferences.QualificationTrust.DefaultProfile,
                     observePolicyRefusal: refusal =>
@@ -1970,6 +1989,18 @@ internal sealed class StudioRoot : Component
                                 }
                             }
                             setPolicyRefusal((dialogIdentity.Session, refusal));
+                        }
+                    },
+                    observeBackendFailure: failure =>
+                    {
+                        if (!_closing && !lifetime.IsCancellationRequested && _gates.Load.IsCurrent(producerTicket) &&
+                            dialogIdentity.Matches(_acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Revision) &&
+                            dialogIdentity.Session is { } historyWorkspace)
+                        {
+                            try { PolicyAttemptHistory.RecordBackendFailure(historyWorkspace, failure, dialogIdentity.Revision); }
+                            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                                System.Security.SecurityException or ArgumentException or NotSupportedException)
+                            { setMessage("Backend failed · persistent attempt history unavailable."); }
                         }
                     });
             }

@@ -800,11 +800,12 @@ internal static class HardwareSourceExportDialog
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         OperationTicket producerTicket, long projectRevision, Func<bool> ownsPolicySelection,
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
-        Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled = null,
-        Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked = null,
+        Func<string, CSharpHlsScheduledPublication, CSharpHlsAuthenticatedCommitEvidence?, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled = null,
+        Func<string, CSharpHlsPackedRunPins, CSharpHlsAuthenticatedCommitEvidence?, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked = null,
         Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery = null,
         UiEvidenceProfile requestedProfile = UiEvidenceProfile.Standard,
-        Action<CSharpHlsBuildCoordinator.PolicyAttempt>? observePolicyRefusal = null)
+        Action<CSharpHlsBuildCoordinator.PolicyAttempt>? observePolicyRefusal = null,
+        Action<StudioCSharpHlsBackendFailure>? observeBackendFailure = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -821,7 +822,7 @@ internal static class HardwareSourceExportDialog
                 observePolicyRefusal?.Invoke(attempt);
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
                 openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, language,
-                openScheduled, openPacked, observeRejectedDelivery, attempt);
+                openScheduled, openPacked, observeRejectedDelivery, attempt, observeBackendFailure);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -926,10 +927,10 @@ internal static class HardwareSourceExportDialog
         Func<PreparedScalarPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
         UiLanguage language,
-        Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled,
-        Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked,
+        Func<string, CSharpHlsScheduledPublication, CSharpHlsAuthenticatedCommitEvidence?, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled,
+        Func<string, CSharpHlsPackedRunPins, CSharpHlsAuthenticatedCommitEvidence?, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked,
         Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery,
-        CSharpHlsBuildCoordinator.PolicyAttempt attempt)
+        CSharpHlsBuildCoordinator.PolicyAttempt attempt, Action<StudioCSharpHlsBackendFailure>? observeBackendFailure)
     {
         StudioCSharpHlsValidationMode? requestedMode = attempt.Mode;
         QualificationRunProfile? requestedProfile = attempt.Profile;
@@ -1336,6 +1337,8 @@ internal static class HardwareSourceExportDialog
         }
         void ShowError(Exception ex)
         {
+            if (ex is CSharpHlsBackendException failedRun && !Retired())
+                observeBackendFailure?.Invoke(failedRun.Failure);
             results.Items.Clear();
             if (ex is StudioRunPolicyRouteRefusedException preflight)
             {
@@ -1892,6 +1895,17 @@ internal static class HardwareSourceExportDialog
             }
         }
 
+        static CSharpHlsAuthenticatedCommitEvidence? MatchingHistoryCommit(CSharpHlsProducerRun run)
+        {
+            CSharpHlsHostReceipt host = run.HostReceipt;
+            return run.AuthenticatedCommit is
+                { ProcessExitCode: 0, OutputTruncated: false, PublicationClaimAttemptId: not null } commit &&
+                string.Equals(commit.RequestSha256, host.RequestSha256, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(commit.ManifestSha256, host.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(commit.ResponseSha256, host.ResponseSha256, StringComparison.OrdinalIgnoreCase)
+                    ? commit : null;
+        }
+
         async Task OpenPackedAsync(CSharpHlsProducerRun run, CancellationToken actionToken, Func<CancellationToken, Task>? retain = null)
         {
             if (openPacked is null) throw new InvalidDataException("Missing packed workspace handoff.");
@@ -1909,7 +1923,7 @@ internal static class HardwareSourceExportDialog
                 CaptureSha256 = capture,
             };
             bool accepted = await OpenCandidateAsync(
-                ct => openPacked(run.PublicationPath, pins, retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
+                ct => openPacked(run.PublicationPath, pins, MatchingHistoryCommit(run), retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
             if (accepted) resultPath = run.PublicationPath;
             status.Text = accepted ? "Packed RTL candidate opened." : "Packed publication was refused.";
         }
@@ -1927,6 +1941,7 @@ internal static class HardwareSourceExportDialog
                 captureSha256, host.ProducerImageSha256, host.ProducerSourceSnapshotSha256,
                 scheduled.Bytes, scheduled.Sha256, scheduled.EmitRtl, host.RequireResultExitCode(response.Span),
                 response, host.ResponseSha256, host.ManifestSha256);
+            CSharpHlsAuthenticatedCommitEvidence? historyCommit = MatchingHistoryCommit(run);
             string directory = Directory.GetParent(Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
             await WriteReceiptAsync(Path.Combine(directory, "scheduled-host-receipt.json"),
                 JsonSerializer.SerializeToUtf8Bytes(new
@@ -1936,7 +1951,7 @@ internal static class HardwareSourceExportDialog
                     producerResponse = response, qualification = "CandidateOnly"
                 }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), actionToken);
             bool accepted = await OpenCandidateAsync(
-                ct => openScheduled(run.PublicationPath, binding, retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
+                ct => openScheduled(run.PublicationPath, binding, historyCommit, retain, ct), actionToken, run.KeepPublication, projectDelivery: retain is not null);
             if (!accepted)
             {
                 status.Text = "Scheduled publication was not accepted. The current workspace is unchanged.";

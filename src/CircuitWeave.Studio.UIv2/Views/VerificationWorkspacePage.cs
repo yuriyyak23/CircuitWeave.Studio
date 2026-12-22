@@ -52,12 +52,21 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
         var (historySnapshot, setHistory) =
-            UseState<(StudioWorkspaceSession Session, PolicyHistoryPage Page)?>(null);
+            UseState<(StudioWorkspaceSession Session, string? Before, string? Identity, PolicyHistoryPage Page)?>(null);
         var (historyCursor, setHistoryCursor) =
             UseState<(StudioWorkspaceSession Session, string Before)?>(null);
+        var (historySearchText, setHistorySearchText) = UseState("");
+        var (historySearch, setHistorySearch) = UseState<(StudioWorkspaceSession Session, string Identity)?>(null);
+        string? historyIdentity = historySearch is { } search && ReferenceEquals(search.Session, Props.Session)
+            ? search.Identity : null;
+        string searchText = (historySearchText ?? "").Trim();
+        string? searchIdentity = Guid.TryParseExact(searchText, "D", out Guid attemptId) ||
+            Guid.TryParseExact(searchText, "N", out attemptId) ? attemptId.ToString("N") :
+            searchText.Length == 64 && searchText.All(char.IsAsciiHexDigit) ? searchText : null;
         string? before = historyCursor is { } cursor && ReferenceEquals(cursor.Session, Props.Session)
             ? cursor.Before : null;
-        PolicyHistoryPage? history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session)
+        PolicyHistoryPage? history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session) &&
+            saved.Before == before && saved.Identity == historyIdentity
             ? saved.Page : null;
         (string? historyError, Action<string?>? setHistoryError) = UseState<string?>(null);
         (bool historyBusy, Action<bool>? setHistoryBusy) = UseState(false);
@@ -102,7 +111,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }
 
             setHistoryBusy(true);
-            _ = Task.Run(() => PolicyAttemptHistory.Read(capturedSession, before, stopToken), stopToken).ContinueWith(task =>
+            _ = Task.Run(() => PolicyAttemptHistory.Read(capturedSession, before, historyIdentity, stopToken), stopToken).ContinueWith(task =>
             {
                 Exception? failure = task.Exception?.GetBaseException();
                 bool current = active && !stopToken.IsCancellationRequested && _readMounted &&
@@ -111,7 +120,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 if (!current) return;
                 if (task.IsCompletedSuccessfully)
                 {
-                    setHistory((capturedSession, task.Result));
+                    setHistory((capturedSession, before, historyIdentity, task.Result));
                     setHistoryError(null);
                 }
                 else if (task.IsFaulted)
@@ -123,7 +132,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
 
             return () => { active = false; stop.Cancel(); stop.Dispose(); };
-        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before));
+        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before, historyIdentity));
 
         UseEffect(() =>
         {
@@ -351,8 +360,23 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 session?.CSharpHlsDesignIndex?.Roots.Any(root => root.RootId == provenance.RootId &&
                     string.Equals(root.RtlSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
                     (root.HwirArtifactId == pin.ArtifactId || root.RtlArtifactId == pin.ArtifactId)) == true;
+            bool matchesScheduled = entry.Version is not (4 or 6) ||
+                session?.ScheduledCandidate is { } scheduled &&
+                (entry.HostPins is not { } host ||
+                    string.Equals(scheduled.RequestSha256, host.RequestSha256, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(scheduled.StdoutBytesSha256, host.ResponseSha256, StringComparison.OrdinalIgnoreCase)) &&
+                string.Equals(scheduled.RtlSha256 ?? scheduled.HwirSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(pin.ArtifactId switch
+                    {
+                        "transition-rtl" => scheduled.RtlSha256,
+                        "transition-provenance" => scheduled.ProvenanceSha256,
+                        _ => scheduled.HwirSha256
+                    },
+                    pin.Sha256, StringComparison.OrdinalIgnoreCase);
             var artifact = !Props.Stale && session is not null &&
-                matchesRoot &&
+                matchesRoot && matchesScheduled &&
+                (entry.Version is not (5 or 7) || PolicyAttemptHistory.PackedEvidence(session) is { } packed &&
+                    packed.SequenceEqual(entry.Evidence)) &&
                 string.Equals(session.ProjectManifestSha256, entry.ManifestSha256, StringComparison.OrdinalIgnoreCase)
                 ? session.Artifacts.FirstOrDefault(item => item.Artifact.Id == pin.ArtifactId &&
                     string.Equals(item.ActualSha256, pin.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -365,12 +389,27 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         Element PolicyHistoryView() => Expander("Local policy attempt history",
             VStack(4,
+            TextBox(historySearchText ?? "", value => setHistorySearchText(value[..Math.Min(value.Length, 64)]),
+                placeholderText: "Attempt UUID or implementation SHA-256"),
+            HStack(6,
+                Button("Find attempts", () =>
+                {
+                    if (session is null || searchIdentity is null) return;
+                    setHistoryCursor(null);
+                    setHistorySearch((session, searchIdentity));
+                }).IsEnabled(session is not null && searchIdentity is not null),
+                historyIdentity is null ? Empty() : Button("Clear history filter", () =>
+                {
+                    setHistorySearchText("");
+                    setHistoryCursor(null);
+                    setHistorySearch(null);
+                })),
             HStack(6,
                 before is null ? Empty() : Button("Latest attempts", () => setHistoryCursor(null)),
                 !historyBusy && history?.OlderThan is { } older && session is not null
                     ? Button("Older attempts", () => setHistoryCursor((session, older))) : Empty()),
             !historyBusy && history is { UnavailableCount: > 0 } partial
-                ? TextBlock($"Unavailable history records on this page: {partial.UnavailableCount}.")
+                ? TextBlock($"Unavailable history records while reading: {partial.UnavailableCount}.")
                     .TextWrapping(TextWrapping.Wrap).Padding(6)
                 : Empty(),
             historyError is not null
@@ -382,9 +421,12 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             TextBlock(entry.ObservedUtc.ToString("u") + " · " + entry.AttemptId).Bold().FontSize(12),
                             Field("Requested mode / evidence profile", entry.Mode + " / " + entry.Profile),
                             Field("Applied / compilation / qualification", entry.AppliedPolicy + " / " + entry.Compilation + " / " + entry.Qualification),
+                            Field("Publication", entry.ManifestSha256 is null ? "NotRun" : "Admitted"),
                             entry.Refusal.Length == 0 ? Empty() : Field("Refusal", entry.Refusal),
                             Field("Original project revision", entry.ProjectRevision.ToString()),
-                            Field("Implementation SHA-256", entry.ImplementationSha256 ?? "None"),
+                            Field(entry.Version is 4 or 6 && entry.Evidence.Length == 1
+                                ? "HWIR implementation SHA-256" : "RTL implementation SHA-256",
+                                entry.ImplementationSha256 ?? "None"),
                             entry.Provenance is { } provenance ? Expander("Producer provenance", VStack(3,
                                 Field("Root", provenance.RootId),
                                 Field("Request SHA-256", provenance.RequestSha256),
@@ -395,7 +437,16 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             entry.Evidence.Length == 0
                                 ? Field("Evidence", "None recorded")
                                 : VStack(2, ForEach(entry.Evidence, item => HistoryEvidence(entry, item)))
-                                    .Padding(3))
+                                    .Padding(3),
+                            entry.TransitionProvenanceSha256 is { } transitionProvenance
+                                ? HistoryEvidence(entry, new("transition-provenance", transitionProvenance)) : Empty(),
+                            entry.HostPins is { } host ? Expander("Host response binding", VStack(3,
+                                Field("Request SHA-256", host.RequestSha256),
+                                Field("Response SHA-256", host.ResponseSha256))) : Empty(),
+                            entry.BackendFailure is { } failure ? Expander("Backend failure binding", VStack(3,
+                                Field("Request SHA-256", failure.RequestSha256),
+                                Field("Snapshot SHA-256", failure.SnapshotSha256),
+                                Field("Reported partial HWIR SHA-256", failure.PartialHwirSha256 ?? "Unavailable"))) : Empty())
                             .Padding(5))))
                         : TextBlock("No local policy attempts on this page.").Padding(6)));
 

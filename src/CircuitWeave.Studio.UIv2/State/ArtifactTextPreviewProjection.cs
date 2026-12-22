@@ -16,7 +16,7 @@ public static class ArtifactTextPreviewProjection
 
     public static bool Supports(StudioArtifactKind kind) => kind is
         StudioArtifactKind.HardwareIr or StudioArtifactKind.DotGraph or StudioArtifactKind.Mlir or
-        StudioArtifactKind.SourceMap or StudioArtifactKind.BridgeProvenance;
+        StudioArtifactKind.SourceMap or StudioArtifactKind.BridgeProvenance or StudioArtifactKind.CandidateRunProvenance;
 
     /// <summary>
     /// Projects bytes supplied by an approved bounded reader. This function does
