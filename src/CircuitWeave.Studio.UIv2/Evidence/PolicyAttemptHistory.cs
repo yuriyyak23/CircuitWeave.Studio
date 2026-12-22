@@ -239,9 +239,21 @@ internal static class PolicyAttemptHistory
         {
             token.ThrowIfCancellationRequested();
             string name = Path.GetFileName(file);
-            if (name.Length != 57 || before is not null && string.CompareOrdinal(name, before) >= 0)
+            if (name.Length != 57)
+            {
+                unavailable++;
                 continue;
+            }
             if (attemptSuffix is not null && !name.EndsWith(attemptSuffix, StringComparison.Ordinal))
+            {
+                try { ReadEntry(file, key); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+                {
+                    unavailable++;
+                }
+                continue;
+            }
+            if (before is not null && string.CompareOrdinal(name, before) >= 0)
                 continue;
             if (identity is not null && attempt is null)
             {
