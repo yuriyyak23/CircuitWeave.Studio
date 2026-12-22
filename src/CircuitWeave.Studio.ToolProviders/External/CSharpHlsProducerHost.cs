@@ -5818,17 +5818,25 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
             !root.TryGetProperty("files", out JsonElement entries) || entries.ValueKind != JsonValueKind.Array ||
             entries.GetArrayLength() is < 1 or > MaximumFileCount || entries.GetArrayLength() != declaredCount)
             throw new InvalidDataException("Core producer runtime lock schema, RID, source revision, or file count is invalid.");
+        if (lockSchema == CSharpHlsProducerHost.RuntimeLockSchemaV2)
+            ValidateV2BuildToolchain(root.GetProperty("buildToolchain"));
         SortedDictionary<string, (long Bytes, string Sha256)> files = new(StringComparer.Ordinal);
         HashSet<string> folded = new(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         foreach (JsonElement entry in entries.EnumerateArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (entry.ValueKind != JsonValueKind.Object || GetText(entry, "path") is not { } relative ||
+            if (entry.ValueKind != JsonValueKind.Object ||
+                lockSchema == CSharpHlsProducerHost.RuntimeLockSchemaV2 &&
+                    !entry.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)
+                        .SequenceEqual(new[] { "bytes", "path", "sha256" }, StringComparer.Ordinal) ||
+                GetText(entry, "path") is not { } relative ||
                 !SafeRuntimeRelative(relative) || !folded.Add(relative) ||
-                !entry.TryGetProperty("bytes", out JsonElement lengthElement) || !lengthElement.TryGetInt64(out long length) ||
+                !entry.TryGetProperty("bytes", out JsonElement lengthElement) || lengthElement.ValueKind != JsonValueKind.Number ||
+                !lengthElement.TryGetInt64(out long length) ||
                 length is < 1 or > MaximumFileBytes || GetText(entry, "sha256") is not { } sha ||
                 !Regex.IsMatch(sha, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+                lockSchema == CSharpHlsProducerHost.RuntimeLockSchemaV2 && !sha.All(char.IsAsciiHexDigitLower) ||
                 !files.TryAdd(relative, (length, sha.ToUpperInvariant())))
                 throw new InvalidDataException("Core producer runtime lock contains an invalid file pin.");
             total = checked(total + length);
@@ -5856,6 +5864,29 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
             "\nbind-data-launcher\t" + launcherPath + "\t" + launcherSha.ToUpperInvariant() + "\n")));
         return new(identity, imageIdentity, sourceSnapshotSha256.ToLowerInvariant(),
             new System.Collections.ObjectModel.ReadOnlyDictionary<string, (long Bytes, string Sha256)>(files), total);
+    }
+
+    private static void ValidateV2BuildToolchain(JsonElement toolchain)
+    {
+        string[] fields = ["schema", "sdkVersion", "sdkTreeSha256", "sdkFileCount", "sdkTotalBytes",
+            "sdkArchiveSha512Expected", "acquisitionManifestSha256Expected", "globalJsonSha256", "publishProfile"];
+        static bool IsLowerHex(string? value, int length) =>
+            value is not null && value.Length == length && value.All(char.IsAsciiHexDigitLower);
+        if (toolchain.ValueKind != JsonValueKind.Object ||
+            !toolchain.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)
+                .SequenceEqual(fields.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
+            GetText(toolchain, "schema") != "circuitweave.csharp-hls-build-toolchain/v1" ||
+            GetText(toolchain, "sdkVersion") is not ("11.0.100" or "11.0.101") ||
+            !IsLowerHex(GetText(toolchain, "sdkTreeSha256"), 64) ||
+            !IsLowerHex(GetText(toolchain, "sdkArchiveSha512Expected"), 128) ||
+            !IsLowerHex(GetText(toolchain, "acquisitionManifestSha256Expected"), 64) ||
+            !IsLowerHex(GetText(toolchain, "globalJsonSha256"), 64) ||
+            GetText(toolchain, "publishProfile") != "release-linux-x64-self-contained-v1" ||
+            toolchain.GetProperty("sdkFileCount").ValueKind != JsonValueKind.Number ||
+            toolchain.GetProperty("sdkTotalBytes").ValueKind != JsonValueKind.Number ||
+            !toolchain.GetProperty("sdkFileCount").TryGetInt32(out int count) || count is < 1 or > 30000 ||
+            !toolchain.GetProperty("sdkTotalBytes").TryGetInt64(out long bytes) || bytes is < 1 or > 4294967296L)
+            throw new InvalidDataException("Core producer v2 build toolchain metadata is invalid.");
     }
 
     private static string? GetText(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
