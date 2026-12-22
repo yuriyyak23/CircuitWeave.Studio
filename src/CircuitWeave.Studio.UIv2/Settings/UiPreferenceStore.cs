@@ -190,7 +190,7 @@ public static class UiPreferenceStore
             Path.IsPathFullyQualified(path) &&
             (fileName is null || Path.GetFileName(path).Equals(fileName, StringComparison.OrdinalIgnoreCase)));
 
-    private static bool NoLinksInExistingComponents(string path)
+    internal static bool NoLinksInExistingComponents(string path)
     {
         string full = Path.GetFullPath(path);
         string? root = Path.GetPathRoot(full);

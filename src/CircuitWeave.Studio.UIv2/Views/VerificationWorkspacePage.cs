@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -16,7 +17,8 @@ namespace CircuitWeave.Studio.UIv2.Views;
 internal sealed record VerificationPageProps(StudioWorkspaceSession? Session, bool Stale,
     long Revision, string? SelectedNode, Action<string> SelectNode,
     ExactSourceTarget? DefinitionTarget, TraceabilitySnapshot? TraceBaseline,
-    Action<TraceabilitySnapshot?> PinTraceBaseline);
+    Action<TraceabilitySnapshot?> PinTraceBaseline,
+    CSharpHlsBuildCoordinator.PolicyAttempt? PolicyAttempt = null);
 
 internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revision,
     EvidenceInspectorSelection Selection, EvidenceReportPage Page);
@@ -48,6 +50,12 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (bool compact, Action<bool> setCompact) = UseState(false);
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
+        var (historySnapshot, setHistory) =
+            UseState<(StudioWorkspaceSession Session, IReadOnlyList<PolicyHistoryEntry> Entries)?>(null);
+        var history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session)
+            ? saved.Entries : null;
+        (string? historyError, Action<string?>? setHistoryError) = UseState<string?>(null);
+        (bool historyBusy, Action<bool>? setHistoryBusy) = UseState(false);
 
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -71,6 +79,46 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 _readOperation?.Cancel();
             };
         }, new object?[] { projectionKey });
+
+        UseEffect(() =>
+        {
+            StudioWorkspaceSession? capturedSession = Props.Session;
+            CSharpHlsBuildCoordinator.PolicyAttempt? capturedAttempt = Props.PolicyAttempt;
+            long capturedRevision = Props.Revision;
+            CancellationTokenSource stop = new();
+            CancellationToken stopToken = stop.Token;
+            bool active = true;
+            setHistory(null);
+            setHistoryError(null);
+            if (capturedSession is null)
+            {
+                setHistoryBusy(false);
+                return () => { active = false; stop.Cancel(); stop.Dispose(); };
+            }
+
+            setHistoryBusy(true);
+            _ = Task.Run(() => PolicyAttemptHistory.Read(capturedSession), stopToken).ContinueWith(task =>
+            {
+                Exception? failure = task.Exception?.GetBaseException();
+                bool current = active && !stopToken.IsCancellationRequested && _readMounted &&
+                    ReferenceEquals(Props.Session, capturedSession) &&
+                    ReferenceEquals(Props.PolicyAttempt, capturedAttempt) && Props.Revision == capturedRevision;
+                if (!current) return;
+                if (task.IsCompletedSuccessfully)
+                {
+                    setHistory((capturedSession, task.Result));
+                    setHistoryError(null);
+                }
+                else if (task.IsFaulted)
+                {
+                    setHistory(null);
+                    setHistoryError(UiSafetyPolicy.Preview(failure?.Message ?? "History read failed.", 220));
+                }
+                setHistoryBusy(false);
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+
+            return () => { active = false; stop.Cancel(); stop.Dispose(); };
+        }, (Props.Session, Props.PolicyAttempt, Props.Revision));
 
         UseEffect(() =>
         {
@@ -270,6 +318,47 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             TextBlock(UiSafetyPolicy.Preview(value, 170)).FontSize(12)
                 .TextWrapping(TextWrapping.Wrap)
         ).Padding(4);
+
+        Element RefusedPolicyAttempt() => Props.PolicyAttempt is { Refusal: { } refusal } attempt
+            ? VStack(4,
+                TextBlock($"C# HLS preflight {attempt.AttemptId:N} · project revision {attempt.ProjectRevision}")
+                    .Bold().FontSize(13).TextWrapping(TextWrapping.Wrap),
+                TextBlock($"Requested policy · {attempt.Mode?.ToString() ?? "Unknown"} / {attempt.Profile?.ToString() ?? "Unknown"}")
+                    .TextWrapping(TextWrapping.Wrap),
+                TextBlock("Applied policy · None   |   Compilation · NotRun   |   Qualification · NotRun")
+                    .TextWrapping(TextWrapping.Wrap),
+                TextBlock("CWHLS2010 · " + refusal + " · " + (refusal switch
+                {
+                    "PolicyProviderUnavailable" => "Missing evidence prerequisite: independent qualification provider.",
+                    "AppliedRunAuthorityUnavailable" => "Missing evidence prerequisites: compatible applied-run/v2 capability and trusted Host execution receipt.",
+                    _ => "The request was invalid. Evidence checks did not run."
+                })).TextWrapping(TextWrapping.Wrap))
+            : Empty();
+
+        Element HistoricalPolicyStatus() => RunPolicyPresentation.HasCSharpHls(session)
+                ? TextBlock("Accepted publication · requested and applied policy, compilation and qualification outcomes: Unknown · no confirmed policy binding.")
+                    .FontSize(11).Opacity(0.75).TextWrapping(TextWrapping.Wrap)
+                : Empty();
+
+        Element PolicyHistoryView() => Expander("Local policy attempt history · latest 32",
+            historyError is not null
+                ? TextBlock("History unavailable: " + historyError).TextWrapping(TextWrapping.Wrap).Padding(6)
+                : historyBusy
+                    ? TextBlock("Reading local policy attempt history…").Padding(6)
+                    : history is { Count: > 0 }
+                        ? ScrollView(VStack(5, ForEach(history, entry => VStack(3,
+                            TextBlock(entry.ObservedUtc.ToString("u") + " · " + entry.AttemptId).Bold().FontSize(12),
+                            Field("Requested mode / evidence profile", entry.Mode + " / " + entry.Profile),
+                            Field("Applied / compilation / qualification", entry.AppliedPolicy + " / " + entry.Compilation + " / " + entry.Qualification),
+                            Field("Refusal", entry.Refusal),
+                            Field("Original project revision", entry.ProjectRevision.ToString()),
+                            Field("Implementation SHA-256", entry.ImplementationSha256 ?? "None"),
+                            entry.Evidence.Length == 0
+                                ? Field("Evidence", "None recorded")
+                                : VStack(2, ForEach(entry.Evidence, item => Field("Evidence · " + item.ArtifactId, item.Sha256)))
+                                    .Padding(3))
+                            .Padding(5))))
+                        : TextBlock("No local policy attempts recorded for this workspace.").Padding(6));
 
         Element Detail(EvidenceMatrixRow? row) => row is null
             ? VStack(8,
@@ -480,6 +569,9 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 TextBlock("Verification / Evidence").Bold().FontSize(19),
                 TextBlock(Props.Stale ? "STALE · prior accepted capture" :
                     "Q Blocked · independent decision NotEstablished"),
+                RefusedPolicyAttempt(),
+                HistoricalPolicyStatus(),
+                PolicyHistoryView(),
                 TextBlock(session?.SelectedCSharpHlsRootId is { } root
                     ? "Root " + UiSafetyPolicy.Preview(root, 96) + " · formal execution unavailable here. Publication reports require a matching root and RTL digest."
                     : "Publication reports only · formal execution unavailable here. Simulation and timing reports do not establish equivalence.")

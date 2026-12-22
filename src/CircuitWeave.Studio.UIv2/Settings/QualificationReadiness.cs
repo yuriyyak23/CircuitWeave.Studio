@@ -41,7 +41,7 @@ internal static class QualificationReadiness
         checks.Add(new(T("Core applied-run/v2 capability", "Поддержка applied-run/v2 в Core"),
             route == StudioRunPolicyRouteStatus.InvalidRequestedMode
                 ? QualificationReadinessState.Incompatible
-                : connected && route == StudioRunPolicyRouteStatus.LegacyStrictRouteSupported
+                : connected
                     ? QualificationReadinessState.NotChecked
                     : QualificationReadinessState.Missing));
 

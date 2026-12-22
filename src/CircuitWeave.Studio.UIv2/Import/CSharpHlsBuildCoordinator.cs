@@ -2,6 +2,8 @@ using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.Integration;
 using System.Text.Json;
 using CircuitWeave.Studio.Model.SecureArtifacts;
+using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.Settings;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
@@ -103,6 +105,29 @@ internal sealed class CSharpHlsProjectCaptureDraft
 /// <summary>Runs one frozen Core request after the wizard has shown and obtained one-use approval.</summary>
 internal static class CSharpHlsBuildCoordinator
 {
+    internal sealed record PolicyAttempt(StudioCSharpHlsValidationMode? Mode,
+        QualificationRunProfile? Profile, OperationTicket Ticket, long ProjectRevision, Guid AttemptId,
+        string? Refusal, DateTimeOffset ObservedUtc);
+
+    internal static PolicyAttempt PreparePolicyAttempt(StudioCSharpHlsValidationMode? mode,
+        QualificationRunProfile? profile, OperationTicket ticket, long projectRevision, CancellationToken token)
+    {
+        ticket.Token.ThrowIfCancellationRequested();
+        token.ThrowIfCancellationRequested();
+        string? refusal = (mode, profile) switch
+        {
+            (null, null) => null,
+            (null, _) or (_, null) => "InvalidPolicyRequest",
+            ({ } value, _) when !Enum.IsDefined(value) => "InvalidPolicyRequest",
+            (_, { } value) when !Enum.IsDefined(value) => "InvalidPolicyRequest",
+            (StudioCSharpHlsValidationMode.Prototype, QualificationRunProfile.StrictIndependent) => "InvalidPolicyRequest",
+            (_, QualificationRunProfile.StrictIndependent) => "PolicyProviderUnavailable",
+            _ => "AppliedRunAuthorityUnavailable"
+        };
+        if (refusal is null)
+            CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(mode);
+        return new(mode, profile, ticket, projectRevision, Guid.NewGuid(), refusal, DateTimeOffset.UtcNow);
+    }
     // Owned by one import dialog. An explicit replay targets the frozen project,
     // even if the source tree has since changed. No execution grants are cached.
     internal sealed class ProjectSnapshot : IDisposable

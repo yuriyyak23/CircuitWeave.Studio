@@ -798,11 +798,13 @@ internal static class HardwareSourceExportDialog
         Func<string, string?, CancellationToken, Task<bool>> openCandidate,
         Func<PreparedScalarPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
+        OperationTicket producerTicket, long projectRevision, Func<bool> ownsPolicySelection,
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
         Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled = null,
         Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked = null,
         Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery = null,
-        UiEvidenceProfile requestedProfile = UiEvidenceProfile.Standard)
+        UiEvidenceProfile requestedProfile = UiEvidenceProfile.Standard,
+        Action<CSharpHlsBuildCoordinator.PolicyAttempt>? observePolicyRefusal = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -811,10 +813,15 @@ internal static class HardwareSourceExportDialog
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
             var selection = await ChooseRunPolicyAsync(root, requestedMode, requestedProfile, language, ownerToken);
-            if (selection is not { } intent || ownerToken.IsCancellationRequested) return;
+            if (selection is not { } intent || ownerToken.IsCancellationRequested ||
+                !ownsPolicySelection()) return;
+            CSharpHlsBuildCoordinator.PolicyAttempt attempt = CSharpHlsBuildCoordinator.PreparePolicyAttempt(
+                intent.Mode, intent.Profile, producerTicket, projectRevision, ownerToken);
+            if (attempt.Refusal is not null && ownsPolicySelection() && !ownerToken.IsCancellationRequested)
+                observePolicyRefusal?.Invoke(attempt);
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, intent.Mode, language,
-                openScheduled, openPacked, observeRejectedDelivery, intent.Profile);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, language,
+                openScheduled, openPacked, observeRejectedDelivery, attempt);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -918,12 +925,14 @@ internal static class HardwareSourceExportDialog
         Func<string, string?, CancellationToken, Task<bool>> openCandidate,
         Func<PreparedScalarPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
-        StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
+        UiLanguage language,
         Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled,
         Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked,
         Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery,
-        QualificationRunProfile? requestedProfile)
+        CSharpHlsBuildCoordinator.PolicyAttempt attempt)
     {
+        StudioCSharpHlsValidationMode? requestedMode = attempt.Mode;
+        QualificationRunProfile? requestedProfile = attempt.Profile;
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         DispatcherQueue dispatcher = window.DispatcherQueue;
         AppWindow appWindow = window.AppWindow;
@@ -982,15 +991,12 @@ internal static class HardwareSourceExportDialog
         // Do not discover tools or manufacture a matching scope to enable a route.
         StudioRunPolicyCapabilityAssessment producerRoute = RunPolicyPresentation.AssessImportProducer(
             requestedMode, DateTimeOffset.UtcNow);
-        bool producerRouteAvailable = RunPolicyPresentation.CanStartImportProducer(producerRoute);
+        bool producerRouteAvailable = attempt.Refusal is null && RunPolicyPresentation.CanStartImportProducer(producerRoute);
         string producerRouteReason = RunPolicyPresentation.ImportProducerReason(producerRoute, language);
-        if (producerRoute.RouteStatus == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable)
+        if (attempt.Refusal is { } refusal)
         {
-            string reason = requestedProfile == QualificationRunProfile.StrictIndependent
-                ? requestedMode == StudioCSharpHlsValidationMode.Prototype
-                    ? "InvalidPolicyRequest" : "PolicyProviderUnavailable"
-                : "AppliedRunAuthorityUnavailable";
-            producerRouteReason = $"CWHLS2010 · {reason} · applied=None · {producerRouteReason}";
+            producerRouteReason = $"CWHLS2010 · {refusal} · applied=None · attempt={attempt.AttemptId:N}" +
+                $" · revision={attempt.ProjectRevision} · {producerRouteReason}";
         }
         bool coreHlsProfileFilesPresent = producerRouteAvailable && sampleDirectory is not null &&
             File.Exists(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json")) &&
@@ -1989,8 +1995,13 @@ internal static class HardwareSourceExportDialog
         Task RunProducerActionAsync(Func<Task> action, bool core = true) => Retired() || busy || actions.CleanupUnconfirmed ||
             core && execution.SelectedIndex != 0
             ? Task.CompletedTask
-            : RunPolicyPresentation.RunImportProducerActionAsync(producerRoute,
-                () => RunActionAsync(action), reason => status.Text = reason, language);
+            : producerRouteAvailable ? RunActionAsync(action) : RefuseProducerActionAsync();
+
+        Task RefuseProducerActionAsync()
+        {
+            status.Text = producerRouteReason;
+            return Task.CompletedTask;
+        }
 
         async Task RunActionAsync(Func<Task> action)
         {
@@ -3764,8 +3775,7 @@ internal static class HardwareSourceExportDialog
         header.Children.Add(inputText); header.Children.Add(scopeText);
         string requestedModeLabel = requestedMode is null ? "null · LegacyStrict route" :
             Enum.IsDefined(requestedMode.Value) ? requestedMode.Value.ToString() : "Invalid";
-        string effectiveModeLabel = requestedMode is null ? "null · policy NotEstablished" :
-            "null · " + RunPolicyPresentation.Availability(requestedMode.Value, language);
+        string effectiveModeLabel = requestedMode is null ? "Unknown" : "None";
         header.Children.Add(new TextBlock
         {
             Text = "Requested validation mode: " + requestedModeLabel +

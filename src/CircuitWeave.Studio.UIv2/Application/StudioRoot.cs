@@ -14,6 +14,7 @@ using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Shell;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Views;
@@ -174,6 +175,8 @@ internal sealed class StudioRoot : Component
         (SettingsReadinessResult? readiness, Action<SettingsReadinessResult?>? setReadiness) =
             UseState<SettingsReadinessResult?>(null);
         (string setupMessage, Action<string>? setSetupMessage) = UseState("");
+        var (policyRefusal, setPolicyRefusal) =
+            UseState<(StudioWorkspaceSession? Session, CSharpHlsBuildCoordinator.PolicyAttempt Attempt)?>(null);
 
         void ResetReadiness()
         {
@@ -194,6 +197,8 @@ internal sealed class StudioRoot : Component
         void PublishAccepted(AcceptedWorkspaceState next)
         {
             if (ReferenceEquals(next, _acceptedWorkspace)) return;
+            if (!ReferenceEquals(next.Session, _acceptedWorkspace.Session))
+                setPolicyRefusal(null);
             if (_acceptedBridgeRevision is { } bridge &&
                 (!ReferenceEquals(next.Session?.Project, bridge.Project) || next.Session?.ProjectManifestSha256 != bridge.Manifest))
                 _acceptedBridgeRevision = null;
@@ -1875,11 +1880,33 @@ internal sealed class StudioRoot : Component
                     {
                         _rootOperations.ReportCleanupUnconfirmed();
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
-                    }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
+                    }, producerTicket, dialogIdentity.Revision,
+                    () => _gates.Load.IsCurrent(producerTicket) &&
+                        dialogIdentity.Matches(_acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Revision),
+                    RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
                     (path, scheduled, retain, token) => DeliverAsync(new(path, OpenSources: true, Scheduled: scheduled), token, retain),
                     (path, packed, retain, token) => DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain),
                     observeRejectedDelivery: ObserveRejectedDelivery,
-                    requestedProfile: preferences.QualificationTrust.DefaultProfile);
+                    requestedProfile: preferences.QualificationTrust.DefaultProfile,
+                    observePolicyRefusal: refusal =>
+                    {
+                        if (!_closing && !lifetime.IsCancellationRequested &&
+                            refusal.Ticket == producerTicket && _gates.Load.IsCurrent(producerTicket) &&
+                            refusal.ProjectRevision == dialogIdentity.Revision &&
+                            dialogIdentity.Matches(_acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Revision))
+                        {
+                            if (dialogIdentity.Session is { } historyWorkspace)
+                            {
+                                try { PolicyAttemptHistory.RecordRefusal(historyWorkspace, refusal); }
+                                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                                    System.Security.SecurityException or ArgumentException or NotSupportedException)
+                                {
+                                    setMessage("Run policy refusal recorded for this session · persistent history unavailable.");
+                                }
+                            }
+                            setPolicyRefusal((dialogIdentity.Session, refusal));
+                        }
+                    });
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -3771,6 +3798,8 @@ internal sealed class StudioRoot : Component
                 ? null : chooseFolder => _ = DiscoverRamVariantsAsync(chooseFolder),
             inspectAllTools: CanCheckAll() ? () => _ = InspectAllToolsAsync() : null,
             passiveBatchStatus: batchStatus,
+            policyAttempt: policyRefusal is { } recorded && ReferenceEquals(recorded.Session, workspace)
+                ? recorded.Attempt : null,
             preparePhysical: hint =>
             {
                 if (!CanUseCurrentPublication() || !hint.IsCurrent(workspace, docs.Revision, stale)) return;
