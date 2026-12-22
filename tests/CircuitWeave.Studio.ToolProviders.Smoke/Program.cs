@@ -11,6 +11,12 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
+if (args is ["--producer-runtime-lock-v2-smoke"])
+{
+    await ProducerRuntimeLockV2Smoke.RunAsync();
+    return;
+}
+
 if (args is ["--openroad-verified-activity-guard-smoke"])
 {
     await VerifiedActivityGuardSmoke.RunAsync();
