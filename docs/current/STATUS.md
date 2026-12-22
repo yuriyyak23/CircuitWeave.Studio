@@ -1,6 +1,6 @@
 # CircuitWeave Studio · текущее состояние
 
-Сверка RepairPlan на 22.12.2026. Studio `93bf2dccd9e841ba425334e1c50950369e63e03b` с локальным G3 reader, Core `0dbc5008d7ac8c451a2d035d5747cec5056a0e75`, HardwareBridge `3993446a1efdefc3f2c8b0169edf0e769ecc19e7`. Точка входа — UIv2. [Изменения потребителя и условия подключения](UIV2_CONSUMER_20261219.md).
+Сверка RepairPlan на 22.12.2026. Studio `df2f4ad608ede18ab05af00178b98a48b091f9d5`, Core `7e6dabf62605fd62a606d517ed08d7077ec08c4f`, HardwareBridge `23507614c5ead05ee21667b907690d5034db3792`. Точка входа — UIv2. [Изменения потребителя и условия подключения](UIV2_CONSUMER_20261219.md).
 
 | Область | Подключённый путь |
 |---|---|
@@ -24,3 +24,4 @@ Studio запрашивает `ram-ranked-publication-v1` только по от
 [Production-вызовы и свидетельства сборки](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/STUDIO_SEARCH_HANDOFF_20261219.md)
 
 G3 reader BuildConfirmed отдельно для Integration Release net11.0, SDK 11.0.101, --no-restore — 0 warnings/0 errors, 7.25 s на Studio 93bf2dccd9e841ba425334e1c50950369e63e03b + StudioG3AppliedPinSession.cs. Pre-move runtime lock 57bfd939311e405eccef81106d299bc966bfa2a1714be7e8d8fcb37a4e9943d7 и 335 файлов сверены статически, 0 расхождений. ProductionConnected/CrossProjectIntegrated для нового handoff Blocked, Native/Race NotRun.
+G3 transport/v1 также имеет ReaderReady для StudioG3TlsReceiver.ReceiveAsync. TLS1.3/mTLS, исходный ExpectedContext, Consume/ACK и bounded TLS shutdown реализованы. Сборочные свидетельства относятся к историческим HEAD в handoff. На текущем срезе новая сборка и live acceptance не выполнялись.

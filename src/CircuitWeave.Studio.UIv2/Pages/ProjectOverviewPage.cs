@@ -391,7 +391,10 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                             TextBlock(RunPolicyPresentation.AcceptedExecution(Props.Language)).FontSize(12),
                             TextBlock($"Publication SHA-256 · {Props.Session.ProjectManifestSha256 ?? "EvidenceUnavailable"} · UI revision {revision}")
                                 .TextWrapping(TextWrapping.Wrap).FontSize(11),
-                            TextBlock("Policy run / session / independent policy receipts · EvidenceUnavailable")
+                            TextBlock(UiStrings.Label(
+                                "Requested mode/profile, applied mode/profile, authority and qualification · Unknown",
+                                "Запрошенные режим и профиль, применённые режим и профиль, полномочия и квалификация · неизвестны",
+                                Props.Language))
                                 .TextWrapping(TextWrapping.Wrap).FontSize(11),
                             Props.Session.ScheduledCandidate is { } scheduledResult
                                 ? TextBlock($"Scheduled output · {scheduledResult.PublicationStatus} · {scheduledResult.EvidenceStatus}\n" +

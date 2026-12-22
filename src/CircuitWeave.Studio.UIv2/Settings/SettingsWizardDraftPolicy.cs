@@ -14,6 +14,7 @@ internal static class SettingsWizardDraftPolicy
         baseline.Language != draft.Language || baseline.Theme != draft.Theme ||
         baseline.Density != draft.Density || baseline.ReducedMotion != draft.ReducedMotion ||
         baseline.CSharpHlsRequestedMode != draft.CSharpHlsRequestedMode ||
+        baseline.QualificationTrust != draft.QualificationTrust ||
         !string.Equals(baseline.ProfilePath, draft.ProfilePath, StringComparison.Ordinal) ||
         !string.Equals(baseline.ReportPath, draft.ReportPath, StringComparison.Ordinal) ||
         !string.Equals(baseline.InstallRoot, draft.InstallRoot, StringComparison.Ordinal);
@@ -99,6 +100,8 @@ internal static class SettingsWizardDraftPolicy
             ReducedMotion = Merge(nameof(current.ReducedMotion), baseline.ReducedMotion, draft.ReducedMotion, current.ReducedMotion),
             CSharpHlsRequestedMode = Merge(nameof(current.CSharpHlsRequestedMode), baseline.CSharpHlsRequestedMode,
                 draft.CSharpHlsRequestedMode, current.CSharpHlsRequestedMode),
+            QualificationTrust = Merge(nameof(current.QualificationTrust), baseline.QualificationTrust,
+                draft.QualificationTrust, current.QualificationTrust),
             ProfilePath = Merge(nameof(current.ProfilePath), baseline.ProfilePath, draft.ProfilePath, current.ProfilePath),
             ReportPath = Merge(nameof(current.ReportPath), baseline.ReportPath, draft.ReportPath, current.ReportPath),
             InstallRoot = Merge(nameof(current.InstallRoot), baseline.InstallRoot, draft.InstallRoot, current.InstallRoot)
@@ -233,7 +236,7 @@ internal static class SettingsCategoryPolicy
         (0, "General", "Общие", "published hardware open publication публикация открытие"),
         (1, "Appearance", "Внешний вид", "theme system light dark language english russian density reduced motion reset appearance defaults тема светлая тёмная системная язык плотность анимация уменьшение сброс внешнего вида"),
         (2, "Projects", "Проекты", "accepted project recent publications revalidate проект недавние публикации проверка"),
-        (5, "C# / HLS", "C# / HLS", "requested mode legacy strict prototype engineering qualification run policy compatibility режим политика совместимость"),
+        (5, "Qualification & Trust", "Квалификация и доверие", "C# HLS evidence profile standard extended local independent requested mode legacy strict prototype engineering qualification run policy compatibility режим профиль свидетельства политика совместимость"),
         (3, "External Tools", "Внешние инструменты", "profile pins report installation root clear path hint instructions external-tools.local.json installation-report.json профиль пины отчёт корень установка очистить путь инструкции"),
         (4, "Advanced", "Дополнительно", "passive diagnostics inspect profile downloaded declared configured approval launch copy pin command пассивная диагностика проверка профиль скачано объявлено настроено запуск разрешение команда")
     ];
@@ -259,6 +262,8 @@ internal static class SettingsCategoryPolicy
             (nameof(UiUserPreferences.ReducedMotion), false) => "Reduced motion",
             (nameof(UiUserPreferences.CSharpHlsRequestedMode), true) => "Запрошенный режим C# HLS",
             (nameof(UiUserPreferences.CSharpHlsRequestedMode), false) => "C# HLS requested mode",
+            (nameof(UiUserPreferences.QualificationTrust), true) => "Квалификация и доверие",
+            (nameof(UiUserPreferences.QualificationTrust), false) => "Qualification & Trust",
             (nameof(UiUserPreferences.ProfilePath), true) => "Путь профиля",
             (nameof(UiUserPreferences.ProfilePath), false) => "Profile path",
             (nameof(UiUserPreferences.ReportPath), true) => "Путь отчёта",

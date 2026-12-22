@@ -404,6 +404,10 @@ public sealed class OpenRoadWslPhysicalRun
                 " /runtime/yosys/usr/bin/yosys -Q -T -p '" + yosysScript + "' && " +
                 "CW_READ_METRICS_ONLY=0 " + openRoadCommand + "-metrics /output/metrics.json /input/place-probe.tcl && " +
                 "CW_READ_METRICS_ONLY=1 " + openRoadCommand + "/input/place-probe.tcl || exit $?; " +
+                // Emit frames after both tool processes have exited so their logs cannot enter the payload.
+                "for frame in " + NetlistFrame + " " + StatisticsFrame + " " + TimingFrame + " " + MetricsFrame + "; do " +
+                "IFS= read -r payload < \"/output/$frame.b64\" || exit 1; " +
+                "printf '\\n%s_BEGIN\\n%s\\n%s_END\\n' \"$frame\" \"$payload\" \"$frame\" || exit 1; done; " +
                 "printf '\\nCW_OPENROAD_ROUTING_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/congestion.rpt; " +
                 "printf '\\nCW_OPENROAD_ROUTING_DRC_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/drc.rpt; " +
                 "printf '\\nCW_OPENROAD_ROUTING_COVERAGE_BEGIN\\n'; while IFS= read -r line || [ -n \"$line\" ]; do printf '%s\\n' \"$line\"; done < /output/coverage.csv; " +
@@ -698,14 +702,14 @@ public sealed class OpenRoadWslPhysicalRun
         MaximumOutputArtifactBytes.ToString(CultureInfo.InvariantCulture) + "} { error {Guest artifact exceeds its byte limit} }\n" +
         "  return $bytes\n}\n" +
         "proc cw_emit_artifact {frame bytes} {\n" +
-        "  puts -nonewline \"\\n${frame}_BEGIN\\n\"\n" +
-        "  puts -nonewline [binary encode base64 $bytes]\n" +
-        "  puts -nonewline \"\\n${frame}_END\\n\"\n}\n" +
+        "  set file [open /output/${frame}.b64 wb]\n" +
+        "  chan puts $file [binary encode base64 $bytes]\n" +
+        "  close $file\n}\n" +
         // The first process closes the metrics file at exit. The second runs
         // only this byte transfer inside the same guest and pinned runtime.
         "if {[info exists ::env(CW_READ_METRICS_ONLY)] && $::env(CW_READ_METRICS_ONLY) eq \"1\"} {\n" +
         "  cw_emit_artifact " + MetricsFrame + " [cw_read_artifact /output/metrics.json]\n" +
-        "  flush stdout\n  return\n}\n" +
+        "  flush stdout\n} else {\n" +
         "read_lef /input/technology.lef\nread_lef /input/cells.lef\nread_liberty /input/sky130.lib\n" +
         "set cw_netlist_bytes [cw_read_artifact /output/mapped.v]\n" +
         "read_verilog /output/mapped.v\nlink_design " + top + "\n" +
@@ -771,7 +775,7 @@ public sealed class OpenRoadWslPhysicalRun
         "write_def /output/placed.def\nwrite_db /output/placed.odb\n" +
         "cw_emit_artifact " + NetlistFrame + " $cw_netlist_bytes\n" +
         "cw_emit_artifact " + StatisticsFrame + " [cw_read_artifact /output/statistics.json]\n" +
-        "cw_emit_artifact " + TimingFrame + " [cw_read_artifact /output/timing.rpt]\nflush stdout\n";
+        "cw_emit_artifact " + TimingFrame + " [cw_read_artifact /output/timing.rpt]\nflush stdout\n}\n";
 
     private static byte[] ReadGuestArtifact(string output, string frame, ref int cursor, out int start)
     {
@@ -786,7 +790,10 @@ public sealed class OpenRoadWslPhysicalRun
         ReadOnlySpan<char> encoded = output.AsSpan(start + begin.Length, end - start - begin.Length);
         if (encoded.Length is < 4 or > 4 * ((MaximumOutputArtifactBytes + 2) / 3))
             throw new InvalidDataException($"Encoded guest artifact exceeds its byte limit: {frame}.");
-        byte[] bytes = Convert.FromBase64String(encoded.ToString());
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(encoded.ToString()); }
+        catch (FormatException error)
+        { throw new InvalidDataException($"Invalid guest artifact encoding: {frame}.", error); }
         if (bytes.Length is < 1 or > MaximumOutputArtifactBytes || !encoded.SequenceEqual(Convert.ToBase64String(bytes)))
             throw new InvalidDataException($"Invalid guest artifact encoding: {frame}.");
         cursor = end + finish.Length;

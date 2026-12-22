@@ -24,13 +24,14 @@ internal sealed class WorkspaceOperationGates
     internal ProjectLoadGate Template { get; } = new();
     internal ProjectLoadGate ToolSettings { get; } = new();
     internal ProjectLoadGate SetupInspection { get; } = new();
+    internal ProjectLoadGate SetupReadiness { get; } = new();
     internal ProjectLoadGate SetupPath { get; } = new();
 
     private (string Scope, ProjectLoadGate Gate)[] Owners =>
     [
         ("load", Load), ("binding choice", BindingChoice), ("comparison", Comparison),
         ("template", Template), ("tool settings", ToolSettings),
-        ("setup inspection", SetupInspection), ("setup path", SetupPath)
+        ("setup inspection", SetupInspection), ("qualification readiness", SetupReadiness), ("setup path", SetupPath)
     ];
 
     internal IEnumerable<(string Scope, Func<Task> Stop)> ShutdownSteps() =>

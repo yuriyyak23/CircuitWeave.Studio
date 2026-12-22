@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.SourceExport;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Settings;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
@@ -800,7 +801,8 @@ internal static class HardwareSourceExportDialog
         StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English,
         Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled = null,
         Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked = null,
-        Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery = null)
+        Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery = null,
+        UiEvidenceProfile requestedProfile = UiEvidenceProfile.Standard)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -808,9 +810,11 @@ internal static class HardwareSourceExportDialog
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
+            var selection = await ChooseRunPolicyAsync(root, requestedMode, requestedProfile, language, ownerToken);
+            if (selection is not { } intent || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language,
-                openScheduled, openPacked, observeRejectedDelivery);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, intent.Mode, language,
+                openScheduled, openPacked, observeRejectedDelivery, intent.Profile);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -843,6 +847,73 @@ internal static class HardwareSourceExportDialog
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
+    private static async Task<(StudioCSharpHlsValidationMode? Mode, QualificationRunProfile? Profile)?>
+        ChooseRunPolicyAsync(FrameworkElement owner, StudioCSharpHlsValidationMode? savedMode,
+            UiEvidenceProfile savedProfile, UiLanguage language, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (savedMode is { } invalid && !Enum.IsDefined(invalid))
+            return (savedMode, null);
+
+        string T(string en, string ru) => UiStrings.Label(en, ru, language);
+        StudioCSharpHlsValidationMode?[] modes = [null, StudioCSharpHlsValidationMode.Prototype,
+            StudioCSharpHlsValidationMode.Engineering, StudioCSharpHlsValidationMode.Qualification];
+        QualificationRunProfile?[] profiles = [null, QualificationRunProfile.Standard,
+            QualificationRunProfile.ExtendedLocal, QualificationRunProfile.StrictIndependent];
+        int defaultProfile = savedProfile == UiEvidenceProfile.ExtendedLocal ? 2 : 1;
+        var mode = new ComboBox
+        {
+            Header = T("Run Mode", "Режим запуска"),
+            ItemsSource = new[] { "LegacyStrict", "Prototype", "Engineering", "Qualification" },
+            SelectedIndex = Array.IndexOf(modes, savedMode)
+        };
+        var profile = new ComboBox
+        {
+            Header = T("Evidence Profile", "Профиль свидетельств"),
+            ItemsSource = new[] { T("Legacy request", "Прежний запрос"), "Standard", "Extended Local", "Strict Independent" },
+            SelectedIndex = savedMode is null ? 0 : defaultProfile
+        };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var panel = new StackPanel { Spacing = 8, Children = { mode, profile, status } };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = owner.XamlRoot,
+            Title = T("Run policy for this import", "Политика запуска для этого импорта"),
+            Content = panel,
+            PrimaryButtonText = T("Continue", "Продолжить"),
+            CloseButtonText = T("Cancel", "Отмена")
+        };
+        void UpdateSelection()
+        {
+            int m = mode.SelectedIndex, p = profile.SelectedIndex;
+            bool valid = m >= 0 && p >= 0 && ((m == 0) == (p == 0));
+            dialog.IsPrimaryButtonEnabled = valid;
+            status.Text = !valid
+                ? T("Choose an explicit Run Mode with an Evidence Profile, or select LegacyStrict and Legacy request.",
+                    "Выберите явный режим и профиль свидетельств либо LegacyStrict и прежний запрос.")
+                : p == 3
+                    ? T("Strict Independent requires an independent provider.", "Strict Independent требует независимого провайдера.")
+                    : T("This selection applies to this import.", "Выбор действует для этого импорта.");
+        }
+        mode.SelectionChanged += (_, _) => UpdateSelection();
+        profile.SelectionChanged += (_, _) => UpdateSelection();
+        UpdateSelection();
+        bool showing = true;
+        using CancellationTokenRegistration registration = token.Register(() => owner.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (showing) dialog.Hide();
+        }));
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested)
+                return null;
+            int m = mode.SelectedIndex, p = profile.SelectedIndex;
+            return m >= 0 && p >= 0 && ((m == 0) == (p == 0)) ? (modes[m], profiles[p]) : null;
+        }
+        finally { showing = false; }
+    }
+
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
         Func<string, string?, CancellationToken, Task<bool>> openCandidate,
         Func<PreparedScalarPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>> openCSharpHls,
@@ -850,7 +921,8 @@ internal static class HardwareSourceExportDialog
         StudioCSharpHlsValidationMode? requestedMode, UiLanguage language,
         Func<string, CSharpHlsScheduledPublication, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openScheduled,
         Func<string, CSharpHlsPackedRunPins, Func<CancellationToken, Task>?, CancellationToken, Task<bool>>? openPacked,
-        Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery)
+        Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery,
+        QualificationRunProfile? requestedProfile)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         DispatcherQueue dispatcher = window.DispatcherQueue;
@@ -913,7 +985,13 @@ internal static class HardwareSourceExportDialog
         bool producerRouteAvailable = RunPolicyPresentation.CanStartImportProducer(producerRoute);
         string producerRouteReason = RunPolicyPresentation.ImportProducerReason(producerRoute, language);
         if (producerRoute.RouteStatus == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable)
-            producerRouteReason = "CWHLS2010 · policy preflight · effectiveMode=null · " + producerRouteReason;
+        {
+            string reason = requestedProfile == QualificationRunProfile.StrictIndependent
+                ? requestedMode == StudioCSharpHlsValidationMode.Prototype
+                    ? "InvalidPolicyRequest" : "PolicyProviderUnavailable"
+                : "AppliedRunAuthorityUnavailable";
+            producerRouteReason = $"CWHLS2010 · {reason} · applied=None · {producerRouteReason}";
+        }
         bool coreHlsProfileFilesPresent = producerRouteAvailable && sampleDirectory is not null &&
             File.Exists(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json")) &&
             File.Exists(Path.Combine(sampleDirectory, "external-tools.local.json"));
@@ -3691,6 +3769,7 @@ internal static class HardwareSourceExportDialog
         header.Children.Add(new TextBlock
         {
             Text = "Requested validation mode: " + requestedModeLabel +
+                (requestedMode is null ? "" : " · requested evidence profile: " + (requestedProfile?.ToString() ?? "Unknown")) +
                 " · effective mode: " + effectiveModeLabel +
                 (producerRouteAvailable ? "" : " · applied policy unavailable · outcome NotRun · publication NotRun") +
                 " · " + producerRouteReason,

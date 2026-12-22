@@ -171,7 +171,15 @@ internal sealed class StudioRoot : Component
         (int wizardStep, Action<int>? setWizardStep) = UseState(0);
         (PassiveSetupInspection inspection, Action<PassiveSetupInspection>? setInspection) =
             UseState(PassiveSetupInspection.NotRun);
+        (SettingsReadinessResult? readiness, Action<SettingsReadinessResult?>? setReadiness) =
+            UseState<SettingsReadinessResult?>(null);
         (string setupMessage, Action<string>? setSetupMessage) = UseState("");
+
+        void ResetReadiness()
+        {
+            _gates.SetupReadiness.Cancel();
+            setReadiness(null);
+        }
 
         void ClosePalette()
         {
@@ -191,6 +199,10 @@ internal sealed class StudioRoot : Component
                 _acceptedBridgeRevision = null;
             bool navigated = ReferenceEquals(_acceptedWorkspace.Session, next.Session) &&
                 _acceptedWorkspace.Documents.Revision != next.Documents.Revision;
+            if (!ReferenceEquals(_acceptedWorkspace.Documents, next.Documents) ||
+                !ReferenceEquals(_acceptedWorkspace.Session, next.Session) ||
+                _acceptedWorkspace.IsStale != next.IsStale)
+                ResetReadiness();
             _acceptedWorkspace = next;
             if (navigated) RetireRamOperations();
             // Observe the actual document transition even if rapid navigation
@@ -1298,15 +1310,14 @@ internal sealed class StudioRoot : Component
         void RenderPreferenceOwner()
         {
             if (preferences.CSharpHlsRequestedMode != _settings.Current.CSharpHlsRequestedMode)
-            {
                 RetireRamOperations();
-                if (_hardwareImportLifetime is { } importLifetime) TransitionCleanup(importLifetime.Cancel);
-            }
+            if (!ReferenceEquals(wizardDraft, _settings.Draft)) ResetReadiness();
             setPreferences(_settings.Current);
             setWizardDraft(_settings.Draft);
         }
         void DiscardSettingsDraft()
         {
+            ResetReadiness();
             _settings.Discard();
             setWizardDraft(_settings.Draft);
         }
@@ -1323,6 +1334,7 @@ internal sealed class StudioRoot : Component
             _gates.SetupInspection.Cancel();
             if (_settings.Begin(docs.Tabs.Contains(WorkbenchView.Settings)))
             {
+                ResetReadiness();
                 setWizardDraft(_settings.Draft);
                 setInspection(PassiveSetupInspection.NotRun);
                 setWizardStep(0);
@@ -1335,6 +1347,7 @@ internal sealed class StudioRoot : Component
             if (!SettingsCurrent() || _settings.IsWriting) return;
             _gates.SetupInspection.Cancel();
             _gates.SetupPath.Cancel();
+            ResetReadiness();
             setInspection(PassiveSetupInspection.NotRun);
             if (_settings.TryChange(wizardDraft!, next))
                 setWizardDraft(_settings.Draft);
@@ -1415,6 +1428,56 @@ internal sealed class StudioRoot : Component
                     setInspection(result);
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested || owned.Token.IsCancellationRequested) { }
+        }
+
+        async Task CheckQualificationReadinessAsync(QualificationRunProfile profile)
+        {
+            if (!SettingsCurrent() || _settings.IsWriting || wizardDraft is not { } draft ||
+                draft.UnsupportedPreferenceVersion) return;
+            using OwnedOperationGroup.Lease? owned = _rootOperations.TryEnter("qualification-readiness");
+            if (owned is null) return;
+            OperationTicket ticket;
+            try { ticket = _gates.SetupReadiness.Begin(); }
+            catch (ObjectDisposedException) { return; }
+
+            using CancellationTokenSource operation =
+                CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
+            CancellationToken checkToken = operation.Token;
+            bool OwnsCheck() => _gates.SetupReadiness.Owns(ticket) && SettingsCurrent() &&
+                ReferenceEquals(draft, _settings.Draft) && !owned.Token.IsCancellationRequested;
+            string T(string en, string ru) => UiStrings.Label(en, ru, draft.Language);
+            void ShowStatus(string status, IReadOnlyList<QualificationReadinessCheck> checks, bool pending = false) =>
+                setReadiness(new(draft, docs.Revision, profile, DateTimeOffset.UtcNow, status, checks, pending));
+
+            ShowStatus(T("Checking readiness…", "Проверка готовности…"), [], pending: true);
+            try
+            {
+                TimeSpan budget = TimeSpan.FromSeconds(5);
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                IReadOnlyList<QualificationReadinessCheck> checks = await Task.Run(
+                    () => QualificationReadiness.Inspect(draft, profile, checkToken), checkToken)
+                    .WaitAsync(budget, checkToken);
+                if (!OwnsCheck()) return;
+                if (ticket.Token.IsCancellationRequested)
+                    ShowStatus(T("Readiness check cancelled.", "Проверка готовности отменена."), []);
+                else if (elapsed.Elapsed >= budget)
+                    ShowStatus(T("Readiness check timed out.", "Истекло время проверки готовности."), []);
+                else
+                    ShowStatus(T("Launch readiness unavailable.", "Готовность к запуску не подтверждена."), checks);
+            }
+            catch (TimeoutException)
+            {
+                if (OwnsCheck())
+                    ShowStatus(ticket.Token.IsCancellationRequested
+                        ? T("Readiness check cancelled.", "Проверка готовности отменена.")
+                        : T("Readiness check timed out.", "Истекло время проверки готовности."), []);
+                operation.Cancel();
+            }
+            catch (OperationCanceledException) when (checkToken.IsCancellationRequested)
+            {
+                if (OwnsCheck())
+                    ShowStatus(T("Readiness check cancelled.", "Проверка готовности отменена."), []);
+            }
         }
         async Task OpenSetupInstructionsAsync()
         {
@@ -1815,7 +1878,8 @@ internal sealed class StudioRoot : Component
                     }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode), preferences.Language,
                     (path, scheduled, retain, token) => DeliverAsync(new(path, OpenSources: true, Scheduled: scheduled), token, retain),
                     (path, packed, retain, token) => DeliverAsync(new(path, OpenSources: true, Packed: packed), token, retain),
-                    observeRejectedDelivery: ObserveRejectedDelivery);
+                    observeRejectedDelivery: ObserveRejectedDelivery,
+                    requestedProfile: preferences.QualificationTrust.DefaultProfile);
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -3648,7 +3712,11 @@ internal sealed class StudioRoot : Component
                 ExpectedProjectId: RepositorySampleLocator.ExpectedProjectId)),
             manifestWatchEnabled, manifestWatchNotice, ToggleManifestWatch,
             new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, setupMessage, inspection,
-                preferences.Recent, step => setWizardStep(step), ChangeDraft,
+                preferences.Recent, step =>
+                {
+                    if (step != wizardStep) ResetReadiness();
+                    setWizardStep(step);
+                }, ChangeDraft,
                 () => _ = BrowseAsync(), recent => _ = OpenAsync(new(recent)),
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
                 CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
@@ -3656,7 +3724,12 @@ internal sealed class StudioRoot : Component
                  _settings.Baseline is { } settingsBaseline && wizardDraft is not null
                      ? new SettingsCommitControls(settingsBaseline, preferences,
                          _settings.IsWriting, () => ExitSettings(true, closeAfterSave: false))
-                     : null),
+                     : null,
+                new SettingsReadinessControls(
+                    readiness is { } snapshot && ReferenceEquals(snapshot.Draft, wizardDraft) &&
+                        snapshot.Revision == docs.Revision ? snapshot : null,
+                    profile => _ = CheckQualificationReadinessAsync(profile),
+                    _gates.SetupReadiness.RequestCancellation)),
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             graphvizReady: GraphvizActionPolicy.CanRun(tools, toolsLoading,
                 currentWorkspace: workspace is not null && !stale && !busy && DocumentsCurrent(),

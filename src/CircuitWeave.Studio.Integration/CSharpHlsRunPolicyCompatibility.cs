@@ -88,6 +88,13 @@ public sealed class StudioRunPolicyPair
 /// Neither a valid fixture nor a local profile enables that route.</summary>
 public static class CSharpHlsRunPolicyCompatibility
 {
+    /// <summary>Reads the proposed six-document v2 publication against pins supplied by a trusted host.</summary>
+    public static bool TryReadAppliedRunV2(StudioAppliedRunV2Documents documents, string admittedWorkspaceManifestSha256,
+        StudioAppliedRunV2ExpectedContext expected, CancellationToken cancellationToken,
+        out StudioAppliedRunV2? appliedRun) =>
+        CSharpHlsAppliedRunV2Reader.TryRead(documents, admittedWorkspaceManifestSha256,
+            expected, cancellationToken, out appliedRun);
+
     /// <summary>Reads the exact applied-run artifact selected by an independently verified inventory.
     /// A matching artifact pin still requires separate publication and authority admission.</summary>
     public static bool TryReadAppliedRunV1(ReadOnlySpan<byte> bytes, string expectedArtifactSha256,

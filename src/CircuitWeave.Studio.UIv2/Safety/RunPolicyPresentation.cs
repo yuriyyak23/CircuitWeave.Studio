@@ -12,14 +12,15 @@ internal static class RunPolicyPresentation
     public static string RefusalDetails(StudioPolicyRefusal refusal)
     {
         string checks = refusal.Checks.Count == 0 ? "Unavailable" :
-            string.Join(", ", refusal.Checks.Select(check => $"{check.Id}={check.Outcome}"));
+            string.Join(", ", refusal.Checks.Select(check => $"{check.Id}={check.Outcome} ({check.Reason})"));
         string stages = refusal.Stages.Count == 0 ? "Unavailable" :
             string.Join(", ", refusal.Stages.Select(stage => $"{stage.Id}={stage.Outcome}"));
-        return $"CWHLS2010 · requested={refusal.RequestedMode} · effective=null · {refusal.ReasonCode}" +
+        return $"CWHLS2010 · requested mode={refusal.RequestedMode} · requested profile=Unknown" +
+            $" · applied mode/profile=None · authority=Unavailable · {refusal.ReasonCode}" +
             $" · run={refusal.RunId} · session={refusal.SessionSha256 ?? "Unavailable"}" +
-            $" · result={refusal.ResultSha256 ?? "EvidenceUnavailable"} · policy={refusal.PolicySha256}" +
-            $" · publication={refusal.PublicationOutcome} · verification={refusal.VerificationOutcome}" +
-            $" · independent receipts=Unavailable · checks=[{checks}] · stages=[{stages}]" +
+            $" · result={refusal.ResultSha256 ?? "EvidenceUnavailable"} · policy={refusal.PolicySha256 ?? "Unavailable"}" +
+            $" · compilation=NotRun · publication={refusal.PublicationOutcome} · verification={refusal.VerificationOutcome}" +
+            $" · evidence=EvidenceUnavailable · qualification=NotRun · checks=[{checks}] · stages=[{stages}]" +
             $" · missing authorities=[{string.Join(", ", refusal.MissingAuthorities)}]";
     }
 
@@ -174,19 +175,17 @@ internal static class RunPolicyPresentation
         "Отдельный словарь моделей исполнения (не перечень доступных возможностей): ", language) +
         string.Join(", ", ExecutionModels);
 
-    // Accepted publications have no admitted policy-v1 binding in this reader.
-    // Do not infer either mode from the local UI/profile, a semanticProfile label or a receipt.
     public static string AcceptedPolicy(UiLanguage language, StudioWorkspaceSession? session = null) =>
         session?.AppliedRunPublication is not null ? UiStrings.Label(
-        "Applied-run documents captured · effectiveMode=null · independent execution pins unavailable",
-        "Документы applied-run захвачены · effectiveMode=null · независимые pins исполнения недоступны", language) : UiStrings.Label(
-        "Accepted snapshot · requestedMode unknown · effectiveMode=null (no admitted policy binding)",
-        "Принятый снимок · requestedMode неизвестен · effectiveMode=null (нет принятой привязки политики)", language);
+        "Historical run policy unknown · evidence unavailable · independent execution pins missing",
+        "Историческая политика запуска неизвестна · свидетельства недоступны · нет независимых pins исполнения", language) : UiStrings.Label(
+        "Historical run policy unknown · policy record unavailable",
+        "Историческая политика запуска неизвестна · запись политики недоступна", language);
 
     public static string CompactAcceptedPolicy(UiLanguage language, StudioWorkspaceSession? session = null) =>
         session?.AppliedRunPublication is not null ? UiStrings.Label(
-        "Applied policy EvidenceUnavailable · effectiveMode=null", "Применённая политика EvidenceUnavailable · effectiveMode=null", language) :
-        UiStrings.Label("Policy NotEstablished · effectiveMode=null", "Политика NotEstablished · effectiveMode=null", language);
+        "Historical policy unknown · EvidenceUnavailable", "Историческая политика неизвестна · EvidenceUnavailable", language) :
+        UiStrings.Label("Historical policy unknown", "Историческая политика неизвестна", language);
 
     public static string AcceptedExecution(UiLanguage language) => UiStrings.Label(
         "Execution model: not resolved by policy v1. No inference from validation mode or semantic profile.",

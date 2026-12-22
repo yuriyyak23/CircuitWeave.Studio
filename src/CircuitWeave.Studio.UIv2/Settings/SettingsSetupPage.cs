@@ -6,7 +6,6 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
-using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Settings;
 
@@ -16,7 +15,15 @@ internal sealed record SettingsSetupProps(
     Action<int> GoToStep, Action<UiUserPreferences> SetDraft,
     Action OpenPublication, Action<string> OpenRecent, Action<string> PickPath,
     Action Inspect, Action CopyPin, Action OpenInstructions,
-    Action Finish, Action Cancel, SettingsCommitControls? Commit = null);
+    Action Finish, Action Cancel, SettingsCommitControls? Commit = null,
+    SettingsReadinessControls? Readiness = null);
+
+internal sealed record SettingsReadinessResult(UiUserPreferences Draft, long Revision,
+    QualificationRunProfile Profile, DateTimeOffset ObservedUtc, string Status,
+    IReadOnlyList<QualificationReadinessCheck> Checks, bool IsPending = false);
+
+internal sealed record SettingsReadinessControls(SettingsReadinessResult? Result,
+    Action<QualificationRunProfile> Check, Action Cancel);
 
 // Optional SHELL-owned seam. Until wired, retain the existing Save/Cancel path;
 // do not show Apply or a fabricated durable baseline.
@@ -40,7 +47,8 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
             : null;
         bool dirty = Props.Commit is { } state &&
             SettingsWizardDraftPolicy.HasChanges(state.Baseline, d);
-        bool canSave = !saving && (commitPlan?.CanCommit ?? true);
+        bool canSave = !saving && !d.UnsupportedPreferenceVersion &&
+            d.QualificationTrust.IsCompatible(d.CSharpHlsRequestedMode) && (commitPlan?.CanCommit ?? true);
         void Change(UiUserPreferences updated)
         {
             if (!saving && SettingsWizardDraftPolicy.HasChanges(d, updated)) Props.SetDraft(updated);
@@ -60,12 +68,9 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
         Element Choice(string title, UiCSharpHlsModePreference preference)
         {
             bool active = d.CSharpHlsRequestedMode == preference;
-            StudioCSharpHlsValidationMode? requested = RunPolicyPresentation.ToCoordinatorMode(preference);
-            bool connected = requested is null || RunPolicyPresentation.Modes.Contains(requested.Value);
-            return Button((active ? "● " : "○ ") + title, () =>
-                {
-                    if (connected) Change(d with { CSharpHlsRequestedMode = preference });
-                }).IsEnabled(!saving && connected)
+            return Button((active ? "● " : "○ ") + title,
+                () => Change(d with { CSharpHlsRequestedMode = preference }))
+                .IsEnabled(!saving && !d.UnsupportedPreferenceVersion)
                 .AutomationName(SettingsUiStrings.ChoiceAutomationName(title, active, d.Language));
         }
         Element field(string title, string? path, string kind) =>
@@ -81,6 +86,38 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     () => Change(SettingsWizardDraftPolicy.ClearPathHint(d, kind)))
                     .IsEnabled(!saving)
                     .AutomationName(T("Clear local hint: ", "Очистить локальную подсказку: ") + title));
+
+        Element Readiness()
+        {
+            if (Props.Readiness is not { } controls) return Empty();
+            SettingsReadinessResult? result = controls.Result;
+            QualificationRunProfile currentProfile = d.QualificationTrust.DefaultProfile == UiEvidenceProfile.ExtendedLocal
+                ? QualificationRunProfile.ExtendedLocal : QualificationRunProfile.Standard;
+            bool pending = result?.IsPending == true;
+            string State(QualificationReadinessState state) => state switch
+            {
+                QualificationReadinessState.Available => T("Available", "Доступно"),
+                QualificationReadinessState.Missing => T("Missing", "Отсутствует"),
+                QualificationReadinessState.Incompatible => T("Incompatible", "Несовместимо"),
+                _ => T("Not checked", "Не проверено")
+            };
+            return VStack(6,
+                TextBlock(T("Readiness", "Готовность")).Bold(),
+                Button(T("Check readiness", "Проверить готовность"), () => controls.Check(currentProfile))
+                    .IsEnabled(!saving && !pending && !d.UnsupportedPreferenceVersion),
+                Button(T("Check Strict Independent readiness", "Проверить готовность Strict Independent"),
+                    () => controls.Check(QualificationRunProfile.StrictIndependent))
+                    .IsEnabled(!saving && !pending && !d.UnsupportedPreferenceVersion),
+                pending ? Button(T("Cancel readiness check", "Отменить проверку готовности"), controls.Cancel) : Empty(),
+                result is null ? TextBlock(T("Not checked", "Не проверено")) : VStack(4,
+                    TextBlock(result.Status).TextWrapping(TextWrapping.Wrap),
+                    TextBlock($"{result.Draft.CSharpHlsRequestedMode} · {result.Profile} · " +
+                        $"{T("requirements", "требования")} v{UiQualificationTrustPreferences.RequirementsVersion} · " +
+                        $"{T("workspace revision", "ревизия workspace")} {result.Revision} · {result.ObservedUtc:u}")
+                        .TextWrapping(TextWrapping.Wrap),
+                    ForEach(result.Checks, item => TextBlock($"{item.Requirement} · {State(item.State)}")
+                        .TextWrapping(TextWrapping.Wrap).WithKey(item.Requirement))));
+        }
 
         Element body = category switch
         {
@@ -181,25 +218,46 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     Button(T("Copy pin-generation command", "Копировать команду генерации пинов"), Props.CopyPin)
                         .IsEnabled(!saving).AutomationName(SettingsUiStrings.AutomationName("Copy command, do not execute", d.Language))),
             _ => VStack(spacing,
-                TextBlock(T("C# / HLS", "C# / HLS")).Bold().FontSize(20),
-                TextBlock(T("C# HLS requested route · local preference only", "Запрашиваемый маршрут C# HLS · только локальная настройка")).Bold(),
-                TextBlock(T("A preference is not evidence or approval. P/E/Q remain blocked until a compatible Core/HardwareBridge route is published; no automatic fallback.",
-                    "Настройка не является доказательством или разрешением. P/E/Q заблокированы до совместимого маршрута Core/HardwareBridge; автоматического перехода нет.")).FontSize(12).TextWrapping(TextWrapping.Wrap),
+                TextBlock(SettingsCategoryPolicy.Label(5, d.Language)).Bold().FontSize(20),
+                TextBlock(T("Default Run Mode", "Режим запуска по умолчанию")).Bold(),
                 VStack(6,
                     Choice(T("Legacy strict", "Старый строгий маршрут"), UiCSharpHlsModePreference.LegacyStrict),
                     Choice("Prototype", UiCSharpHlsModePreference.Prototype),
                     Choice("Engineering", UiCSharpHlsModePreference.Engineering),
                     Choice("Qualification", UiCSharpHlsModePreference.Qualification)),
+                Select(T("Default Evidence Profile for v2 requests", "Профиль свидетельств по умолчанию для запросов v2"),
+                    new[] { UiEvidenceProfile.Standard, UiEvidenceProfile.ExtendedLocal },
+                    new[] { "Standard", "Extended Local" }, d.QualificationTrust.DefaultProfile,
+                    profile =>
+                    {
+                        if (!d.UnsupportedPreferenceVersion)
+                            Change(d with { QualificationTrust = new(profile) });
+                    }),
+                TextBlock(d.QualificationTrust.DefaultProfile == UiEvidenceProfile.ExtendedLocal
+                    ? T("Extended Local adds declared observations to the mandatory execution checks.",
+                        "Extended Local добавляет заявленные наблюдения к обязательным проверкам запуска.")
+                    : T("Standard records the mandatory local execution checks.",
+                        "Standard фиксирует обязательные проверки локального запуска."))
+                    .FontSize(12).TextWrapping(TextWrapping.Wrap),
+                !d.QualificationTrust.IsCompatible(d.CSharpHlsRequestedMode)
+                    ? TextBlock(T("Extended Local requires an explicit Run Mode.", "Для Extended Local выберите явный режим запуска."))
+                        .TextWrapping(TextWrapping.Wrap) : Empty(),
+                d.UnsupportedPreferenceVersion
+                    ? TextBlock(T("The local settings version is unavailable for editing.", "Версия локальных настроек недоступна для редактирования."))
+                        .TextWrapping(TextWrapping.Wrap) : Empty(),
+                TextBlock(T("Strict Independent requires an explicit run and an independent provider. Provider readiness is unavailable.",
+                    "Strict Independent требует явного запуска и независимого провайдера. Проверка готовности провайдера недоступна."))
+                    .FontSize(12).TextWrapping(TextWrapping.Wrap),
+                Button(T("Reset Qualification & Trust defaults", "Сбросить настройки квалификации и доверия"),
+                    () => Change(d with
+                    {
+                        CSharpHlsRequestedMode = UiUserPreferences.Default.CSharpHlsRequestedMode,
+                        QualificationTrust = UiQualificationTrustPreferences.Default
+                    })).IsEnabled(!saving && !d.UnsupportedPreferenceVersion),
                 TextBlock(T("Selected request: ", "Выбранный запрос: ") +
                     RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
                     " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)).TextWrapping(TextWrapping.Wrap),
-                TextBlock(T("C# HLS run-policy compatibility", "Совместимость политики C# HLS")).Bold(),
-                TextBlock(RunPolicyPresentation.LegacyRoute(d.Language)).FontSize(12).TextWrapping(TextWrapping.Wrap),
-                TextBlock(RunPolicyPresentation.ReaderOnly(d.Language)).FontSize(12).TextWrapping(TextWrapping.Wrap),
-                ForEach(RunPolicyPresentation.Modes, mode => VStack(3,
-                    TextBlock(mode.ToString() + " · " + RunPolicyPresentation.Availability(mode, d.Language)).Bold().TextWrapping(TextWrapping.Wrap),
-                    TextBlock(RunPolicyPresentation.ModePurpose(mode, d.Language)).FontSize(12).TextWrapping(TextWrapping.Wrap)).WithKey(mode.ToString())),
-                TextBlock(RunPolicyPresentation.ExecutionVocabulary(d.Language)).FontSize(12).TextWrapping(TextWrapping.Wrap))
+                Readiness())
         };
         Element CategoryButton(int id)
         {

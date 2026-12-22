@@ -7,6 +7,20 @@ namespace CircuitWeave.Studio.UIv2.Settings;
 
 public enum UiThemeChoice { System, Light, Dark }
 public enum UiCSharpHlsModePreference { LegacyStrict, Prototype, Engineering, Qualification, Invalid }
+public enum UiEvidenceProfile { Standard, ExtendedLocal }
+
+public sealed record UiQualificationTrustPreferences(UiEvidenceProfile DefaultProfile)
+{
+    public const int Version = 1;
+    public const string RequirementsVersion = "1";
+    public static UiQualificationTrustPreferences Default { get; } = new(UiEvidenceProfile.Standard);
+
+    internal bool IsCompatible(UiCSharpHlsModePreference mode) =>
+        Enum.IsDefined(DefaultProfile) &&
+        (DefaultProfile == UiEvidenceProfile.Standard ||
+            mode is UiCSharpHlsModePreference.Prototype or UiCSharpHlsModePreference.Engineering
+                or UiCSharpHlsModePreference.Qualification);
+}
 
 /// <summary>Only UI preferences and untrusted path hints. No tool pins or approval.</summary>
 public sealed record UiUserPreferences(
@@ -15,6 +29,8 @@ public sealed record UiUserPreferences(
 {
     public IReadOnlyList<string> Recent { get; init; } = [];
     public UiCSharpHlsModePreference CSharpHlsRequestedMode { get; init; } = UiCSharpHlsModePreference.LegacyStrict;
+    public UiQualificationTrustPreferences QualificationTrust { get; init; } = UiQualificationTrustPreferences.Default;
+    internal bool UnsupportedPreferenceVersion { get; init; }
     public static UiUserPreferences Default { get; } =
         new(UiLanguage.English, UiThemeChoice.System, VisualDensity.Balanced, true);
 }
@@ -29,7 +45,9 @@ public static class UiPreferenceStore
     public const int MaxBytes = 16 * 1024;
     private sealed record Payload(int Version, string Language, string Theme, string Density,
         bool ReducedMotion, string? ProfilePath, string? ReportPath, string? InstallRoot,
-        string[]? Recent, string? CSharpHlsRequestedMode = null);
+        string[]? Recent, string? CSharpHlsRequestedMode = null, QualificationPayload? QualificationTrust = null);
+
+    private sealed record QualificationPayload(int Version, string DefaultProfile, string RequirementsVersion);
 
     public static string LocalPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -44,8 +62,14 @@ public static class UiPreferenceStore
         try
         {
             using JsonDocument document = JsonDocument.Parse(json);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty(nameof(Payload.Version), out JsonElement version) &&
+                version.ValueKind == JsonValueKind.Number &&
+                (!version.TryGetInt32(out int savedVersion) || savedVersion is not (1 or 2 or 3)))
+                return RefusedPreference() with { UnsupportedPreferenceVersion = true };
             Payload? p = document.RootElement.Deserialize<Payload>();
-            if (p is null || p.Version is not (1 or 2) ||
+            if (p is null || p.Version is not (1 or 2 or 3) ||
                 !Enum.TryParse(p.Language, false, out UiLanguage language) ||
                 !Enum.IsDefined(language) ||
                 !Enum.TryParse(p.Theme, false, out UiThemeChoice theme) ||
@@ -60,16 +84,45 @@ public static class UiPreferenceStore
                 return UiUserPreferences.Default with
                     { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
             UiCSharpHlsModePreference requestedMode = ParseRequestedMode(
-                document.RootElement, p.Version, p.CSharpHlsRequestedMode);
+                root, p.Version, p.CSharpHlsRequestedMode);
+            UiQualificationTrustPreferences? qualification = ParseQualificationTrust(root, p.Version, p.QualificationTrust);
+            if (qualification is null || !qualification.IsCompatible(requestedMode))
+                return RefusedPreference() with { UnsupportedPreferenceVersion = true };
             return new UiUserPreferences(language, theme, density, p.ReducedMotion,
                 p.ProfilePath, p.ReportPath, p.InstallRoot)
             {
                 CSharpHlsRequestedMode = requestedMode,
+                QualificationTrust = qualification,
                 Recent = p.Recent.Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecent).ToArray()
             };
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
         { return UiUserPreferences.Default with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid }; }
+    }
+
+    private static UiQualificationTrustPreferences? ParseQualificationTrust(
+        JsonElement root, int version, QualificationPayload? value)
+    {
+        const string name = nameof(Payload.QualificationTrust);
+        JsonProperty[] entries = root.EnumerateObject()
+            .Where(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (version < 3)
+            return entries.Length == 0 ? UiQualificationTrustPreferences.Default : null;
+        if (entries.Length != 1 || entries[0].Name != name || entries[0].Value.ValueKind != JsonValueKind.Object ||
+            value is null || value.Version != UiQualificationTrustPreferences.Version ||
+            value.RequirementsVersion != UiQualificationTrustPreferences.RequirementsVersion)
+            return null;
+        HashSet<string> expected = [nameof(QualificationPayload.Version), nameof(QualificationPayload.DefaultProfile),
+            nameof(QualificationPayload.RequirementsVersion)];
+        foreach (JsonProperty property in entries[0].Value.EnumerateObject())
+            if (!expected.Remove(property.Name)) return null;
+        if (expected.Count != 0) return null;
+        return value.DefaultProfile switch
+        {
+            "Standard" => new(UiEvidenceProfile.Standard),
+            "ExtendedLocal" => new(UiEvidenceProfile.ExtendedLocal),
+            _ => null
+        };
     }
 
     // Only the canonical property and values can express a requested route.
@@ -229,6 +282,12 @@ public static class UiPreferenceStore
         try
         {
             if (value is null) throw new InvalidDataException("Missing local settings.");
+            if (value.UnsupportedPreferenceVersion || value.QualificationTrust is null ||
+                !value.QualificationTrust.IsCompatible(value.CSharpHlsRequestedMode))
+            {
+                reason = "Incompatible qualification settings";
+                return false;
+            }
             string[] recent = value.Recent?.ToArray() ??
                 throw new InvalidDataException("Missing Recent list.");
             if (!Enum.IsDefined(value.Language) || !Enum.IsDefined(value.Theme) ||
@@ -245,10 +304,17 @@ public static class UiPreferenceStore
             if (!NoLinksInExistingComponents(directory)) throw new InvalidDataException();
             Directory.CreateDirectory(directory);
             if (!NoLinksInExistingComponents(path)) throw new InvalidDataException();
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(2,
+            if (File.Exists(path) && Load(path).UnsupportedPreferenceVersion)
+            {
+                reason = "Unsupported local preference version";
+                return false;
+            }
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(3,
                 value.Language.ToString(), value.Theme.ToString(), value.Density.ToString(),
                 value.ReducedMotion, value.ProfilePath, value.ReportPath, value.InstallRoot,
-                recent, value.CSharpHlsRequestedMode.ToString()));
+                recent, value.CSharpHlsRequestedMode.ToString(),
+                new QualificationPayload(UiQualificationTrustPreferences.Version,
+                    value.QualificationTrust.DefaultProfile.ToString(), UiQualificationTrustPreferences.RequirementsVersion)));
             if (bytes.Length > MaxBytes) throw new InvalidDataException();
             temporary = Path.Combine(directory, ".uiv2-" + Guid.NewGuid().ToString("N") + ".tmp");
             using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write,
