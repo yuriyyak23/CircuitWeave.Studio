@@ -81,6 +81,12 @@ public sealed record StudioWorkspaceSession(
         CSharpHlsRootSelection.IsSelectedView(this) ? SelectedView!.OutputNodeId : null;
     public StudioCSharpHlsTransitionResultV1? ScheduledCandidate { get; internal init; }
 
+    /// <summary>Captured policy documents awaiting independently supplied execution pins.</summary>
+    public StudioAppliedRunPublication? AppliedRunPublication { get; internal init; }
+
+    /// <summary>Optional channel declarations awaiting an independent sequential-intent pin.</summary>
+    public StudioChannelIntentPublication? ChannelIntentPublication { get; internal init; }
+
     /// <summary>One immutable catalog per loaded publication; selection views retain the same catalog.</summary>
     public CompiledDesignCatalog? DesignCatalog { get; init; }
 }

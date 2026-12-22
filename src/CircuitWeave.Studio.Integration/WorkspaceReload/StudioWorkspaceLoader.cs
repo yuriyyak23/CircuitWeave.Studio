@@ -20,7 +20,8 @@ public sealed class StudioWorkspaceLoader
     // never replace the loader's inventory, design index or underlying graph.
     internal sealed record Admission(string Path, string Manifest, StudioProjectManifest Project,
         IReadOnlyList<StudioArtifactInspection> Artifacts, StudioCSharpHlsDesignIndex? Index,
-        string? GraphArtifactId, StudioGraphSnapshot Graph, IReadOnlyList<StudioRtlPreview>? Previews, string? Text, string? RtlPath);
+        string? GraphArtifactId, StudioGraphSnapshot Graph, IReadOnlyList<StudioRtlPreview>? Previews, string? Text, string? RtlPath,
+        StudioAppliedRunPublication? AppliedRunPublication, StudioChannelIntentPublication? ChannelIntentPublication);
 
     public static bool MatchesAdmission(StudioWorkspaceSession session) =>
         session.LoadedPublication is { } pin && pin.Path == session.ProjectPath &&
@@ -31,6 +32,8 @@ public sealed class StudioWorkspaceLoader
         (session.CSharpHlsProducerReceipt is not { } receipt ||
             string.Equals(receipt.ManifestSha256, pin.Manifest, StringComparison.OrdinalIgnoreCase)) &&
         ReferenceEquals(pin.Artifacts, session.Artifacts) && ReferenceEquals(pin.Index, session.CSharpHlsDesignIndex) &&
+        ReferenceEquals(pin.AppliedRunPublication, session.AppliedRunPublication) &&
+        ReferenceEquals(pin.ChannelIntentPublication, session.ChannelIntentPublication) &&
         (session.SelectedCSharpHlsRootId is null
             ? session.SelectedView is null && ReferenceEquals(pin.Graph, session.Graph) &&
               ReferenceEquals(pin.Previews, session.RtlPreviews) && ReferenceEquals(pin.Text, session.RtlText) &&
@@ -281,6 +284,9 @@ public sealed class StudioWorkspaceLoader
                     yosysNetlistPreviews.Add(preview);
                 }
             }
+
+            StudioAppliedRunPublication? appliedRunPublication = await StudioAppliedRunPublication.CaptureAsync(
+                inspections, pinnedFiles, cancellationToken).ConfigureAwait(false);
 
             // Windows retains a no-write/no-delete handle. Unix permits replacement of an open file.
             if (!OperatingSystem.IsWindows())
@@ -1669,6 +1675,13 @@ public sealed class StudioWorkspaceLoader
                     : "C# HLS roots are candidate inventory; RTL mapping is Unmapped and verification is NotRun.");
             }
 
+            StudioChannelIntentPublication? channelIntentPublication = await StudioChannelIntentPublication.CaptureAsync(
+                inspections, pinnedFiles, graph, cancellationToken).ConfigureAwait(false);
+            if (channelIntentPublication is not null)
+                diagnostics.Add(channelIntentPublication.CaptureProblem is { } problem
+                    ? "Channel protocol EvidenceUnavailable · " + problem
+                    : "Channel intent documents captured; disclosure requires an independently supplied sequential intent pin.");
+
             // Windows retains a no-write/no-delete handle. Unix permits replacement of an open file.
             if (!OperatingSystem.IsWindows())
                 await AssertPointerUnchangedAsync(tree, fullPath, pointerBytes, cancellationToken).ConfigureAwait(false);
@@ -1695,8 +1708,11 @@ public sealed class StudioWorkspaceLoader
             return new(session with
             {
                 DesignCatalog = catalog,
+                AppliedRunPublication = appliedRunPublication,
+                ChannelIntentPublication = channelIntentPublication,
                 LoadedPublication = new(fullPath, manifestPin, project, session.Artifacts, csharpHlsDesignIndex,
-                    hwirArtifact?.Artifact.Id, graph, session.RtlPreviews, session.RtlText, session.RtlArtifactPath)
+                    hwirArtifact?.Artifact.Id, graph, session.RtlPreviews, session.RtlText, session.RtlArtifactPath,
+                    appliedRunPublication, channelIntentPublication)
             }, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

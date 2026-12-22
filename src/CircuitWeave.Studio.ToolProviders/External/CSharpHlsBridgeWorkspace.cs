@@ -398,9 +398,15 @@ public static partial class CSharpHlsProducerHost
         var origin = new StudioBridgeCommitOrigin(Guid.NewGuid(), projectId, frozen.CaptureSha256, previous,
             approved.ProducerIdentitySha256, approved.ProducerImageSha256, approved.ProducerSourceSnapshotSha256,
             approved.SystemIdentitySha256, approved.FirtoolRuntimeIdentitySha256);
-        return WithBridgeAsync(session => ReferenceEquals(session, authority)
-            ? session.CommitObservedWithOrigin(frozen, request, origin, token)
-            : throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "HB session changed before retention."), token);
+        return WithBridgeAsync(session =>
+        {
+            if (!ReferenceEquals(session, authority))
+                throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused, "HB session changed before retention.");
+            var lease = session.CommitObservedWithOrigin(frozen, request, origin, token);
+            if (lease.CommitMeasurement is { } measurement && measurement.Origin != origin)
+                lease.CommitMeasurement = null;
+            return lease;
+        }, token);
     }
 
     public static Task<CSharpHlsStageCheckpoint> ReacquireRamVariantAsync(CSharpHlsSavedRamVariant saved, CancellationToken token) =>

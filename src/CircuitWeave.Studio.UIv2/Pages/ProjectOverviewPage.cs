@@ -387,7 +387,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                     ),
                     RunPolicyPresentation.HasCSharpHls(Props.Session)
                         ? Border(VStack(3,
-                            TextBlock(RunPolicyPresentation.AcceptedPolicy(Props.Language)).Bold(),
+                            TextBlock(RunPolicyPresentation.AcceptedPolicy(Props.Language, Props.Session)).Bold(),
                             TextBlock(RunPolicyPresentation.AcceptedExecution(Props.Language)).FontSize(12),
                             TextBlock($"Publication SHA-256 · {Props.Session.ProjectManifestSha256 ?? "EvidenceUnavailable"} · UI revision {revision}")
                                 .TextWrapping(TextWrapping.Wrap).FontSize(11),

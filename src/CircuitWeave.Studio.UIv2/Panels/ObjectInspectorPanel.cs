@@ -415,6 +415,12 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                                         .WithKey("declaration:" + entry.Key)))
                             : Empty(),
+                        node.Kind == StudioGraphNodeKind.Channel && Props.Session?.ChannelIntentPublication is { } channelIntent
+                            ? TextBlock(channelIntent.CaptureProblem is null
+                                ? "Channel intent captured · protocol EvidenceUnavailable until an independent intent pin is supplied."
+                                : "Channel protocol EvidenceUnavailable · " + UiSafetyPolicy.Preview(channelIntent.CaptureProblem, 180))
+                                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                            : Empty(),
                         TextBlock("Source metadata").Bold(),
                         TextBlock(current?.Definition is { } definition
                             ? "F12 Exact available: " + UiSafetyPolicy.Preview(definition.RelativePath, 90) +

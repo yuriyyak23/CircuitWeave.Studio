@@ -135,7 +135,8 @@ internal static class RunPolicyPresentation
     };
 
     public static bool HasCSharpHls(StudioWorkspaceSession? session) =>
-        session?.CSharpHlsDesignIndex is not null || session?.CSharpHlsProducerReceipt is not null;
+        session?.CSharpHlsDesignIndex is not null || session?.CSharpHlsProducerReceipt is not null ||
+        session?.AppliedRunPublication is not null;
 
     public static string LegacyRoute(UiLanguage language) => UiStrings.Label(
         "Supported C# HLS route: existing strict semantics; pinned runtime and explicit approval still required. Not a Qualification result.",
@@ -175,11 +176,16 @@ internal static class RunPolicyPresentation
 
     // Accepted publications have no admitted policy-v1 binding in this reader.
     // Do not infer either mode from the local UI/profile, a semanticProfile label or a receipt.
-    public static string AcceptedPolicy(UiLanguage language) => UiStrings.Label(
+    public static string AcceptedPolicy(UiLanguage language, StudioWorkspaceSession? session = null) =>
+        session?.AppliedRunPublication is not null ? UiStrings.Label(
+        "Applied-run documents captured · effectiveMode=null · independent execution pins unavailable",
+        "Документы applied-run захвачены · effectiveMode=null · независимые pins исполнения недоступны", language) : UiStrings.Label(
         "Accepted snapshot · requestedMode unknown · effectiveMode=null (no admitted policy binding)",
         "Принятый снимок · requestedMode неизвестен · effectiveMode=null (нет принятой привязки политики)", language);
 
-    public static string CompactAcceptedPolicy(UiLanguage language) =>
+    public static string CompactAcceptedPolicy(UiLanguage language, StudioWorkspaceSession? session = null) =>
+        session?.AppliedRunPublication is not null ? UiStrings.Label(
+        "Applied policy EvidenceUnavailable · effectiveMode=null", "Применённая политика EvidenceUnavailable · effectiveMode=null", language) :
         UiStrings.Label("Policy NotEstablished · effectiveMode=null", "Политика NotEstablished · effectiveMode=null", language);
 
     public static string AcceptedExecution(UiLanguage language) => UiStrings.Label(
