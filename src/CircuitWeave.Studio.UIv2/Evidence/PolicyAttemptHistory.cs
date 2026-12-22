@@ -9,11 +9,15 @@ using CircuitWeave.Studio.UIv2.Services;
 namespace CircuitWeave.Studio.UIv2.Evidence;
 
 internal sealed record PolicyHistoryEvidence(string ArtifactId, string Sha256);
+internal sealed record PolicyHistoryProvenance(string RootId, string RequestSha256, string SnapshotSha256,
+    string ProducerImageSha256, string ProducerSourceSnapshotSha256, string ProducerReceiptSha256);
 
 internal sealed record PolicyHistoryEntry(int Version, string WorkspaceKey, Guid AttemptId,
     long ProjectRevision, DateTimeOffset ObservedUtc, string Mode, string Profile, string AppliedPolicy,
     string Compilation, string Qualification, string Refusal, string? ImplementationSha256,
-    PolicyHistoryEvidence[] Evidence, string? ManifestSha256 = null);
+    PolicyHistoryEvidence[] Evidence, string? ManifestSha256 = null, PolicyHistoryProvenance? Provenance = null);
+
+internal sealed record PolicyHistoryPage(IReadOnlyList<PolicyHistoryEntry> Entries, string? OlderThan, int UnavailableCount);
 
 internal static class PolicyAttemptHistory
 {
@@ -46,9 +50,15 @@ internal static class PolicyAttemptHistory
             !ValidDigest(receipt.ManifestSha256) ||
             !ContainsPin(session, rtlId, rtlSha) || !ContainsPin(session, hwirId, hwirSha))
             return;
-        Append(new PolicyHistoryEntry(2, WorkspaceKey(session), attempt, projectRevision, prepared.ObservedUtc,
+        var provenance = new PolicyHistoryProvenance(receipt.DefaultRootId, receipt.RequestSha256, receipt.SnapshotSha256,
+            receipt.ProducerImageSha256 ?? "", receipt.ProducerSourceSnapshotSha256 ?? "",
+            Convert.ToHexStringLower(SHA256.HashData(prepared.ReceiptBytes.Span)));
+        bool hasProvenance = ValidProvenance(provenance);
+        Append(new PolicyHistoryEntry(hasProvenance ? 3 : 2,
+            WorkspaceKey(session), attempt, projectRevision, prepared.ObservedUtc,
             "LegacyStrict", "Unknown", "Unknown", "CandidateOnly", "Unknown", "", rtlSha,
-            [new(hwirId, hwirSha), new(rtlId, rtlSha)], receipt.ManifestSha256));
+            [new(hwirId, hwirSha), new(rtlId, rtlSha)], receipt.ManifestSha256,
+            hasProvenance ? provenance : null));
     }
 
     private static bool ContainsPin(StudioWorkspaceSession session, string artifactId, string sha256) =>
@@ -61,11 +71,37 @@ internal static class PolicyAttemptHistory
         EnsureLocal(directory);
         Directory.CreateDirectory(directory);
         EnsureLocal(directory);
+        using var appendGate = new Mutex(false, "Local\\CircuitWeaveStudio.PolicyHistory." + entry.WorkspaceKey);
+        try
+        {
+            if (!appendGate.WaitOne(TimeSpan.FromMilliseconds(250)))
+                throw new IOException("The policy attempt history is busy.");
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous writer may have left a private temporary file. Only published entries count.
+        }
+        try { PublishEntry(directory, entry); }
+        finally { appendGate.ReleaseMutex(); }
+    }
+
+    private static void PublishEntry(string directory, PolicyHistoryEntry entry)
+    {
+        foreach (string previous in Directory.EnumerateFiles(directory, "*-" + entry.AttemptId.ToString("N") + ".json"))
+        {
+            PolicyHistoryEntry existing = ReadEntry(previous, entry.WorkspaceKey);
+            if (existing.AttemptId == entry.AttemptId && existing.Refusal == entry.Refusal &&
+                existing.Mode == entry.Mode && existing.Profile == entry.Profile &&
+                string.Equals(existing.ManifestSha256, entry.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.ImplementationSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
+                existing.Evidence.SequenceEqual(entry.Evidence) &&
+                (existing.Version < entry.Version || existing.Provenance == entry.Provenance))
+                return;
+            throw new InvalidDataException("This policy attempt already has a different history entry.");
+        }
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(entry);
         if (bytes.Length > MaximumEntryBytes) throw new InvalidDataException("Policy attempt history entry exceeds its limit.");
-        string name = entry.ObservedUtc.UtcTicks.ToString("D19", System.Globalization.CultureInfo.InvariantCulture) +
-            "-" + entry.AttemptId.ToString("N") + ".json";
-        string destination = Path.Combine(directory, name);
+        string destination = Path.Combine(directory, FileName(entry));
         EnsureLocal(destination);
         string staging = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
         bool ownsStaging = false;
@@ -79,8 +115,7 @@ internal static class PolicyAttemptHistory
                 stream.Flush(flushToDisk: true);
             }
             EnsureLocal(directory);
-            try { File.Move(staging, destination, overwrite: false); }
-            catch (IOException) when (File.Exists(destination) && SameEntry(destination, bytes)) { }
+            File.Move(staging, destination, overwrite: false);
         }
         finally
         {
@@ -88,58 +123,65 @@ internal static class PolicyAttemptHistory
         }
     }
 
-    private static bool SameEntry(string path, ReadOnlySpan<byte> expected)
-    {
-        EnsureLocal(path);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length != expected.Length) return false;
-        byte[] bytes = new byte[expected.Length];
-        stream.ReadExactly(bytes);
-        return stream.ReadByte() == -1 && bytes.AsSpan().SequenceEqual(expected);
-    }
-
-    internal static IReadOnlyList<PolicyHistoryEntry> Read(StudioWorkspaceSession session)
+    internal static PolicyHistoryPage Read(StudioWorkspaceSession session, string? before,
+        CancellationToken token)
     {
         string key = WorkspaceKey(session);
         string directory = DirectoryFor(key);
         EnsureLocal(directory);
-        if (!Directory.Exists(directory)) return [];
+        if (!Directory.Exists(directory)) return new([], null, 0);
 
         var latest = new SortedSet<string>(StringComparer.Ordinal);
         foreach (string file in Directory.EnumerateFiles(directory, "*.json"))
         {
-            if (Path.GetFileName(file).Length != 57) continue;
+            token.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(file);
+            if (name.Length != 57 || before is not null && string.CompareOrdinal(name, before) >= 0)
+                continue;
             latest.Add(file);
-            if (latest.Count > MaximumVisibleEntries) latest.Remove(latest.Min!);
+            if (latest.Count > MaximumVisibleEntries + 1) latest.Remove(latest.Min!);
         }
-        var entries = new List<PolicyHistoryEntry>(latest.Count);
-        foreach (string path in latest.Reverse())
+        var entries = new List<PolicyHistoryEntry>(Math.Min(latest.Count, MaximumVisibleEntries));
+        int unavailable = 0;
+        string? last = null;
+        foreach (string path in latest.Reverse().Take(MaximumVisibleEntries))
         {
-            EnsureLocal(path);
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length is < 1 or > MaximumEntryBytes)
-                throw new InvalidDataException("Invalid policy attempt history entry size.");
-            byte[] bytes = new byte[(int)stream.Length];
-            stream.ReadExactly(bytes);
-            if (stream.ReadByte() != -1) throw new InvalidDataException("Policy attempt history changed during read.");
-
-            PolicyHistoryEntry? entry;
-            try { entry = JsonSerializer.Deserialize<PolicyHistoryEntry>(bytes); }
-            catch (JsonException ex) { throw new InvalidDataException("Invalid policy attempt history entry.", ex); }
-            if (entry is null || entry.WorkspaceKey != key ||
-                entry.AttemptId == Guid.Empty || entry.ProjectRevision < 0 ||
-                !(entry.Version == Version ? IsRefusal(entry) : IsScalarPublication(entry)) ||
-                !Path.GetFileName(path).Equals(
-                    entry.ObservedUtc.UtcTicks.ToString("D19", System.Globalization.CultureInfo.InvariantCulture) +
-                    "-" + entry.AttemptId.ToString("N") + ".json", StringComparison.Ordinal))
-                throw new InvalidDataException("Policy attempt history entry differs from its stored identity.");
-            entries.Add(entry);
+            token.ThrowIfCancellationRequested();
+            last = Path.GetFileName(path);
+            try { entries.Add(ReadEntry(path, key)); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                unavailable++;
+            }
         }
-        return entries.AsReadOnly();
+        return new(entries.AsReadOnly(), latest.Count > MaximumVisibleEntries ? last : null, unavailable);
     }
 
+    private static PolicyHistoryEntry ReadEntry(string path, string key)
+    {
+        EnsureLocal(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is < 1 or > MaximumEntryBytes)
+            throw new InvalidDataException("Invalid policy attempt history entry size.");
+        byte[] bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1) throw new InvalidDataException("Policy attempt history changed during read.");
+
+        var entry = JsonSerializer.Deserialize<PolicyHistoryEntry>(bytes);
+        if (entry is null || entry.WorkspaceKey != key ||
+            entry.AttemptId == Guid.Empty || entry.ProjectRevision < 0 ||
+            !(entry.Version == Version ? IsRefusal(entry) : IsScalarPublication(entry)) ||
+            !Path.GetFileName(path).Equals(FileName(entry), StringComparison.Ordinal))
+            throw new InvalidDataException("Policy attempt history entry differs from its stored identity.");
+        return entry;
+    }
+
+    private static string FileName(PolicyHistoryEntry entry) =>
+        entry.ObservedUtc.UtcTicks.ToString("D19", System.Globalization.CultureInfo.InvariantCulture) +
+        "-" + entry.AttemptId.ToString("N") + ".json";
+
     private static bool IsRefusal(PolicyHistoryEntry entry) =>
-        entry.ManifestSha256 is null &&
+        entry.ManifestSha256 is null && entry.Provenance is null &&
         entry.AppliedPolicy == "None" && entry.Compilation == "NotRun" && entry.Qualification == "NotRun" &&
         entry.Mode is "Unknown" or "Prototype" or "Engineering" or "Qualification" &&
         entry.Profile is "Unknown" or "Standard" or "ExtendedLocal" or "StrictIndependent" &&
@@ -147,7 +189,9 @@ internal static class PolicyAttemptHistory
         entry.ImplementationSha256 is null && entry.Evidence is { Length: 0 };
 
     private static bool IsScalarPublication(PolicyHistoryEntry entry) =>
-        entry.Version == 2 && entry.Mode == "LegacyStrict" && entry.Profile == "Unknown" &&
+        (entry.Version == 2 && entry.Provenance is null ||
+            entry.Version == 3 && entry.Provenance is { } provenance && ValidProvenance(provenance)) &&
+        entry.Mode == "LegacyStrict" && entry.Profile == "Unknown" &&
         entry.AppliedPolicy == "Unknown" && entry.Compilation == "CandidateOnly" && entry.Qualification == "Unknown" &&
         entry.Refusal == "" && ValidDigest(entry.ManifestSha256) && ValidDigest(entry.ImplementationSha256) &&
         entry.Evidence is { Length: 2 } evidence &&
@@ -155,6 +199,12 @@ internal static class PolicyAttemptHistory
         evidence[0].ArtifactId != evidence[1].ArtifactId && evidence[1].Sha256 == entry.ImplementationSha256;
 
     private static bool ValidDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+
+    private static bool ValidProvenance(PolicyHistoryProvenance provenance) =>
+        provenance.RootId is { Length: > 0 and <= 256 } && !provenance.RootId.Any(char.IsControl) &&
+        ValidDigest(provenance.RequestSha256) && ValidDigest(provenance.SnapshotSha256) &&
+        ValidDigest(provenance.ProducerImageSha256) && ValidDigest(provenance.ProducerSourceSnapshotSha256) &&
+        ValidDigest(provenance.ProducerReceiptSha256);
 
     private static string WorkspaceKey(StudioWorkspaceSession session)
     {

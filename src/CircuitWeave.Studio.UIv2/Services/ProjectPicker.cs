@@ -48,16 +48,32 @@ internal static class ProjectPicker
     {
         if (expected is not ("studio.project.json" or "external-tools.local.json" or "installation-report.json"))
             throw new ArgumentException("Unsupported setup file picker.");
+        string? path = await PickFileAsync(".json");
+        if (path is not null && (!Path.IsPathFullyQualified(path) ||
+            !Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Selected file must be " + expected);
+        return path is null ? null : Path.GetFullPath(path);
+    }
+
+    internal static async Task<string?> PickLocalInspectionFileAsync(string extension)
+    {
+        if (extension is not (".json" or ".cer"))
+            throw new ArgumentException("Unsupported inspection file type.", nameof(extension));
+        string? path = await PickFileAsync(extension);
+        if (path is null) return null;
+        if (!Path.IsPathFullyQualified(path) || path.Length < 3 || !char.IsAsciiLetter(path[0]) ||
+            path[1] != ':' || !Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a local " + extension + " file.");
+        return Path.GetFullPath(path);
+    }
+
+    private static async Task<string?> PickFileAsync(string extension)
+    {
         Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
             throw new InvalidOperationException("UIv2 main window is not ready.");
         FileOpenPicker picker = new FileOpenPicker(window.AppWindow.Id);
-        picker.FileTypeFilter.Add(".json");
-        string? path = (await picker.PickSingleFileAsync())?.Path;
-        if (path is null) return null;
-        if (!Path.IsPathFullyQualified(path) ||
-            !Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Selected file must be " + expected);
-        return Path.GetFullPath(path);
+        picker.FileTypeFilter.Add(extension);
+        return (await picker.PickSingleFileAsync())?.Path;
     }
 
     public static async Task<string?> PickInstallationRootAsync()

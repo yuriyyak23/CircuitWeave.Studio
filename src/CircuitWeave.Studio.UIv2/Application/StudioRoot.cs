@@ -175,6 +175,8 @@ internal sealed class StudioRoot : Component
         (SettingsReadinessResult? readiness, Action<SettingsReadinessResult?>? setReadiness) =
             UseState<SettingsReadinessResult?>(null);
         (string setupMessage, Action<string>? setSetupMessage) = UseState("");
+        var (manifestInspection, setManifestInspection) =
+            UseState<(UiUserPreferences Draft, long Revision, string Status)?>(null);
         var (policyRefusal, setPolicyRefusal) =
             UseState<(StudioWorkspaceSession? Session, CSharpHlsBuildCoordinator.PolicyAttempt Attempt)?>(null);
 
@@ -1395,6 +1397,7 @@ internal sealed class StudioRoot : Component
 
             bool OwnsSelection() => _gates.SetupPath.IsCurrent(ticket) &&
                 DocumentsCurrent() && _setupPathViewActive;
+            bool OwnsManifest() => OwnsSelection() && ReferenceEquals(expected, _settings.Draft);
             try
             {
                 string? chosen = kind switch
@@ -1402,8 +1405,55 @@ internal sealed class StudioRoot : Component
                     "profile" => await ProjectPicker.PickNamedJsonAsync("external-tools.local.json"),
                     "report" => await ProjectPicker.PickNamedJsonAsync("installation-report.json"),
                     "root" => await ProjectPicker.PickInstallationRootAsync(),
+                    "qualification-manifest" => await ProjectPicker.PickLocalInspectionFileAsync(".json"),
+                    "qualification-certificate" => await ProjectPicker.PickLocalInspectionFileAsync(".cer"),
                     _ => null
                 };
+                if (kind is "qualification-manifest" or "qualification-certificate")
+                {
+                    if (chosen is null || !OwnsManifest()) return;
+                    using var inspectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
+                    inspectionLifetime.CancelAfter(TimeSpan.FromSeconds(5));
+                    CancellationToken inspectionToken = inspectionLifetime.Token;
+                    string status = UiStrings.Label("Reading the selected file…",
+                        "Чтение выбранного файла…", expected.Language);
+                    setManifestInspection((expected, docs.Revision, status));
+                    try
+                    {
+                        if (kind == "qualification-manifest")
+                        {
+                            string digest = await Task.Run(() => QualificationManifestInspection.ReadDigestAsync(
+                                chosen, inspectionToken), inspectionToken).WaitAsync(inspectionToken);
+                            status = UiStrings.Label("JSON checked · deployment approval NotChecked",
+                                "JSON проверен · утверждение развёртывания не проверено", expected.Language) + " · SHA-256 " + digest;
+                        }
+                        else
+                        {
+                            var certificate = await Task.Run(() => QualificationManifestInspection.ReadCertificateAsync(
+                                chosen, inspectionToken), inspectionToken).WaitAsync(inspectionToken);
+                            status = UiStrings.Label("Public certificate · chain and revocation NotChecked",
+                                "Открытый сертификат · цепочка и отзыв не проверены", expected.Language) +
+                                $" · SHA-256 {certificate.Sha256}\n" +
+                                $"NotBefore {certificate.NotBeforeUtc:u} · NotAfter {certificate.NotAfterUtc:u}\n" +
+                                $"CA={certificate.IsCa} · clientAuth EKU={certificate.ClientAuth} · serverAuth EKU={certificate.ServerAuth}";
+                        }
+                        inspectionToken.ThrowIfCancellationRequested();
+                    }
+                    catch (OperationCanceledException) when (inspectionToken.IsCancellationRequested)
+                    {
+                        status = UiStrings.Label("File inspection timed out or was cancelled.",
+                            "Проверка файла отменена или истекло время ожидания.", expected.Language);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                        System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException or
+                        InvalidOperationException or ArgumentException or NotSupportedException)
+                    {
+                        status = UiStrings.Label("File inspection refused", "Файл отклонён", expected.Language)
+                            + " · " + ex.GetType().Name;
+                    }
+                    if (OwnsManifest()) setManifestInspection((expected, docs.Revision, status));
+                    return;
+                }
                 if (UiPreferenceStore.StagePickedPath(expected, kind, chosen, OwnsSelection()) is { } next)
                     ChangeDraft(next);
             }
@@ -3756,7 +3806,12 @@ internal sealed class StudioRoot : Component
             new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, setupMessage, inspection,
                 preferences.Recent, step =>
                 {
-                    if (step != wizardStep) ResetReadiness();
+                    if (step != wizardStep)
+                    {
+                        ResetReadiness();
+                        _gates.SetupPath.Cancel();
+                        setManifestInspection(null);
+                    }
                     setWizardStep(step);
                 }, ChangeDraft,
                 () => _ = BrowseAsync(), recent => _ = OpenAsync(new(recent)),
@@ -3771,7 +3826,9 @@ internal sealed class StudioRoot : Component
                     readiness is { } snapshot && ReferenceEquals(snapshot.Draft, wizardDraft) &&
                         snapshot.Revision == docs.Revision ? snapshot : null,
                     profile => _ = CheckQualificationReadinessAsync(profile),
-                    _gates.SetupReadiness.RequestCancellation)),
+                    _gates.SetupReadiness.RequestCancellation),
+                manifestInspection is { } inspected && ReferenceEquals(inspected.Draft, wizardDraft) &&
+                    inspected.Revision == docs.Revision ? inspected.Status : null),
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             graphvizReady: GraphvizActionPolicy.CanRun(tools, toolsLoading,
                 currentWorkspace: workspace is not null && !stale && !busy && DocumentsCurrent(),

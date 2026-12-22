@@ -52,9 +52,13 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
         var (historySnapshot, setHistory) =
-            UseState<(StudioWorkspaceSession Session, IReadOnlyList<PolicyHistoryEntry> Entries)?>(null);
-        var history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session)
-            ? saved.Entries : null;
+            UseState<(StudioWorkspaceSession Session, PolicyHistoryPage Page)?>(null);
+        var (historyCursor, setHistoryCursor) =
+            UseState<(StudioWorkspaceSession Session, string Before)?>(null);
+        string? before = historyCursor is { } cursor && ReferenceEquals(cursor.Session, Props.Session)
+            ? cursor.Before : null;
+        PolicyHistoryPage? history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session)
+            ? saved.Page : null;
         (string? historyError, Action<string?>? setHistoryError) = UseState<string?>(null);
         (bool historyBusy, Action<bool>? setHistoryBusy) = UseState(false);
 
@@ -98,7 +102,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }
 
             setHistoryBusy(true);
-            _ = Task.Run(() => PolicyAttemptHistory.Read(capturedSession), stopToken).ContinueWith(task =>
+            _ = Task.Run(() => PolicyAttemptHistory.Read(capturedSession, before, stopToken), stopToken).ContinueWith(task =>
             {
                 Exception? failure = task.Exception?.GetBaseException();
                 bool current = active && !stopToken.IsCancellationRequested && _readMounted &&
@@ -119,7 +123,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
 
             return () => { active = false; stop.Cancel(); stop.Dispose(); };
-        }, (Props.Session, Props.PolicyAttempt, Props.Revision));
+        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before));
 
         UseEffect(() =>
         {
@@ -343,7 +347,12 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         Element HistoryEvidence(PolicyHistoryEntry entry, PolicyHistoryEvidence pin)
         {
+            bool matchesRoot = entry.Provenance is not { } provenance ||
+                session?.CSharpHlsDesignIndex?.Roots.Any(root => root.RootId == provenance.RootId &&
+                    string.Equals(root.RtlSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
+                    (root.HwirArtifactId == pin.ArtifactId || root.RtlArtifactId == pin.ArtifactId)) == true;
             var artifact = !Props.Stale && session is not null &&
+                matchesRoot &&
                 string.Equals(session.ProjectManifestSha256, entry.ManifestSha256, StringComparison.OrdinalIgnoreCase)
                 ? session.Artifacts.FirstOrDefault(item => item.Artifact.Id == pin.ArtifactId &&
                     string.Equals(item.ActualSha256, pin.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -354,25 +363,41 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     : TextBlock("Artifact unavailable in the current publication.").FontSize(11));
         }
 
-        Element PolicyHistoryView() => Expander("Local policy attempt history · latest 32",
+        Element PolicyHistoryView() => Expander("Local policy attempt history",
+            VStack(4,
+            HStack(6,
+                before is null ? Empty() : Button("Latest attempts", () => setHistoryCursor(null)),
+                !historyBusy && history?.OlderThan is { } older && session is not null
+                    ? Button("Older attempts", () => setHistoryCursor((session, older))) : Empty()),
+            !historyBusy && history is { UnavailableCount: > 0 } partial
+                ? TextBlock($"Unavailable history records on this page: {partial.UnavailableCount}.")
+                    .TextWrapping(TextWrapping.Wrap).Padding(6)
+                : Empty(),
             historyError is not null
                 ? TextBlock("History unavailable: " + historyError).TextWrapping(TextWrapping.Wrap).Padding(6)
                 : historyBusy
                     ? TextBlock("Reading local policy attempt history…").Padding(6)
-                    : history is { Count: > 0 }
-                        ? ScrollView(VStack(5, ForEach(history, entry => VStack(3,
+                    : history is { Entries.Count: > 0 }
+                        ? ScrollView(VStack(5, ForEach(history.Entries, entry => VStack(3,
                             TextBlock(entry.ObservedUtc.ToString("u") + " · " + entry.AttemptId).Bold().FontSize(12),
                             Field("Requested mode / evidence profile", entry.Mode + " / " + entry.Profile),
                             Field("Applied / compilation / qualification", entry.AppliedPolicy + " / " + entry.Compilation + " / " + entry.Qualification),
                             entry.Refusal.Length == 0 ? Empty() : Field("Refusal", entry.Refusal),
                             Field("Original project revision", entry.ProjectRevision.ToString()),
                             Field("Implementation SHA-256", entry.ImplementationSha256 ?? "None"),
+                            entry.Provenance is { } provenance ? Expander("Producer provenance", VStack(3,
+                                Field("Root", provenance.RootId),
+                                Field("Request SHA-256", provenance.RequestSha256),
+                                Field("Snapshot SHA-256", provenance.SnapshotSha256),
+                                Field("Producer image SHA-256", provenance.ProducerImageSha256),
+                                Field("Producer source snapshot SHA-256", provenance.ProducerSourceSnapshotSha256),
+                                Field("Producer receipt SHA-256", provenance.ProducerReceiptSha256))) : Empty(),
                             entry.Evidence.Length == 0
                                 ? Field("Evidence", "None recorded")
                                 : VStack(2, ForEach(entry.Evidence, item => HistoryEvidence(entry, item)))
                                     .Padding(3))
                             .Padding(5))))
-                        : TextBlock("No local policy attempts recorded for this workspace.").Padding(6));
+                        : TextBlock("No local policy attempts on this page.").Padding(6)));
 
         Element Detail(EvidenceMatrixRow? row) => row is null
             ? VStack(8,
