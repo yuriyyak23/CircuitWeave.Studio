@@ -164,7 +164,7 @@ internal static class RamCatalogPage
                 TextBlock($"RAM · {design.RootId} · {design.RamPhysicalPins?.Selection ?? ram.SharedOpcode ?? "dedicated"} · CandidateOnly · Verification NotRun")
                     .TextWrapping(TextWrapping.Wrap).Bold(),
                 design.PinnedRamComparison is { } comparison
-                    ? TextBlock($"RAM search constraints SHA-256 · {comparison.Rows[0].ConstraintsSha256} · Target {comparison.TargetMeasurements}")
+                    ? TextBlock($"RAM search constraints SHA-256 · {comparison.Rows[0].ConstraintsSha256} · Target evidence status {comparison.TargetMeasurements}")
                         .TextWrapping(TextWrapping.Wrap)
                     : TextBlock("RAM search constraints · EvidenceUnavailable"),
                 (design.PortScheduleSha256 ?? design.PortMapping?.ScheduleSha256) is { } selectedPortSchedule

@@ -97,6 +97,8 @@ public static class StudioChannelIntentReader
                 if (OptionalString(node, "kind") == "channel" &&
                     !hwirChannels.Add((moduleId, Identifier(node, "id"))))
                     throw Invalid("Canonical HWIR repeats a channel node.");
+                if (hwirChannels.Count > MaximumRows)
+                    throw Invalid("Canonical HWIR exceeds the supported channel count.");
             }
         }
         if (!hwirChannels.SetEquals(sourceChannels.Select(row => (row.ModuleId, row.ChannelNodeId))))

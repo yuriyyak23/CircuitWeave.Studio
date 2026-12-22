@@ -25,6 +25,8 @@ namespace CircuitWeave.Studio.UIv2.Import;
 internal static class HardwareSourceExportDialog
 {
     private static int _active;
+    private const string TargetReviewEvidenceNotice =
+        "Provider-reported target values · estimate/measurement classification EvidenceUnavailable";
 
     internal static async Task<string> SaveRamWithRecoveryAsync(Func<Task<string>> save,
         Func<bool> current, CancellationToken token)
@@ -65,7 +67,7 @@ internal static class HardwareSourceExportDialog
             if (!rows.ContainsKey(metric.Name))
                 rows.Add(metric.Name, $"EvidenceUnavailable / {metric.Value} {metric.Unit}");
         }
-        return string.Join("\n", rows.Select(row => $"{row.Key} · {row.Value}"));
+        return TargetReviewEvidenceNotice + "\n" + string.Join("\n", rows.Select(row => $"{row.Key} · {row.Value}"));
     }
 
     internal static async Task InspectRamTargetAsync(Window owner, StudioRamTargetSubject subject, StudioRamCandidateReviewPin candidate,
@@ -167,6 +169,7 @@ internal static class HardwareSourceExportDialog
             $"Search constraints {subject.ConstraintsSha256}\nTarget constraints {review.TargetConstraintsSha256}\n" +
             $"Measurement context {review.MeasurementContextSha256 ?? "EvidenceUnavailable"}\nInvocation {review.InvocationSha256}\n" +
             $"Run {review.RunId} · {review.Producer} · {review.Target}\nTool {review.ToolSha256}\n" +
+            TargetReviewEvidenceNotice + "\n" +
             string.Join("\n", review.Measurements.Select(m => $"{m.Name} · {m.Value} {m.Unit}")) +
             "\nArtifact SHA-256\n" + string.Join("\n", review.Artifacts);
         ContentDialog display = new ContentDialog
@@ -2894,7 +2897,7 @@ internal static class HardwareSourceExportDialog
                         if (selectedPlan.PinnedComparison is { } comparison)
                         {
                             StudioRamVariantRowV1 comparisonRow = comparison.Rows.Single();
-                            string pins = $"Pinned candidate {comparisonRow.Selection} · {comparison.Status}\nRAM search constraints SHA-256 {comparisonRow.ConstraintsSha256}\nTarget measurements · {comparison.TargetMeasurements}";
+                            string pins = $"Pinned candidate {comparisonRow.Selection} · {comparison.Status}\nRAM search constraints SHA-256 {comparisonRow.ConstraintsSha256}\nTarget evidence status · {comparison.TargetMeasurements}";
                             structuralText.Text += "\n\n" + pins;
                             allocation += "\n" + pins;
                         }

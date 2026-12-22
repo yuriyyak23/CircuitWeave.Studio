@@ -141,7 +141,7 @@ internal sealed record RamArchitecturePresentation(string Label, string Details,
             .AppendLine("Structural bounds only · publication, verification and target measurements NotRun.");
         if (comparison is not null)
         {
-            text.AppendLine($"Checkpoint comparison · {comparison.Status} · {comparison.Rows.Length}/{r.Variants.Length} verified · target {comparison.TargetMeasurements}");
+            text.AppendLine($"Checkpoint comparison · {comparison.Status} · {comparison.Rows.Length}/{r.Variants.Length} verified · target evidence status {comparison.TargetMeasurements}");
             foreach (StudioRamVariantRowV1? row in comparison.Rows.Take(32))
                 text.AppendLine($"Verified {row.Selection} · Architecture {row.ArchitectureCheckpointSha256} · HWIR {row.HwirCheckpointSha256}");
             if (comparison.Rows.Length > 32) text.AppendLine("Additional verified selections omitted from this view.");
