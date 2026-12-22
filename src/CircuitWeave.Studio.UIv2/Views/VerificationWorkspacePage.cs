@@ -18,7 +18,8 @@ internal sealed record VerificationPageProps(StudioWorkspaceSession? Session, bo
     long Revision, string? SelectedNode, Action<string> SelectNode,
     ExactSourceTarget? DefinitionTarget, TraceabilitySnapshot? TraceBaseline,
     Action<TraceabilitySnapshot?> PinTraceBaseline,
-    CSharpHlsBuildCoordinator.PolicyAttempt? PolicyAttempt = null);
+    CSharpHlsBuildCoordinator.PolicyAttempt? PolicyAttempt = null,
+    Action<StudioArtifactInspection>? OpenHistoryArtifact = null);
 
 internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revision,
     EvidenceInspectorSelection Selection, EvidenceReportPage Page);
@@ -340,6 +341,19 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     .FontSize(11).Opacity(0.75).TextWrapping(TextWrapping.Wrap)
                 : Empty();
 
+        Element HistoryEvidence(PolicyHistoryEntry entry, PolicyHistoryEvidence pin)
+        {
+            var artifact = !Props.Stale && session is not null &&
+                string.Equals(session.ProjectManifestSha256, entry.ManifestSha256, StringComparison.OrdinalIgnoreCase)
+                ? session.Artifacts.FirstOrDefault(item => item.Artifact.Id == pin.ArtifactId &&
+                    string.Equals(item.ActualSha256, pin.Sha256, StringComparison.OrdinalIgnoreCase))
+                : null;
+            return VStack(3, Field("Evidence · " + pin.ArtifactId, pin.Sha256),
+                artifact is not null && Props.OpenHistoryArtifact is { } open
+                    ? Button("Open " + pin.ArtifactId, () => open(artifact))
+                    : TextBlock("Artifact unavailable in the current publication.").FontSize(11));
+        }
+
         Element PolicyHistoryView() => Expander("Local policy attempt history · latest 32",
             historyError is not null
                 ? TextBlock("History unavailable: " + historyError).TextWrapping(TextWrapping.Wrap).Padding(6)
@@ -350,12 +364,12 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             TextBlock(entry.ObservedUtc.ToString("u") + " · " + entry.AttemptId).Bold().FontSize(12),
                             Field("Requested mode / evidence profile", entry.Mode + " / " + entry.Profile),
                             Field("Applied / compilation / qualification", entry.AppliedPolicy + " / " + entry.Compilation + " / " + entry.Qualification),
-                            Field("Refusal", entry.Refusal),
+                            entry.Refusal.Length == 0 ? Empty() : Field("Refusal", entry.Refusal),
                             Field("Original project revision", entry.ProjectRevision.ToString()),
                             Field("Implementation SHA-256", entry.ImplementationSha256 ?? "None"),
                             entry.Evidence.Length == 0
                                 ? Field("Evidence", "None recorded")
-                                : VStack(2, ForEach(entry.Evidence, item => Field("Evidence · " + item.ArtifactId, item.Sha256)))
+                                : VStack(2, ForEach(entry.Evidence, item => HistoryEvidence(entry, item)))
                                     .Padding(3))
                             .Padding(5))))
                         : TextBlock("No local policy attempts recorded for this workspace.").Padding(6));

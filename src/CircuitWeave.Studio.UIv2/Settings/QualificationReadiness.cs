@@ -27,7 +27,8 @@ internal static class QualificationReadiness
         var checks = new List<QualificationReadinessCheck>(7);
         StudioCSharpHlsValidationMode? requestedMode =
             RunPolicyPresentation.ToCoordinatorMode(settings.CSharpHlsRequestedMode);
-        bool compatible = !settings.UnsupportedPreferenceVersion && Enum.IsDefined(profile) &&
+        var references = settings.QualificationTrust.References ?? new QualificationProviderReferences();
+        bool compatible = !settings.UnsupportedPreferenceVersion && references.IsValid() && Enum.IsDefined(profile) &&
             requestedMode is { } explicitMode && Enum.IsDefined(explicitMode) &&
             (profile != QualificationRunProfile.StrictIndependent ||
              explicitMode is StudioCSharpHlsValidationMode.Engineering or StudioCSharpHlsValidationMode.Qualification);
@@ -47,6 +48,7 @@ internal static class QualificationReadiness
 
         checks.Add(new(T("Host authority and publication lease", "Полномочия Host и lease публикации"),
             QualificationReadinessState.NotChecked));
+        AddReference(T("Local authority reference", "Идентификатор локальных полномочий"), references.LocalAuthority);
         checks.Add(new(T("Pinned runtime and project inventory", "Закреплённая среда и состав входов проекта"),
             QualificationReadinessState.NotChecked));
 
@@ -55,11 +57,17 @@ internal static class QualificationReadiness
             token.ThrowIfCancellationRequested();
             checks.Add(new(T("Independent issuer and provider", "Независимый издатель и провайдер"),
                 QualificationReadinessState.Missing));
-            checks.Add(new(T("mTLS credentials, trusted CA and deployment manifest", "Учётные данные mTLS, доверенный CA и манифест развёртывания"),
-                QualificationReadinessState.NotChecked));
-            checks.Add(new(T("Independent observer", "Независимый наблюдатель"), QualificationReadinessState.NotChecked));
+            AddReference(T("Independent provider reference", "Идентификатор независимого провайдера"), references.IndependentProvider);
+            AddReference(T("mTLS transport reference", "Идентификатор транспорта mTLS"), references.Transport);
+            AddReference(T("Credential store reference", "Идентификатор хранилища учётных данных"), references.CredentialStore);
+            AddReference(T("Trust roots reference", "Идентификатор доверенных корней"), references.TrustRoots);
+            AddReference(T("Deployment manifest reference", "Идентификатор манифеста развёртывания"), references.DeploymentManifest);
+            AddReference(T("Independent observer reference", "Идентификатор независимого наблюдателя"), references.Observer);
         }
 
         return checks.AsReadOnly();
+
+        void AddReference(string label, string? id) => checks.Add(new(label,
+            id is null ? QualificationReadinessState.Missing : QualificationReadinessState.NotChecked));
     }
 }

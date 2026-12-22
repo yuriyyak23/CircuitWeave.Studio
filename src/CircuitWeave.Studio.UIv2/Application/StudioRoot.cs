@@ -1873,8 +1873,23 @@ internal sealed class StudioRoot : Component
                     () => _acceptedWorkspace.Identity.Session?.ProjectPath,
                     (path, token) => DeliverAsync(new(path, OpenSources: true), token),
                     (path, recordSha, token) => DeliverAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token),
-                    (scalar, retain, token) => DeliverAsync(new(scalar.Session.ProjectPath, OpenSources: true,
-                        PreparedScalar: scalar), token, retain),
+                    async (scalar, retain, token) =>
+                    {
+                        long originalRevision = dialogIdentity.Revision;
+                        bool accepted = await DeliverAsync(new(scalar.Session.ProjectPath, OpenSources: true,
+                            PreparedScalar: scalar), token, retain);
+                        if (accepted && dialogIdentity.Session is { } historyWorkspace)
+                        {
+                            try { PolicyAttemptHistory.RecordScalarPublication(historyWorkspace, scalar, originalRevision); }
+                            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                                System.Security.SecurityException or ArgumentException or NotSupportedException)
+                            {
+                                if (!_closing && _gates.Load.IsCurrent(producerTicket))
+                                    setMessage("Publication accepted · persistent attempt history unavailable.");
+                            }
+                        }
+                        return accepted;
+                    },
                     RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
                     lifetime.Token, () =>
                     {

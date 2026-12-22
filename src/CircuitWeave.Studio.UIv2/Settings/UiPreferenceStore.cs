@@ -9,14 +9,27 @@ public enum UiThemeChoice { System, Light, Dark }
 public enum UiCSharpHlsModePreference { LegacyStrict, Prototype, Engineering, Qualification, Invalid }
 public enum UiEvidenceProfile { Standard, ExtendedLocal }
 
+public sealed record QualificationProviderReferences(string? LocalAuthority = null,
+    string? IndependentProvider = null, string? Transport = null, string? CredentialStore = null,
+    string? TrustRoots = null, string? DeploymentManifest = null, string? Observer = null)
+{
+    public const int MaximumIdentifierLength = 128;
+
+    internal bool IsValid() =>
+        new[] { LocalAuthority, IndependentProvider, Transport, CredentialStore, TrustRoots, DeploymentManifest, Observer }
+            .All(value => value is null || value.Length is > 0 and <= MaximumIdentifierLength &&
+                value.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'));
+}
+
 public sealed record UiQualificationTrustPreferences(UiEvidenceProfile DefaultProfile)
 {
-    public const int Version = 1;
+    public const int Version = 2;
     public const string RequirementsVersion = "1";
+    public QualificationProviderReferences? References { get; init; }
     public static UiQualificationTrustPreferences Default { get; } = new(UiEvidenceProfile.Standard);
 
     internal bool IsCompatible(UiCSharpHlsModePreference mode) =>
-        Enum.IsDefined(DefaultProfile) &&
+        Enum.IsDefined(DefaultProfile) && (References is null || References.IsValid()) &&
         (DefaultProfile == UiEvidenceProfile.Standard ||
             mode is UiCSharpHlsModePreference.Prototype or UiCSharpHlsModePreference.Engineering
                 or UiCSharpHlsModePreference.Qualification);
@@ -47,7 +60,8 @@ public static class UiPreferenceStore
         bool ReducedMotion, string? ProfilePath, string? ReportPath, string? InstallRoot,
         string[]? Recent, string? CSharpHlsRequestedMode = null, QualificationPayload? QualificationTrust = null);
 
-    private sealed record QualificationPayload(int Version, string DefaultProfile, string RequirementsVersion);
+    private sealed record QualificationPayload(int Version, string DefaultProfile, string RequirementsVersion,
+        QualificationProviderReferences? References = null);
 
     public static string LocalPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -109,20 +123,39 @@ public static class UiPreferenceStore
         if (version < 3)
             return entries.Length == 0 ? UiQualificationTrustPreferences.Default : null;
         if (entries.Length != 1 || entries[0].Name != name || entries[0].Value.ValueKind != JsonValueKind.Object ||
-            value is null || value.Version != UiQualificationTrustPreferences.Version ||
+            value is null || value.Version is not (1 or UiQualificationTrustPreferences.Version) ||
             value.RequirementsVersion != UiQualificationTrustPreferences.RequirementsVersion)
             return null;
         HashSet<string> expected = [nameof(QualificationPayload.Version), nameof(QualificationPayload.DefaultProfile),
             nameof(QualificationPayload.RequirementsVersion)];
+        if (value.Version == UiQualificationTrustPreferences.Version)
+            expected.Add(nameof(QualificationPayload.References));
         foreach (JsonProperty property in entries[0].Value.EnumerateObject())
             if (!expected.Remove(property.Name)) return null;
         if (expected.Count != 0) return null;
+        if (value.Version == UiQualificationTrustPreferences.Version &&
+            !ValidReferenceFields(entries[0].Value.GetProperty(nameof(QualificationPayload.References))))
+            return null;
         return value.DefaultProfile switch
         {
-            "Standard" => new(UiEvidenceProfile.Standard),
-            "ExtendedLocal" => new(UiEvidenceProfile.ExtendedLocal),
+            "Standard" => new(UiEvidenceProfile.Standard) { References = value.References },
+            "ExtendedLocal" => new(UiEvidenceProfile.ExtendedLocal) { References = value.References },
             _ => null
         };
+    }
+
+    private static bool ValidReferenceFields(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Null) return true;
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        HashSet<string> fields = [nameof(QualificationProviderReferences.LocalAuthority),
+            nameof(QualificationProviderReferences.IndependentProvider), nameof(QualificationProviderReferences.Transport),
+            nameof(QualificationProviderReferences.CredentialStore), nameof(QualificationProviderReferences.TrustRoots),
+            nameof(QualificationProviderReferences.DeploymentManifest), nameof(QualificationProviderReferences.Observer)];
+        foreach (JsonProperty property in element.EnumerateObject())
+            if (!fields.Remove(property.Name) || property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                return false;
+        return fields.Count == 0;
     }
 
     // Only the canonical property and values can express a requested route.
@@ -314,7 +347,8 @@ public static class UiPreferenceStore
                 value.ReducedMotion, value.ProfilePath, value.ReportPath, value.InstallRoot,
                 recent, value.CSharpHlsRequestedMode.ToString(),
                 new QualificationPayload(UiQualificationTrustPreferences.Version,
-                    value.QualificationTrust.DefaultProfile.ToString(), UiQualificationTrustPreferences.RequirementsVersion)));
+                    value.QualificationTrust.DefaultProfile.ToString(), UiQualificationTrustPreferences.RequirementsVersion,
+                    value.QualificationTrust.References)));
             if (bytes.Length > MaxBytes) throw new InvalidDataException();
             temporary = Path.Combine(directory, ".uiv2-" + Guid.NewGuid().ToString("N") + ".tmp");
             using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write,

@@ -11,13 +11,17 @@ internal sealed class PreparedScalarPublication
     private readonly ReadOnlyMemory<byte> _receipt;
     public StudioWorkspaceSession Session { get; }
     public int SourceCount { get; }
+    internal Guid? ConfirmedAttemptId { get; }
+    internal DateTimeOffset ObservedUtc { get; }
     public ReadOnlyMemory<byte> ReceiptBytes => _receipt.ToArray();
 
-    private PreparedScalarPublication(StudioWorkspaceSession session, ReadOnlyMemory<byte> receipt)
+    private PreparedScalarPublication(StudioWorkspaceSession session, ReadOnlyMemory<byte> receipt, Guid? confirmedAttemptId)
     {
         Session = session;
         SourceCount = session.CapturedSourceTexts?.Count ?? throw new InvalidDataException("Missing captured sources.");
         _receipt = receipt;
+        ConfirmedAttemptId = confirmedAttemptId;
+        ObservedUtc = DateTimeOffset.UtcNow;
     }
 
     public static async Task<PreparedScalarPublication> CaptureAsync(CSharpHlsProducerRun run, CancellationToken token)
@@ -68,7 +72,10 @@ internal sealed class PreparedScalarPublication
                 CaptureHostReceiptSha256 = capturePin
             };
         }
-        return new(session with { CSharpHlsProducerReceipt = parsed }, receipt);
+        Guid? confirmedAttemptId = run.AuthenticatedCommit is
+            { ProcessExitCode: 0, OutputTruncated: false, PublicationClaimAttemptId: { } attempt } &&
+            attempt != Guid.Empty ? attempt : null;
+        return new(session with { CSharpHlsProducerReceipt = parsed }, receipt, confirmedAttemptId);
     }
 
     private static void RequireHostInventory(CSharpHlsHostReceipt host, StudioWorkspaceSession session, CancellationToken token)

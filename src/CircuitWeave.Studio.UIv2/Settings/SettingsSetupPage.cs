@@ -73,6 +73,25 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 .IsEnabled(!saving && !d.UnsupportedPreferenceVersion)
                 .AutomationName(SettingsUiStrings.ChoiceAutomationName(title, active, d.Language));
         }
+        var references = d.QualificationTrust.References ?? new QualificationProviderReferences();
+        Element ReferenceField(string label, string? value, Action<string?> update)
+        {
+            string current = value ?? "";
+            return VStack(3,
+                TextBlock(label).Bold(),
+                TextBox(current, text =>
+                {
+                    if (saving || d.UnsupportedPreferenceVersion) return;
+                    int limit = QualificationProviderReferences.MaximumIdentifierLength;
+                    string bounded = text.Length > limit ? text[..(limit + 1)] : text;
+                    string? next = bounded.Length == 0 ? null : bounded;
+                    update(next);
+                }, placeholderText: T("Opaque local identifier · max 128 characters", "Непрозрачный локальный идентификатор · до 128 символов"))
+                    .IsEnabled(!saving && !d.UnsupportedPreferenceVersion)
+                    .AutomationName(label + " opaque local identifier"),
+                TextBlock(value is null ? T("Not selected", "Не выбрано") : T("Identifier configured", "Идентификатор задан"))
+                    .FontSize(11).Opacity(0.7));
+        }
         Element field(string title, string? path, string kind) =>
             VStack(4,
                 TextBlock(title).Bold(),
@@ -231,7 +250,7 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     profile =>
                     {
                         if (!d.UnsupportedPreferenceVersion)
-                            Change(d with { QualificationTrust = new(profile) });
+                            Change(d with { QualificationTrust = d.QualificationTrust with { DefaultProfile = profile } });
                     }),
                 TextBlock(d.QualificationTrust.DefaultProfile == UiEvidenceProfile.ExtendedLocal
                     ? T("Extended Local adds declared observations to the mandatory execution checks.",
@@ -248,6 +267,24 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 TextBlock(T("Strict Independent requires an explicit run and an independent provider. Provider readiness is unavailable.",
                     "Strict Independent требует явного запуска и независимого провайдера. Проверка готовности провайдера недоступна."))
                     .FontSize(12).TextWrapping(TextWrapping.Wrap),
+                TextBlock(T("Local provider references", "Локальные ссылки на провайдеры")).Bold().FontSize(14),
+                TextBlock(T("Enter local identifiers only. The Host must resolve them before use.",
+                    "Укажите только локальные идентификаторы. Перед использованием Host должен сопоставить их с настройками среды."))
+                    .FontSize(12).TextWrapping(TextWrapping.Wrap),
+                ReferenceField(T("Local authority reference", "Ссылка на локальный authority"), references.LocalAuthority,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { LocalAuthority = value } } })),
+                ReferenceField(T("Independent provider reference", "Ссылка на независимый provider"), references.IndependentProvider,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { IndependentProvider = value } } })),
+                ReferenceField(T("Transport reference", "Ссылка на transport"), references.Transport,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { Transport = value } } })),
+                ReferenceField(T("Credential store reference", "Ссылка на credential store"), references.CredentialStore,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { CredentialStore = value } } })),
+                ReferenceField(T("Trust roots reference", "Ссылка на trust roots"), references.TrustRoots,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { TrustRoots = value } } })),
+                ReferenceField(T("Deployment manifest reference", "Ссылка на deployment manifest"), references.DeploymentManifest,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { DeploymentManifest = value } } })),
+                ReferenceField(T("Independent observer reference", "Ссылка на independent observer"), references.Observer,
+                    value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { Observer = value } } })),
                 Button(T("Reset Qualification & Trust defaults", "Сбросить настройки квалификации и доверия"),
                     () => Change(d with
                     {

@@ -4,6 +4,7 @@ using System.Text.Json;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Services;
 
 namespace CircuitWeave.Studio.UIv2.Evidence;
 
@@ -12,7 +13,7 @@ internal sealed record PolicyHistoryEvidence(string ArtifactId, string Sha256);
 internal sealed record PolicyHistoryEntry(int Version, string WorkspaceKey, Guid AttemptId,
     long ProjectRevision, DateTimeOffset ObservedUtc, string Mode, string Profile, string AppliedPolicy,
     string Compilation, string Qualification, string Refusal, string? ImplementationSha256,
-    PolicyHistoryEvidence[] Evidence);
+    PolicyHistoryEvidence[] Evidence, string? ManifestSha256 = null);
 
 internal static class PolicyAttemptHistory
 {
@@ -23,17 +24,43 @@ internal static class PolicyAttemptHistory
     internal static void RecordRefusal(StudioWorkspaceSession session, CSharpHlsBuildCoordinator.PolicyAttempt attempt)
     {
         if (attempt.Refusal is null) throw new ArgumentException("Expected a refused policy attempt.", nameof(attempt));
-        string key = WorkspaceKey(session);
-        string directory = DirectoryFor(key);
-        EnsureLocal(directory);
-        Directory.CreateDirectory(directory);
-        EnsureLocal(directory);
-
-        var entry = new PolicyHistoryEntry(Version, key, attempt.AttemptId, attempt.ProjectRevision,
+        Append(new PolicyHistoryEntry(Version, WorkspaceKey(session), attempt.AttemptId, attempt.ProjectRevision,
             attempt.ObservedUtc,
             attempt.Mode is { } mode && Enum.IsDefined(mode) ? mode.ToString() : "Unknown",
             attempt.Profile is { } profile && Enum.IsDefined(profile) ? profile.ToString() : "Unknown",
-            "None", "NotRun", "NotRun", attempt.Refusal, null, []);
+            "None", "NotRun", "NotRun", attempt.Refusal, null, []));
+    }
+
+    internal static void RecordScalarPublication(StudioWorkspaceSession session,
+        PreparedScalarPublication prepared, long projectRevision)
+    {
+        if (prepared.ConfirmedAttemptId is not { } attempt ||
+            session.CSharpHlsProducerReceipt is not { } receipt ||
+            !ReferenceEquals(receipt, prepared.Session.CSharpHlsProducerReceipt) ||
+            !string.Equals(session.ProjectManifestSha256, receipt.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var root = session.CSharpHlsDesignIndex?.Roots.SingleOrDefault(item => item.RootId == receipt.DefaultRootId);
+        if (root is not { RtlArtifactId: { } rtlId, RtlSha256: { } rtlSha, HwirArtifactId: { } hwirId,
+            HwirSha256: { } hwirSha } || rtlId == hwirId || !ValidDigest(rtlSha) || !ValidDigest(hwirSha) ||
+            !ValidDigest(receipt.ManifestSha256) ||
+            !ContainsPin(session, rtlId, rtlSha) || !ContainsPin(session, hwirId, hwirSha))
+            return;
+        Append(new PolicyHistoryEntry(2, WorkspaceKey(session), attempt, projectRevision, prepared.ObservedUtc,
+            "LegacyStrict", "Unknown", "Unknown", "CandidateOnly", "Unknown", "", rtlSha,
+            [new(hwirId, hwirSha), new(rtlId, rtlSha)], receipt.ManifestSha256));
+    }
+
+    private static bool ContainsPin(StudioWorkspaceSession session, string artifactId, string sha256) =>
+        session.Artifacts.Any(item => item.Artifact.Id == artifactId &&
+            string.Equals(item.ActualSha256, sha256, StringComparison.OrdinalIgnoreCase));
+
+    private static void Append(PolicyHistoryEntry entry)
+    {
+        string directory = DirectoryFor(entry.WorkspaceKey);
+        EnsureLocal(directory);
+        Directory.CreateDirectory(directory);
+        EnsureLocal(directory);
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(entry);
         if (bytes.Length > MaximumEntryBytes) throw new InvalidDataException("Policy attempt history entry exceeds its limit.");
         string name = entry.ObservedUtc.UtcTicks.ToString("D19", System.Globalization.CultureInfo.InvariantCulture) +
@@ -99,13 +126,9 @@ internal static class PolicyAttemptHistory
             PolicyHistoryEntry? entry;
             try { entry = JsonSerializer.Deserialize<PolicyHistoryEntry>(bytes); }
             catch (JsonException ex) { throw new InvalidDataException("Invalid policy attempt history entry.", ex); }
-            if (entry is null || entry.Version != Version || entry.WorkspaceKey != key ||
+            if (entry is null || entry.WorkspaceKey != key ||
                 entry.AttemptId == Guid.Empty || entry.ProjectRevision < 0 ||
-                entry.AppliedPolicy != "None" || entry.Compilation != "NotRun" || entry.Qualification != "NotRun" ||
-                entry.Mode is not ("Unknown" or "Prototype" or "Engineering" or "Qualification") ||
-                entry.Profile is not ("Unknown" or "Standard" or "ExtendedLocal" or "StrictIndependent") ||
-                entry.Refusal is not ("InvalidPolicyRequest" or "PolicyProviderUnavailable" or "AppliedRunAuthorityUnavailable") ||
-                entry.ImplementationSha256 is not null || entry.Evidence is not { Length: 0 } ||
+                !(entry.Version == Version ? IsRefusal(entry) : IsScalarPublication(entry)) ||
                 !Path.GetFileName(path).Equals(
                     entry.ObservedUtc.UtcTicks.ToString("D19", System.Globalization.CultureInfo.InvariantCulture) +
                     "-" + entry.AttemptId.ToString("N") + ".json", StringComparison.Ordinal))
@@ -114,6 +137,24 @@ internal static class PolicyAttemptHistory
         }
         return entries.AsReadOnly();
     }
+
+    private static bool IsRefusal(PolicyHistoryEntry entry) =>
+        entry.ManifestSha256 is null &&
+        entry.AppliedPolicy == "None" && entry.Compilation == "NotRun" && entry.Qualification == "NotRun" &&
+        entry.Mode is "Unknown" or "Prototype" or "Engineering" or "Qualification" &&
+        entry.Profile is "Unknown" or "Standard" or "ExtendedLocal" or "StrictIndependent" &&
+        entry.Refusal is "InvalidPolicyRequest" or "PolicyProviderUnavailable" or "AppliedRunAuthorityUnavailable" &&
+        entry.ImplementationSha256 is null && entry.Evidence is { Length: 0 };
+
+    private static bool IsScalarPublication(PolicyHistoryEntry entry) =>
+        entry.Version == 2 && entry.Mode == "LegacyStrict" && entry.Profile == "Unknown" &&
+        entry.AppliedPolicy == "Unknown" && entry.Compilation == "CandidateOnly" && entry.Qualification == "Unknown" &&
+        entry.Refusal == "" && ValidDigest(entry.ManifestSha256) && ValidDigest(entry.ImplementationSha256) &&
+        entry.Evidence is { Length: 2 } evidence &&
+        evidence.All(pin => pin is { ArtifactId.Length: > 0 and <= 256 } && ValidDigest(pin.Sha256)) &&
+        evidence[0].ArtifactId != evidence[1].ArtifactId && evidence[1].Sha256 == entry.ImplementationSha256;
+
+    private static bool ValidDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 
     private static string WorkspaceKey(StudioWorkspaceSession session)
     {
