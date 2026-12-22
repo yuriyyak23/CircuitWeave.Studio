@@ -140,6 +140,9 @@ public sealed record StudioBridgeCommitMeasurement(string? RequestSha256, Studio
     public StudioBridgeCommitOperation? Operation { get; init; }
     public StudioBridgeCommitOrigin? Origin { get; init; }
     public CSharpHlsProducerHost.ObservedPin? ConfirmedPin { get; init; }
+    public TimeSpan? ConfirmedLedgerElapsed { get; init; }
+    public bool? LedgerAdvanced { get; init; }
+    public bool ConfirmedByReconciliation { get; init; }
 }
 
 internal interface IBridgeVariantSession
@@ -728,6 +731,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             var outcome = StudioBridgeCommitOutcome.Failed;
             CSharpHlsProducerHost.ObservedPin? confirmedResult = null;
+            TimeSpan? confirmedLedgerElapsed = null;
+            bool? ledgerAdvanced = null;
+            bool confirmedByReconciliation = false;
             CSharpHlsProducerHost.ObservedLease? deliveredLease = null;
             bool delivered = false;
             try
@@ -742,7 +748,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                         throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
                             "The reviewed HB pin was superseded. Review the current project before replacement.");
                     return CommitCore(capture, requestSha256, reviewed is null ? null :
-                        (reviewed.SnapshotSha256, reviewed.CaptureSha256), out confirmedResult, token);
+                        (reviewed.SnapshotSha256, reviewed.CaptureSha256), out confirmedResult,
+                        out confirmedLedgerElapsed, out ledgerAdvanced, out confirmedByReconciliation, start, token);
                 }, token);
                 deliveredLease = result;
                 delivered = true;
@@ -786,6 +793,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     System.Diagnostics.Stopwatch.GetElapsedTime(start, end), confirmedResult?.Generation, confirmedResult?.LedgerSha256)
                     {
                         LeaseDelivered = confirmedResult is null ? null : delivered,
+                        ConfirmedLedgerElapsed = confirmedLedgerElapsed,
+                        LedgerAdvanced = ledgerAdvanced,
+                        ConfirmedByReconciliation = confirmedByReconciliation,
                         Operation = reviewed is null ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace,
                         Origin = origin,
                         ConfirmedPin = confirmedResult
@@ -797,9 +807,13 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 
         private CSharpHlsProducerHost.ObservedLease CommitCore(CSharpHlsProjectCaptureRun capture, string requestSha256,
             (string Snapshot, string Capture)? expected, out CSharpHlsProducerHost.ObservedPin? confirmedResult,
-            CancellationToken token)
+            out TimeSpan? confirmedLedgerElapsed, out bool? ledgerAdvanced,
+            out bool confirmedByReconciliation, long started, CancellationToken token)
         {
             confirmedResult = null;
+            confirmedLedgerElapsed = null;
+            ledgerAdvanced = null;
+            confirmedByReconciliation = false;
             token.ThrowIfCancellationRequested();
             if (requiresReopen)
                 throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
@@ -843,6 +857,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     {
                         using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                         committed = bound.ReconcileProjectRequest(revision, ex, input, recovery.Token);
+                        confirmedByReconciliation = true;
                         requiresReopen = false;
                     }
                     catch (CoreHlsPinConflictException conflict)
@@ -896,6 +911,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                     { LedgerSha256 = committed.LedgerSha256, Generation = committed.Generation };
                 confirmed = acceptedPin;
                 confirmedResult = acceptedPin;
+                confirmedLedgerElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+                ledgerAdvanced = committed.Generation != revision.Generation || committed.LedgerSha256 != revision.LedgerSha256;
                 return bound.TransferLease(project, requestSha256, capture.HostReceipt, input, AcquireDeployment, acceptedPin);
 
                 static StudioBridgeUncertainAdvanceObservation ObserveAdvance(CoreHlsAdvanceUncertainException pending,

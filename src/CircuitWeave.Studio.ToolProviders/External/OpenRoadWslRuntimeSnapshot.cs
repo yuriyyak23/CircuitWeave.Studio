@@ -43,11 +43,12 @@ public sealed class OpenRoadWslRuntimeSnapshot
         SafeToolPaths.CheckComponentsNoLinks(profile.RuntimeDirectory, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(profile.LockFilePath, directory: false);
         await using FileStream lockStream = OpenSnapshotFile(profile.LockFilePath);
-        if (lockStream.Length is < 1 or > MaximumManifestBytes)
+        long lockLength = lockStream.Length;
+        if (lockLength is < 1 or > MaximumManifestBytes)
             throw new InvalidDataException("OpenROAD runtime lock exceeds its size limit.");
-        byte[] lockBytes = new byte[(int)lockStream.Length];
+        byte[] lockBytes = new byte[(int)lockLength];
         await lockStream.ReadExactlyAsync(lockBytes, cancellationToken).ConfigureAwait(false);
-        if (lockStream.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
+        if (lockStream.Length != lockLength || lockStream.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
                 SHA256.HashData(lockBytes), Convert.FromHexString(profile.LockFileSha256)))
             throw new InvalidDataException("STALE: OpenROAD runtime lock differs from its pinned SHA-256.");
 
@@ -99,12 +100,12 @@ public sealed class OpenRoadWslRuntimeSnapshot
             string path = Path.Combine(profile.RuntimeDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream stream = OpenSnapshotFile(path);
-            if (stream.Length != expectedLength || stream.Length > MaximumFileBytes)
+            if (stream.Length != expectedLength || expectedLength > MaximumFileBytes)
                 throw new InvalidDataException("OpenROAD runtime file length differs from lock: " + relative);
             total = checked(total + expectedLength);
             if (total > MaximumTotalBytes)
                 throw new InvalidDataException("OpenROAD runtime exceeds its aggregate size limit.");
-            byte[] digest = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+            byte[] digest = await HashBoundedAsync(stream, expectedLength, cancellationToken).ConfigureAwait(false);
             if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(expectedSha)))
                 throw new InvalidDataException("STALE: OpenROAD runtime file differs from lock: " + relative);
         }
@@ -156,10 +157,36 @@ public sealed class OpenRoadWslRuntimeSnapshot
     {
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = OpenSnapshotFile(path);
-        if (stream.Length is < 1 or > MaximumCollateralBytes)
+        long length = stream.Length;
+        if (length is < 1 or > MaximumCollateralBytes)
             throw new InvalidDataException("OpenROAD technology collateral is empty or exceeds its size limit.");
-        byte[] digest = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
+        byte[] digest = await HashBoundedAsync(stream, length, token).ConfigureAwait(false);
         if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(expected)))
             throw new InvalidDataException("STALE: pinned OpenROAD technology collateral changed.");
+    }
+
+    private static async Task<byte[]> HashBoundedAsync(FileStream stream, long expectedLength,
+        CancellationToken cancellationToken)
+    {
+        if (expectedLength < 1)
+            throw new InvalidDataException("Pinned input is empty.");
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = expectedLength;
+        while (remaining > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int requested = (int)Math.Min(buffer.Length, remaining);
+            int read = await stream.ReadAsync(buffer.AsMemory(0, requested), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+                throw new InvalidDataException("Pinned input became shorter during capture.");
+            hash.AppendData(buffer, 0, read);
+            remaining -= read;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (stream.Length != expectedLength || await stream.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("Pinned input changed size during capture.");
+        cancellationToken.ThrowIfCancellationRequested();
+        return hash.GetHashAndReset();
     }
 }
