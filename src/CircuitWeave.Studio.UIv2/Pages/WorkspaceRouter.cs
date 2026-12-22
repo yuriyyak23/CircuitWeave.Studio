@@ -82,7 +82,7 @@ internal static class WorkspaceRouter
         Action<StudioSavedRamVariant>? resumeRamVariant = null,
         Action<StudioRamTargetSubject>? inspectRamTarget = null,
         Action? stopSavedRamSearch = null,
-        CSharpHlsBuildCoordinator.PolicyAttempt? policyAttempt = null) => view switch
+        CSharpHlsBuildCoordinator.PolicyAttempt? policyAttempt = null, object? backendHistoryStamp = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -135,7 +135,8 @@ internal static class WorkspaceRouter
             .WithKey("s06:" + StageIdentity(session, revision))),
         WorkbenchView.Verification => RamCatalogPage.Wrap(session, stale, 7, Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,
-                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline, policyAttempt, openArtifact))
+                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline, policyAttempt, openArtifact,
+                backendHistoryStamp))
             .WithKey("s07:" + StageIdentity(session, revision))),
         WorkbenchView.Physical => RamCatalogPage.Wrap(session, stale, 8, Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,

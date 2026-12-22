@@ -19,7 +19,8 @@ internal sealed record VerificationPageProps(StudioWorkspaceSession? Session, bo
     ExactSourceTarget? DefinitionTarget, TraceabilitySnapshot? TraceBaseline,
     Action<TraceabilitySnapshot?> PinTraceBaseline,
     CSharpHlsBuildCoordinator.PolicyAttempt? PolicyAttempt = null,
-    Action<StudioArtifactInspection>? OpenHistoryArtifact = null);
+    Action<StudioArtifactInspection>? OpenHistoryArtifact = null,
+    object? BackendHistoryStamp = null);
 
 internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revision,
     EvidenceInspectorSelection Selection, EvidenceReportPage Page);
@@ -133,7 +134,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
 
             return () => { active = false; stop.Cancel(); stop.Dispose(); };
-        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before, historyIdentity, historyRefresh));
+        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before, historyIdentity, historyRefresh,
+            Props.BackendHistoryStamp));
 
         UseEffect(() =>
         {
@@ -354,8 +356,14 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             : Empty();
 
         Element HistoricalPolicyStatus() => RunPolicyPresentation.HasCSharpHls(session)
-                ? TextBlock("Accepted publication · requested and applied policy, compilation and qualification outcomes: Unknown · no confirmed policy binding.")
-                    .FontSize(11).Opacity(0.75).TextWrapping(TextWrapping.Wrap)
+                ? VStack(3,
+                    TextBlock("Accepted publication · requested and applied policy, compilation and qualification outcomes: Unknown · no confirmed policy binding.")
+                        .FontSize(11).Opacity(0.75).TextWrapping(TextWrapping.Wrap),
+                    session?.AppliedRunPublication is { } observation
+                        ? VStack(2,
+                            Field("Observed applied-run/v1 envelope SHA-256", observation.EnvelopeSha256),
+                            Field("Missing prerequisite", "Independent execution pins for the published policy record."))
+                        : Field("Missing prerequisite", "Published policy record."))
                 : Empty();
 
         Element HistoryEvidence(PolicyHistoryEntry entry, PolicyHistoryEvidence pin)
@@ -462,7 +470,9 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             entry.BackendFailure is { } failure ? Expander("Backend failure binding", VStack(3,
                                 Field("Request SHA-256", failure.RequestSha256),
                                 Field("Snapshot SHA-256", failure.SnapshotSha256),
-                                Field("Reported partial HWIR SHA-256", failure.PartialHwirSha256 ?? "Unavailable"))) : Empty())
+                                Field("Reported partial HWIR SHA-256", failure.PartialHwirSha256 ?? "Unavailable"),
+                                failure.CheckpointSha256 is { } checkpoint
+                                    ? Field("Reported checkpoint SHA-256", checkpoint) : Empty())) : Empty())
                             .Padding(5))))
                         : TextBlock("No local policy attempts on this page.").Padding(6)));
 

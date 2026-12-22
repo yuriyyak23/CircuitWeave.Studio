@@ -11,7 +11,8 @@ namespace CircuitWeave.Studio.UIv2.Evidence;
 
 internal sealed record PolicyHistoryEvidence(string ArtifactId, string Sha256);
 internal sealed record PolicyHistoryHostPins(string RequestSha256, string ResponseSha256);
-internal sealed record PolicyHistoryBackendFailure(string RequestSha256, string SnapshotSha256, string? PartialHwirSha256);
+internal sealed record PolicyHistoryBackendFailure(string RequestSha256, string SnapshotSha256,
+    string? PartialHwirSha256, string? CheckpointSha256 = null);
 internal sealed record PolicyHistoryProvenance(string RootId, string RequestSha256, string SnapshotSha256,
     string ProducerImageSha256, string ProducerSourceSnapshotSha256, string ProducerReceiptSha256);
 
@@ -29,6 +30,12 @@ internal static class PolicyAttemptHistory
     private const int Version = 1;
     private const int MaximumEntryBytes = 16 * 1024;
     private const int MaximumVisibleEntries = 32;
+    private static readonly JsonSerializerOptions RecordReaderOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        MaxDepth = 16,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
 
     internal static void RecordRefusal(StudioWorkspaceSession session, CSharpHlsBuildCoordinator.PolicyAttempt attempt)
     {
@@ -72,11 +79,13 @@ internal static class PolicyAttemptHistory
         if (failure.Invocation == Guid.Empty || failure.SnapshotBinding != StudioCSharpHlsFailureSnapshotBinding.MatchedExpected ||
             failure.Publication != "NotRun" || failure.Verification != "NotRun" ||
             !ValidDigest(failure.RequestSha256) || !ValidDigest(failure.SnapshotSha256) ||
-            failure.HwirSha256 is { } hwir && !ValidDigest(hwir))
+            failure.HwirSha256 is { } hwir && !ValidDigest(hwir) ||
+            failure.CheckpointSha256 is { } checkpoint && !ValidDigest(checkpoint))
             return;
-        Append(new PolicyHistoryEntry(8, WorkspaceKey(session), failure.Invocation, projectRevision, DateTimeOffset.UtcNow,
+        Append(new PolicyHistoryEntry(failure.CheckpointSha256 is null ? 8 : 9,
+            WorkspaceKey(session), failure.Invocation, projectRevision, DateTimeOffset.UtcNow,
             "LegacyStrict", "Unknown", "Unknown", "BackendFailed", "NotRun", "", null, [],
-            BackendFailure: new(failure.RequestSha256, failure.SnapshotSha256, failure.HwirSha256)));
+            BackendFailure: new(failure.RequestSha256, failure.SnapshotSha256, failure.HwirSha256, failure.CheckpointSha256)));
     }
 
     private static bool ContainsPin(StudioWorkspaceSession session, string artifactId, string sha256) =>
@@ -164,22 +173,32 @@ internal static class PolicyAttemptHistory
 
     private static void PublishEntry(string directory, PolicyHistoryEntry entry)
     {
+        bool alreadyRecorded = false;
         foreach (string previous in Directory.EnumerateFiles(directory, "*-" + entry.AttemptId.ToString("N") + ".json"))
         {
             PolicyHistoryEntry existing = ReadEntry(previous, entry.WorkspaceKey);
             if (existing.AttemptId == entry.AttemptId && existing.Refusal == entry.Refusal &&
+                (entry.Refusal.Length == 0 || existing.ProjectRevision == entry.ProjectRevision) &&
                 existing.Mode == entry.Mode && existing.Profile == entry.Profile &&
                 string.Equals(existing.ManifestSha256, entry.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(existing.ImplementationSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
                 existing.Evidence.SequenceEqual(entry.Evidence) &&
-                existing.BackendFailure == entry.BackendFailure &&
+                (existing.BackendFailure == entry.BackendFailure ||
+                    existing.Version == 8 && entry.Version == 9 && entry.BackendFailure is { } backend &&
+                    existing.BackendFailure == (backend with { CheckpointSha256 = null })) &&
                 (existing.HostPins is null || existing.HostPins == entry.HostPins) &&
                 (existing.TransitionProvenanceSha256 is null ||
                     string.Equals(existing.TransitionProvenanceSha256, entry.TransitionProvenanceSha256, StringComparison.OrdinalIgnoreCase)) &&
                 (existing.Version < entry.Version || existing.Provenance == entry.Provenance))
-                return;
+            {
+                if (alreadyRecorded)
+                    throw new InvalidDataException("This policy attempt has multiple history entries.");
+                alreadyRecorded = true;
+                continue;
+            }
             throw new InvalidDataException("This policy attempt already has a different history entry.");
         }
+        if (alreadyRecorded) return;
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(entry);
         if (bytes.Length > MaximumEntryBytes) throw new InvalidDataException("Policy attempt history entry exceeds its limit.");
         string destination = Path.Combine(directory, FileName(entry));
@@ -276,18 +295,18 @@ internal static class PolicyAttemptHistory
         stream.ReadExactly(bytes);
         if (stream.ReadByte() != -1) throw new InvalidDataException("Policy attempt history changed during read.");
 
-        var entry = JsonSerializer.Deserialize<PolicyHistoryEntry>(bytes);
+        var entry = JsonSerializer.Deserialize<PolicyHistoryEntry>(bytes, RecordReaderOptions);
         if (entry is null || entry.WorkspaceKey != key ||
             entry.AttemptId == Guid.Empty || entry.ProjectRevision < 0 ||
             !(entry.Version is 6 or 7 ? ValidDigest(entry.TransitionProvenanceSha256) :
                 entry.TransitionProvenanceSha256 is null && entry.HostPins is null) ||
             entry.HostPins is { } host && (!ValidDigest(host.RequestSha256) || !ValidDigest(host.ResponseSha256)) ||
-            (entry.Version != 8 && entry.BackendFailure is not null) ||
+            (entry.Version is not (8 or 9) && entry.BackendFailure is not null) ||
             !(entry.Version switch
             {
                 Version => IsRefusal(entry),
                 4 or 6 => IsScheduledPublication(entry),
-                8 => IsBackendFailure(entry),
+                8 or 9 => IsBackendFailure(entry),
                 _ => IsScalarPublication(entry)
             }) ||
             !Path.GetFileName(path).Equals(FileName(entry), StringComparison.Ordinal))
@@ -334,6 +353,7 @@ internal static class PolicyAttemptHistory
         entry.ManifestSha256 is null && entry.Provenance is null && entry.ImplementationSha256 is null &&
         entry.Evidence is { Length: 0 } && entry.BackendFailure is { } failure &&
         ValidDigest(failure.RequestSha256) && ValidDigest(failure.SnapshotSha256) &&
+        (entry.Version == 9 ? ValidDigest(failure.CheckpointSha256) : failure.CheckpointSha256 is null) &&
         (failure.PartialHwirSha256 is null || ValidDigest(failure.PartialHwirSha256));
 
     private static bool ValidProvenance(PolicyHistoryProvenance provenance) =>

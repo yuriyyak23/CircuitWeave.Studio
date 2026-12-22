@@ -16,7 +16,8 @@ internal sealed record SettingsSetupProps(
     Action OpenPublication, Action<string> OpenRecent, Action<string> PickPath,
     Action Inspect, Action CopyPin, Action OpenInstructions,
     Action Finish, Action Cancel, SettingsCommitControls? Commit = null,
-    SettingsReadinessControls? Readiness = null, string? ManifestInspection = null);
+    SettingsReadinessControls? Readiness = null, string? ManifestInspection = null,
+    string? CertificateInspection = null);
 
 internal sealed record SettingsReadinessResult(UiUserPreferences Draft, long Revision,
     QualificationRunProfile Profile, DateTimeOffset ObservedUtc, string Status,
@@ -285,10 +286,12 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { DeploymentManifest = value } } })),
                 Button(T("Inspect deployment manifest…", "Проверить манифест развёртывания…"),
                     () => Props.PickPath("qualification-manifest")).IsEnabled(!saving),
-                Button(T("Inspect public DER certificate…", "Просмотреть открытый DER-сертификат…"),
-                    () => Props.PickPath("qualification-certificate")).IsEnabled(!saving),
                 Props.ManifestInspection is { } manifestStatus
                     ? TextBlock(manifestStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
+                Button(T("Inspect public DER certificate…", "Просмотреть открытый DER-сертификат…"),
+                    () => Props.PickPath("qualification-certificate")).IsEnabled(!saving),
+                Props.CertificateInspection is { } certificateStatus
+                    ? TextBlock(certificateStatus).TextWrapping(TextWrapping.Wrap) : Empty(),
                 ReferenceField(T("Independent observer reference", "Ссылка на independent observer"), references.Observer,
                     value => Change(d with { QualificationTrust = d.QualificationTrust with { References = references with { Observer = value } } })),
                 Button(T("Reset Qualification & Trust defaults", "Сбросить настройки квалификации и доверия"),

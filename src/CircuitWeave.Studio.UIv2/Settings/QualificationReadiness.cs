@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Safety;
 
@@ -28,10 +29,9 @@ internal static class QualificationReadiness
         StudioCSharpHlsValidationMode? requestedMode =
             RunPolicyPresentation.ToCoordinatorMode(settings.CSharpHlsRequestedMode);
         var references = settings.QualificationTrust.References ?? new QualificationProviderReferences();
-        bool compatible = !settings.UnsupportedPreferenceVersion && references.IsValid() && Enum.IsDefined(profile) &&
-            requestedMode is { } explicitMode && Enum.IsDefined(explicitMode) &&
-            (profile != QualificationRunProfile.StrictIndependent ||
-             explicitMode is StudioCSharpHlsValidationMode.Engineering or StudioCSharpHlsValidationMode.Qualification);
+        string? refusal = CSharpHlsBuildCoordinator.AssessPolicyRefusal(requestedMode, profile);
+        bool compatible = !settings.UnsupportedPreferenceVersion && references.IsValid() &&
+            refusal != "InvalidPolicyRequest";
         checks.Add(new(T("Run mode and evidence profile", "Режим запуска и профиль свидетельств"),
             compatible ? QualificationReadinessState.Available : QualificationReadinessState.Incompatible));
 

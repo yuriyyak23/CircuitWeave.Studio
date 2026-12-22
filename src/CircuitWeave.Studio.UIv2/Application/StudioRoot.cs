@@ -177,8 +177,12 @@ internal sealed class StudioRoot : Component
         (string setupMessage, Action<string>? setSetupMessage) = UseState("");
         var (manifestInspection, setManifestInspection) =
             UseState<(UiUserPreferences Draft, long Revision, string Status)?>(null);
+        var (certificateInspection, setCertificateInspection) =
+            UseState<(UiUserPreferences Draft, long Revision, string Status)?>(null);
         var (policyRefusal, setPolicyRefusal) =
             UseState<(StudioWorkspaceSession? Session, CSharpHlsBuildCoordinator.PolicyAttempt Attempt)?>(null);
+        var (backendHistoryChange, setBackendHistoryChange) =
+            UseState<(StudioWorkspaceSession Session, object Stamp)?>(null);
 
         void ResetReadiness()
         {
@@ -1415,9 +1419,8 @@ internal sealed class StudioRoot : Component
                     using var inspectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, owned.Token);
                     inspectionLifetime.CancelAfter(TimeSpan.FromSeconds(5));
                     CancellationToken inspectionToken = inspectionLifetime.Token;
-                    string status = UiStrings.Label("Reading the selected file…",
-                        "Чтение выбранного файла…", expected.Language);
-                    setManifestInspection((expected, docs.Revision, status));
+                    string status;
+                    var setInspection = kind == "qualification-manifest" ? setManifestInspection : setCertificateInspection;
                     try
                     {
                         if (kind == "qualification-manifest")
@@ -1431,9 +1434,16 @@ internal sealed class StudioRoot : Component
                         {
                             var certificate = await Task.Run(() => QualificationManifestInspection.ReadCertificateAsync(
                                 chosen, inspectionToken), inspectionToken).WaitAsync(inspectionToken);
+                            DateTime inspectedUtc = DateTime.UtcNow;
+                            string validity = inspectedUtc < certificate.NotBeforeUtc
+                                ? UiStrings.Label("Not yet valid", "Срок действия ещё не начался", expected.Language)
+                                : inspectedUtc > certificate.NotAfterUtc
+                                    ? UiStrings.Label("Expired", "Срок действия истёк", expected.Language)
+                                    : UiStrings.Label("Within declared validity period", "В пределах указанного срока действия", expected.Language);
                             status = UiStrings.Label("Public certificate · chain and revocation NotChecked",
                                 "Открытый сертификат · цепочка и отзыв не проверены", expected.Language) +
                                 $" · SHA-256 {certificate.Sha256}\n" +
+                                $"{validity} · {inspectedUtc:u}\n" +
                                 $"NotBefore {certificate.NotBeforeUtc:u} · NotAfter {certificate.NotAfterUtc:u}\n" +
                                 $"CA={certificate.IsCa} · clientAuth EKU={certificate.ClientAuth} · serverAuth EKU={certificate.ServerAuth}";
                         }
@@ -1451,7 +1461,7 @@ internal sealed class StudioRoot : Component
                         status = UiStrings.Label("File inspection refused", "Файл отклонён", expected.Language)
                             + " · " + ex.GetType().Name;
                     }
-                    if (OwnsManifest()) setManifestInspection((expected, docs.Revision, status));
+                    if (OwnsManifest()) setInspection((expected, docs.Revision, status));
                     return;
                 }
                 if (UiPreferenceStore.StagePickedPath(expected, kind, chosen, OwnsSelection()) is { } next)
@@ -1997,7 +2007,11 @@ internal sealed class StudioRoot : Component
                             dialogIdentity.Matches(_acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Revision) &&
                             dialogIdentity.Session is { } historyWorkspace)
                         {
-                            try { PolicyAttemptHistory.RecordBackendFailure(historyWorkspace, failure, dialogIdentity.Revision); }
+                            try
+                            {
+                                PolicyAttemptHistory.RecordBackendFailure(historyWorkspace, failure, dialogIdentity.Revision);
+                                setBackendHistoryChange((historyWorkspace, new object()));
+                            }
                             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
                                 System.Security.SecurityException or ArgumentException or NotSupportedException)
                             { setMessage("Backend failed · persistent attempt history unavailable."); }
@@ -3842,6 +3856,7 @@ internal sealed class StudioRoot : Component
                         ResetReadiness();
                         _gates.SetupPath.Cancel();
                         setManifestInspection(null);
+                        setCertificateInspection(null);
                     }
                     setWizardStep(step);
                 }, ChangeDraft,
@@ -3859,7 +3874,9 @@ internal sealed class StudioRoot : Component
                     profile => _ = CheckQualificationReadinessAsync(profile),
                     _gates.SetupReadiness.RequestCancellation),
                 manifestInspection is { } inspected && ReferenceEquals(inspected.Draft, wizardDraft) &&
-                    inspected.Revision == docs.Revision ? inspected.Status : null),
+                    inspected.Revision == docs.Revision ? inspected.Status : null,
+                certificateInspection is { } certificate && ReferenceEquals(certificate.Draft, wizardDraft) &&
+                    certificate.Revision == docs.Revision ? certificate.Status : null),
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             graphvizReady: GraphvizActionPolicy.CanRun(tools, toolsLoading,
                 currentWorkspace: workspace is not null && !stale && !busy && DocumentsCurrent(),
@@ -3903,6 +3920,8 @@ internal sealed class StudioRoot : Component
             passiveBatchStatus: batchStatus,
             policyAttempt: policyRefusal is { } recorded && ReferenceEquals(recorded.Session, workspace)
                 ? recorded.Attempt : null,
+            backendHistoryStamp: backendHistoryChange is { } change && ReferenceEquals(change.Session, workspace)
+                ? change.Stamp : null,
             preparePhysical: hint =>
             {
                 if (!CanUseCurrentPublication() || !hint.IsCurrent(workspace, docs.Revision, stale)) return;
