@@ -20,3 +20,5 @@
 | Core/HB и Studio · COST1/COST2 | После R1/R2 согласовать одну операцию, correlation ID, одинаковые входы, pins и applied policy, затем собрать сопоставимую серию. Retain/Replace measurement correlation подключена, сквозной baseline ожидается. |
 
 [Действующий план Studio](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md) · [RepairPlan handoff Studio](../../../CircuitWeave-main/docs/roadmap/RepairPlan/handoff-studio.md) · [Очередь Core, HB и Studio](../../../CircuitWeave-main/docs/TODO.md)
+
+G3 handoff/v1 имеет ReaderReady только для StudioG3AppliedPinSession. Core Host/HB deployment должен предоставить approved Linux parent/caller, interpreter/dependency closure, authority callbacks и защищённый provisioning свежего key/ExpectedContext. Отзыв завершает Studio sessionLifetime и Linux lease. Pre-move bundle 57bfd939311e405eccef81106d299bc966bfa2a1714be7e8d8fcb37a4e9943d7 сверён по всем 335 файлам, но live authority отсутствует. P2 и live X2/U3/COST1 остаются зависимыми.
