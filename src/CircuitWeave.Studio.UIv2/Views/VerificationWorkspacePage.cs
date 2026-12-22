@@ -333,6 +333,13 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 .TextWrapping(TextWrapping.Wrap)
         ).Padding(4);
 
+        static string RefusalEvidence(string refusal) => refusal switch
+        {
+            "PolicyProviderUnavailable" => "Independent qualification provider unavailable.",
+            "AppliedRunAuthorityUnavailable" => "Compatible applied-run/v2 capability and trusted Host execution receipt unavailable.",
+            _ => "The request was invalid. Evidence checks did not run."
+        };
+
         Element RefusedPolicyAttempt() => Props.PolicyAttempt is { Refusal: { } refusal } attempt
             ? VStack(4,
                 TextBlock($"C# HLS preflight {attempt.AttemptId:N} · project revision {attempt.ProjectRevision}")
@@ -341,12 +348,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     .TextWrapping(TextWrapping.Wrap),
                 TextBlock("Applied policy · None   |   Compilation · NotRun   |   Qualification · NotRun")
                     .TextWrapping(TextWrapping.Wrap),
-                TextBlock("CWHLS2010 · " + refusal + " · " + (refusal switch
-                {
-                    "PolicyProviderUnavailable" => "Missing evidence prerequisite: independent qualification provider.",
-                    "AppliedRunAuthorityUnavailable" => "Missing evidence prerequisites: compatible applied-run/v2 capability and trusted Host execution receipt.",
-                    _ => "The request was invalid. Evidence checks did not run."
-                })).TextWrapping(TextWrapping.Wrap))
+                TextBlock("CWHLS2010 · " + refusal + " · " + RefusalEvidence(refusal))
+                    .TextWrapping(TextWrapping.Wrap))
             : Empty();
 
         Element HistoricalPolicyStatus() => RunPolicyPresentation.HasCSharpHls(session)
@@ -420,9 +423,15 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                         ? ScrollView(VStack(5, ForEach(history.Entries, entry => VStack(3,
                             TextBlock(entry.ObservedUtc.ToString("u") + " · " + entry.AttemptId).Bold().FontSize(12),
                             Field("Requested mode / evidence profile", entry.Mode + " / " + entry.Profile),
-                            Field("Applied / compilation / qualification", entry.AppliedPolicy + " / " + entry.Compilation + " / " + entry.Qualification),
+                            Field("Applied policy", entry.AppliedPolicy),
+                            Field("Compilation", entry.Compilation),
+                            Field("Qualification", entry.Qualification),
                             Field("Publication", entry.ManifestSha256 is null ? "NotRun" : "Admitted"),
-                            entry.Refusal.Length == 0 ? Empty() : Field("Refusal", entry.Refusal),
+                            entry.Refusal.Length != 0
+                                ? VStack(2, Field("Refusal", entry.Refusal), Field("Evidence prerequisites", RefusalEvidence(entry.Refusal)))
+                                : entry.Qualification == "Unknown"
+                                    ? Field("Qualification evidence", "No confirmed verdict recorded for this attempt and implementation.")
+                                    : Empty(),
                             Field("Original project revision", entry.ProjectRevision.ToString()),
                             Field(entry.Version is 4 or 6 && entry.Evidence.Length == 1
                                 ? "HWIR implementation SHA-256" : "RTL implementation SHA-256",
