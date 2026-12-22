@@ -133,6 +133,10 @@ public sealed record StudioBridgeCommitOrigin(Guid CorrelationId, string Project
     CSharpHlsProducerHost.ObservedPin? ReviewedPin, string ProducerIdentitySha256, string ProducerImageSha256,
     string ProducerSourceSnapshotSha256, string SystemRuntimeIdentitySha256, string FirtoolRuntimeIdentitySha256);
 
+public sealed record StudioBridgeProjectPinMeasurement(Guid CorrelationId, long StopwatchFrequency,
+    long LockAcquisitionTicks, long LockHeldTicks, int LedgerReads, long LedgerReadBytes, long LedgerReadTicks,
+    int LedgerCommits, long LedgerPreparedBytes, long LedgerCommitTicks);
+
 public sealed record StudioBridgeCommitMeasurement(string? RequestSha256, StudioBridgeCommitOutcome Outcome,
     TimeSpan Elapsed, long? ConfirmedGeneration, string? ConfirmedLedgerSha256)
 {
@@ -143,6 +147,9 @@ public sealed record StudioBridgeCommitMeasurement(string? RequestSha256, Studio
     public TimeSpan? ConfirmedLedgerElapsed { get; init; }
     public bool? LedgerAdvanced { get; init; }
     public bool ConfirmedByReconciliation { get; init; }
+    public long? PreCommitGeneration { get; init; }
+    public string? PreCommitLedgerSha256 { get; init; }
+    public StudioBridgeProjectPinMeasurement? ProjectPinMeasurement { get; init; }
 }
 
 internal interface IBridgeVariantSession
@@ -731,6 +738,9 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             var outcome = StudioBridgeCommitOutcome.Failed;
             CSharpHlsProducerHost.ObservedPin? confirmedResult = null;
+            CoreHlsProjectPinV1? preCommitRevision = null;
+            StudioBridgeProjectPinMeasurement? projectPinMeasurement = null;
+            Guid measurementCorrelationId = origin?.CorrelationId ?? Guid.Empty;
             TimeSpan? confirmedLedgerElapsed = null;
             bool? ledgerAdvanced = null;
             bool confirmedByReconciliation = false;
@@ -749,7 +759,8 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                             "The reviewed HB pin was superseded. Review the current project before replacement.");
                     return CommitCore(capture, requestSha256, reviewed is null ? null :
                         (reviewed.SnapshotSha256, reviewed.CaptureSha256), out confirmedResult,
-                        out confirmedLedgerElapsed, out ledgerAdvanced, out confirmedByReconciliation, start, token);
+                        out confirmedLedgerElapsed, out ledgerAdvanced, out confirmedByReconciliation,
+                        out preCommitRevision, out projectPinMeasurement, measurementCorrelationId, start, token);
                 }, token);
                 deliveredLease = result;
                 delivered = true;
@@ -798,7 +809,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                         ConfirmedByReconciliation = confirmedByReconciliation,
                         Operation = reviewed is null ? StudioBridgeCommitOperation.Retain : StudioBridgeCommitOperation.Replace,
                         Origin = origin,
-                        ConfirmedPin = confirmedResult
+                        ConfirmedPin = confirmedResult,
+                        PreCommitGeneration = preCommitRevision?.Generation,
+                        PreCommitLedgerSha256 = preCommitRevision?.LedgerSha256,
+                        ProjectPinMeasurement = projectPinMeasurement
                     };
                 if (deliveredLease is not null) deliveredLease.CommitMeasurement = measurement;
                 Volatile.Write(ref latestCommitMeasurement, measurement);
@@ -808,12 +822,16 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
         private CSharpHlsProducerHost.ObservedLease CommitCore(CSharpHlsProjectCaptureRun capture, string requestSha256,
             (string Snapshot, string Capture)? expected, out CSharpHlsProducerHost.ObservedPin? confirmedResult,
             out TimeSpan? confirmedLedgerElapsed, out bool? ledgerAdvanced,
-            out bool confirmedByReconciliation, long started, CancellationToken token)
+            out bool confirmedByReconciliation, out CoreHlsProjectPinV1? preCommitRevision,
+            out StudioBridgeProjectPinMeasurement? projectPinMeasurement, Guid measurementCorrelationId,
+            long started, CancellationToken token)
         {
             confirmedResult = null;
             confirmedLedgerElapsed = null;
             ledgerAdvanced = null;
             confirmedByReconciliation = false;
+            preCommitRevision = null;
+            projectPinMeasurement = null;
             token.ThrowIfCancellationRequested();
             if (requiresReopen)
                 throw new BridgeRetentionException(BridgeRetentionStatus.CommitUnknown,
@@ -839,7 +857,36 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                         prior.CompilerGraphSha256 != confirmed?.CompilerGraphSha256))
                     throw new BridgeRetentionException(BridgeRetentionStatus.StaleOrRefused,
                         "HB project changed before replacement. Reopen and review the current pin.");
-                try { committed = bound.ReplaceProjectPin(revision, token); }
+                // Preserve the exact authenticated CAS base even when ReplaceProjectPin
+                // returns an uncertain acknowledgement or throws after entering the CAS.
+                preCommitRevision = revision;
+                try
+                {
+#if STUDIO_BRIDGE_PROJECT_PIN_MEASUREMENTS_V1
+                    if (measurementCorrelationId == Guid.Empty)
+                        committed = bound.ReplaceProjectPin(revision, token);
+                    else
+                    {
+                        CoreHlsProjectPinMeasurementV1? pinMeasurement = null;
+                        try
+                        {
+                            committed = bound.ReplaceProjectPin(revision, measurementCorrelationId,
+                                out pinMeasurement, token);
+                        }
+                        finally
+                        {
+                            if (pinMeasurement?.CorrelationId == measurementCorrelationId)
+                                projectPinMeasurement = new StudioBridgeProjectPinMeasurement(pinMeasurement.CorrelationId,
+                                    System.Diagnostics.Stopwatch.Frequency, pinMeasurement.LockAcquisitionTicks,
+                                    pinMeasurement.LockHeldTicks, pinMeasurement.LedgerReads, pinMeasurement.LedgerReadBytes,
+                                    pinMeasurement.LedgerReadTicks, pinMeasurement.LedgerCommits,
+                                    pinMeasurement.LedgerPreparedBytes, pinMeasurement.LedgerCommitTicks);
+                        }
+                    }
+#else
+                    committed = bound.ReplaceProjectPin(revision, token);
+#endif
+                }
                 catch (CoreHlsPinConflictException)
                 {
                     // A CAS conflict proves this attempted write did not commit, but
@@ -1191,6 +1238,20 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                 return committed;
             }
         }
+#if STUDIO_BRIDGE_PROJECT_PIN_MEASUREMENTS_V1
+        internal CoreHlsProjectPinV1 ReplaceProjectPin(CoreHlsProjectPinV1 expected, Guid correlationId,
+            out CoreHlsProjectPinMeasurementV1? measurement, CancellationToken token)
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(released, this);
+                token.ThrowIfCancellationRequested();
+                var committed = owner.ReplaceProjectPin(expected, request.Run, correlationId, out measurement, token);
+                ValidateCommit(expected, committed);
+                return committed;
+            }
+        }
+#endif
         private CoreHlsProjectRetentionV1 ValidateCommit(CoreHlsProjectPinV1 before, CoreHlsProjectPinV1 after)
         {
             if (!ValidRevision(after, before.ProjectId, owner.WorkspaceTrust) ||

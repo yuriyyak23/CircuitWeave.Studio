@@ -12,6 +12,9 @@
   <PropertyGroup Condition="'$(BridgeCaptureAssembly)' != ''">
     <DefineConstants>$(DefineConstants);STUDIO_BRIDGE_CAPTURE</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(BridgeProjectPinMeasurementsV1)' == 'true'">
+    <DefineConstants>$(DefineConstants);STUDIO_BRIDGE_PROJECT_PIN_MEASUREMENTS_V1</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(BridgeCaptureAssembly)' != ''">
     <AssemblyMetadata Include="BridgeCaptureAssemblySha256" Value="$(BridgeCaptureAssemblySha256)" />
     <Reference Include="HardwareBridge.CSharpCapture">
@@ -20,7 +23,7 @@
     </Reference>
   </ItemGroup>
   <Target Name="CheckStudioBridgeCaptureSdk" BeforeTargets="ResolveAssemblyReferences"
-          Condition="'$(BridgeCaptureAssembly)' != '' or '$(BridgeCaptureAssemblySha256)' != ''">
+          Condition="'$(BridgeCaptureAssembly)' != '' or '$(BridgeCaptureAssemblySha256)' != '' or '$(BridgeProjectPinMeasurementsV1)' == 'true'">
     <Error Condition="'$(BridgeCaptureAssembly)' == '' or !Exists('$(BridgeCaptureAssembly)')"
            Text="Missing HardwareBridge SDK. Set BridgeCaptureAssembly to the provisioned DLL or omit both SDK properties." />
     <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BridgeCaptureAssemblySha256)', '^[a-fA-F0-9]{64}$'))"
