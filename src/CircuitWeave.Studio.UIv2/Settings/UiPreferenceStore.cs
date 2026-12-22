@@ -77,10 +77,17 @@ public static class UiPreferenceStore
         {
             using JsonDocument document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.Object &&
-                root.TryGetProperty(nameof(Payload.Version), out JsonElement version) &&
-                version.ValueKind == JsonValueKind.Number &&
-                (!version.TryGetInt32(out int savedVersion) || savedVersion is not (1 or 2 or 3)))
+            if (root.ValueKind != JsonValueKind.Object)
+                return RefusedPreference();
+            var versions = root.EnumerateObject()
+                .Where(property => property.Name.Equals(nameof(Payload.Version), StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (versions.Length != 1 || versions[0].Name != nameof(Payload.Version) ||
+                versions[0].Value.ValueKind != JsonValueKind.Number ||
+                !versions[0].Value.TryGetInt32(out int savedVersion) || savedVersion is not (1 or 2 or 3))
+                return RefusedPreference() with { UnsupportedPreferenceVersion = true };
+            UiQualificationTrustPreferences? qualification = ParseQualificationTrust(root, savedVersion);
+            if (qualification is null)
                 return RefusedPreference() with { UnsupportedPreferenceVersion = true };
             Payload? p = document.RootElement.Deserialize<Payload>();
             if (p is null || p.Version is not (1 or 2 or 3) ||
@@ -99,8 +106,7 @@ public static class UiPreferenceStore
                     { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
             UiCSharpHlsModePreference requestedMode = ParseRequestedMode(
                 root, p.Version, p.CSharpHlsRequestedMode);
-            UiQualificationTrustPreferences? qualification = ParseQualificationTrust(root, p.Version, p.QualificationTrust);
-            if (qualification is null || !qualification.IsCompatible(requestedMode))
+            if (!qualification.IsCompatible(requestedMode))
                 return RefusedPreference() with { UnsupportedPreferenceVersion = true };
             return new UiUserPreferences(language, theme, density, p.ReducedMotion,
                 p.ProfilePath, p.ReportPath, p.InstallRoot)
@@ -114,27 +120,34 @@ public static class UiPreferenceStore
         { return UiUserPreferences.Default with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid }; }
     }
 
-    private static UiQualificationTrustPreferences? ParseQualificationTrust(
-        JsonElement root, int version, QualificationPayload? value)
+    private static UiQualificationTrustPreferences? ParseQualificationTrust(JsonElement root, int version)
     {
         const string name = nameof(Payload.QualificationTrust);
         JsonProperty[] entries = root.EnumerateObject()
             .Where(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (version < 3)
             return entries.Length == 0 ? UiQualificationTrustPreferences.Default : null;
-        if (entries.Length != 1 || entries[0].Name != name || entries[0].Value.ValueKind != JsonValueKind.Object ||
-            value is null || value.Version is not (1 or UiQualificationTrustPreferences.Version) ||
-            value.RequirementsVersion != UiQualificationTrustPreferences.RequirementsVersion)
+        if (entries.Length != 1 || entries[0].Name != name || entries[0].Value.ValueKind != JsonValueKind.Object)
+            return null;
+        JsonElement section = entries[0].Value;
+        if (!section.TryGetProperty(nameof(QualificationPayload.Version), out JsonElement schema) ||
+            schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int schemaVersion) ||
+            schemaVersion is not (1 or UiQualificationTrustPreferences.Version))
             return null;
         HashSet<string> expected = [nameof(QualificationPayload.Version), nameof(QualificationPayload.DefaultProfile),
             nameof(QualificationPayload.RequirementsVersion)];
-        if (value.Version == UiQualificationTrustPreferences.Version)
+        if (schemaVersion == UiQualificationTrustPreferences.Version)
             expected.Add(nameof(QualificationPayload.References));
         foreach (JsonProperty property in entries[0].Value.EnumerateObject())
             if (!expected.Remove(property.Name)) return null;
         if (expected.Count != 0) return null;
-        if (value.Version == UiQualificationTrustPreferences.Version &&
-            !ValidReferenceFields(entries[0].Value.GetProperty(nameof(QualificationPayload.References))))
+        if (schemaVersion == UiQualificationTrustPreferences.Version &&
+            !ValidReferenceFields(section.GetProperty(nameof(QualificationPayload.References))))
+            return null;
+        QualificationPayload? value;
+        try { value = section.Deserialize<QualificationPayload>(); }
+        catch (JsonException) { return null; }
+        if (value is null || value.RequirementsVersion != UiQualificationTrustPreferences.RequirementsVersion)
             return null;
         return value.DefaultProfile switch
         {

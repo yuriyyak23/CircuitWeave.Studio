@@ -899,9 +899,16 @@ internal static class HardwareSourceExportDialog
             status.Text = !valid
                 ? T("Choose an explicit Run Mode with an Evidence Profile, or select LegacyStrict and Legacy request.",
                     "Выберите явный режим и профиль свидетельств либо LegacyStrict и прежний запрос.")
-                : p == 3
-                    ? T("Strict Independent requires an independent provider.", "Strict Independent требует независимого провайдера.")
-                    : T("This selection applies to this import.", "Выбор действует для этого импорта.");
+                : CSharpHlsBuildCoordinator.AssessPolicyRefusal(modes[m], profiles[p]) switch
+                {
+                    "InvalidPolicyRequest" => T("This combination will be refused. Strict Independent requires Engineering or Qualification.",
+                        "Запрос будет отклонён. Для Strict Independent требуется Engineering или Qualification."),
+                    "PolicyProviderUnavailable" => T("This request will be refused because the independent provider is unavailable.",
+                        "Запрос будет отклонён: независимый провайдер недоступен."),
+                    "AppliedRunAuthorityUnavailable" => T("This request will be refused because the applied-run/v2 Host route is unavailable.",
+                        "Запрос будет отклонён: маршрут Host для applied-run/v2 недоступен."),
+                    _ => T("This selection applies to this import.", "Выбор действует для этого импорта.")
+                };
         }
         mode.SelectionChanged += (_, _) => UpdateSelection();
         profile.SelectionChanged += (_, _) => UpdateSelection();

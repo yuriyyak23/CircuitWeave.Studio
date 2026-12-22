@@ -114,7 +114,14 @@ internal static class CSharpHlsBuildCoordinator
     {
         ticket.Token.ThrowIfCancellationRequested();
         token.ThrowIfCancellationRequested();
-        string? refusal = (mode, profile) switch
+        string? refusal = AssessPolicyRefusal(mode, profile);
+        if (refusal is null)
+            CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(mode);
+        return new(mode, profile, ticket, projectRevision, Guid.NewGuid(), refusal, DateTimeOffset.UtcNow);
+    }
+
+    internal static string? AssessPolicyRefusal(StudioCSharpHlsValidationMode? mode, QualificationRunProfile? profile) =>
+        (mode, profile) switch
         {
             (null, null) => null,
             (null, _) or (_, null) => "InvalidPolicyRequest",
@@ -124,10 +131,6 @@ internal static class CSharpHlsBuildCoordinator
             (_, QualificationRunProfile.StrictIndependent) => "PolicyProviderUnavailable",
             _ => "AppliedRunAuthorityUnavailable"
         };
-        if (refusal is null)
-            CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(mode);
-        return new(mode, profile, ticket, projectRevision, Guid.NewGuid(), refusal, DateTimeOffset.UtcNow);
-    }
     // Owned by one import dialog. An explicit replay targets the frozen project,
     // even if the source tree has since changed. No execution grants are cached.
     internal sealed class ProjectSnapshot : IDisposable

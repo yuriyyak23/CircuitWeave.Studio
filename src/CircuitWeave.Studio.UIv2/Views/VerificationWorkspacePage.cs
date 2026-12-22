@@ -52,7 +52,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
         var (historySnapshot, setHistory) =
-            UseState<(StudioWorkspaceSession Session, string? Before, string? Identity, PolicyHistoryPage Page)?>(null);
+            UseState<(StudioWorkspaceSession Session, string? Before, string? Identity, object? Refresh, PolicyHistoryPage Page)?>(null);
+        var (historyRefresh, setHistoryRefresh) = UseState(new object());
         var (historyCursor, setHistoryCursor) =
             UseState<(StudioWorkspaceSession Session, string Before)?>(null);
         var (historySearchText, setHistorySearchText) = UseState("");
@@ -66,7 +67,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         string? before = historyCursor is { } cursor && ReferenceEquals(cursor.Session, Props.Session)
             ? cursor.Before : null;
         PolicyHistoryPage? history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session) &&
-            saved.Before == before && saved.Identity == historyIdentity
+            saved.Before == before && saved.Identity == historyIdentity && ReferenceEquals(saved.Refresh, historyRefresh)
             ? saved.Page : null;
         (string? historyError, Action<string?>? setHistoryError) = UseState<string?>(null);
         (bool historyBusy, Action<bool>? setHistoryBusy) = UseState(false);
@@ -120,7 +121,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 if (!current) return;
                 if (task.IsCompletedSuccessfully)
                 {
-                    setHistory((capturedSession, before, historyIdentity, task.Result));
+                    setHistory((capturedSession, before, historyIdentity, historyRefresh, task.Result));
                     setHistoryError(null);
                 }
                 else if (task.IsFaulted)
@@ -132,7 +133,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
 
             return () => { active = false; stop.Cancel(); stop.Dispose(); };
-        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before, historyIdentity));
+        }, (Props.Session, Props.PolicyAttempt, Props.Revision, before, historyIdentity, historyRefresh));
 
         UseEffect(() =>
         {
@@ -408,6 +409,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     setHistorySearch(null);
                 })),
             HStack(6,
+                Button("Refresh history", () => setHistoryRefresh(new object())).IsEnabled(session is not null),
                 before is null ? Empty() : Button("Latest attempts", () => setHistoryCursor(null)),
                 !historyBusy && history?.OlderThan is { } older && session is not null
                     ? Button("Older attempts", () => setHistoryCursor((session, older))) : Empty()),
@@ -425,17 +427,22 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             Field("Requested mode / evidence profile", entry.Mode + " / " + entry.Profile),
                             Field("Applied policy", entry.AppliedPolicy),
                             Field("Compilation", entry.Compilation),
+                            Field("Verification", entry.Refusal.Length != 0 || entry.BackendFailure is not null
+                                ? "NotRun" : "Unknown"),
                             Field("Qualification", entry.Qualification),
                             Field("Publication", entry.ManifestSha256 is null ? "NotRun" : "Admitted"),
+                            entry.ManifestSha256 is { } manifest
+                                ? Field("Publication manifest SHA-256", manifest) : Empty(),
                             entry.Refusal.Length != 0
                                 ? VStack(2, Field("Refusal", entry.Refusal), Field("Evidence prerequisites", RefusalEvidence(entry.Refusal)))
                                 : entry.Qualification == "Unknown"
                                     ? Field("Qualification evidence", "No confirmed verdict recorded for this attempt and implementation.")
                                     : Empty(),
                             Field("Original project revision", entry.ProjectRevision.ToString()),
-                            Field(entry.Version is 4 or 6 && entry.Evidence.Length == 1
-                                ? "HWIR implementation SHA-256" : "RTL implementation SHA-256",
-                                entry.ImplementationSha256 ?? "None"),
+                            entry.ImplementationSha256 is { } implementation
+                                ? Field(entry.Version is 4 or 6 && entry.Evidence.Length == 1
+                                    ? "HWIR implementation SHA-256" : "RTL implementation SHA-256", implementation)
+                                : Field("Implementation", "None recorded"),
                             entry.Provenance is { } provenance ? Expander("Producer provenance", VStack(3,
                                 Field("Root", provenance.RootId),
                                 Field("Request SHA-256", provenance.RequestSha256),
