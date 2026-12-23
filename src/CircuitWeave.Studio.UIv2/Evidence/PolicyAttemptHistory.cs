@@ -174,7 +174,7 @@ internal static class PolicyAttemptHistory
     private static void PublishEntry(string directory, PolicyHistoryEntry entry)
     {
         bool alreadyRecorded = false;
-        foreach (string previous in Directory.EnumerateFiles(directory, "*-" + entry.AttemptId.ToString("N") + ".json"))
+        foreach (string previous in EnumerateAttemptFiles(directory, entry.AttemptId))
         {
             PolicyHistoryEntry existing = ReadEntry(previous, entry.WorkspaceKey);
             if (existing.AttemptId == entry.AttemptId && existing.Refusal == entry.Refusal &&
@@ -287,6 +287,11 @@ internal static class PolicyAttemptHistory
                     unavailable++;
                     continue;
                 }
+                if (EnumerateAttemptFiles(directory, entry.AttemptId).Skip(1).Any())
+                {
+                    unavailable++;
+                    continue;
+                }
                 entries.Add(entry);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
@@ -296,6 +301,9 @@ internal static class PolicyAttemptHistory
         }
         return new(entries.AsReadOnly(), latest.Count > MaximumVisibleEntries ? last : null, unavailable);
     }
+
+    private static IEnumerable<string> EnumerateAttemptFiles(string directory, Guid attemptId) =>
+        Directory.EnumerateFiles(directory, "*-" + attemptId.ToString("N") + ".json");
 
     private static PolicyHistoryEntry ReadEntry(string path, string key)
     {

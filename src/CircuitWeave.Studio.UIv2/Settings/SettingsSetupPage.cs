@@ -111,9 +111,8 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
         {
             if (Props.Readiness is not { } controls) return Empty();
             SettingsReadinessResult? result = controls.Result;
-            QualificationRunProfile currentProfile = d.QualificationTrust.DefaultProfile == UiEvidenceProfile.ExtendedLocal
-                ? QualificationRunProfile.ExtendedLocal : QualificationRunProfile.Standard;
             bool pending = result?.IsPending == true;
+            bool canCheck = !saving && !pending && !d.UnsupportedPreferenceVersion;
             string State(QualificationReadinessState state) => state switch
             {
                 QualificationReadinessState.Available => T("Available", "Доступно"),
@@ -123,11 +122,13 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
             };
             return VStack(6,
                 TextBlock(T("Readiness", "Готовность")).Bold(),
-                Button(T("Check readiness", "Проверить готовность"), () => controls.Check(currentProfile))
-                    .IsEnabled(!saving && !pending && !d.UnsupportedPreferenceVersion),
+                Button(T("Check Standard readiness", "Проверить готовность Standard"),
+                    () => controls.Check(QualificationRunProfile.Standard)).IsEnabled(canCheck),
+                Button(T("Check Extended Local readiness", "Проверить готовность Extended Local"),
+                    () => controls.Check(QualificationRunProfile.ExtendedLocal)).IsEnabled(canCheck),
                 Button(T("Check Strict Independent readiness", "Проверить готовность Strict Independent"),
                     () => controls.Check(QualificationRunProfile.StrictIndependent))
-                    .IsEnabled(!saving && !pending && !d.UnsupportedPreferenceVersion),
+                    .IsEnabled(canCheck),
                 pending ? Button(T("Cancel readiness check", "Отменить проверку готовности"), controls.Cancel) : Empty(),
                 result is null ? TextBlock(T("Not checked", "Не проверено")) : VStack(4,
                     TextBlock(result.Status).TextWrapping(TextWrapping.Wrap),

@@ -53,7 +53,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
         var (historySnapshot, setHistory) =
-            UseState<(StudioWorkspaceSession Session, string? Before, string? Identity, object? Refresh, PolicyHistoryPage Page)?>(null);
+            UseState<(StudioWorkspaceSession Session, long Revision, CSharpHlsBuildCoordinator.PolicyAttempt? Attempt,
+                object? BackendStamp, string? Before, string? Identity, object? Refresh, PolicyHistoryPage Page)?>(null);
         var (historyRefresh, setHistoryRefresh) = UseState(new object());
         var (historyCursor, setHistoryCursor) =
             UseState<(StudioWorkspaceSession Session, string Before)?>(null);
@@ -68,6 +69,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         string? before = historyCursor is { } cursor && ReferenceEquals(cursor.Session, Props.Session)
             ? cursor.Before : null;
         PolicyHistoryPage? history = historySnapshot is { } saved && ReferenceEquals(saved.Session, Props.Session) &&
+            saved.Revision == Props.Revision && ReferenceEquals(saved.Attempt, Props.PolicyAttempt) &&
+            ReferenceEquals(saved.BackendStamp, Props.BackendHistoryStamp) &&
             saved.Before == before && saved.Identity == historyIdentity && ReferenceEquals(saved.Refresh, historyRefresh)
             ? saved.Page : null;
         (string? historyError, Action<string?>? setHistoryError) = UseState<string?>(null);
@@ -101,6 +104,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             StudioWorkspaceSession? capturedSession = Props.Session;
             CSharpHlsBuildCoordinator.PolicyAttempt? capturedAttempt = Props.PolicyAttempt;
             long capturedRevision = Props.Revision;
+            object? capturedBackendStamp = Props.BackendHistoryStamp;
             CancellationTokenSource stop = new();
             CancellationToken stopToken = stop.Token;
             bool active = true;
@@ -118,11 +122,13 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 Exception? failure = task.Exception?.GetBaseException();
                 bool current = active && !stopToken.IsCancellationRequested && _readMounted &&
                     ReferenceEquals(Props.Session, capturedSession) &&
-                    ReferenceEquals(Props.PolicyAttempt, capturedAttempt) && Props.Revision == capturedRevision;
+                    ReferenceEquals(Props.PolicyAttempt, capturedAttempt) && Props.Revision == capturedRevision &&
+                    ReferenceEquals(Props.BackendHistoryStamp, capturedBackendStamp);
                 if (!current) return;
                 if (task.IsCompletedSuccessfully)
                 {
-                    setHistory((capturedSession, before, historyIdentity, historyRefresh, task.Result));
+                    setHistory((capturedSession, capturedRevision, capturedAttempt, capturedBackendStamp,
+                        before, historyIdentity, historyRefresh, task.Result));
                     setHistoryError(null);
                 }
                 else if (task.IsFaulted)
