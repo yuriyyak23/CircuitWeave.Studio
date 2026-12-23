@@ -34,4 +34,30 @@
     <ProjectReference Include="../CircuitWeave.Studio.Schematic/CircuitWeave.Studio.Schematic.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(LocalImportHostAssembly)' != ''">
+    <DefineConstants>$(DefineConstants);STUDIO_PROVISIONED_LOCAL_IMPORT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LocalImportHostAssembly)' != ''">
+    <Reference Include="LiveLocalPublicationCaller" HintPath="$(LocalImportHostAssembly)" />
+    <Content Include="$([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/CscLaunchProbe.exe;
+                      $([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/CscLaunchProbe.dll;
+                      $([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/CscLaunchProbe.deps.json;
+                      $([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/CscLaunchProbe.runtimeconfig.json;
+                      $([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/Microsoft.Diagnostics.Tracing.TraceEvent.dll;
+                      $([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/Microsoft.Diagnostics.FastSerialization.dll;
+                      $([System.IO.Path]::GetDirectoryName('$(LocalImportHostAssembly)'))/Dia2Lib.dll"
+             CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="VerifyLocalImportHostAssembly" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(LocalImportHostAssembly)' != '' or '$(LocalImportHostAssemblySha256)' != ''">
+    <Error Condition="'$(LocalImportHostAssembly)' == '' or !Exists('$(LocalImportHostAssembly)')"
+           Text="Supply the approved Local import Host assembly." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LocalImportHostAssemblySha256)', '^[a-fA-F0-9]{64}$'))"
+           Text="Supply the SHA-256 of the approved Local import Host assembly." />
+    <GetFileHash Files="$(LocalImportHostAssembly)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_LocalImportHostDigest" />
+    </GetFileHash>
+    <Error Condition="'$(_LocalImportHostDigest)' != '$(LocalImportHostAssemblySha256)'"
+           Text="Local import Host assembly differs from its pin." />
+  </Target>
 </Project>

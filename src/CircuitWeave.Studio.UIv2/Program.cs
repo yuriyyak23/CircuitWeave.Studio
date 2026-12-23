@@ -1,13 +1,36 @@
+using CircuitWeave.Studio.Integration;
 using Microsoft.UI.Reactor;
 using CircuitWeave.Studio.UIv2.Settings;
 using CircuitWeave.Studio.UIv2.Services;
 
 namespace CircuitWeave.Studio.UIv2;
 
-internal static class Program
+public static class Program
 {
     [STAThread]
     private static void Main(string[] args)
+    {
+#if STUDIO_PROVISIONED_LOCAL_IMPORT
+        RunWithLocalHost(args, (path, mode, profile, deliver, token) =>
+            global::LiveLocalPublication.RunAsync(path, mode, profile, deliver, token));
+#else
+        Run(args, null);
+#endif
+    }
+
+    /// <summary>Starts UIv2 with a Local route provisioned by the trusted deployment.</summary>
+    public static void RunWithLocalHost(string[] args, LocalHardwareImport localHost)
+    {
+        ArgumentNullException.ThrowIfNull(localHost);
+        Run(args, localHost);
+    }
+
+    /// <summary>The Host owns approval, the live lease and CAS. Delivery is awaited through UI commit.</summary>
+    public delegate Task LocalHardwareImport(string projectPath, StudioCSharpHlsValidationMode mode, string profile,
+        Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task> deliver,
+        CancellationToken token);
+
+    private static void Run(string[] args, LocalHardwareImport? localHost)
     {
         try
         {
@@ -21,6 +44,7 @@ internal static class Program
         }
 
         StartupOptions.Preferences = UiPreferenceStore.Load();
+        StartupOptions.LocalHost = localHost;
         ReactorApp.Run<Application.StudioRoot>(new WindowSpec
         {
             Title = "CircuitWeave Studio — UIv2",
@@ -32,6 +56,7 @@ internal static class Program
 
 internal static class StartupOptions
 {
+    internal static Program.LocalHardwareImport? LocalHost { get; set; }
     internal static string? InitialProject { get; set; }
     internal static string? InitialToolProfile { get; set; }
     internal static string? Error { get; set; }

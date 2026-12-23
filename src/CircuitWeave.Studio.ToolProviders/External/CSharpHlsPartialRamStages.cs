@@ -268,9 +268,7 @@ public static partial class CSharpHlsProducerHost
     private static void ValidatePortOrigins(StudioRamPortMapping mapping, byte[] birPayload, CancellationToken token)
     {
         using JsonDocument envelope = JsonDocument.Parse(birPayload, PartialStageJson);
-        JsonElement root = envelope.RootElement;
-        if (root.GetProperty("Schema").GetString() == "circuitweave.memory-bir-snapshot/v1")
-            root = root.GetProperty("Input");
+        JsonElement root = UnwrapMemoryBirSnapshot(envelope.RootElement, out _);
         if (root.GetProperty("Schema").GetString() is not ("circuitweave.memory-materialization-input/v1" or
             "circuitweave.memory-materialization-input/v2" or "circuitweave.memory-semantic-input/v1"))
             throw new InvalidDataException("Unsupported RAM BIR materialization input.");

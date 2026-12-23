@@ -78,8 +78,8 @@ public sealed class StudioTrustedPublicationAdapter
         return AcceptCoreAsync(_revalidateHost ?? revalidateHost, token);
     }
 
-    /// <summary>Delivers the exact held workspace to an owning consumer. The consumer calls
-    /// revalidate immediately before its synchronous state change on the owning thread.</summary>
+    /// <summary>Delivers the exact held workspace to an owning consumer. The owner calls
+    /// the supplied action at its commit boundary to revalidate and notify the typed consumer.</summary>
     public async Task<StudioAppliedRunV2> AcceptWorkspaceAsync(StudioWorkspaceSession session,
         Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task> acceptWorkspace,
         CancellationToken token)
@@ -158,21 +158,37 @@ public sealed class StudioTrustedPublicationAdapter
             }
             else
             {
-                int revalidated = 0;
-                void RevalidateForCommit()
+                object commitGate = new();
+                bool closed = false;
+                bool invoked = false;
+                bool completed = false;
+                void AcceptForCommit()
                 {
-                    token.ThrowIfCancellationRequested();
-                    RequireLiveHost();
-                    token.ThrowIfCancellationRequested();
-                    if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
-                        throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
-                    Volatile.Write(ref revalidated, 1);
+                    lock (commitGate)
+                    {
+                        if (closed)
+                            throw new RefusedException(RefusalReason.DeliveryUnavailable, "Workspace delivery has ended.");
+                        if (invoked)
+                            throw new RefusedException(RefusalReason.DuplicateClaim, "The workspace claim was already consumed.");
+                        token.ThrowIfCancellationRequested();
+                        RequireLiveHost();
+                        token.ThrowIfCancellationRequested();
+                        if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
+                            throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
+                        invoked = true;
+                        _accept(applied);
+                        completed = true;
+                    }
                 }
 
-                await acceptWorkspace(workspace!, applied, RevalidateForCommit, token).ConfigureAwait(false);
-                if (Volatile.Read(ref revalidated) == 0)
+                try { await acceptWorkspace(workspace!, applied, AcceptForCommit, token).ConfigureAwait(false); }
+                finally
+                {
+                    lock (commitGate) closed = true;
+                }
+                if (!completed)
                     throw new RefusedException(RefusalReason.ConsumerRejected,
-                        "Workspace consumer did not revalidate the original Host lease.");
+                        "Workspace owner did not consume the original Host claim.");
             }
         }
         catch (RefusedException) { throw; }

@@ -11,12 +11,13 @@ namespace CircuitWeave.Studio.UIv2.State;
 internal sealed class AcceptedWorkspaceState
 {
     private AcceptedWorkspaceState(StudioWorkspaceSession? session, BindingMatrixSnapshot? bindings,
-        DocumentWorkspace documents, bool stale)
+        DocumentWorkspace documents, bool stale, StudioAppliedRunV2? localPublication = null)
     {
         Session = session;
         Bindings = bindings;
         Documents = documents;
         IsStale = stale;
+        LocalPublication = localPublication;
     }
 
     public static AcceptedWorkspaceState Initial { get; } = new(null, null, DocumentWorkspace.Initial, false);
@@ -24,6 +25,7 @@ internal sealed class AcceptedWorkspaceState
     public BindingMatrixSnapshot? Bindings { get; }
     public DocumentWorkspace Documents { get; }
     public bool IsStale { get; }
+    public StudioAppliedRunV2? LocalPublication { get; }
     public string? Path => Session?.ProjectPath;
     public AcceptedWorkspaceIdentity<StudioWorkspaceSession> Identity => new(Session, Documents.Revision);
 
@@ -32,13 +34,19 @@ internal sealed class AcceptedWorkspaceState
     public AcceptedWorkspaceState? TryAccept(
         AcceptedWorkspaceIdentity<StudioWorkspaceSession> expected, ProjectLoadGate gate,
         OperationTicket ticket, CancellationToken cancellation, StudioWorkspaceSession session,
-        BindingMatrixSnapshot bindings, DocumentWorkspace documents, bool rootSelection = false)
+        BindingMatrixSnapshot bindings, DocumentWorkspace documents, bool rootSelection = false,
+        StudioAppliedRunV2? localPublication = null)
     {
         if (!Identity.Matches(expected.Session, expected.Revision) ||
             !gate.IsCurrent(ticket) || cancellation.IsCancellationRequested ||
             !StudioWorkspaceLoader.MatchesAdmission(session) ||
             !string.Equals(session.Project.ProjectId, bindings.ProjectId, StringComparison.Ordinal) ||
             !string.Equals(session.Project.ProjectId, documents.ProjectId, StringComparison.Ordinal))
+            return null;
+
+        if (localPublication is { Binding: var local } &&
+            (rootSelection || !local.CommitConfirmed || local.AuthorityScope != "Local" || local.Generation <= 0 ||
+             !string.Equals(local.WorkspaceManifestSha256, session.ProjectManifestSha256, StringComparison.OrdinalIgnoreCase)))
             return null;
 
         if (rootSelection)
@@ -63,7 +71,7 @@ internal sealed class AcceptedWorkspaceState
         else if (Documents.Revision == long.MaxValue || documents.Revision != Documents.Revision + 1)
             return null;
 
-        return new(session, bindings, Normalize(documents), false);
+        return new(session, bindings, Normalize(documents), false, rootSelection ? LocalPublication : localPublication);
     }
 
     public AcceptedWorkspaceState? TryWithDocuments(
@@ -75,7 +83,7 @@ internal sealed class AcceptedWorkspaceState
             next.Revision != Documents.Revision ||
             !string.Equals(next.ProjectId, Documents.ProjectId, StringComparison.Ordinal))
             return null;
-        return new(Session, Bindings, Normalize(next), IsStale);
+        return new(Session, Bindings, Normalize(next), IsStale, LocalPublication);
     }
 
     public AcceptedWorkspaceState? TryWithBindings(
@@ -84,7 +92,7 @@ internal sealed class AcceptedWorkspaceState
         if (Session is null || !Identity.Matches(expected.Session, expected.Revision) ||
             (next is not null && !string.Equals(next.ProjectId, Session.Project.ProjectId, StringComparison.Ordinal)))
             return null;
-        return new(Session, next, Documents, IsStale);
+        return new(Session, next, Documents, IsStale, LocalPublication);
     }
 
     // Freshness never rolls back to a captured render's value. Only a new
@@ -93,7 +101,7 @@ internal sealed class AcceptedWorkspaceState
     {
         if (!Identity.Matches(expected.Session, expected.Revision) || Session is null)
             return null;
-        return IsStale ? this : new(Session, Bindings, Documents, true);
+        return IsStale ? this : new(Session, Bindings, Documents, true, LocalPublication);
     }
 
     // A failed/cancelled candidate is not an accepted-state transition. A

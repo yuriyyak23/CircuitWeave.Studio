@@ -27,7 +27,7 @@ internal sealed record TrustedLocalWorkspaceDelivery(StudioWorkspaceSession Sess
         var binding = Publication.Binding;
         if (!ReferenceEquals(session, Session) || binding.AuthorityScope != "Local" ||
             !binding.CommitConfirmed || binding.Generation <= 0 ||
-            session.ProjectManifestSha256 != binding.WorkspaceManifestSha256 ||
+            !string.Equals(session.ProjectManifestSha256, binding.WorkspaceManifestSha256, StringComparison.OrdinalIgnoreCase) ||
             DateTimeOffset.UtcNow >= binding.DeadlineUtc)
             throw new InvalidDataException("The trusted Local publication differs from the held workspace or has expired.");
     }

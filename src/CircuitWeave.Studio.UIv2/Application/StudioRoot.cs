@@ -1939,7 +1939,34 @@ internal sealed class StudioRoot : Component
             }
             try
             {
-                await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
+                var importWindow = ImportOwner();
+                var dispatcher = importWindow.DispatcherQueue;
+                Func<string, StudioCSharpHlsValidationMode, string, CancellationToken, Task>? runLocalHost = null;
+                if (StartupOptions.LocalHost is { } localHost)
+                {
+                    runLocalHost = async (path, mode, profile, importToken) =>
+                    {
+                        bool delivered = false;
+                        await Task.Run(() => localHost(path, mode, profile,
+                            async (session, publication, acceptForCommit, deliveryToken) =>
+                            {
+                                using var delivery = CancellationTokenSource.CreateLinkedTokenSource(importToken, deliveryToken);
+                                await HardwareSourceExportDialog.DispatchAsync(dispatcher, delivery.Token, async () =>
+                                {
+                                    if (delivered || publication.Requested.Mode != mode || publication.Requested.Profile != profile)
+                                        throw new InvalidDataException("The delivered Local publication differs from the original import.");
+                                    delivered = await DeliverAsync(new(session.ProjectPath, OpenHwir: true,
+                                        TrustedLocal: new(session, publication, acceptForCommit)), delivery.Token);
+                                    if (!delivered)
+                                        throw new InvalidDataException("The original UI ticket refused the Local publication.");
+                                    return true;
+                                });
+                            }, importToken), importToken);
+                        if (!delivered)
+                            throw new InvalidDataException("The Local Host returned without an accepted workspace.");
+                    };
+                }
+                await HardwareSourceExportDialog.ShowAsync(importWindow,
                     () => _acceptedWorkspace.Identity.Session?.ProjectPath,
                     (path, token) => DeliverAsync(new(path, OpenSources: true), token),
                     (path, recordSha, token) => DeliverAsync(new(path, OpenHwir: true, ExpectedRamRecordSha256: recordSha), token),
@@ -2016,7 +2043,7 @@ internal sealed class StudioRoot : Component
                                 System.Security.SecurityException or ArgumentException or NotSupportedException)
                             { setMessage("Backend failed · persistent attempt history unavailable."); }
                         }
-                    });
+                    }, runLocalHost: runLocalHost);
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {
@@ -2379,7 +2406,8 @@ internal sealed class StudioRoot : Component
                 SourceEditorUiState nextEditor = SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
                     with { LocalCSharpInputs = prepared.Solution?.CSharpInputs ?? [] };
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
-                    expectedIdentity, _gates.Load, ticket, loadToken, accepted, projection, nextDocuments);
+                    expectedIdentity, _gates.Load, ticket, loadToken, accepted, projection, nextDocuments,
+                    localPublication: request.TrustedLocal?.Publication);
                 if (nextAccepted is null)
                     return ReportUnprepared(WorkspaceLoadResult.Refused(
                         "Accepted workspace projection does not match the current operation.",
@@ -2404,7 +2432,7 @@ internal sealed class StudioRoot : Component
                     if (expectedIdentity.Session is { } previous &&
                         previous.Project.ProjectId == accepted.Project.ProjectId &&
                         !string.Equals(previous.ProjectManifestSha256,
-                            trusted.Publication.Binding.PredecessorManifestSha256, StringComparison.Ordinal))
+                            trusted.Publication.Binding.PredecessorManifestSha256, StringComparison.OrdinalIgnoreCase))
                         return ReportUnprepared(WorkspaceLoadResult.Refused(
                             "The trusted Local publication has a different predecessor. Reopen the current workspace first."));
                     trusted.ValidateCommit(accepted, loadToken);
@@ -4004,7 +4032,10 @@ internal sealed class StudioRoot : Component
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
             workspace is not null, busy, statusMessage,
-            RunPolicyPresentation.HasCSharpHls(workspace) ? RunPolicyPresentation.CompactAcceptedPolicy(preferences.Language, workspace) : null));
+            _acceptedWorkspace.LocalPublication is { } local && !_acceptedWorkspace.IsStale
+                ? $"{local.Applied.Mode} · {local.Applied.Profile} · {local.Authority}"
+                : RunPolicyPresentation.HasCSharpHls(workspace)
+                    ? RunPolicyPresentation.CompactAcceptedPolicy(preferences.Language, workspace) : null));
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, explorer, documents, inspector, output, status,

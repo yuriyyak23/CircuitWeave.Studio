@@ -805,7 +805,8 @@ internal static class HardwareSourceExportDialog
         Action<CSharpHlsProducerHost.ObservedPin>? observeRejectedDelivery = null,
         UiEvidenceProfile requestedProfile = UiEvidenceProfile.Standard,
         Action<CSharpHlsBuildCoordinator.PolicyAttempt>? observePolicyRefusal = null,
-        Action<StudioCSharpHlsBackendFailure>? observeBackendFailure = null)
+        Action<StudioCSharpHlsBackendFailure>? observeBackendFailure = null,
+        Func<string, StudioCSharpHlsValidationMode, string, CancellationToken, Task>? runLocalHost = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -816,6 +817,19 @@ internal static class HardwareSourceExportDialog
             var selection = await ChooseRunPolicyAsync(root, requestedMode, requestedProfile, language, ownerToken);
             if (selection is not { } intent || ownerToken.IsCancellationRequested ||
                 !ownsPolicySelection()) return;
+            if (runLocalHost is not null && intent.Mode == StudioCSharpHlsValidationMode.Engineering &&
+                intent.Profile is QualificationRunProfile.Standard or QualificationRunProfile.ExtendedLocal &&
+                Path.GetExtension(input).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                ContentDialog approval = new() { XamlRoot = root.XamlRoot,
+                    Title = UiStrings.Label("Run Local Hardware Import", "Запустить локальный импорт", language),
+                    Content = input, PrimaryButtonText = UiStrings.Label("Run", "Запустить", language),
+                    CloseButtonText = UiStrings.Label("Cancel", "Отмена", language) };
+                if (await approval.ShowAsync() == ContentDialogResult.Primary &&
+                    !ownerToken.IsCancellationRequested && ownsPolicySelection())
+                    await runLocalHost(input, intent.Mode.Value, intent.Profile.Value.ToString(), ownerToken);
+                return;
+            }
             CSharpHlsBuildCoordinator.PolicyAttempt attempt = CSharpHlsBuildCoordinator.PreparePolicyAttempt(
                 intent.Mode, intent.Profile, producerTicket, projectRevision, ownerToken);
             if (attempt.Refusal is not null && ownsPolicySelection() && !ownerToken.IsCancellationRequested)

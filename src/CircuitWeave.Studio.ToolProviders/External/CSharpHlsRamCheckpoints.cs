@@ -7,14 +7,35 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 
 public static partial class CSharpHlsProducerHost
 {
+    private static JsonElement UnwrapMemoryBirSnapshot(JsonElement row, out string? semanticSnapshot)
+    {
+        semanticSnapshot = null;
+        if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("Schema", out var schema) ||
+            schema.ValueKind != JsonValueKind.String ||
+            schema.GetString() is not ("circuitweave.memory-bir-snapshot/v1" or "circuitweave.memory-bir-snapshot/v2"))
+            return row;
+
+        bool v2 = schema.ValueEquals("circuitweave.memory-bir-snapshot/v2");
+        if (row.EnumerateObject().Count() != (v2 ? 4 : 3) ||
+            !row.TryGetProperty("SemanticSnapshotSha256", out var snapshot) || !IsCanonicalCheckpointDigest(snapshot) ||
+            !row.TryGetProperty("Input", out var input) || input.ValueKind != JsonValueKind.Object ||
+            v2 && (!row.TryGetProperty("FrontendInputsSha256", out var frontend) || !IsCanonicalCheckpointDigest(frontend)))
+            throw new InvalidDataException("Invalid snapshot-bound RAM BIR envelope.");
+        semanticSnapshot = snapshot.GetString();
+        return input;
+
+        static bool IsCanonicalCheckpointDigest(JsonElement value) =>
+            value.ValueKind == JsonValueKind.String && value.GetString() is { Length: 64 } digest &&
+            digest.All(char.IsAsciiHexDigitLower);
+    }
+
     private static ImmutableArray<StudioRamWritebackAccessPin> ReadWritebackMappingAccesses(
         ReadOnlyMemory<byte> birPayload, StudioRamAllocation allocation, CancellationToken token)
     {
         _ = ReadSharedWritebackBankImages(birPayload, allocation, token);
         using JsonDocument document = JsonDocument.Parse(birPayload, PartialStageJson);
         JsonElement input = document.RootElement;
-        if (input.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
-            input = input.GetProperty("Input");
+        input = UnwrapMemoryBirSnapshot(input, out _);
         byte[] boundary = input.GetProperty("Boundary").GetBytesFromBase64();
         using JsonDocument decoded = JsonDocument.Parse(boundary, new JsonDocumentOptions { MaxDepth = 48, AllowDuplicateProperties = false });
         JsonElement root = decoded.RootElement;
@@ -51,8 +72,7 @@ public static partial class CSharpHlsProducerHost
         _ = ReadSharedWritebackBankImages(birPayload, allocation, token);
         using JsonDocument document = JsonDocument.Parse(birPayload, PartialStageJson);
         JsonElement input = document.RootElement;
-        if (input.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
-            input = input.GetProperty("Input");
+        input = UnwrapMemoryBirSnapshot(input, out _);
         byte[] boundary = input.GetProperty("Boundary").GetBytesFromBase64();
         using JsonDocument decoded = JsonDocument.Parse(boundary, new JsonDocumentOptions
             { MaxDepth = 48, AllowDuplicateProperties = false });
@@ -196,8 +216,7 @@ public static partial class CSharpHlsProducerHost
         _ = ReadSharedWritebackBankImages(birPayload, allocation, token);
         using JsonDocument document = JsonDocument.Parse(birPayload, PartialStageJson);
         JsonElement input = document.RootElement;
-        if (input.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
-            input = input.GetProperty("Input");
+        input = UnwrapMemoryBirSnapshot(input, out _);
         byte[] boundary = input.GetProperty("Boundary").GetBytesFromBase64();
         using JsonDocument decoded = JsonDocument.Parse(boundary, PartialStageJson);
         JsonElement root = decoded.RootElement;
@@ -300,8 +319,7 @@ public static partial class CSharpHlsProducerHost
         token.ThrowIfCancellationRequested();
         using JsonDocument document = JsonDocument.Parse(birPayload, PartialStageJson);
         JsonElement row = document.RootElement;
-        if (row.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v1"))
-            row = row.GetProperty("Input");
+        row = UnwrapMemoryBirSnapshot(row, out _);
         byte[] boundary = row.GetProperty("Boundary").GetBytesFromBase64();
         if (!EqualDigest(Convert.ToHexStringLower(SHA256.HashData(boundary)), allocation.BirSha256))
             throw new InvalidDataException("Shared writeback bank inventory differs from the retained BIR.");
@@ -383,25 +401,11 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("RAM BIR payload exceeds the Core bound.");
         byte[] payload = ReadPinnedPayload(encoded, entry.GetProperty("PayloadSha256").GetString() ?? "", token, maxPayload);
         using JsonDocument materialization = JsonDocument.Parse(payload, PartialStageJson);
-        JsonElement row = materialization.RootElement;
-        string? semanticSnapshot = null;
-        bool hasBoundSnapshot = false;
-        if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("Schema", out JsonElement envelopeSchema) &&
-            envelopeSchema.ValueKind == JsonValueKind.String &&
-            envelopeSchema.GetString() == "circuitweave.memory-bir-snapshot/v1")
-        {
-            if (row.EnumerateObject().Count() != 3 ||
-                !row.TryGetProperty("SemanticSnapshotSha256", out JsonElement pin) || pin.ValueKind != JsonValueKind.String ||
-                !row.TryGetProperty("Input", out JsonElement input) || input.ValueKind != JsonValueKind.Object)
-                throw new InvalidDataException("Invalid snapshot-bound RAM BIR envelope.");
-            semanticSnapshot = pin.GetString();
-            if (semanticSnapshot is not { Length: 64 } || !semanticSnapshot.All(char.IsAsciiHexDigitLower) ||
-                expectedSemanticSnapshotSha256 is not null &&
-                !string.Equals(semanticSnapshot, expectedSemanticSnapshotSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("RAM BIR semantic snapshot differs from its independent pin.");
-            row = input;
-            hasBoundSnapshot = expectedSemanticSnapshotSha256 is not null;
-        }
+        JsonElement row = UnwrapMemoryBirSnapshot(materialization.RootElement, out string? semanticSnapshot);
+        if (semanticSnapshot is not null && expectedSemanticSnapshotSha256 is not null &&
+            !string.Equals(semanticSnapshot, expectedSemanticSnapshotSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("RAM BIR semantic snapshot differs from its independent pin.");
+        bool hasBoundSnapshot = semanticSnapshot is not null && expectedSemanticSnapshotSha256 is not null;
         if (requireBoundSnapshot is true && !hasBoundSnapshot)
             throw new InvalidDataException("RAM BIR requires an independently bound semantic snapshot.");
         if (requireBoundSnapshot is false && semanticSnapshot is not null)

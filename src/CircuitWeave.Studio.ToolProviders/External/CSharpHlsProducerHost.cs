@@ -915,6 +915,7 @@ public static partial class CSharpHlsProducerHost
             (ramGraph || inspected.Profile == "hwp-scalar-v1" && clockedProfile is null && memoryBir is null &&
             (scheduled is null || scheduledGraph));
         string? boundMemorySnapshot = null;
+        string? boundMemorySnapshotFormat = null;
         if (memoryBir is not null)
         {
             if (memoryBir.PublishCandidateReviewPin && (memoryBir.PublishRanking || memoryBir.Writeback is not null ||
@@ -2402,27 +2403,46 @@ public static partial class CSharpHlsProducerHost
                     guestArgs.AddRange(["--writeback-memory-mapping-sha256", mapping]);
                 }
             }
-            if (preview.BoundMemorySnapshotSha256 is not null)
+                if (preview.BoundMemorySnapshotSha256 is not null)
             {
                 List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
-                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "memory-bir-snapshot-v1"]);
+                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "memory-bir-snapshot-v2"]);
                 ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (response.ExitCode != 0 || response.OutputTruncated)
-                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
-                        "The pinned producer did not advertise snapshot-bound memory BIR.");
-                using JsonDocument capabilities = JsonDocument.Parse(response.StandardOutput,
-                    new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
-                if (!JsonElement.DeepEquals(capabilities.RootElement, JsonSerializer.SerializeToElement(new
+                string selectedFormat;
+                if (response.ExitCode == 0 && !response.OutputTruncated &&
+                    IsMemorySnapshotCapability(Encoding.UTF8.GetString(response.StandardOutput), "v2"))
+                    selectedFormat = "snapshot-bound-v2";
+                else
                 {
-                    schema = "circuitweave.memory-bir-snapshot-capabilities/v1",
-                    option = "--memory-bir-format",
-                    format = "snapshot-bound-v1",
-                    envelope = "circuitweave.memory-bir-snapshot/v1"
-                })))
-                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
-                        "The pinned producer advertised an incompatible memory BIR contract.");
-                guestArgs.AddRange(["--memory-bir-format", "snapshot-bound-v1"]);
+                    probe[^1] = "memory-bir-snapshot-v1";
+                    response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (response.ExitCode != 0 || response.OutputTruncated ||
+                        !IsMemorySnapshotCapability(Encoding.UTF8.GetString(response.StandardOutput), "v1"))
+                        throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                            "The pinned producer did not advertise a compatible snapshot-bound memory BIR.");
+                    selectedFormat = "snapshot-bound-v1";
+                }
+                guestArgs.AddRange(["--memory-bir-format", selectedFormat]);
+                // The selected format is carried directly in guestArgs; preview hashing keeps legacy identity.
+            }
+            static bool IsMemorySnapshotCapability(string output, string version)
+            {
+                try
+                {
+                    using JsonDocument document = JsonDocument.Parse(output,
+                        new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
+                    JsonElement root = document.RootElement;
+                    return root.GetProperty("schema").GetString() == "circuitweave.memory-bir-snapshot-capabilities/" + version &&
+                        root.GetProperty("option").GetString() == "--memory-bir-format" &&
+                        root.GetProperty("format").GetString() == "snapshot-bound-" + version &&
+                        root.GetProperty("envelope").GetString() == "circuitweave.memory-bir-snapshot/" + version;
+                }
+                catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException)
+                {
+                    return false;
+                }
             }
             if (preview.Schedule is { Elastic: not null } or { ScalarV2: true })
             {
