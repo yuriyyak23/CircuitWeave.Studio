@@ -25,3 +25,7 @@ Studio запрашивает `ram-ranked-publication-v1` только по от
 
 G3 reader BuildConfirmed отдельно для Integration Release net11.0, SDK 11.0.101, --no-restore — 0 warnings/0 errors, 7.25 s на Studio 93bf2dccd9e841ba425334e1c50950369e63e03b + StudioG3AppliedPinSession.cs. Pre-move runtime lock 57bfd939311e405eccef81106d299bc966bfa2a1714be7e8d8fcb37a4e9943d7 и 335 файлов сверены статически, 0 расхождений. ProductionConnected/CrossProjectIntegrated для нового handoff Blocked, Native/Race NotRun.
 G3 transport/v1 также имеет ReaderReady для StudioG3TlsReceiver.ReceiveAsync. TLS1.3/mTLS, исходный ExpectedContext, Consume/ACK и bounded TLS shutdown реализованы. Сборочные свидетельства относятся к историческим HEAD в handoff. На текущем срезе новая сборка и live acceptance не выполнялись.
+
+## Current live status · 2026-12-23
+
+Applied-run/v2 draft 1 ordinary Local Standard is `WriterReady` and `Integrated`. One live attempt passed Core CompilePipeline, Local store admission, CAS and `StudioTrustedPublicationAdapter` reader admission. Capability `circuitweave.csharp-hls-applied-run-capability/v1` was published from the accepted context with exact document, ledger and workspace pins. ExtendedLocal, resumed/recovery, protected G3, Native/Race and strict qualification remain separate open scopes.

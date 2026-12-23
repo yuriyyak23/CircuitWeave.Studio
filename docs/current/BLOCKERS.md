@@ -22,3 +22,6 @@
 [Действующий план Studio](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md) · [RepairPlan handoff Studio](../../../CircuitWeave-main/docs/roadmap/RepairPlan/handoff-studio.md) · [Очередь Core, HB и Studio](../../../CircuitWeave-main/docs/TODO.md)
 
 G3 handoff/v1 и transport/v1 имеют ReaderReady для StudioG3AppliedPinSession и StudioG3TlsReceiver. Core Host/HB deployment должен предоставить approved Linux parent/caller, interpreter/dependency closure, authority callbacks и защищённый provisioning свежего key/ExpectedContext. Отзыв завершает Studio sessionLifetime и Linux lease. Pre-move bundle 57bfd939311e405eccef81106d299bc966bfa2a1714be7e8d8fcb37a4e9943d7 сверён по всем 335 файлам, но live authority отсутствует. P2 и live X2/U3/COST1 остаются зависимыми.
+## Updated P2 status · 2026-12-23
+
+The prior Core Host / protected parent P2 blocker is closed for ordinary Local Standard by the live caller and capability artifact recorded in the RepairPlan handoffs. Remaining blockers are resumed/recovery and fault/concurrency evidence, protected G3 deployment, independent qualification, channel intent and EDA supplier inputs. LegacyStrict and typed refusal remain the rollback path for those scopes.

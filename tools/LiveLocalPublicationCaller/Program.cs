@@ -15,8 +15,31 @@ const string policyPath = @"C:\Users\Yuriy\AppData\Local\CircuitWeave\LocalReten
 const string stagedWorkspace = LocalProjectHost.HostGeneratedStagedWorkspace;
 const string outputParent = @"C:\Users\Yuriy\Desktop\CW-Local8080\live-v2";
 const string projectId = "csharp-hls-local-a43966528b148e6ffad53cc9e8137557ba19a643";
+bool lostAck = Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK") == "1";
+bool recoverOnly = Environment.GetEnvironmentVariable("CW_LIVE_RECOVER_ONLY") == "1";
 
 Directory.CreateDirectory(outputParent);
+if (recoverOnly)
+{
+    string recoveryMetaPath = Path.Combine(outputParent, "lost-ack-recovery.json");
+    using JsonDocument meta = JsonDocument.Parse(File.ReadAllBytes(recoveryMetaPath));
+    string recoverAuthorityRoot = meta.RootElement.GetProperty("authorityRoot").GetString()!;
+    string recoveredWorkspace = meta.RootElement.GetProperty("recoveredWorkspace").GetString()!;
+    string manifestPath = meta.RootElement.GetProperty("manifestPath").GetString()!;
+    var recovery = meta.RootElement.GetProperty("recovery").Deserialize<CoreHlsLocalPublicationRecoveryPin>(JsonSerializerOptions.Web)
+        ?? throw new InvalidDataException("Missing persisted publication recovery pin.");
+    byte[] recoverAuthorityKey = File.ReadAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"));
+    byte[] manifest = File.ReadAllBytes(manifestPath);
+    var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(recoverAuthorityRoot, recoverAuthorityKey, recovery,
+        recoveredWorkspace, manifest, token: CancellationToken.None);
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        status = "RestartRecovered", receipt.Publication.AppliedRunManifestSha256,
+        receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256,
+        receipt.AuthorityGeneration, casRepeats = 0
+    }));
+    return;
+}
 byte[] policyBytes = File.ReadAllBytes(policyPath);
 string policySha = Sha(policyBytes);
 string coreSha = Sha(File.ReadAllBytes(core));
@@ -29,13 +52,17 @@ byte[] provenanceBytes = JsonSerializer.SerializeToUtf8Bytes(new
 }, JsonSerializerOptions.Web);
 File.WriteAllBytes(provenancePath, provenanceBytes);
 string provenanceSha = Sha(provenanceBytes);
-byte[] authorityKey = RandomNumberGenerator.GetBytes(32);
-string authorityRoot = Path.Combine(outputParent, "authority-" + Guid.NewGuid().ToString("N"));
-Directory.CreateDirectory(authorityRoot);
-using var workspace = new CoreHlsCaptureEngineV1(authorityRoot, authorityKey, true);
+string? sharedAuthorityRoot = Environment.GetEnvironmentVariable("CW_SHARED_AUTHORITY_ROOT");
+byte[] authorityKey = sharedAuthorityRoot is null
+    ? RandomNumberGenerator.GetBytes(32)
+    : File.ReadAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"));
+string authorityRoot = sharedAuthorityRoot ?? Path.Combine(outputParent, "authority-" + Guid.NewGuid().ToString("N"));
+if (sharedAuthorityRoot is null) Directory.CreateDirectory(authorityRoot);
+using var workspace = new CoreHlsCaptureEngineV1(authorityRoot, authorityKey, sharedAuthorityRoot is null);
 Guid claim = Guid.NewGuid();
 StudioAppliedRunV2? accepted = null;
 string? capabilitySha = null;
+byte[]? recoveryWorkspaceManifest = null;
 string? commitSha = null;
 string? ledgerSha = null;
 string? workspaceSha = null;
@@ -78,6 +105,8 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
     var adapter = new StudioTrustedPublicationAdapter(_ => Task.FromResult<StudioTrustedPublicationAdapter.TrustedPublicationDelivery?>(delivery),
         value => accepted = value);
     accepted = await adapter.AcceptAsync(token);
+    if (lostAck)
+        throw new IOException("Simulated lost Studio ACK after reader acceptance.");
     var capability = StudioAppliedRunV2Capability.Create(accepted,
         "f420d3ce58ec317bd27ac0f5ac7a07e5c577f392",
         "8c535b8c4c9a95046408702c84ea3a43f12c4bc9",
@@ -96,6 +125,8 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
     commitLength = confirmed.Commit.Bytes.Length;
 }
 
+try
+{
 await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputParent,
     CancellationToken.None, context, Sha(File.ReadAllBytes(context)), workspace, projectId, claim,
     async (scope, token) =>
@@ -150,12 +181,43 @@ await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputP
                 ("csharp-hls-applied-run-manifest-v2", manifest, "candidateRunProvenance")
             ]);
         var docs = new LocalPublicationScope.StagedPublicationDocuments(policyBytes, session, executionDoc, result, manifest, outer);
+        recoveryWorkspaceManifest = outer;
         var auth = await scope.AuthorizePublicationClaimAsync(docs, token);
         await scope.CommitAndDeliverAuthorizedPublicationAsync(auth, token);
     },
     new LocalCompilerHost.ImagePin(policyPath, policySha),
     new LocalCompilerHost.ImagePin(provenancePath, provenanceSha), Authorize, stagedWorkspace,
     Consume);
+}
+catch (Exception error) when (lostAck)
+{
+    var recovery = error.Data["CircuitWeave.HardwareBridge.ConfirmedLocalPublication"] as CoreHlsLocalPublicationRecoveryPin
+        ?? throw new InvalidDataException("Lost ACK did not retain a publication recovery pin.", error);
+    if (attempt is not { } recoveredAttempt || recoveryWorkspaceManifest is null)
+        throw new InvalidDataException("Lost ACK recovery lacks the original attempt or workspace manifest.", error);
+    string recoveredWorkspace = Path.Combine(outputParent, recoveredAttempt.ToString("N"), "capture", "scalar-stage.json.design-workspace");
+    if (Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK_EXIT") == "1")
+    {
+        string manifestPath = Path.Combine(outputParent, "lost-ack-recovery-manifest.json");
+        File.WriteAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"), authorityKey);
+        File.WriteAllBytes(manifestPath, recoveryWorkspaceManifest);
+        File.WriteAllText(Path.Combine(outputParent, "lost-ack-recovery.json"), JsonSerializer.Serialize(new
+        {
+            authorityRoot, recoveredWorkspace, manifestPath, recovery
+        }, JsonSerializerOptions.Web));
+        Console.WriteLine(JsonSerializer.Serialize(new { status = "LostAckPersisted", invocation, attempt, claim }));
+        return;
+    }
+    var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(authorityRoot, authorityKey, recovery,
+        recoveredWorkspace, recoveryWorkspaceManifest, token: CancellationToken.None);
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        status = "LostAckRecovered", invocation, attempt, claim, receipt.Publication.AppliedRunManifestSha256,
+        receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256, receipt.AuthorityGeneration,
+        casRepeats = 0, readerAcceptedBeforeAckLoss = accepted is not null
+    }));
+    return;
+}
 
 Console.WriteLine(JsonSerializer.Serialize(new { status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha, invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha, commitDocumentSha = commitSha, commitLength, accepted = accepted is not null, authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1" }));
 
