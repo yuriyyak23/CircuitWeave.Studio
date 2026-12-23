@@ -119,6 +119,24 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
     var e = a.HostExecution ?? throw new InvalidDataException("Missing Host execution facts.");
     var expected = confirmed.Expected;
     var docs = confirmed.Authorization;
+    var session = inspectedSession ?? throw new InvalidDataException("Missing inspected Studio workspace.");
+    var consumer = new LiveAcceptedPublicationConsumer(value => accepted = value);
+    Task AcceptWorkspace(StudioWorkspaceSession heldSession, StudioAppliedRunV2 publication,
+        Action validateCommit, CancellationToken deliveryToken)
+    {
+        if (!ReferenceEquals(heldSession, inspectedSession))
+            throw new InvalidDataException("The delivered workspace was superseded.");
+        deliveryToken.ThrowIfCancellationRequested();
+        validateCommit();
+        consumer.Accept(publication);
+        return Task.CompletedTask;
+    }
+#if PINNED_STUDIO_LOCAL_PROVIDER
+    var deliver = CircuitWeave.Studio.ToolProviders.External.CSharpHlsProducerHost.BindLocalPublicationConsumer(
+        (_, _) => Task.FromResult(session), consumer, AcceptWorkspace);
+    await deliver(confirmed, revalidate, token);
+    Console.WriteLine(JsonSerializer.Serialize(new { status = "PinnedStudioLocalProviderAccepted", expected.AttemptId }));
+#else
     var studioExpected = new StudioAppliedRunV2ExpectedContext(
         new(expected.Documents.Policy, expected.Documents.Session, expected.Documents.Execution,
             expected.Documents.Result, expected.Documents.Manifest, expected.Documents.Commit),
@@ -135,10 +153,10 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
         new(docs.Policy.Bytes.ToArray(), docs.Session.Bytes.ToArray(), docs.Execution.Bytes.ToArray(), docs.Result.Bytes.ToArray(),
             docs.AppliedRunManifest.Bytes.ToArray(), confirmed.Commit.Bytes.ToArray()),
         expected.WorkspaceManifestSha256, studioExpected);
-    var session = inspectedSession ?? throw new InvalidDataException("Missing inspected Studio workspace.");
     var adapter = new StudioTrustedPublicationAdapter(_ => Task.FromResult<StudioTrustedPublicationAdapter.TrustedPublicationDelivery?>(delivery),
-        new LiveAcceptedPublicationConsumer(value => accepted = value), revalidate);
-    await adapter.AcceptWorkspaceAsync(session, token);
+        consumer, revalidate);
+    await adapter.AcceptWorkspaceAsync(session, AcceptWorkspace, token);
+#endif
     if (accepted is null)
         throw new InvalidDataException("The Studio consumer did not acknowledge publication.");
     if (lostAck)
@@ -150,7 +168,7 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
         DateTimeOffset.UtcNow);
     revalidate();
     capabilityBytes = capability.Bytes;
-    acceptedCommitBytes = delivery.Documents.Commit.ToArray();
+    acceptedCommitBytes = confirmed.Commit.Bytes.ToArray();
     capabilitySha = capability.Sha256;
     commitSha = confirmed.Commit.Sha256;
     ledgerSha = expected.LedgerSha256;
@@ -162,7 +180,12 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
 
 try
 {
-await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputParent,
+#if PINNED_STUDIO_LOCAL_PROVIDER
+await CircuitWeave.Studio.ToolProviders.External.CSharpHlsProducerHost.RunLocalPublicationAsync(
+#else
+await LocalProjectHost.RunForPublicationAsync(
+#endif
+    project, sdk, graph, core, outputParent,
     hostCancellation.Token, context, Sha(File.ReadAllBytes(context)), workspace, projectId, claim,
     async (scope, token) =>
     {

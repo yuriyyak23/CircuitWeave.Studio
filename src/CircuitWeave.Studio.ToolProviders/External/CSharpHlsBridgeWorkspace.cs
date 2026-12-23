@@ -462,7 +462,7 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
 
     private readonly CoreHlsCaptureEngineV1 bridge = VerifySdk(engine);
 
-    private static CoreHlsCaptureEngineV1 VerifySdk(CoreHlsCaptureEngineV1 engine)
+    internal static CoreHlsCaptureEngineV1 VerifySdk(CoreHlsCaptureEngineV1 engine)
     {
         ArgumentNullException.ThrowIfNull(engine);
         var sdk = typeof(CoreHlsCaptureEngineV1).Assembly;

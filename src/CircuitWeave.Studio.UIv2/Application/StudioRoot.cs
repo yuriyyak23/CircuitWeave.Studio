@@ -2399,6 +2399,18 @@ internal sealed class StudioRoot : Component
                 if (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested)
                     return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                 heldPublication.Claim(accepted, loadToken);
+                if (request.TrustedLocal is { } trusted)
+                {
+                    if (expectedIdentity.Session is { } previous &&
+                        previous.Project.ProjectId == accepted.Project.ProjectId &&
+                        !string.Equals(previous.ProjectManifestSha256,
+                            trusted.Publication.Binding.PredecessorManifestSha256, StringComparison.Ordinal))
+                        return ReportUnprepared(WorkspaceLoadResult.Refused(
+                            "The trusted Local publication has a different predecessor. Reopen the current workspace first."));
+                    trusted.ValidateCommit(accepted, loadToken);
+                }
+                if (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested)
+                    return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                 // Commit before ancillary UI/preferences. A late cancellation or a
                 // failure in presentation must not discard the accepted publication.
                 committed = true;

@@ -10,5 +10,31 @@
     <ProjectReference Include="C:\Users\Yuriy\Desktop\HybridCPU Compilers\Compilers\HybridCPU_Compiler\HardwareBridge\CSharpCapture\HardwareBridge.CSharpCapture.csproj" />
     <ProjectReference Include="C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\src\CircuitWeave.Studio.Integration\CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(PinnedStudioLocalProvider)' != ''">
+    <DefineConstants>$(DefineConstants);PINNED_STUDIO_LOCAL_PROVIDER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PinnedStudioLocalProvider)' != ''">
+    <Reference Include="CircuitWeave.Studio.ToolProviders" HintPath="$(PinnedStudioLocalProvider)" />
+  </ItemGroup>
+  <Target Name="VerifyPinnedStudioLocalProvider" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(PinnedStudioLocalProvider)' != '' or '$(PinnedStudioLocalProviderSha256)' != ''">
+    <Error Condition="'$(PinnedStudioLocalProvider)' == '' or !Exists('$(PinnedStudioLocalProvider)')"
+           Text="Supply the built Local ToolProviders DLL." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(PinnedStudioLocalProviderSha256)', '^[a-fA-F0-9]{64}$'))"
+           Text="Supply the expected SHA-256 for the Local ToolProviders DLL." />
+    <GetFileHash Files="$(PinnedStudioLocalProvider)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_PinnedStudioProviderDigest" />
+    </GetFileHash>
+    <Error Condition="'$(_PinnedStudioProviderDigest)' != '$(PinnedStudioLocalProviderSha256)'"
+           Text="The Local ToolProviders DLL differs from its pin." />
+  </Target>
+  <Target Name="VerifyCopiedStudioLocalProvider" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(PinnedStudioLocalProvider)' != ''">
+    <GetFileHash Files="$(TargetDir)CircuitWeave.Studio.ToolProviders.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_CopiedStudioProviderDigest" />
+    </GetFileHash>
+    <Error Condition="'$(_CopiedStudioProviderDigest)' != '$(PinnedStudioLocalProviderSha256)'"
+           Text="The copied Local ToolProviders DLL differs from its pin." />
+  </Target>
 </Project>
 

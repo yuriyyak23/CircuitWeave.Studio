@@ -78,8 +78,23 @@ public sealed class StudioTrustedPublicationAdapter
         return AcceptCoreAsync(_revalidateHost ?? revalidateHost, token);
     }
 
+    /// <summary>Delivers the exact held workspace to an owning consumer. The consumer calls
+    /// revalidate immediately before its synchronous state change on the owning thread.</summary>
+    public async Task<StudioAppliedRunV2> AcceptWorkspaceAsync(StudioWorkspaceSession session,
+        Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task> acceptWorkspace,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(acceptWorkspace);
+        if (_revalidateHost is null)
+            throw new InvalidOperationException("Workspace acceptance requires a bound Host lease.");
+        using var lease = await StudioPublicationFiles.HoldAsync(session, token).ConfigureAwait(false);
+        return await AcceptCoreAsync(_revalidateHost, token, session, acceptWorkspace).ConfigureAwait(false);
+    }
+
     private async Task<StudioAppliedRunV2> AcceptCoreAsync(Action? revalidateHost, CancellationToken token,
-        StudioWorkspaceSession? workspace = null)
+        StudioWorkspaceSession? workspace = null,
+        Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task>? acceptWorkspace = null)
     {
         token.ThrowIfCancellationRequested();
         TrustedPublicationDelivery? delivered;
@@ -116,12 +131,16 @@ public sealed class StudioTrustedPublicationAdapter
             throw new RefusedException(RefusalReason.PinMismatch,
                 "Applied-run manifest bytes changed during Studio admission.");
 
-        try { revalidateHost?.Invoke(); }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or OperationCanceledException)
+        void RequireLiveHost()
         {
-            throw new RefusedException(RefusalReason.LeaseRevoked, "The original Host lease could not be revalidated.", error);
+            try { revalidateHost?.Invoke(); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or OperationCanceledException)
+            {
+                throw new RefusedException(RefusalReason.LeaseRevoked, "The original Host lease could not be revalidated.", error);
+            }
         }
+        RequireLiveHost();
         lock (_claimGate)
         {
             token.ThrowIfCancellationRequested();
@@ -131,7 +150,32 @@ public sealed class StudioTrustedPublicationAdapter
                 throw new RefusedException(RefusalReason.DuplicateClaim, "A publication claim is already accepted.");
             _acceptedClaim = delivery.ExpectedContext.ClaimId;
         }
-        try { _accept(applied); }
+        try
+        {
+            if (acceptWorkspace is null)
+            {
+                _accept(applied);
+            }
+            else
+            {
+                int revalidated = 0;
+                void RevalidateForCommit()
+                {
+                    token.ThrowIfCancellationRequested();
+                    RequireLiveHost();
+                    token.ThrowIfCancellationRequested();
+                    if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
+                        throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
+                    Volatile.Write(ref revalidated, 1);
+                }
+
+                await acceptWorkspace(workspace!, applied, RevalidateForCommit, token).ConfigureAwait(false);
+                if (Volatile.Read(ref revalidated) == 0)
+                    throw new RefusedException(RefusalReason.ConsumerRejected,
+                        "Workspace consumer did not revalidate the original Host lease.");
+            }
+        }
+        catch (RefusedException) { throw; }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException)
         {
             throw new RefusedException(RefusalReason.ConsumerRejected,
