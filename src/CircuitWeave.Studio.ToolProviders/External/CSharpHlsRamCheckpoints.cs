@@ -309,7 +309,7 @@ public static partial class CSharpHlsProducerHost
     // A manifest SHA, a stage key and the digest of the serialized BIR boundary
     // have separate meanings. Core still validates the semantic prefix on resume.
     internal sealed record RamBirPins(IReadOnlyList<CSharpHlsStageKey> Keys, string BoundarySha256,
-        string? SemanticSnapshotSha256, bool HasBoundSemanticSnapshot);
+        string? SemanticSnapshotSha256, bool HasBoundSemanticSnapshot, string? SnapshotVersion);
 
     // Writeback models one bank image per phase containing a read or a write.
     // Project membership only; dependence and guard legality remain in Core.
@@ -436,6 +436,9 @@ public static partial class CSharpHlsProducerHost
                 : canonical.ValueKind != JsonValueKind.Null) ||
             schema.GetString() == "circuitweave.memory-semantic-input/v1" && bound.ValueKind == JsonValueKind.Null)
             throw new InvalidDataException("Incomplete RAM BIR evidence.");
-        return new(stages, HashCheckpoint(boundary, token), semanticSnapshot, hasBoundSnapshot);
+        string? snapshotVersion = semanticSnapshot is null ? null :
+            materialization.RootElement.GetProperty("Schema").ValueEquals("circuitweave.memory-bir-snapshot/v2")
+                ? "v2" : "v1";
+        return new(stages, HashCheckpoint(boundary, token), semanticSnapshot, hasBoundSnapshot, snapshotVersion);
     }
 }

@@ -75,6 +75,8 @@ public sealed record CSharpHlsScheduledInput(ReadOnlyMemory<byte> Bytes, string 
 /// <summary>RAM semantic BIR checkpoint control, independent of scalar schedule input.</summary>
 public sealed record CSharpHlsMemoryBirInput(bool StopAfterBir, CSharpHlsStageCheckpoint? ResumeCheckpoint = null)
 {
+    /// <summary>Capture a fresh BIR-only checkpoint with the v2 frontend input pin.</summary>
+    public bool CaptureFrontendPinnedCheckpoint { get; init; }
     internal CSharpHlsRamWritebackInput? Writeback { get; init; }
     public bool PublishRanking { get; init; }
     public bool PublishCandidateReviewPin { get; init; }
@@ -130,6 +132,8 @@ public sealed record CSharpHlsProducerRunPreviewRamIntent(bool StopAfterBir, boo
 }
 public sealed record CSharpHlsStageCheckpoint(string Sha256, ReadOnlyMemory<byte> Bytes)
 {
+    /// <summary>Independently retained semantic snapshot digest for a memory BIR checkpoint.</summary>
+    public string? ExpectedMemorySnapshotSha256 { get; init; }
     internal (string RequestSha256, string SnapshotSha256)? SavedRamOrigin { get; init; }
 }
 public sealed record CSharpHlsStoredSchedule(string StageKey, ReadOnlyMemory<byte> Bytes);
@@ -161,6 +165,15 @@ public sealed record CSharpHlsStageObservation(CSharpHlsStopStage Stage, Guid In
     public byte[]? CheckpointBytes { get; internal init; }
     public string? MemoryBirCheckpointSha256 { get; internal init; }
     public byte[]? MemoryBirCheckpointBytes { get; internal init; }
+    internal (string RequestSha256, string SnapshotSha256)? MemoryBirReplayOrigin { get; init; }
+
+    public CSharpHlsStageCheckpoint GetMemoryBirReplayCheckpoint()
+    {
+        if (MemoryBirReplayOrigin is not { } origin || MemoryBirCheckpointBytes is not { } bytes ||
+            MemoryBirCheckpointSha256 is not { } digest)
+            throw new InvalidOperationException("The selected observation has no admitted memory BIR checkpoint.");
+        return new(digest, bytes) { SavedRamOrigin = origin };
+    }
     public bool DedicatedForwarding { get; internal init; }
     public int? ForwardingRegisters { get; internal init; }
     public CSharpHlsForwardingAlternative? Alternative { get; internal init; }
@@ -570,6 +583,7 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     internal CSharpHlsMemoryBirInput? MemoryBir { get; init; }
     internal CSharpHlsStageCheckpoint? ResumeCheckpoint { get; init; }
     internal string? BoundMemorySnapshotSha256 { get; init; }
+    internal string? BoundMemorySnapshotVersion { get; init; }
     public StudioRamStructuralCapabilities? StructuralContract => MemoryBir?.Search is null && MemoryBir?.Intent is null ? null :
         StudioRamStructuralCapabilities.ForFormat(Profile.RamStructuralFormat is StudioRamPortLineage.Format or StudioRamStructuralV5.Format or StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2
             ? "ram-structural-v3" : Profile.RamStructuralFormat);
@@ -599,7 +613,9 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
                     ? $"\nMemory port schedule {identity.ScheduleSha256 ?? "NotRun"} · RTL {identity.RtlSha256 ?? "NotRun"}" : "")
             : MemoryBir?.SavedPlan is { } saved
                 ? $"{saved.PublicationFormat} · exact saved publication {saved.OriginSha256}\nArchitecture {saved.ArchitectureCheckpointSha256}\nHWIR checkpoint {saved.HwirCheckpointSha256}\nHWIR {saved.HwirSha256}"
-            : MemoryBir?.StopAfterBir == true ? "BIR only" : "compilation-v1";
+            : MemoryBir?.StopAfterBir == true
+                ? (BoundMemorySnapshotVersion is { } version ? $"BIR only · snapshot {version}" : "BIR only")
+                : "compilation-v1";
     public string? ResumeCheckpointSha256 => MemoryBir?.PhysicalPlan?.HwirCheckpointSha256 ?? ResumeCheckpoint?.Sha256;
     public CSharpHlsProducerRunPreviewRamIntent? RamIntent => MemoryBir is { } input
         ? new(input.StopAfterBir, input.RetainBir, input.SharedOpcode, input.Search, input.Budget) { Intent = input.Intent, SearchTimeBudget = input.SearchTimeBudget } : null;
@@ -915,8 +931,15 @@ public static partial class CSharpHlsProducerHost
             (ramGraph || inspected.Profile == "hwp-scalar-v1" && clockedProfile is null && memoryBir is null &&
             (scheduled is null || scheduledGraph));
         string? boundMemorySnapshot = null;
+        string? boundMemorySnapshotVersion = null;
         if (memoryBir is not null)
         {
+            if (memoryBir.CaptureFrontendPinnedCheckpoint)
+            {
+                if (!memoryBir.StopAfterBir || memoryBir.ResumeCheckpoint is not null)
+                    throw new InvalidDataException("A fresh frontend-pinned checkpoint requires BIR-only capture.");
+                boundMemorySnapshotVersion = "v2";
+            }
             if (memoryBir.PublishCandidateReviewPin && (memoryBir.PublishRanking || memoryBir.Writeback is not null ||
                 memoryBir.PhysicalPlan?.PublicationFormat != "ram-compilation-v2"))
                 throw new InvalidDataException("Candidate review pins require one unranked final RAM publication.");
@@ -1015,16 +1038,25 @@ public static partial class CSharpHlsProducerHost
                 string? expectedSnapshot = memoryBir.PhysicalPlan?.SnapshotSha256 ?? memoryBir.RankedBaseline?.SnapshotSha256;
                 bool portLineage = (profile.RamStructuralFormat is StudioRamPortLineage.Format or StudioRamStructuralV5.Format or StudioRamFoldedSearchV1.Format or StudioRamFoldedSearchV1.FormatV2 || profile.UseInterruptedRamPrefix) &&
                     memoryBir is { Intent: not null, RankedBaseline: null };
-                if (portLineage && expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
+                if (expectedSnapshot is null && memoryResume.SavedRamOrigin is { } origin &&
                     EqualDigest(origin.RequestSha256, requestSha))
                     expectedSnapshot = origin.SnapshotSha256;
+                if (memoryResume.ExpectedMemorySnapshotSha256 is { } suppliedSnapshot)
+                {
+                    if (suppliedSnapshot.Length != 64 || !suppliedSnapshot.All(char.IsAsciiHexDigit) ||
+                        expectedSnapshot is not null && !EqualDigest(expectedSnapshot, suppliedSnapshot))
+                        throw new InvalidDataException("The selected memory snapshot pin conflicts with the approved request.");
+                    expectedSnapshot = suppliedSnapshot;
+                }
                 RamBirPins inspectedBir = InspectRamBir(frozen, expectedSemanticSnapshotSha256: expectedSnapshot,
-                    token: cancellationToken, requireBoundSnapshot: portLineage ? true : null)!;
+                    token: cancellationToken, requireBoundSnapshot:
+                        portLineage || memoryResume.ExpectedMemorySnapshotSha256 is not null ? true : null)!;
                 if (inspectedBir.SemanticSnapshotSha256 is not null)
                 {
                     if (!inspectedBir.HasBoundSemanticSnapshot)
                         throw new InvalidDataException("A snapshot-bound RAM checkpoint requires an approved snapshot from its physical plan or ranked baseline.");
                     boundMemorySnapshot = inspectedBir.SemanticSnapshotSha256;
+                    boundMemorySnapshotVersion = inspectedBir.SnapshotVersion;
                 }
                 if (memoryBir.RankedBaseline is { } baseline && !EqualDigest(inspectedBir.BoundarySha256, baseline.BirSha256))
                     throw new InvalidDataException("Ranked baseline differs from the pinned BIR.");
@@ -1291,7 +1323,9 @@ public static partial class CSharpHlsProducerHost
             if (memoryBir.ResumeCheckpoint is { } memoryResume)
                 previewDigest = HashText($"{previewDigest}\nresume-memory-bir-v1\n{memoryResume.Sha256}");
             if (boundMemorySnapshot is not null)
-                previewDigest = HashText($"{previewDigest}\nmemory-bir-snapshot-v1\n{boundMemorySnapshot}");
+                previewDigest = HashText($"{previewDigest}\nmemory-bir-snapshot-{boundMemorySnapshotVersion}\n{boundMemorySnapshot}");
+            else if (memoryBir.CaptureFrontendPinnedCheckpoint)
+                previewDigest = HashText($"{previewDigest}\nmemory-bir-snapshot-v2\nfresh");
             if (memoryBir.Writeback is { } writeback)
             {
                 if (writeback.PublishFoldedRtl)
@@ -1340,6 +1374,7 @@ public static partial class CSharpHlsProducerHost
                 GeneratorRequestInventory = inventory, GeneratorRequestInventorySha256 = inventorySha,
                 ResumeCheckpoint = memoryBir?.ResumeCheckpoint ?? scheduled?.ResumeCheckpoint,
                 BoundMemorySnapshotSha256 = boundMemorySnapshot,
+                BoundMemorySnapshotVersion = boundMemorySnapshotVersion,
                 IsDirectPacked = directPacked, ClockedProfile = clockedProfile,
                 UsesProducerStructuralGraph = useProducerStructuralGraph, UsesRamStructuralGraph = ramGraph };
     }
@@ -2402,29 +2437,17 @@ public static partial class CSharpHlsProducerHost
                     guestArgs.AddRange(["--writeback-memory-mapping-sha256", mapping]);
                 }
             }
-                if (preview.BoundMemorySnapshotSha256 is not null)
+            if (preview.BoundMemorySnapshotVersion is { } snapshotVersion)
             {
                 List<string> probe = guestArgs.GetRange(0, guestArgs.IndexOf(guestCli) + 1);
-                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "memory-bir-snapshot-v2"]);
+                probe.AddRange(["csharp-hls", "ram-capabilities", "--result-format", "memory-bir-snapshot-" + snapshotVersion]);
                 ToolProcessResult response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                string selectedFormat;
-                if (response.ExitCode == 0 && !response.OutputTruncated &&
-                    IsMemorySnapshotCapability(Encoding.UTF8.GetString(response.StandardOutput), "v2"))
-                    selectedFormat = "snapshot-bound-v2";
-                else
-                {
-                    probe[^1] = "memory-bir-snapshot-v1";
-                    response = await InvokeCoreAsync(probe, true).ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (response.ExitCode != 0 || response.OutputTruncated ||
-                        !IsMemorySnapshotCapability(Encoding.UTF8.GetString(response.StandardOutput), "v1"))
-                        throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
-                            "The pinned producer did not advertise a compatible snapshot-bound memory BIR.");
-                    selectedFormat = "snapshot-bound-v1";
-                }
-                guestArgs.AddRange(["--memory-bir-format", selectedFormat]);
-                // The selected format is carried directly in guestArgs; preview hashing keeps legacy identity.
+                if (response.ExitCode != 0 || response.OutputTruncated ||
+                    !IsMemorySnapshotCapability(Encoding.UTF8.GetString(response.StandardOutput), snapshotVersion))
+                    throw new CSharpHlsHostException(CSharpHlsHostFailure.UnsupportedCapability,
+                        "The pinned producer did not advertise the retained memory BIR snapshot format.");
+                guestArgs.AddRange(["--memory-bir-format", "snapshot-bound-" + snapshotVersion]);
             }
             static bool IsMemorySnapshotCapability(string output, string version)
             {
@@ -3377,9 +3400,14 @@ public static partial class CSharpHlsProducerHost
                     await memoryStream.ReadExactlyAsync(memoryBytes, cancellationToken).ConfigureAwait(false);
                     if (memoryStream.ReadByte() != -1 || !EqualDigest(Convert.ToHexString(SHA256.HashData(memoryBytes)), checkpointDigest))
                         throw new InvalidDataException("Memory BIR checkpoint bytes differ from the reported digest.");
-                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: preview.BoundMemorySnapshotSha256,
-                        token: cancellationToken, requireBoundSnapshot: preview.BoundMemorySnapshotSha256 is not null)!;
-                    if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot && !EqualDigest(memorySnapshot, boundSnapshot))
+                    string? expectedMemorySnapshot = preview.BoundMemorySnapshotSha256 ??
+                        (preview.MemoryBir.CaptureFrontendPinnedCheckpoint ? memorySnapshot : null);
+                    RamBirPins stored = InspectRamBir(memoryBytes, expectedSemanticSnapshotSha256: expectedMemorySnapshot,
+                        token: cancellationToken, requireBoundSnapshot: expectedMemorySnapshot is not null)!;
+                    if (preview.BoundMemorySnapshotVersion is { } version && stored.SnapshotVersion != version)
+                        throw new InvalidDataException("Memory BIR bytes differ from the selected snapshot format.");
+                    if (preview.BoundMemorySnapshotSha256 is { } boundSnapshot &&
+                        !EqualDigest(memorySnapshot, boundSnapshot))
                         throw new InvalidDataException("Memory BIR bytes differ from the approved snapshot contract.");
                     IReadOnlyList<CSharpHlsStageKey> storedKeys = stored.Keys;
                     if (!storedKeys.Select(key => key.Sha256).SequenceEqual(memoryKeys.Select(key => key.Sha256),
@@ -3399,7 +3427,8 @@ public static partial class CSharpHlsProducerHost
                         ResumedCheckpointSha256 = preview.ResumeCheckpoint?.Sha256,
                         CheckpointSha256 = checkpointDigest.ToLowerInvariant(), CheckpointBytes = memoryBytes,
                         MemoryBirCheckpointSha256 = checkpointDigest.ToLowerInvariant(),
-                        MemoryBirCheckpointBytes = memoryBytes
+                        MemoryBirCheckpointBytes = memoryBytes,
+                        MemoryBirReplayOrigin = (preview.RequestSha256, memorySnapshot)
                     }, null);
                 }
                 string Pin(string field) => row.GetProperty(field).GetString() is { Length: 64 } s && s.All(Uri.IsHexDigit)

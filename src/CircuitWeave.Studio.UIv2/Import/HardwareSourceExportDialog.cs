@@ -1903,14 +1903,25 @@ internal static class HardwareSourceExportDialog
                           (accepted ? "Studio accepted the publication." :
                               "Studio kept the previous workspace. Reopen with independently approved HB project pins before replay."));
                     if (revisionFailure is null && (!CSharpHlsProducerHost.RequiresProjectReopen || refreshedAfterRejection) &&
-                        current is { Generation: { } generation, LedgerSha256: { } ledger } &&
+                        current is { LedgerSha256: { } ledger } &&
                         pendingCommit is { } pending && CSharpHlsProducerHost.ObservedPin.SameRevision(pending.Pin, current) &&
                         pending.Measurement is { Outcome: StudioBridgeCommitOutcome.Committed, LeaseDelivered: true,
                             Operation: { } operation, RequestSha256: { } request, Origin: { } origin } commitMeasurement &&
-                        commitMeasurement.ConfirmedGeneration == generation &&
+                        commitMeasurement.ConfirmedGeneration == current.Generation &&
                         commitMeasurement.ConfirmedLedgerSha256 == ledger)
+                    {
                         retentionNotice.Text += FormattableString.Invariant(
                             $"\nMeasured HB {operation} commit and lease delivery · {commitMeasurement.Elapsed.TotalMilliseconds:F3} ms · request {request}\nCorrelation ID {origin.CorrelationId:D}");
+                        if (commitMeasurement.ProjectPinMeasurement is { } sample &&
+                            sample.CorrelationId == origin.CorrelationId && sample.StopwatchFrequency > 0)
+                        {
+                            double millisecondsPerTick = 1000.0 / sample.StopwatchFrequency;
+                            retentionNotice.Text += FormattableString.Invariant(
+                                $"\nHB Stopwatch {sample.StopwatchFrequency} Hz · lock wait {sample.LockAcquisitionTicks * millisecondsPerTick:F3} ms · held {sample.LockHeldTicks * millisecondsPerTick:F3} ms");
+                            retentionNotice.Text += FormattableString.Invariant(
+                                $"\nLedger read {sample.LedgerReads} calls / {sample.LedgerReadBytes} bytes / {sample.LedgerReadTicks * millisecondsPerTick:F3} ms · commit {sample.LedgerCommits} calls / {sample.LedgerPreparedBytes} bytes / {sample.LedgerCommitTicks * millisecondsPerTick:F3} ms");
+                        }
+                    }
                     operationHistory.Add(retentionNotice.Text);
                 }
             }
@@ -2682,6 +2693,7 @@ internal static class HardwareSourceExportDialog
                 target.SelectionChanged += (_, _) => UpdateAllocationSelection();
                 policy.SelectionChanged += (_, _) => UpdateAllocationSelection();
                 CheckBox resume = new CheckBox { Content = "Resume a pinned BIR checkpoint (.cw-stage)" };
+                CheckBox frontendPinned = new CheckBox { Content = "Include frontend input pin (BIR snapshot v2)" };
                 StackPanel options = new StackPanel { Spacing = 8 };
                 options.Children.Add(fromCapture);
                 options.Children.Add(fromProject);
@@ -2689,14 +2701,25 @@ internal static class HardwareSourceExportDialog
                 options.Children.Add(policy);
                 options.Children.Add(capacity);
                 options.Children.Add(resume);
+                options.Children.Add(frontendPinned);
                 ComboBox birSource = new ComboBox { Header = "Search input", SelectedIndex = -1 };
                 birSource.Items.Add("Open a pinned BIR checkpoint");
                 birSource.Items.Add("Build a fresh BIR with separate approval");
                 CSharpHlsStageObservation? previousBir = lastCoreStage is { MemoryBirCheckpointBytes: not null, MemoryBirCheckpointSha256: not null }
                     ? lastCoreStage : null;
+                CheckBox reusePreviousBir = new CheckBox { Content = "Replay the last BIR checkpoint" };
+                reusePreviousBir.Checked += (_, _) => resume.IsChecked = false;
+                resume.Checked += (_, _) => reusePreviousBir.IsChecked = false;
+                options.Children.Add(reusePreviousBir);
                 if (previousBir is not null) birSource.Items.Add($"Reuse selected BIR · {previousBir.Invocation}");
                 birSource.SelectedIndex = previousBir is null ? 0 : 2;
                 options.Children.Add(birSource);
+                TextBox memorySnapshotPin = new TextBox
+                {
+                    Header = "Semantic snapshot SHA-256 for a snapshot-bound checkpoint",
+                    MaxLength = 64
+                };
+                options.Children.Add(memorySnapshotPin);
                 CheckBox saveVariant = new CheckBox { Content = "Save and open cyclic RAM variant after compilation" };
                 options.Children.Add(saveVariant);
                 CheckBox retainBridge = new CheckBox { Content = $"Retain exact HB checkpoints · {CSharpHlsProducerHost.BridgeStatus}",
@@ -2744,7 +2767,13 @@ internal static class HardwareSourceExportDialog
                         publishRanking.IsChecked != true && requestedMode is null;
                     if (!publishCandidatePin.IsEnabled) publishCandidatePin.IsChecked = false;
                     resume.Visibility = batch ? Visibility.Collapsed : Visibility.Visible;
+                    reusePreviousBir.Visibility = target.SelectedIndex == 1 && previousBir?.Stage == CSharpHlsStopStage.Bir
+                        ? Visibility.Visible : Visibility.Collapsed;
+                    frontendPinned.Visibility = target.SelectedIndex == 1 && resume.IsChecked != true && reusePreviousBir.IsChecked != true
+                        ? Visibility.Visible : Visibility.Collapsed;
                     birSource.Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
+                    memorySnapshotPin.Visibility = (batch ? birSource.SelectedIndex == 0 : resume.IsChecked == true)
+                        ? Visibility.Visible : Visibility.Collapsed;
                     saveVariant.IsEnabled = target.SelectedIndex != 1;
                     if (!saveVariant.IsEnabled) saveVariant.IsChecked = false;
                 }
@@ -2754,12 +2783,19 @@ internal static class HardwareSourceExportDialog
                 publishRanking.Unchecked += (_, _) => UpdateSearch();
                 useV3.Unchecked += (_, _) => UpdateSearch();
                 target.SelectionChanged += (_, _) => UpdateSearch();
+                resume.Checked += (_, _) => UpdateSearch();
+                resume.Unchecked += (_, _) => UpdateSearch();
+                birSource.SelectionChanged += (_, _) => UpdateSearch();
+                reusePreviousBir.Checked += (_, _) => UpdateSearch();
+                reusePreviousBir.Unchecked += (_, _) => UpdateSearch();
                 UpdateSearch();
                 options.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
                     Text = "Choose a RAM request JSON or select capture first, then semantic context. Ranked publication checks the cyclic bank limit of the pinned runtime. Sharing requires a compatible cyclic FSM." });
                 if (!await ConfirmAsync(new ContentDialog { XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
                     Title = "RAM architecture", Content = new ScrollViewer { Content = options, MaxHeight = 440 }, PrimaryButtonText = "Choose inputs", CloseButtonText = "Cancel" }, actionToken)) return;
                 bool bir = target.SelectedIndex == 1;
+                bool replayPreviousBir = bir && reusePreviousBir.Visibility == Visibility.Visible && reusePreviousBir.IsChecked == true;
+                bool captureFrontendPin = bir && !replayPreviousBir && resume.IsChecked != true && frontendPinned.IsChecked == true;
                 bool batch = target.SelectedIndex == 2;
                 StudioRamSearch? search = null;
                 StudioRamIntent? structuralIntent = batch && useV3.IsChecked == true
@@ -2778,11 +2814,15 @@ internal static class HardwareSourceExportDialog
                 byte[]? selectedInput = reuseProject ? null : await PickAsync(".json", CSharpHlsProducerHost.MaximumRequestBytes);
                 if (!reuseProject && selectedInput is null) return;
                 CSharpHlsStageCheckpoint? checkpoint = null;
-                CSharpHlsStageObservation? origin = batch && birSource.SelectedIndex == 2 ? previousBir : null;
+                CSharpHlsStageObservation? origin = replayPreviousBir || batch && birSource.SelectedIndex == 2 ? previousBir : null;
                 if (batch ? birSource.SelectedIndex == 0 : resume.IsChecked == true)
                 {
                     if (await PickAsync(".cw-stage", 64 * 1024 * 1024) is not { } bytes) return;
-                    checkpoint = new(checkpointPin!, bytes);
+                    string snapshotPin = memorySnapshotPin.Text.Trim();
+                    checkpoint = new(checkpointPin!, bytes)
+                    {
+                        ExpectedMemorySnapshotSha256 = snapshotPin.Length == 0 ? null : snapshotPin
+                    };
                 }
                 CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
                 ExternalToolProfile external = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
@@ -2841,9 +2881,11 @@ internal static class HardwareSourceExportDialog
                     if (!string.Equals(origin.RequestSha256, await Task.Run(() =>
                         Convert.ToHexStringLower(SHA256.HashData(request)), actionToken), StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("The selected BIR belongs to a different request. Choose its original request or build a fresh BIR.");
-                    checkpoint = new(origin.MemoryBirCheckpointSha256!, origin.MemoryBirCheckpointBytes!);
+                    checkpoint = origin.Stage == CSharpHlsStopStage.Bir ? origin.GetMemoryBirReplayCheckpoint() :
+                        new(origin.MemoryBirCheckpointSha256!, origin.MemoryBirCheckpointBytes!);
                 }
                 CSharpHlsMemoryBirInput intent = new CSharpHlsMemoryBirInput(bir, checkpoint) { SharedOpcode = opcode, RetainBir = retainBir,
+                    CaptureFrontendPinnedCheckpoint = captureFrontendPin,
                     Search = search, Budget = search is null ? null : budget,
                     Intent = structuralIntent, SearchTimeBudget = searchTime };
                 string allocation = intent.Intent is { } explicitIntent ? $"Structural v3 · {explicitIntent.Argument()} · max edges {explicitIntent.MaximumEnabledEdges} · max II {explicitIntent.MaximumInitiationInterval} · budget {budget?.Argument() ?? "none"} · host time {intent.SearchTimeBudget?.TotalSeconds.ToString() ?? "default"} s" : search is null ? (bir ? "NotRun" : opcode ?? "dedicated") :

@@ -18,6 +18,25 @@
   <PropertyGroup Condition="'$(BridgeProjectPinMeasurementsV1)' == 'true'">
     <DefineConstants>$(DefineConstants);STUDIO_BRIDGE_PROJECT_PIN_MEASUREMENTS_V1</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(CoreReopenAssembly)' != ''">
+    <DefineConstants>$(DefineConstants);STUDIO_CORE_REOPEN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CoreReopenAssembly)' != ''">
+    <AssemblyMetadata Include="CoreReopenAssemblySha256" Value="$(CoreReopenAssemblySha256)" />
+    <Reference Include="CircuitWeave.Cli" HintPath="$(CoreReopenAssembly)" Private="false" />
+  </ItemGroup>
+  <Target Name="VerifyCoreReopenAssembly" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(CoreReopenAssembly)' != '' or '$(CoreReopenAssemblySha256)' != ''">
+    <Error Condition="'$(BridgeCaptureAssembly)' == '' or !Exists('$(CoreReopenAssembly)')"
+           Text="Reopened stage delivery requires a provisioned Core CLI and HardwareBridge SDK." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(CoreReopenAssemblySha256)', '^[a-fA-F0-9]{64}$'))"
+           Text="Supply the approved Core CLI SHA-256." />
+    <GetFileHash Files="$(CoreReopenAssembly)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_CoreReopenAssemblyDigest" />
+    </GetFileHash>
+    <Error Condition="'$(_CoreReopenAssemblyDigest)' != '$(CoreReopenAssemblySha256)'"
+           Text="The Core CLI assembly differs from its build pin." />
+  </Target>
   <ItemGroup Condition="'$(BridgeCaptureAssembly)' != ''">
     <AssemblyMetadata Include="BridgeCaptureAssemblySha256" Value="$(BridgeCaptureAssemblySha256)" />
     <Reference Include="HardwareBridge.CSharpCapture">

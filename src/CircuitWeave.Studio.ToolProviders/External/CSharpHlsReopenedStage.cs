@@ -32,6 +32,46 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
+    /// <summary>Identity supplied independently by the Host that selected the retained stage.</summary>
+    public sealed record ExpectedContext(string Run, Guid Invocation, string Project, string Ledger,
+        long? Generation, string Request, string Snapshot, string Format, string Stop, string StageSha256);
+
+    /// <summary>Validates an in-process delivery before asking the workspace owner for its decision.</summary>
+    public static bool DeliverForHost(ReadOnlyMemory<byte> input, ExpectedContext expected,
+        DateTimeOffset deadlineUtc, Action revalidate, Func<CSharpHlsReopenedStage, bool> decide,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(revalidate);
+        ArgumentNullException.ThrowIfNull(decide);
+        Require(deadlineUtc.Offset == TimeSpan.Zero);
+        CheckDeadline();
+        CSharpHlsReopenedStage stage = InspectForHost(input, expected, token);
+        CheckDeadline();
+        revalidate();
+        CheckDeadline();
+        return decide(stage);
+
+        void CheckDeadline()
+        {
+            token.ThrowIfCancellationRequested();
+            if (DateTimeOffset.UtcNow >= deadlineUtc)
+                throw new OperationCanceledException("Reopened stage delivery expired.");
+        }
+    }
+
+    public static CSharpHlsReopenedStage InspectForHost(ReadOnlyMemory<byte> input, ExpectedContext expected,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        CSharpHlsReopenedStage stage = Inspect(input, expected.StageSha256, token);
+        Require(stage.Run == expected.Run && stage.Invocation == expected.Invocation &&
+            stage.Project == expected.Project && stage.Ledger == expected.Ledger &&
+            stage.Generation == expected.Generation && stage.Request == expected.Request &&
+            stage.Snapshot == expected.Snapshot && stage.Format == expected.Format && stage.Stop == expected.Stop);
+        token.ThrowIfCancellationRequested();
+        return stage;
+    }
+
     public static CSharpHlsReopenedStage Inspect(ReadOnlyMemory<byte> input, string expectedDigest, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

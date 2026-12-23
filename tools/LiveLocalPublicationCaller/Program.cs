@@ -1,12 +1,39 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
+using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
 
-await LiveLocalPublication.RunAsync();
+if (Environment.GetEnvironmentVariable("CW_LIVE_MEASURE_COST") == "1")
+{
+    var before = CoreHlsLedgerCountersV1.Read();
+    long started = Stopwatch.GetTimestamp();
+    bool returned = false;
+    try
+    {
+        await LiveLocalPublication.RunAsync();
+        returned = true;
+    }
+    finally
+    {
+        long wallTicks = Stopwatch.GetTimestamp() - started;
+        var after = CoreHlsLedgerCountersV1.Read();
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status = "LocalCallerCostSample", stopwatchFrequency = Stopwatch.Frequency, wallTicks,
+            processId = Environment.ProcessId, returned, exitCode = returned ? Environment.ExitCode : (int?)null,
+            ledgerBefore = before, ledgerAfter = after
+        }));
+    }
+}
+else
+{
+    await LiveLocalPublication.RunAsync();
+}
 
 public static class LiveLocalPublication
 {

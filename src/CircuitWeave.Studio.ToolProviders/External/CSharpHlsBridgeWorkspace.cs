@@ -875,9 +875,10 @@ public sealed class CSharpHlsBridgeWorkspace(CoreHlsCaptureEngineV1 engine)
                         }
                         finally
                         {
-                            if (pinMeasurement?.CorrelationId == measurementCorrelationId)
+                            if (pinMeasurement?.CorrelationId == measurementCorrelationId &&
+                                pinMeasurement.StopwatchFrequency == System.Diagnostics.Stopwatch.Frequency)
                                 projectPinMeasurement = new StudioBridgeProjectPinMeasurement(pinMeasurement.CorrelationId,
-                                    System.Diagnostics.Stopwatch.Frequency, pinMeasurement.LockAcquisitionTicks,
+                                    pinMeasurement.StopwatchFrequency, pinMeasurement.LockAcquisitionTicks,
                                     pinMeasurement.LockHeldTicks, pinMeasurement.LedgerReads, pinMeasurement.LedgerReadBytes,
                                     pinMeasurement.LedgerReadTicks, pinMeasurement.LedgerCommits,
                                     pinMeasurement.LedgerPreparedBytes, pinMeasurement.LedgerCommitTicks);
