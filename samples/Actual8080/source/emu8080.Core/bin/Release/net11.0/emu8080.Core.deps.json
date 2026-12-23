@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "emu8080.Core/1.0.0": {
+        "runtime": {
+          "emu8080.Core.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "emu8080.Core/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

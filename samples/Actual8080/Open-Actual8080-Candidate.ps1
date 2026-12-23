@@ -38,7 +38,7 @@ foreach ($pinned in $rootManifest.files) {
 $indexPath = Get-ContainedFullPath -Path (Join-Path $base 'candidate-projects/index-b107.json') -Root $base -Description 'Fresh candidate project index'
 $indexInfo = Get-Item -LiteralPath $indexPath
 $indexHash = (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($indexInfo.Length -ne 2904 -or $indexHash -cne 'b0ca82a4fcf15cd6c8e0ca93ec85c5395d4f39327e95ec3996c1723a82d0683d') {
+if ($indexInfo.Length -ne 3223 -or $indexHash -cne 'd9f45c8f7eeaf3b889b8c320db5ac27893acc51a69d69d29d7965726d7929030') {
     throw 'Fresh b107 candidate index size/SHA-256 pin mismatch.'
 }
 $index = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json
@@ -106,7 +106,7 @@ foreach ($entry in $index.entries) {
 
 $defaultEntry = $validatedEntries[$index.defaultMethod].Entry
 $containers = @{}
-foreach ($containerName in @('Actual8080-AllStages.cwsolution','Actual8080-b107.cwsolution','Actual8080-b107.cwproject')) {
+foreach ($containerName in @('Actual8080-AllStages.cwsolution','Actual8080-b107.cwsolution','Actual8080-b107.cwproject','Actual8080.cwsolution','Actual8080.cwproject')) {
     $containerPin = @($index.containers | Where-Object { $_.path -ceq $containerName })
     if ($containerPin.Count -ne 1) { throw "No unique exact pin for $containerName." }
     $containerPath = Get-ContainedFullPath -Path (Join-Path $base $containerName) -Root $base -Description "Studio container $containerName"
@@ -125,8 +125,8 @@ foreach ($containerName in @('Actual8080-AllStages.cwsolution','Actual8080-b107.
 if ([string]::IsNullOrWhiteSpace($Method)) {
     $entry = $defaultEntry
     $containerName = switch ($Container) {
-        'cwsolution' { 'Actual8080-b107.cwsolution' }
-        'cwproject' { 'Actual8080-b107.cwproject' }
+        'cwsolution' { 'Actual8080.cwsolution' }
+        'cwproject' { 'Actual8080.cwproject' }
         'allstages' { 'Actual8080-AllStages.cwsolution' }
     }
     $openPath = $containers[$containerName].Path

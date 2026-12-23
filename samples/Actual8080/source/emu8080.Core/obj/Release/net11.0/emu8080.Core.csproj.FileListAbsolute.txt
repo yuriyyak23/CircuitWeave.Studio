@@ -1,0 +1,16 @@
+C:\Users\Yuriy\Desktop\CW-S2\actual8080-local-core-build\emu8080.Core.deps.json
+C:\Users\Yuriy\Desktop\CW-S2\actual8080-local-core-build\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CW-S2\actual8080-local-core-build\emu8080.Core.pdb
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.AssemblyInfoInputs.cache
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.AssemblyInfo.cs
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.csproj.CoreCompileInputs.cache
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.sourcelink.json
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\refint\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080.Core.pdb
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\ref\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\obj\Release\net11.0\emu8080..8AA91206.Up2Date
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\bin\Release\net11.0\emu8080.Core.deps.json
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\bin\Release\net11.0\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\bin\Release\net11.0\emu8080.Core.pdb

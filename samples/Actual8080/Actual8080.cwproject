@@ -1,7 +1,9 @@
 {
   "schema": "cwstudio.solution/v1",
   "publication": "candidate-projects/GetLowPostB107/studio.project.json",
-  "cSharpInputs": [],
+  "cSharpInputs": [
+    "source/emu8080.Core/emu8080.Core.csproj"
+  ],
   "tabs": [
     "Overview",
     "Hwir",

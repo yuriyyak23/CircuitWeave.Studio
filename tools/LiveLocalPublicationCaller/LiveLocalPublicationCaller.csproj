@@ -36,5 +36,15 @@
     <Error Condition="'$(_CopiedStudioProviderDigest)' != '$(PinnedStudioLocalProviderSha256)'"
            Text="The copied Local ToolProviders DLL differs from its pin." />
   </Target>
+  <Target Name="CopyProvisionedCscLaunchProbe" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(ProvisionedCscLaunchProbeDirectory)' != ''">
+    <ItemGroup>
+      <_LocalProbeFile Include="CscLaunchProbe.exe;CscLaunchProbe.dll;CscLaunchProbe.deps.json;CscLaunchProbe.runtimeconfig.json;CscTargetInputCapture.targets;Dia2Lib.dll;Microsoft.Diagnostics.FastSerialization.dll;Microsoft.Diagnostics.Tracing.TraceEvent.dll;OSExtensions.dll;TraceReloggerLib.dll" />
+      <_LocalProbeSource Include="@(_LocalProbeFile->'$(ProvisionedCscLaunchProbeDirectory)/%(Identity)')" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(_LocalProbeSource.Identity)')"
+           Text="Provisioned Local compiler probe file missing: %(_LocalProbeSource.Identity)." />
+    <Copy SourceFiles="@(_LocalProbeSource)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
 

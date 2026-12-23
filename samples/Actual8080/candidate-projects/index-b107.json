@@ -66,6 +66,16 @@
       "path": "Actual8080-b107.cwproject",
       "byteLength": 243,
       "sha256": "905cb4513f2ede76a7a02d17c451364e69033d2a1e6fb4145e56cef05203fe37"
+    },
+    {
+      "path": "Actual8080.cwsolution",
+      "byteLength": 297,
+      "sha256": "9eb725842de8137b509341920c0fe37382971497a5c0cf26baaa3fe5935a5991"
+    },
+    {
+      "path": "Actual8080.cwproject",
+      "byteLength": 282,
+      "sha256": "3732ac3cb407de832d5e13b1d4f3b8b1a979b5c726b57e6071c683c1403e5cbc"
     }
   ]
 }

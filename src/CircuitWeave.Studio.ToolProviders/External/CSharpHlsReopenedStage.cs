@@ -63,7 +63,16 @@ public sealed record CSharpHlsReopenedStage(string Run, Guid Invocation, string 
         CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(expected);
-        CSharpHlsReopenedStage stage = Inspect(input, expected.StageSha256, token);
+        CSharpHlsReopenedStage stage;
+        try
+        {
+            stage = Inspect(input, expected.StageSha256, token);
+        }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or
+            InvalidOperationException or FormatException or OverflowException)
+        {
+            throw new InvalidDataException("Malformed reopened stage receipt.", error);
+        }
         Require(stage.Run == expected.Run && stage.Invocation == expected.Invocation &&
             stage.Project == expected.Project && stage.Ledger == expected.Ledger &&
             stage.Generation == expected.Generation && stage.Request == expected.Request &&
