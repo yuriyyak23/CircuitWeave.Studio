@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace emu8080.Core
 {
@@ -8,7 +8,7 @@ namespace emu8080.Core
     public class Flags{
         public const byte SignFlag = 0x80;        // 0=positive, 1=negative
         public const byte ZeroFlag = 0x40;        // 0=non-zero, 1=zero
-        public const byte AuxCarryFlag = 0x08;   // not implemented for now
+        public const byte AuxCarryFlag = 0x10;
         public const byte ParityFlag = 0x04;      // 0=odd, 1=even
         public const byte CarryFlag = 0x01;       // 0=no carry, 1=carry
 
@@ -112,17 +112,12 @@ namespace emu8080.Core
             this.CalcCarryFlag(val);
         }
 
-        public byte PSW{
-            get => _flags;
-            set
-            {
-                _flags = value;
-                //this.Zero  = (0x01 == (value & 0x01));
-                //this.Sign  = (0x02 == (value & 0x02));
-                //this.Parity  = (0x04 == (value & 0x04));
-                //this.Carry = (0x05 == (value & 0x08));
-                //this.AuxCarry = (0x10 == (value & 0x10));
-            }
+        private const byte StatusMask = SignFlag | ZeroFlag | AuxCarryFlag | ParityFlag | CarryFlag;
+
+        public byte PSW
+        {
+            get => (byte)((_flags & StatusMask) | 0x02);
+            set => _flags = (byte)(value & StatusMask);
         }
 
         private bool GetBit(byte bit)

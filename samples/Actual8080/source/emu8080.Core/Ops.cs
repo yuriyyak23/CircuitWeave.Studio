@@ -19,7 +19,7 @@ namespace emu8080.Core
 
         private static byte MVI(Memory memory, Cpu cpu)
         {
-            var res = memory[cpu.Registers.ProgramCounter + 1];
+            var res = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             cpu.Registers.ProgramCounter += 2;
             return res;
         }
@@ -34,7 +34,7 @@ namespace emu8080.Core
         {
             cpu.Registers.StackPointer -= 2;
 
-            memory[cpu.Registers.StackPointer + 1] = val.GetHigh();
+            memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))] = val.GetHigh();
             memory[cpu.Registers.StackPointer] = val.GetLow();
 
             cpu.Registers.ProgramCounter++;
@@ -44,10 +44,19 @@ namespace emu8080.Core
 
         private static ushort POP(Memory memory, Cpu cpu)
         {
-            ushort res = Utils.GetValue(memory[cpu.Registers.StackPointer + 1], memory[cpu.Registers.StackPointer]);
+            ushort res = Utils.GetValue(memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))], memory[cpu.Registers.StackPointer]);
             cpu.Registers.StackPointer += 2;
             cpu.Registers.ProgramCounter++;
             return res;
+        }
+
+        /// <summary>Evaluates the three-bit condition field of an 8080 branch opcode.</summary>
+        public static bool BranchCondition(byte opcode, byte psw)
+        {
+            // From low to high nibble: PSW bit indices for Z, CY, P and S.
+            const int flagBitIndices = 0x7206;
+            int flagBit = (flagBitIndices >> ((opcode & 0x30) >> 2)) & 0x0f;
+            return ((psw >> flagBit) & 1) == ((opcode >> 3) & 1);
         }
 
         private static int JUMP_FLAG(Memory memory, Cpu cpu, bool flag)
@@ -74,15 +83,17 @@ namespace emu8080.Core
 
         private static int CALL_FLAG(Memory memory, Cpu cpu, bool flag)
         {
-            if (flag)
-            {
-                CALL(memory, cpu);
-                return 11;
-            }
+            if (flag) return CALL(memory, cpu);
 
             cpu.Registers.ProgramCounter += 3;
-            return 5;
+            return 11;
         }
+
+        public static int CNC(Memory memory, Cpu cpu) => CALL_FLAG(memory, cpu, BranchCondition(0xd4, cpu.Registers.Flags.PSW));
+        public static int CC(Memory memory, Cpu cpu) => CALL_FLAG(memory, cpu, BranchCondition(0xdc, cpu.Registers.Flags.PSW));
+        public static int RPO(Memory memory, Cpu cpu) => RET_FLAG(memory, cpu, BranchCondition(0xe0, cpu.Registers.Flags.PSW));
+        public static int CPO(Memory memory, Cpu cpu) => CALL_FLAG(memory, cpu, BranchCondition(0xe4, cpu.Registers.Flags.PSW));
+        public static int RP(Memory memory, Cpu cpu) => RET_FLAG(memory, cpu, BranchCondition(0xf0, cpu.Registers.Flags.PSW));
 
         private static byte ADC(Memory memory, Cpu cpu, byte a, byte b)
         {
@@ -104,9 +115,9 @@ namespace emu8080.Core
 
         private static byte SBB(Memory memory, Cpu cpu, byte a, byte b)
         {
-            ushort result = (ushort)(a - b - (cpu.Registers.Flags.Carry ? 1 : 0));
-            cpu.Registers.Flags.CalcSZPC(result);
-            cpu.Registers.Flags.CalcAuxCarryFlag(a, (byte)(~b & 0xff), 1);
+            int borrow = cpu.Registers.Flags.Carry ? 1 : 0;
+            int result = a - b - borrow;
+            SetSubtractionFlags(cpu.Registers.Flags, a, b, borrow, result);
 
             cpu.Registers.ProgramCounter++;
 
@@ -130,9 +141,7 @@ namespace emu8080.Core
         {
             byte a = cpu.Registers.A;
             int result = a - value;
-            cpu.Registers.Flags.Carry = a < value;
-            cpu.Registers.Flags.AuxCarry = (a & 0x0f) < (value & 0x0f);
-            SetSZP(cpu.Registers.Flags, (byte)result);
+            SetSubtractionFlags(cpu.Registers.Flags, a, value, 0, result);
 
             cpu.Registers.A = (byte)(result & 0xff);
 
@@ -146,8 +155,7 @@ namespace emu8080.Core
             byte result = (byte)(cpu.Registers.A & value);
 
             cpu.Registers.Flags.Carry = false;
-            // Intel 8080 ANA sets AC and resets CY.
-            cpu.Registers.Flags.AuxCarry = true;
+            cpu.Registers.Flags.AuxCarry = ((cpu.Registers.A | value) & 0x08) != 0;
             SetSZP(cpu.Registers.Flags, result);
 
             cpu.Registers.A = (byte)(result & 0xff);
@@ -168,31 +176,20 @@ namespace emu8080.Core
             return 4;
         }
 
-        private static int AOR(Memory memory, Cpu cpu, byte value)
-        {
-            byte result = (byte)(cpu.Registers.A & value);
-
-            cpu.Registers.Flags.Carry = false;
-            cpu.Registers.Flags.AuxCarry = false;
-            cpu.Registers.Flags.CalcZeroFlag(result);
-            cpu.Registers.Flags.CalcSignFlag(result);
-            cpu.Registers.Flags.CalcParityFlag(result);
-
-            cpu.Registers.A = (byte)(result & 0xff);
-            cpu.Registers.ProgramCounter++;
-
-            return 7;
-        }
-
         private static int CMP(Memory memory, Cpu cpu, byte value)
         {
             byte a = cpu.Registers.A;
-            byte res = (byte)(a - value);
-            cpu.Registers.Flags.Carry = a < value;
-            cpu.Registers.Flags.AuxCarry = (a & 0x0f) < (value & 0x0f);
-            SetSZP(cpu.Registers.Flags, res);
+            int result = a - value;
+            SetSubtractionFlags(cpu.Registers.Flags, a, value, 0, result);
             cpu.Registers.ProgramCounter++;
             return 4;
+        }
+
+        private static void SetSubtractionFlags(Flags flags, byte left, byte right, int borrow, int result)
+        {
+            flags.Carry = result < 0;
+            flags.AuxCarry = (left & 0x0f) >= (right & 0x0f) + borrow;
+            SetSZP(flags, (byte)result);
         }
 
         private static void SetSZP(Flags flags, byte result)
@@ -225,7 +222,7 @@ namespace emu8080.Core
         {
             memory[cpu.Registers.BC] = cpu.Registers.A;
             cpu.Registers.ProgramCounter++;
-            return 4;
+            return 7;
         }
 
         // 0x03 , BC <- BC+1
@@ -426,9 +423,9 @@ namespace emu8080.Core
         // 0x22 , (adr) <-L; (adr+1)<-H
         public static int SHLD(Memory memory, Cpu cpu)
         {
-            var address = memory.ReadAddress(cpu.Registers.ProgramCounter + 1);
+            var address = cpu.Registers.ReadImmediate(memory);
             memory[address] = cpu.Registers.L;
-            memory[address + 1] = cpu.Registers.H;
+            memory[unchecked((ushort)(address + 1))] = cpu.Registers.H;
 
             cpu.Registers.ProgramCounter += 3;
 
@@ -484,7 +481,7 @@ namespace emu8080.Core
             //TODO tests
             var adr = cpu.Registers.ReadImmediate(memory);
             cpu.Registers.L = memory[adr];
-            cpu.Registers.H = memory[adr + 1];
+            cpu.Registers.H = memory[unchecked((ushort)(adr + 1))];
             cpu.Registers.ProgramCounter += 3;
             return 16;
         }
@@ -544,7 +541,7 @@ namespace emu8080.Core
         // 0x36 , (HL) <- byte 2
         public static int MVI_M(Memory memory, Cpu cpu)
         {
-            memory[cpu.Registers.HL] = memory[cpu.Registers.ProgramCounter + 1];
+            memory[cpu.Registers.HL] = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             cpu.Registers.ProgramCounter += 2;
             return 10;
         }
@@ -570,7 +567,7 @@ namespace emu8080.Core
             var index = cpu.Registers.ReadImmediate(memory);
             cpu.Registers.A = memory[index];
             cpu.Registers.ProgramCounter += 3;
-            return 16;
+            return 13;
         }
 
         // 0x3c , A <-A+1
@@ -1103,6 +1100,12 @@ namespace emu8080.Core
             return 4;
         }
 
+        public static int ADC_D(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.A = ADC(memory, cpu, cpu.Registers.A, cpu.Registers.D);
+            return 4;
+        }
+
         // 0x8b , 	A <- A + E + CY
         public static int ADC_E(Memory memory, Cpu cpu)
         {
@@ -1132,8 +1135,49 @@ namespace emu8080.Core
             return 7;
         }
 
+        public static int ADC_A(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.A = ADC(memory, cpu, cpu.Registers.A, cpu.Registers.A);
+            return 4;
+        }
+
         // 0x90 , A <- A - B
         public static int SUB_B(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.B);
+        public static int SUB_C(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.C);
+        public static int SUB_D(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.D);
+        public static int SUB_E(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.E);
+        public static int SUB_H(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.H);
+        public static int SUB_L(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.L);
+        public static int SUB_M(Memory memory, Cpu cpu) => SUB(memory, cpu, memory[cpu.Registers.HL]) + 3;
+        public static int SUB_A(Memory memory, Cpu cpu) => SUB(memory, cpu, cpu.Registers.A);
+
+        public static int SBB_B(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.A = SBB(memory, cpu, cpu.Registers.A, cpu.Registers.B);
+            return 4;
+        }
+
+        public static int ANA_C(Memory memory, Cpu cpu) => ANA(memory, cpu, cpu.Registers.C);
+        public static int ANA_D(Memory memory, Cpu cpu) => ANA(memory, cpu, cpu.Registers.D);
+        public static int ANA_E(Memory memory, Cpu cpu) => ANA(memory, cpu, cpu.Registers.E);
+        public static int ANA_H(Memory memory, Cpu cpu) => ANA(memory, cpu, cpu.Registers.H);
+        public static int ANA_L(Memory memory, Cpu cpu) => ANA(memory, cpu, cpu.Registers.L);
+        public static int ANA_M(Memory memory, Cpu cpu) => ANA(memory, cpu, memory[cpu.Registers.HL]) + 3;
+        public static int XRA_B(Memory memory, Cpu cpu) => XOR(memory, cpu, cpu.Registers.B);
+        public static int XRA_C(Memory memory, Cpu cpu) => XOR(memory, cpu, cpu.Registers.C);
+        public static int XRA_E(Memory memory, Cpu cpu) => XOR(memory, cpu, cpu.Registers.E);
+        public static int XRA_H(Memory memory, Cpu cpu) => XOR(memory, cpu, cpu.Registers.H);
+        public static int XRA_L(Memory memory, Cpu cpu) => XOR(memory, cpu, cpu.Registers.L);
+        public static int XRA_M(Memory memory, Cpu cpu) => XOR(memory, cpu, memory[cpu.Registers.HL]) + 3;
+        public static int ORA_C(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.C);
+        public static int ORA_D(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.D);
+        public static int ORA_E(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.E);
+        public static int ORA_H(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.H);
+        public static int ORA_L(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.L);
+        public static int ORA_A(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.A);
+        public static int CMP_H(Memory memory, Cpu cpu) => CMP(memory, cpu, cpu.Registers.H);
+        public static int CMP_L(Memory memory, Cpu cpu) => CMP(memory, cpu, cpu.Registers.L);
+        public static int CMP_A(Memory memory, Cpu cpu) => CMP(memory, cpu, cpu.Registers.A);
 
         // 0x99 , A <- A - C - CY
         public static int SBB_C(Memory memory, Cpu cpu)
@@ -1203,26 +1247,19 @@ namespace emu8080.Core
         => XOR(memory, cpu, cpu.Registers.A);
 
         // 0xb0 , A <- A | B
-        public static int ORA_B(Memory memory, Cpu cpu)
+        private static int ORA(Memory memory, Cpu cpu, byte value)
         {
-            cpu.Registers.A = (byte)((cpu.Registers.A | cpu.Registers.B) & 0xff);
-            cpu.Registers.Flags.CalcSZPC(cpu.Registers.A);
+            cpu.Registers.A |= value;
             cpu.Registers.Flags.Carry = false;
             cpu.Registers.Flags.AuxCarry = false;
-
+            SetSZP(cpu.Registers.Flags, cpu.Registers.A);
             cpu.Registers.ProgramCounter++;
             return 4;
         }
 
-        // 0xb6 , A <- A | (HL)
-        public static int ORA_M(Memory memory, Cpu cpu)
-        {
-            var m = memory[cpu.Registers.HL];
-            cpu.Registers.A = (byte)((cpu.Registers.A | m) & 0xff);
-            cpu.Registers.Flags.CalcSZPC(cpu.Registers.A);
-            cpu.Registers.ProgramCounter++;
-            return 7;
-        }
+        public static int ORA_B(Memory memory, Cpu cpu) => ORA(memory, cpu, cpu.Registers.B);
+
+        public static int ORA_M(Memory memory, Cpu cpu) => ORA(memory, cpu, memory[cpu.Registers.HL]) + 3;
 
         // 0xb8 , CMP B, A - B
         public static int CMP_B(Memory memory, Cpu cpu)
@@ -1245,12 +1282,12 @@ namespace emu8080.Core
         {
             //TODO: test
             byte mem = memory[cpu.Registers.HL];
-            return CMP(memory, cpu, mem);
+            return CMP(memory, cpu, mem) + 3;
         }
 
         // 0xc0 , if NZ, RET
         public static int RNZ(Memory memory, Cpu cpu)
-            => RET_FLAG(memory, cpu, !cpu.Registers.Flags.Zero);
+            => RET_FLAG(memory, cpu, BranchCondition(0xc0, cpu.Registers.Flags.PSW));
 
         // 0xc1 , C <- (sp); B <- (sp+1); sp <- sp+2
         public static int POP_BC(Memory memory, Cpu cpu)
@@ -1262,7 +1299,7 @@ namespace emu8080.Core
         // 0xc2 , if NZ, ProgramCounter <- adr
         public static int JNZ(Memory memory, Cpu cpu)
         {
-            JUMP_FLAG(memory, cpu, !cpu.Registers.Flags.Zero);
+            JUMP_FLAG(memory, cpu, BranchCondition(0xc2, cpu.Registers.Flags.PSW));
             return 10;
         }
 
@@ -1275,16 +1312,7 @@ namespace emu8080.Core
         }
 
         // 0xc4 CNZ  adr 
-        public static int CNZ(Memory memory, Cpu cpu)
-        {
-            if (!cpu.Registers.Flags.Zero)
-            {
-                CALL(memory, cpu);
-                return 17;
-            }
-            cpu.Registers.ProgramCounter += 3;
-            return 11;
-        }
+        public static int CNZ(Memory memory, Cpu cpu) => CALL_FLAG(memory, cpu, BranchCondition(0xc4, cpu.Registers.Flags.PSW));
 
         // 0xc5 , (sp-2)<-C; (sp-1)<-B; sp <- sp - 2
         public static int PUSH_B(Memory memory, Cpu cpu)
@@ -1296,7 +1324,7 @@ namespace emu8080.Core
         // 0xc6 , A <- A + byte
         public static int ADI(Memory memory, Cpu cpu)
         {
-            byte data = memory[cpu.Registers.ProgramCounter + 1];
+            byte data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             ushort sum = (ushort)(cpu.Registers.A + data);
             cpu.Registers.A = (byte)(sum & 0xFF);
             cpu.Registers.Flags.CalcSZPC(sum);
@@ -1306,7 +1334,7 @@ namespace emu8080.Core
 
         // 0xc8 , if Z, RET
         public static int RZ(Memory memory, Cpu cpu)
-            => RET_FLAG(memory, cpu, cpu.Registers.Flags.Zero);
+            => RET_FLAG(memory, cpu, BranchCondition(0xc8, cpu.Registers.Flags.PSW));
 
         // 0xc9 , PC.lo <- (sp); PC.hi<-(sp+1); SP <- SP+2
         public static int RET(Memory memory, Cpu cpu)
@@ -1317,11 +1345,11 @@ namespace emu8080.Core
 
         // 0xca , if Z, PC <- adr
         public static int JZ(Memory memory, Cpu cpu)
-            => JUMP_FLAG(memory, cpu, cpu.Registers.Flags.Zero);
+            => JUMP_FLAG(memory, cpu, BranchCondition(0xca, cpu.Registers.Flags.PSW));
 
         // 0xcc CZ,	if Z, CALL adr 
         public static int CZ(Memory memory, Cpu cpu)
-            => CALL_FLAG(memory, cpu, cpu.Registers.Flags.Zero);
+            => CALL_FLAG(memory, cpu, BranchCondition(0xcc, cpu.Registers.Flags.PSW));
 
         // 0xcd , (SP-1)<-PC.hi;(SP-2)<-PC.lo;SP<-SP-2;PC=adr
         public static int CALL(Memory memory, Cpu cpu)
@@ -1329,8 +1357,8 @@ namespace emu8080.Core
             // adding +3 so that 
             var retAddr = cpu.Registers.ProgramCounter + 3;
 
-            memory[cpu.Registers.StackPointer - 1] = retAddr.GetHigh();
-            memory[cpu.Registers.StackPointer - 2] = retAddr.GetLow();
+            memory[unchecked((ushort)(cpu.Registers.StackPointer - 1))] = retAddr.GetHigh();
+            memory[unchecked((ushort)(cpu.Registers.StackPointer - 2))] = retAddr.GetLow();
 
             cpu.Registers.StackPointer -= 2;// TODO: I'm not sure about this
 
@@ -1342,7 +1370,7 @@ namespace emu8080.Core
         // 0xce , A <- A + data + CY
         public static int ACI(Memory memory, Cpu cpu)
         {
-            byte data = memory[cpu.Registers.ProgramCounter + 1];
+            byte data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             ushort sum = (ushort)(cpu.Registers.A + data);
             if (cpu.Registers.Flags.Carry)
             {
@@ -1364,7 +1392,7 @@ namespace emu8080.Core
 
         // 0xd0 , if NCY, RET
         public static int RNC(Memory memory, Cpu cpu)
-            => RET_FLAG(memory, cpu, !cpu.Registers.Flags.Carry); 
+            => RET_FLAG(memory, cpu, BranchCondition(0xd0, cpu.Registers.Flags.PSW)); 
 
         // 0xd1 , E <- (sp); D <- (sp+1); sp <- sp+2
         public static int POP_DE(Memory memory, Cpu cpu)
@@ -1375,14 +1403,15 @@ namespace emu8080.Core
 
         // 0xd2 , 	if NCY, PC<-adr
         public static int JNC(Memory memory, Cpu cpu)
-            => JUMP_FLAG(memory, cpu, !cpu.Registers.Flags.Carry);
+            => JUMP_FLAG(memory, cpu, BranchCondition(0xd2, cpu.Registers.Flags.PSW));
 
         // 0xd3
         public static int OUT(Memory memory, Cpu cpu)
         {
-            // TODO: accumulator is written out to the port
+            byte port = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
+            cpu.Bus.WritePort(port, cpu.Registers.A);
             cpu.Registers.ProgramCounter += 2;
-            return 8;
+            return 10;
         }
 
         // 0xd5 , (sp-2)<-E; (sp-1)<-D; sp <- sp - 2
@@ -1392,27 +1421,26 @@ namespace emu8080.Core
         // 0xd6 , A <- A - data
         public static int SUI(Memory memory, Cpu cpu)
         {
-            byte data = memory[cpu.Registers.ProgramCounter + 1];
-            ushort diff = (ushort)(cpu.Registers.A - data);
-            cpu.Registers.A = (byte)(diff & 0xFF);
-            cpu.Registers.Flags.CalcSZPC(diff);
-            cpu.Registers.ProgramCounter += 2;
+            byte data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
+            SUB(memory, cpu, data);
+            cpu.Registers.ProgramCounter++;
             return 7;
         }
 
         // 0xd8 , if CY, RET
         public static int RC(Memory memory, Cpu cpu)
-            => RET_FLAG(memory, cpu, cpu.Registers.Flags.Carry);
+            => RET_FLAG(memory, cpu, BranchCondition(0xd8, cpu.Registers.Flags.PSW));
 
         // 0xda , if CY, PC<-adr
         public static int JC(Memory memory, Cpu cpu)
-            => JUMP_FLAG(memory, cpu, cpu.Registers.Flags.Carry);
+            => JUMP_FLAG(memory, cpu, BranchCondition(0xda, cpu.Registers.Flags.PSW));
 
         // 0xdb
         public static int IN_D8(Memory memory, Cpu cpu)
         {
-            // TODO: ?
-            cpu.Registers.ProgramCounter++;
+            byte port = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
+            cpu.Registers.A = cpu.Bus.ReadPort(port);
+            cpu.Registers.ProgramCounter += 2;
             return 10;
         }
 
@@ -1425,7 +1453,7 @@ namespace emu8080.Core
 
         // 0xe2 JPO adr 
         public static int JPO(Memory memory, Cpu cpu)
-            => JUMP_FLAG(memory, cpu, !cpu.Registers.Flags.Parity);
+            => JUMP_FLAG(memory, cpu, BranchCondition(0xe2, cpu.Registers.Flags.PSW));
 
         // 0xe3 , L <-> (SP); H <-> (SP+1)
         public static int XTHL(Memory memory, Cpu cpu)
@@ -1435,8 +1463,8 @@ namespace emu8080.Core
             memory[cpu.Registers.StackPointer] = t;
 
             t = cpu.Registers.H;
-            cpu.Registers.H = memory[cpu.Registers.StackPointer + 1];
-            memory[cpu.Registers.StackPointer + 1] = t;
+            cpu.Registers.H = memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))];
+            memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))] = t;
 
             cpu.Registers.ProgramCounter++;
 
@@ -1453,7 +1481,7 @@ namespace emu8080.Core
         // 0xe6 , A <- A & data
         public static int ANI(Memory memory, Cpu cpu)
         {
-            var data = memory[cpu.Registers.ProgramCounter + 1];
+            var data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             ANA(memory, cpu, data);
             cpu.Registers.ProgramCounter++;
             return 7;
@@ -1461,7 +1489,7 @@ namespace emu8080.Core
 
         // 0xe8 , if PE, RET
         public static int RPE(Memory memory, Cpu cpu)
-            => RET_FLAG(memory, cpu, cpu.Registers.Flags.Parity); 
+            => RET_FLAG(memory, cpu, BranchCondition(0xe8, cpu.Registers.Flags.PSW)); 
 
         // 0xe9 , PC.hi <- H; PC.lo <- L
         public static int PCHL(Memory memory, Cpu cpu)
@@ -1473,7 +1501,7 @@ namespace emu8080.Core
         // 0xea JPE adr 
         public static int JPE(Memory memory, Cpu cpu)
         {
-            JUMP_FLAG(memory, cpu, cpu.Registers.Flags.Parity);
+            JUMP_FLAG(memory, cpu, BranchCondition(0xea, cpu.Registers.Flags.PSW));
             return 10;
         }
 
@@ -1490,34 +1518,48 @@ namespace emu8080.Core
 
             cpu.Registers.ProgramCounter++;
 
-            return 5;
+            return 4;
         }
 
         // 0xec CPE adr, if PE, CALL adr
         public static int CPE(Memory memory, Cpu cpu)
-            => CALL_FLAG(memory, cpu, cpu.Registers.Flags.Parity); // TODO: test
+            => CALL_FLAG(memory, cpu, BranchCondition(0xec, cpu.Registers.Flags.PSW)); // TODO: test
 
         // 0xee XRI A <- A ^ data
         public static int XRI(Memory memory, Cpu cpu)
         {
-            var data = memory[cpu.Registers.ProgramCounter + 1];
+            var data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             XOR(memory, cpu, data);
             cpu.Registers.ProgramCounter++;
             return 7;
         }
 
         // 0xef , CALL $28
-        public static int RST_5(Memory memory, Cpu cpu)
+        private static int Restart(Memory memory, Cpu cpu, int vector) =>
+            RestartAt(memory, cpu, vector, unchecked((ushort)(cpu.Registers.ProgramCounter + 1)));
+
+        internal static int RestartAt(Memory memory, Cpu cpu, int vector, ushort returnAddress)
         {
-            CALL(memory, cpu);
-            cpu.Registers.ProgramCounter = 0x28;
+            ushort stack = unchecked((ushort)(cpu.Registers.StackPointer - 2));
+            memory[unchecked((ushort)(stack + 1))] = returnAddress.GetHigh();
+            memory[stack] = returnAddress.GetLow();
+            cpu.Registers.StackPointer = stack;
+            cpu.Registers.ProgramCounter = (ushort)(vector * 8);
             return 11;
         }
+
+        public static int RST_0(Memory memory, Cpu cpu) => Restart(memory, cpu, 0);
+        public static int RST_1(Memory memory, Cpu cpu) => Restart(memory, cpu, 1);
+        public static int RST_2(Memory memory, Cpu cpu) => Restart(memory, cpu, 2);
+        public static int RST_3(Memory memory, Cpu cpu) => Restart(memory, cpu, 3);
+        public static int RST_4(Memory memory, Cpu cpu) => Restart(memory, cpu, 4);
+        public static int RST_6(Memory memory, Cpu cpu) => Restart(memory, cpu, 6);
+        public static int RST_5(Memory memory, Cpu cpu) => Restart(memory, cpu, 5);
 
         // 0xf1 , flags <- (sp); A <- (sp+1); sp <- sp+2
         public static int POP_PSW(Memory memory, Cpu cpu)
         {
-            cpu.Registers.A = memory[cpu.Registers.StackPointer + 1];
+            cpu.Registers.A = memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))];
             var psw = memory[cpu.Registers.StackPointer];
 
             cpu.Registers.Flags.PSW = psw;
@@ -1530,27 +1572,27 @@ namespace emu8080.Core
         // 0xf2 JP adr 
         public static int JP(Memory memory, Cpu cpu)
         {
-            JUMP_FLAG(memory, cpu, !cpu.Registers.Flags.Sign);
+            JUMP_FLAG(memory, cpu, BranchCondition(0xf2, cpu.Registers.Flags.PSW));
             return 10;
         }
 
         // 0xf3
         public static int DI(Memory memory, Cpu cpu)
         {
-            cpu.Bus.Interrupt(false);
+            cpu.DisableInterrupts();
             cpu.Registers.ProgramCounter++;
             return 4;
         }
 
         // 0xf4 CP adr 
         public static int CP(Memory memory, Cpu cpu)
-            => CALL_FLAG(memory, cpu, cpu.Registers.Flags.Sign); 
+            => CALL_FLAG(memory, cpu, BranchCondition(0xf4, cpu.Registers.Flags.PSW)); 
 
         // 0xf5 , (sp-2)<-flags; (sp-1)<-A; sp <- sp - 2
         public static int PUSH_PSW(Memory memory, Cpu cpu)
         {
-            memory[cpu.Registers.StackPointer - 1] = cpu.Registers.A;
-            memory[cpu.Registers.StackPointer - 2] = cpu.Registers.Flags.PSW;
+            memory[unchecked((ushort)(cpu.Registers.StackPointer - 1))] = cpu.Registers.A;
+            memory[unchecked((ushort)(cpu.Registers.StackPointer - 2))] = cpu.Registers.Flags.PSW;
 
             cpu.Registers.StackPointer -= 2;
             cpu.Registers.ProgramCounter++;
@@ -1561,46 +1603,35 @@ namespace emu8080.Core
         public static int ORI_D(Memory memory, Cpu cpu)
         {
             // TODO: tests
-            var data = memory[cpu.Registers.ProgramCounter + 1];
-            AOR(memory, cpu, data);
+            var data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
+            ORA(memory, cpu, data);
             cpu.Registers.ProgramCounter++;
             return 7;
         }
 
         // 0xf8 , 	if M, RET
         public static int RM(Memory memory, Cpu cpu)
-            => RET_FLAG(memory, cpu, cpu.Registers.Flags.Sign);
+            => RET_FLAG(memory, cpu, BranchCondition(0xf8, cpu.Registers.Flags.PSW));
 
         // 0xfa JM adr 
         public static int JM(Memory memory, Cpu cpu)
-            => JUMP_FLAG(memory, cpu, cpu.Registers.Flags.Sign);
+            => JUMP_FLAG(memory, cpu, BranchCondition(0xfa, cpu.Registers.Flags.PSW));
 
         // 0xfb 
         public static int EI(Memory memory, Cpu cpu)
         {
-            cpu.Bus.Interrupt(true);
+            cpu.ScheduleInterruptEnable();
             cpu.Registers.ProgramCounter++;
             return 4;
         }
 
         // 0xfc CM adr 
-        public static int CM(Memory memory, Cpu cpu)
-        {
-            if (cpu.Registers.Flags.Sign)
-            {
-                CALL(memory, cpu);
-                return 17;
-            }
-
-            cpu.Registers.ProgramCounter += 3;
-
-            return 11;
-        }
+        public static int CM(Memory memory, Cpu cpu) => CALL_FLAG(memory, cpu, BranchCondition(0xfc, cpu.Registers.Flags.PSW));
 
         // 0xfe , A - data
         public static int CPI(Memory memory, Cpu cpu)
         {
-            var data = memory[cpu.Registers.ProgramCounter + 1];
+            var data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             var diff = (ushort)(cpu.Registers.A - data);
             cpu.Registers.Flags.CalcSZPC(diff);
             cpu.Registers.Flags.CalcAuxCarryFlag(cpu.Registers.A, (byte)(~data & 0xff), 1);
@@ -1609,11 +1640,99 @@ namespace emu8080.Core
         }
 
         // 0xff , CALL $38
-        public static int RST_7(Memory memory, Cpu cpu)
+        public static int INR_C(Memory memory, Cpu cpu)
         {
-            CALL(memory, cpu);
-            cpu.Registers.ProgramCounter = 0x38;
-            return 11;
+            cpu.Registers.C = Utils.Increment(cpu.Registers.C, cpu.Registers);
+            cpu.Registers.ProgramCounter++;
+            return 5;
         }
+
+        public static int MVI_D(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.D = MVI(memory, cpu);
+            return 7;
+        }
+
+        public static int RAL(Memory memory, Cpu cpu)
+        {
+            byte a = cpu.Registers.A;
+            cpu.Registers.A = (byte)((a << 1) | (cpu.Registers.Flags.Carry ? 1 : 0));
+            cpu.Registers.Flags.Carry = (a & 0x80) != 0;
+            cpu.Registers.ProgramCounter++;
+            return 4;
+        }
+
+        public static int DCX_D(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.DE--;
+            cpu.Registers.ProgramCounter++;
+            return 5;
+        }
+
+        public static int DAA(Memory memory, Cpu cpu)
+        {
+            byte a = cpu.Registers.A;
+            bool carry = cpu.Registers.Flags.Carry || a > 0x99;
+            int lowAdjust = (a & 0x0f) > 9 || cpu.Registers.Flags.AuxCarry ? 6 : 0;
+            cpu.Registers.Flags.AuxCarry = (a & 0x0f) + lowAdjust > 0x0f;
+            cpu.Registers.A = (byte)(a + lowAdjust + (carry ? 0x60 : 0));
+            cpu.Registers.Flags.Carry = carry;
+            SetSZP(cpu.Registers.Flags, cpu.Registers.A);
+            cpu.Registers.ProgramCounter++;
+            return 4;
+        }
+
+        public static int INR_L(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.L = Utils.Increment(cpu.Registers.L, cpu.Registers);
+            cpu.Registers.ProgramCounter++;
+            return 5;
+        }
+
+        public static int DCR_L(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.L = Utils.Decrement(cpu.Registers.L, cpu.Registers);
+            cpu.Registers.ProgramCounter++;
+            return 5;
+        }
+
+        public static int INX_SP(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.StackPointer++;
+            cpu.Registers.ProgramCounter++;
+            return 5;
+        }
+
+        public static int INR_M(Memory memory, Cpu cpu)
+        {
+            ushort address = cpu.Registers.HL;
+            memory[address] = Utils.Increment(memory[address], cpu.Registers);
+            cpu.Registers.ProgramCounter++;
+            return 10;
+        }
+
+        public static int DCX_SP(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.StackPointer--;
+            cpu.Registers.ProgramCounter++;
+            return 5;
+        }
+
+        public static int SBI(Memory memory, Cpu cpu)
+        {
+            byte value = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
+            cpu.Registers.A = SBB(memory, cpu, cpu.Registers.A, value);
+            cpu.Registers.ProgramCounter++;
+            return 7;
+        }
+
+        public static int SPHL(Memory memory, Cpu cpu)
+        {
+            cpu.Registers.StackPointer = cpu.Registers.HL;
+            cpu.Registers.ProgramCounter++;
+            return 5;
+        }
+
+        public static int RST_7(Memory memory, Cpu cpu) => Restart(memory, cpu, 7);
     }
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace emu8080.Core
 {
@@ -25,7 +25,7 @@ namespace emu8080.Core
         public ushort ReadAddress(int startLoc)
         {
             var lo = _bytes[startLoc];
-            var hi = _bytes[startLoc + 1];
+            var hi = _bytes[unchecked((ushort)(startLoc + 1))];
             return Utils.GetValue(hi, lo);
         }
 

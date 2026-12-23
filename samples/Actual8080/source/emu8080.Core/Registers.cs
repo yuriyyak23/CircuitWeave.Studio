@@ -1,4 +1,4 @@
-﻿namespace emu8080.Core
+namespace emu8080.Core
 {
     public class Registers
     {
@@ -55,7 +55,7 @@
         }
 
         public ushort ReadImmediate(Memory memory)
-            => memory.ReadAddress(this.ProgramCounter + 1);
+            => memory.ReadAddress(unchecked((ushort)(this.ProgramCounter + 1)));
 
         public void DAD(ushort value)
         {

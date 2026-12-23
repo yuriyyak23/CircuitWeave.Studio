@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace emu8080.Core
 {
@@ -11,20 +11,18 @@ namespace emu8080.Core
             state.Flags.CalcSignFlag(result);
             state.Flags.CalcParityFlag(result);
 
+            state.Flags.AuxCarry = (a & 0x0f) != 0;
             return result;
         }
 
         public static byte Increment(byte a, Registers state)
         {
-            UInt16 result = (UInt16)(a + 1);
+            byte result = (byte)(a + 1);
             state.Flags.CalcZeroFlag(result);
             state.Flags.CalcSignFlag(result);
-
-            byte bRes = (byte)(result & 0xff);
-            state.Flags.CalcParityFlag(bRes);
-            state.Flags.CalcAuxCarryFlag(bRes, 0x0F);
-
-            return bRes; 
+            state.Flags.CalcParityFlag(result);
+            state.Flags.AuxCarry = (a & 0x0f) == 0x0f;
+            return result; 
         }
 
         public static byte GetLow(this int value)

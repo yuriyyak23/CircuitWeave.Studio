@@ -144,11 +144,42 @@ namespace emu8080.Core
                 { 0x87, Ops.ADD_A },
                 { 0x88, Ops.ADC_B },
                 { 0x89, Ops.ADC_C },
+                { 0x8a, Ops.ADC_D },
                 { 0x8b, Ops.ADC_E },
                 { 0x8c, Ops.ADC_H },
                 { 0x8d, Ops.ADC_L },
                 { 0x8e, Ops.ADC_M },
+                { 0x8f, Ops.ADC_A },
                 { 0x90, Ops.SUB_B },
+                { 0x91, Ops.SUB_C },
+                { 0x92, Ops.SUB_D },
+                { 0x93, Ops.SUB_E },
+                { 0x94, Ops.SUB_H },
+                { 0x95, Ops.SUB_L },
+                { 0x96, Ops.SUB_M },
+                { 0x97, Ops.SUB_A },
+                { 0x98, Ops.SBB_B },
+                { 0xa1, Ops.ANA_C },
+                { 0xa2, Ops.ANA_D },
+                { 0xa3, Ops.ANA_E },
+                { 0xa4, Ops.ANA_H },
+                { 0xa5, Ops.ANA_L },
+                { 0xa6, Ops.ANA_M },
+                { 0xa8, Ops.XRA_B },
+                { 0xa9, Ops.XRA_C },
+                { 0xab, Ops.XRA_E },
+                { 0xac, Ops.XRA_H },
+                { 0xad, Ops.XRA_L },
+                { 0xae, Ops.XRA_M },
+                { 0xb1, Ops.ORA_C },
+                { 0xb2, Ops.ORA_D },
+                { 0xb3, Ops.ORA_E },
+                { 0xb4, Ops.ORA_H },
+                { 0xb5, Ops.ORA_L },
+                { 0xb7, Ops.ORA_A },
+                { 0xbc, Ops.CMP_H },
+                { 0xbd, Ops.CMP_L },
+                { 0xbf, Ops.CMP_A },
                 { 0x99, Ops.SBB_C },
                 { 0x9a, Ops.SBB_D },
                 { 0x9b, Ops.SBB_E },
@@ -181,6 +212,7 @@ namespace emu8080.Core
                 { 0xcb, Ops.JMP },
                 { 0xcc, Ops.CZ },
                 { 0xcd, Ops.CALL },
+                { 0xdc, Ops.CC },
                 { 0xdd, Ops.CALL },
                 { 0xce, Ops.ACI },
                 { 0xed, Ops.CALL },
@@ -188,14 +220,17 @@ namespace emu8080.Core
                 { 0xd1, Ops.POP_DE },
                 { 0xd2, Ops.JNC },
                 { 0xd3, Ops.OUT },
+                { 0xd4, Ops.CNC },
                 { 0xd5, Ops.PUSH_DE },
                 { 0xd6, Ops.SUI },
                 { 0xd8, Ops.RC },
                 { 0xda, Ops.JC },
                 { 0xdb, Ops.IN_D8 },
+                { 0xe0, Ops.RPO },
                 { 0xe1, Ops.POP_HL },
                 { 0xe2, Ops.JPO },
                 { 0xe3, Ops.XTHL },
+                { 0xe4, Ops.CPO },
                 { 0xe5, Ops.PUSH_HL },
                 { 0xe6, Ops.ANI },
                 { 0xe8, Ops.RPE },
@@ -204,7 +239,14 @@ namespace emu8080.Core
                 { 0xeb, Ops.XCHG },
                 { 0xec, Ops.CPE },
                 { 0xee, Ops.XRI },
+                { 0xc7, Ops.RST_0 },
+                { 0xcf, Ops.RST_1 },
+                { 0xd7, Ops.RST_2 },
+                { 0xdf, Ops.RST_3 },
+                { 0xe7, Ops.RST_4 },
+                { 0xf7, Ops.RST_6 },
                 { 0xef, Ops.RST_5 },
+                { 0xf0, Ops.RP },
                 { 0xf1, Ops.POP_PSW },
                 { 0xf2, Ops.JP },
                 { 0xf3, Ops.DI },
@@ -217,6 +259,18 @@ namespace emu8080.Core
                 { 0xfc, Ops.CM },
                 { 0xfe, Ops.CPI },
                 { 0xfd, Ops.CALL },
+                { 0x0c, Ops.INR_C },
+                { 0x16, Ops.MVI_D },
+                { 0x17, Ops.RAL },
+                { 0x1b, Ops.DCX_D },
+                { 0x27, Ops.DAA },
+                { 0x2c, Ops.INR_L },
+                { 0x2d, Ops.DCR_L },
+                { 0x33, Ops.INX_SP },
+                { 0x34, Ops.INR_M },
+                { 0x3b, Ops.DCX_SP },
+                { 0xde, Ops.SBI },
+                { 0xf9, Ops.SPHL },
                 { 0xff, Ops.RST_7 }
             };
         }
@@ -224,6 +278,7 @@ namespace emu8080.Core
         public Registers Registers { get; }
         public Bus Bus { get; }
         public bool IsHalted { get; internal set; }
+        private int interruptEnableDelay;
 
         public Cpu(Registers registers, Bus bus, ILogger<Cpu> logger)
         {
@@ -239,30 +294,49 @@ namespace emu8080.Core
             Registers.Reset();
             IsHalted = false;
             while (_interrupts.TryDequeue(out _)) { }
+            DisableInterrupts();
         }
 
+        internal void ScheduleInterruptEnable()
+        {
+            if (!Bus.InterruptEnabled && interruptEnableDelay == 0)
+                interruptEnableDelay = 2;
+        }
+
+        internal void DisableInterrupts()
+        {
+            interruptEnableDelay = 0;
+            Bus.Interrupt(false);
+        }
+
+        /// <summary>Queues a single-byte RST opcode supplied by the interrupting device.</summary>
         public void AddInterrupt(byte op_code)
         {
+            if ((op_code & 0xC7) != 0xC7)
+                throw new ArgumentOutOfRangeException(nameof(op_code), "Interrupt delivery requires an RST opcode.");
             _interrupts.Enqueue(op_code);
         }
 
         public int Step(Memory memory)
         {
-            if (_interrupts.TryDequeue(out var loc))
+            if (Bus.InterruptEnabled && _interrupts.TryDequeue(out byte opcode))
             {
                 IsHalted = false;
-                return ProcessOp(memory, loc);
+                DisableInterrupts();
+                return Ops.RestartAt(memory, this, (opcode >> 3) & 7, Registers.ProgramCounter);
             }
 
-            return IsHalted ? 4 : ProcessOp(memory, Registers.ProgramCounter);
+            if (IsHalted) return 4;
+
+            int cycles = ProcessOp(memory, Registers.ProgramCounter);
+            if (interruptEnableDelay > 0 && --interruptEnableDelay == 0)
+                Bus.Interrupt(true);
+            return cycles;
         }
 
         private int ProcessOp(Memory memory, ushort loc)
         {
             var op = memory[loc];
-
-            // _logger.LogDebug($"processing op {op:X} at {loc:X}");
-
             if (_ops.TryGetValue(op, out var operation))
             {
                 return operation(memory, this);
