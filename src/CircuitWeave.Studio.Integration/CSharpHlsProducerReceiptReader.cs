@@ -12,6 +12,9 @@ public sealed record StudioCSharpHlsProducerReceipt(string RequestSha256, string
     StudioCSharpHlsPublicationEvidence? PublicationEvidence = null,
     string? AtomicReceiptSha256 = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RawReceiptSha256 { get; internal init; }
+
     // Local Host context only. Never serialize it as part of the Core receipt.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? CaptureProjectRelativePath { get; init; }
@@ -63,7 +66,8 @@ public static class CSharpHlsProducerReceiptReader
         if (bytes.Length is < 1 or > MaximumBytes) throw new InvalidDataException("Core C# HLS receipt exceeds 512 KiB.");
         if (!Digest(expectedRequestSha256)) throw new InvalidDataException("Expected C# HLS request SHA-256 is invalid.");
         // Own the bounded receipt bytes for the entire read.
-        using JsonDocument document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions
+        byte[] receiptBytes = bytes.ToArray();
+        using JsonDocument document = JsonDocument.Parse(receiptBytes, new JsonDocumentOptions
         { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 32 });
         JsonElement root = document.RootElement;
         CheckUniqueObjects(root, 0);
@@ -254,7 +258,10 @@ public static class CSharpHlsProducerReceiptReader
         return new(requestSha, captureSha, snapshotSha, manifestSha, studioSnapshotSha, profile, configuration,
             targetFramework, producerVersion, producerImageSha256, producerSourceSnapshotSha256,
             defaultRoot, rtlIds.Count > 0 || defaultRtlId is not null,
-            Array.AsReadOnly(rtlIds.Distinct(StringComparer.Ordinal).ToArray()), publicationEvidence, atomicReceiptSha256);
+            Array.AsReadOnly(rtlIds.Distinct(StringComparer.Ordinal).ToArray()), publicationEvidence, atomicReceiptSha256)
+        {
+            RawReceiptSha256 = Convert.ToHexStringLower(SHA256.HashData(receiptBytes))
+        };
     }
 
     private static string? ValidateAtomicReceipt(StudioWorkspaceSession session, string? expectedSha,

@@ -375,6 +375,13 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         Element HistoryEvidence(PolicyHistoryEntry entry, PolicyHistoryEvidence pin)
         {
             bool matchesRoot = entry.Provenance is not { } provenance ||
+                (session?.CSharpHlsProducerReceipt is not { } receipt ||
+                    receipt.DefaultRootId == provenance.RootId &&
+                    string.Equals(receipt.RawReceiptSha256, provenance.ProducerReceiptSha256, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(receipt.RequestSha256, provenance.RequestSha256, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(receipt.SnapshotSha256, provenance.SnapshotSha256, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(receipt.ProducerImageSha256, provenance.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(receipt.ProducerSourceSnapshotSha256, provenance.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase)) &&
                 session?.CSharpHlsDesignIndex?.Roots.Any(root => root.RootId == provenance.RootId &&
                     string.Equals(root.RtlSha256, entry.ImplementationSha256, StringComparison.OrdinalIgnoreCase) &&
                     (root.HwirArtifactId == pin.ArtifactId || root.RtlArtifactId == pin.ArtifactId)) == true;
