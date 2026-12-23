@@ -9,7 +9,7 @@ using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 const string project = @"C:\Users\Yuriy\Desktop\8080-emulator-net-master\emu8080.Core\emu8080.Core.csproj";
 const string sdk = @"C:\Program Files\dotnet\sdk\11.0.101";
 const string graph = @"C:\Users\Yuriy\Desktop\HybridCPU Compilers\artifacts\HardwareBridge\BuildCache\bin\EvaluatedProjectGraph\EvaluatedProjectGraph.dll";
-const string core = @"C:\Users\Yuriy\Desktop\CircuitWeave-main\src\CircuitWeave.Cli\bin\Release\net11.0\CircuitWeave.Cli.dll";
+string core = Environment.GetEnvironmentVariable("CW_LIVE_CORE_IMAGE") ?? @"C:\Users\Yuriy\Desktop\CircuitWeave-main\src\CircuitWeave.Cli\bin\Release\net11.0\CircuitWeave.Cli.dll";
 const string context = @"C:\Users\Yuriy\Desktop\CW-Local8080\1f958ec1636d4e0dbbe09ee0ce0f2fcf\capture\getvalue-semantic-context.json";
 const string standardPolicyPath = @"C:\Users\Yuriy\AppData\Local\CircuitWeave\LocalRetention\1ec1fe762fdf47aaba158a4b48466f08\policy.json";
 const string stagedWorkspace = LocalProjectHost.HostGeneratedStagedWorkspace;
@@ -41,7 +41,9 @@ if (recoverOnly)
         recoveredWorkspace, manifest, token: CancellationToken.None);
     Console.WriteLine(JsonSerializer.Serialize(new
     {
-        status = "RestartRecovered", receipt.Publication.AppliedRunManifestSha256,
+        status = "RestartRecovered", receipt.Publication.InvocationId, receipt.Publication.AttemptId,
+        receipt.Publication.ClaimId, publicationGeneration = receipt.Publication.Generation,
+        receipt.Publication.PredecessorManifestSha256, receipt.Publication.AppliedRunManifestSha256,
         receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256,
         receipt.AuthorityGeneration, casRepeats = 0
     }));
@@ -382,7 +384,7 @@ catch (Exception error) when ((lostAck && accepted is not null) ||
         {
             authorityRoot, recoveredWorkspace, manifestPath, recovery
         }, JsonSerializerOptions.Web));
-        Console.WriteLine(JsonSerializer.Serialize(new { status = "LostAckPersisted", invocation, attempt, claim }));
+        Console.WriteLine(JsonSerializer.Serialize(new { status = "LostAckPersisted", invocation, attempt, claim, publicationGeneration = recovery.Proposal.Publication.Generation, readerAcceptedBeforeAckLoss = accepted is not null }));
         return;
     }
     var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(authorityRoot, authorityKey, recovery,
@@ -392,7 +394,7 @@ catch (Exception error) when ((lostAck && accepted is not null) ||
     Console.WriteLine(JsonSerializer.Serialize(new
     {
         status = cancelAfterCas ? "CancelledAfterCasRecovered" : "LostAckRecovered", invocation, attempt, claim, receipt.Publication.AppliedRunManifestSha256,
-        receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256, receipt.AuthorityGeneration,
+        receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256, receipt.AuthorityGeneration, publicationGeneration = receipt.Publication.Generation,
         casRepeats = 0, readerAcceptedBeforeAckLoss = accepted is not null
     }));
     return;
