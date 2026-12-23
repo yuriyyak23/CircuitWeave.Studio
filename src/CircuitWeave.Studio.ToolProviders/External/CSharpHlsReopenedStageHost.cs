@@ -34,13 +34,9 @@ public static class CSharpHlsReopenedStageHost
 
         return await CSharpHlsCompileService.CompileReopenedAndDeliverAsync(engine, deployment,
             approvedRevision, approved, selectionSha256, inputs, context, workspace, options,
-            (response, deadline, revalidate, deliveryToken) =>
-            {
-                if (!CSharpHlsReopenedStage.DeliverForHost(response.ReopenedStageBytes.AsMemory(),
-                        readHostContext(), deadline, revalidate, decide, deliveryToken))
-                    throw new InvalidDataException("The workspace owner refused the reopened stage.");
-                return Task.CompletedTask;
-            }, token).ConfigureAwait(false);
+            (response, deadline, revalidate, deliveryToken) => Task.FromResult(
+                CSharpHlsReopenedStage.DeliverForHost(response.ReopenedStageBytes.AsMemory(),
+                    readHostContext(), deadline, revalidate, decide, deliveryToken)), token).ConfigureAwait(false);
     }
 }
 #endif
