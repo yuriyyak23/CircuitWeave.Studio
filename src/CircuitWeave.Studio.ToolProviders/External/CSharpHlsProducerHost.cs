@@ -915,7 +915,6 @@ public static partial class CSharpHlsProducerHost
             (ramGraph || inspected.Profile == "hwp-scalar-v1" && clockedProfile is null && memoryBir is null &&
             (scheduled is null || scheduledGraph));
         string? boundMemorySnapshot = null;
-        string? boundMemorySnapshotFormat = null;
         if (memoryBir is not null)
         {
             if (memoryBir.PublishCandidateReviewPin && (memoryBir.PublishRanking || memoryBir.Writeback is not null ||

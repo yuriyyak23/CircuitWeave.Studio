@@ -247,6 +247,18 @@ public static class LiveLocalPublication
                     Console.WriteLine(JsonSerializer.Serialize(new { status = "LocalPredecessorBirRead", attempt,
                         a.LeaseId, a.PredecessorManifestSha256, bir.Sha256, byteLength = bir.Bytes.Length }));
                 }
+                if (Environment.GetEnvironmentVariable("CW_LIVE_RENEW_STORE_LEASE") == "1")
+                {
+                    DateTimeOffset renewedUntil = scope.RenewStoreLease(token);
+                    var renewed = scope.ReadAdmissionContext(token);
+                    if (renewed.LeaseId != a.LeaseId || renewed.CaptureSha256 != a.CaptureSha256 || renewedUntil > a.DeadlineUtc)
+                        throw new InvalidDataException("Local store lease renewal did not preserve the Host admission binding.");
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "LocalStoreLeaseRenewed", a.AttemptId, a.LeaseId,
+                        captureSha256 = renewed.CaptureSha256, renewedUntilUtc = renewedUntil
+                    }));
+                }
                 if (gcReleasedCapture)
                 {
                     var retainedStage = await scope.ReadAdmittedCompilationStageAsync(token);
