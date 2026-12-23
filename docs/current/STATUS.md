@@ -29,3 +29,11 @@ G3 transport/v1 также имеет ReaderReady для StudioG3TlsReceiver.Rec
 ## Current live status · 2026-12-23
 
 Applied-run/v2 draft 1 ordinary Local Standard is `WriterReady` and `Integrated`. One live attempt passed Core CompilePipeline, Local store admission, CAS and `StudioTrustedPublicationAdapter` reader admission. Capability `circuitweave.csharp-hls-applied-run-capability/v1` was published from the accepted context with exact document, ledger and workspace pins. ExtendedLocal, resumed/recovery, protected G3, Native/Race and strict qualification remain separate open scopes.
+
+### 2026-12-23 — Local capability publication blocked
+
+Mandatory execution assessment provenance is missing. Historical Standard and ExtendedLocal transport receipts are retained. The live caller returns AppliedRunAuthorityUnavailable before CAS and the capability paths have been withdrawn.
+
+### 2026-12-23 — fresh Windows Local capability restored
+
+Standard and ExtendedLocal completed live CAS and Studio reader acceptance with assessed mandatory checks. ExtendedLocal native observations remain NotRun. Resumed and independently qualified routes remain open.

@@ -79,9 +79,9 @@ public sealed class StudioChannelIntentPublication
                 string.Equals(item.ActualSha256, canonicalPin, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
             if (graph.SchemaVersion != StudioContractVersions.GraphV2 || graph.Hierarchy is null || canonical.Length != 1)
                 throw new InvalidDataException("Channel declarations require a unique admitted canonical hierarchy.");
-            byte[] sidecarBytes = await Capture(sidecarItem, 256 * 1024).ConfigureAwait(false);
-            byte[] intentBytes = await Capture(intentItem, 256 * 1024).ConfigureAwait(false);
-            byte[] hwirBytes = await Capture(canonical[0], 32 * 1024 * 1024).ConfigureAwait(false);
+            byte[] sidecarBytes = await Capture(sidecarItem, StudioChannelIntentReader.MaximumIntentBytes).ConfigureAwait(false);
+            byte[] intentBytes = await Capture(intentItem, StudioChannelIntentReader.MaximumIntentBytes).ConfigureAwait(false);
+            byte[] hwirBytes = await Capture(canonical[0], StudioChannelIntentReader.MaximumCanonicalHwirBytes).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return new(sidecarBytes, sidecarItem.ActualSha256.ToLowerInvariant(), intentBytes,
                 hwirBytes, canonicalPin!.ToLowerInvariant());

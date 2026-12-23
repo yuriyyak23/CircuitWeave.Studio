@@ -321,6 +321,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         }
         IReadOnlyList<PhysicalRunComparison> comparisons =
             PhysicalObservationProjection.CompareMetrics(a, b);
+        bool hasComparableMetric = comparisons.Any(item => item.Comparable);
+        bool showComparisonRows = hasComparableMetric ||
+            comparisons.Select(item => item.Reason).Distinct(StringComparer.Ordinal).Skip(1).Any();
         string[] runChoices = new[] { L("All independently pinned runs") }.Concat(
             observed.Reports.Select(r => UiSafetyPolicy.Preview(
                 r.Pins.TargetId + " · " + r.Pins.Corner + " · " + r.Pins.RunId, 90))).ToArray();
@@ -980,16 +983,17 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             Button(L("B"), () => setRight?.Invoke(PhysicalRunSelection.From(run)))
                                 .AutomationName(L("Select ") + run.ReportArtifactId + L(" as compare right run")))
                             .WithKey(run.Key)),
-                    comparisons.Any(item => item.Comparable)
+                    showComparisonRows
                         ? VStack(5,
-                            TextBlock(L("PairForReview · observed comparison · Unqualified")).Bold(),
+                            TextBlock(L(hasComparableMetric
+                                ? "PairForReview · observed comparison · Unqualified" : "Compare blocked")).Bold(),
                             ForEach(comparisons, item =>
                                 TextBlock(item.Comparable
                                     ? item.Metric + " · A " + item.Left!.Value.ToString("G17", CultureInfo.InvariantCulture) +
                                         " · B " + item.Right!.Value.ToString("G17", CultureInfo.InvariantCulture) +
                                         " · Δ (B − A) " + item.Delta!.Value.ToString("G17", CultureInfo.InvariantCulture) +
                                         " " + item.Unit
-                                    : item.Metric + " · blocked: " + item.Reason)
+                                    : item.Metric + " · " + L(item.Reason))
                                     .FontSize(12).WithKey(item.Metric)))
                         : TextBlock(L("Compare blocked: ") + comparisons[0].Reason).FontSize(12))
                 : TextBlock(L("No host-selected report scope available. Comparison blocked."))

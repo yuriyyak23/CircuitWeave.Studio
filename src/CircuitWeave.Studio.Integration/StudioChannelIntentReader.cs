@@ -15,7 +15,9 @@ public sealed record StudioDeclaredChannelIntent(string ModuleId, string Channel
 /// <summary>Reads separately pinned sequential channel intent without asserting behavior.</summary>
 public static class StudioChannelIntentReader
 {
-    private const int MaximumIntentBytes = 256 * 1024;
+    internal const int MaximumIntentBytes = 256 * 1024;
+    internal const int MaximumCanonicalHwirBytes = 8 * 1024 * 1024;
+    private const int MaximumCanonicalHwirDepth = 48;
     private const int MaximumRows = 512;
     private const int MaximumModules = 81;
     private const int MaximumIdentifierBytes = 1024;
@@ -34,7 +36,7 @@ public static class StudioChannelIntentReader
     {
         token.ThrowIfCancellationRequested();
         if (sidecar.Length is < 1 or > MaximumIntentBytes || sequentialIntent.Length is < 1 or > MaximumIntentBytes ||
-            canonicalHwir.Length is < 1 or > 32 * 1024 * 1024)
+            canonicalHwir.Length is < 1 or > MaximumCanonicalHwirBytes)
             throw Invalid("A channel intent document exceeds its byte limit.");
 
         // ReadOnlyMemory may alias a caller-owned array. Hash and parse the same frozen bytes.
@@ -66,7 +68,7 @@ public static class StudioChannelIntentReader
 
         using JsonDocument sidecarDocument = Parse(sidecar, 8);
         using JsonDocument intentDocument = Parse(sequentialIntent, 8);
-        using JsonDocument hwirDocument = Parse(canonicalHwir, 64);
+        using JsonDocument hwirDocument = Parse(canonicalHwir, MaximumCanonicalHwirDepth);
         JsonElement sidecarRoot = sidecarDocument.RootElement;
         ExactFields(sidecarRoot, "schema", "canonicalHwirSha256", "sequentialIntentSha256", "channels");
         RequireString(sidecarRoot, "schema", "circuitweave.csharp-hls-channel-intent/v1");

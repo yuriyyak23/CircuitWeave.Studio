@@ -174,14 +174,14 @@ internal static class PhysicalObservationProjection
         if (left is null || right is null)
             return [Compare(left, right, "")];
 
-        string[] sharedMetrics = left.Metrics.Select(metric => metric.Name)
-            .Intersect(right.Metrics.Select(metric => metric.Name), StringComparer.Ordinal)
+        string[] metricNames = left.Metrics.Select(metric => metric.Name)
+            .Union(right.Metrics.Select(metric => metric.Name), StringComparer.Ordinal)
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
-        if (sharedMetrics.Length == 0)
+        if (metricNames.Length == 0)
             return [Compare(left, right, "")];
 
-        return sharedMetrics.Select(name => Compare(left, right, name)).ToArray();
+        return metricNames.Select(name => Compare(left, right, name)).ToArray();
     }
 
     /// <summary>
@@ -224,9 +224,14 @@ internal static class PhysicalObservationProjection
             return Blocked("Incompatible target, tool, corner, mode, unit, SDC, library, snapshot or netlist. No normalization.");
         PhysicalObservedMetric? l = left.Metrics.SingleOrDefault(x => x.Name == metric);
         PhysicalObservedMetric? r = right.Metrics.SingleOrDefault(x => x.Name == metric);
-        if (l is null || r is null || l.Unit != r.Unit ||
-            !double.IsFinite(l.Value) || !double.IsFinite(r.Value))
-            return Blocked("Metric is absent or its dimension/units differ.");
+        if (l is null && r is null)
+            return Blocked("Neither report contains the metric.");
+        if (l is null)
+            return Blocked("Report A has no sample for this metric.");
+        if (r is null)
+            return Blocked("Report B has no sample for this metric.");
+        if (l.Unit != r.Unit || !double.IsFinite(l.Value) || !double.IsFinite(r.Value))
+            return Blocked("Metric units differ or a value is non-finite.");
         double delta = r.Value - l.Value;
         if (!double.IsFinite(delta))
             return Blocked("Non-finite arithmetic delta.");

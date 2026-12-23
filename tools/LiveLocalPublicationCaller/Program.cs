@@ -11,11 +11,18 @@ const string sdk = @"C:\Program Files\dotnet\sdk\11.0.101";
 const string graph = @"C:\Users\Yuriy\Desktop\HybridCPU Compilers\artifacts\HardwareBridge\BuildCache\bin\EvaluatedProjectGraph\EvaluatedProjectGraph.dll";
 const string core = @"C:\Users\Yuriy\Desktop\CircuitWeave-main\src\CircuitWeave.Cli\bin\Release\net11.0\CircuitWeave.Cli.dll";
 const string context = @"C:\Users\Yuriy\Desktop\CW-Local8080\1f958ec1636d4e0dbbe09ee0ce0f2fcf\capture\getvalue-semantic-context.json";
-const string policyPath = @"C:\Users\Yuriy\AppData\Local\CircuitWeave\LocalRetention\1ec1fe762fdf47aaba158a4b48466f08\policy.json";
+const string standardPolicyPath = @"C:\Users\Yuriy\AppData\Local\CircuitWeave\LocalRetention\1ec1fe762fdf47aaba158a4b48466f08\policy.json";
 const string stagedWorkspace = LocalProjectHost.HostGeneratedStagedWorkspace;
-const string outputParent = @"C:\Users\Yuriy\Desktop\CW-Local8080\live-v2";
+string outputParent = Path.GetFullPath(Environment.GetEnvironmentVariable("CW_LIVE_OUTPUT_PARENT")
+    ?? @"C:\Users\Yuriy\Desktop\CW-Local8080\live-v2");
 const string projectId = "csharp-hls-local-a43966528b148e6ffad53cc9e8137557ba19a643";
 bool lostAck = Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK") == "1";
+bool gcActiveReader = Environment.GetEnvironmentVariable("CW_LIVE_GC_ACTIVE_READER") == "1";
+bool gcReleasedCapture = Environment.GetEnvironmentVariable("CW_LIVE_GC_RELEASED_CAPTURE") == "1";
+bool interruptLedgerInstall = Environment.GetEnvironmentVariable("CW_LIVE_INTERRUPT_LEDGER_INSTALL") == "1";
+bool cancelBeforeCas = Environment.GetEnvironmentVariable("CW_LIVE_CANCEL_BEFORE_CAS") == "1";
+bool cancelAfterCas = Environment.GetEnvironmentVariable("CW_LIVE_CANCEL_AFTER_CAS") == "1";
+using var hostCancellation = new CancellationTokenSource();
 bool recoverOnly = Environment.GetEnvironmentVariable("CW_LIVE_RECOVER_ONLY") == "1";
 
 Directory.CreateDirectory(outputParent);
@@ -40,17 +47,24 @@ if (recoverOnly)
     }));
     return;
 }
+string? extendedPolicyPath = Environment.GetEnvironmentVariable("CW_LIVE_EXTENDED_POLICY");
+string policyPath = extendedPolicyPath ?? standardPolicyPath;
 byte[] policyBytes = File.ReadAllBytes(policyPath);
+using var policy = JsonDocument.Parse(policyBytes);
+string profile = extendedPolicyPath is null ? "Standard" : "ExtendedLocal";
+if (policy.RootElement.GetProperty("profile").GetString() != profile)
+    throw new InvalidDataException("Policy profile differs from the requested Local profile.");
+string[] observations = policy.RootElement.GetProperty("declaredObservations").EnumerateArray()
+    .Select(row => row.GetString() ?? throw new InvalidDataException("Missing observation ID.")).ToArray();
+string[] required = policy.RootElement.GetProperty("requiredChecks").EnumerateArray()
+    .Select(row => row.GetString() ?? throw new InvalidDataException("Missing required check ID.")).ToArray();
 string policySha = Sha(policyBytes);
-string coreSha = Sha(File.ReadAllBytes(core));
-string provenancePath = Path.Combine(outputParent, "producer-provenance.json");
-byte[] provenanceBytes = JsonSerializer.SerializeToUtf8Bytes(new
-{
-    schema = "hardwarebridge/local-producer-provenance/v1",
-    producerImageSha256 = coreSha,
-    producerSourceSnapshotSha256 = Sha(Encoding.UTF8.GetBytes("CircuitWeave-main:08c5622e41cd925113ef98d2393fe321aae46b81"))
-}, JsonSerializerOptions.Web);
-File.WriteAllBytes(provenancePath, provenanceBytes);
+string coreRevision = ReadRevision("CW_LIVE_CORE_REVISION");
+string hbRevision = ReadRevision("CW_LIVE_HB_REVISION");
+string studioRevision = ReadRevision("CW_LIVE_STUDIO_REVISION");
+string provenancePath = Environment.GetEnvironmentVariable("CW_LIVE_PRODUCER_PROVENANCE")
+    ?? throw new InvalidDataException("Missing Host-owned producer provenance path.");
+byte[] provenanceBytes = File.ReadAllBytes(provenancePath);
 string provenanceSha = Sha(provenanceBytes);
 string? sharedAuthorityRoot = Environment.GetEnvironmentVariable("CW_SHARED_AUTHORITY_ROOT");
 byte[] authorityKey = sharedAuthorityRoot is null
@@ -59,9 +73,17 @@ byte[] authorityKey = sharedAuthorityRoot is null
 string authorityRoot = sharedAuthorityRoot ?? Path.Combine(outputParent, "authority-" + Guid.NewGuid().ToString("N"));
 if (sharedAuthorityRoot is null) Directory.CreateDirectory(authorityRoot);
 using var workspace = new CoreHlsCaptureEngineV1(authorityRoot, authorityKey, sharedAuthorityRoot is null);
+if (sharedAuthorityRoot is not null && Environment.GetEnvironmentVariable("CW_LIVE_COLLECT_BEFORE_ADMISSION") == "1")
+{
+    workspace.CollectUnleasedCaptures(hostCancellation.Token);
+    Console.WriteLine(JsonSerializer.Serialize(new { status = "LocalStoreCollectedBeforeAdmission" }));
+}
 Guid claim = Guid.NewGuid();
 StudioAppliedRunV2? accepted = null;
+StudioWorkspaceSession? inspectedSession = null;
 string? capabilitySha = null;
+byte[]? capabilityBytes = null;
+byte[]? acceptedCommitBytes = null;
 byte[]? recoveryWorkspaceManifest = null;
 string? commitSha = null;
 string? ledgerSha = null;
@@ -71,6 +93,10 @@ long generation = 0;
 int commitLength = 0;
 Guid? invocation = null;
 Guid? attempt = null;
+string? releasedCaptureSha = null;
+LocalPublicationScope? releasedScope = null;
+string? releasedStageSha = null;
+CoreHlsLocalPublicationReceipt? cancelledReceipt = null;
 
 async Task<bool> Authorize(LocalPublicationScope.PublicationAuthorizationRequest request, CancellationToken token)
 {
@@ -83,6 +109,12 @@ async Task<bool> Authorize(LocalPublicationScope.PublicationAuthorizationRequest
 async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, Action revalidate, CancellationToken token)
 {
     revalidate();
+    if (cancelAfterCas)
+    {
+        cancelledReceipt = confirmed.Receipt;
+        hostCancellation.Cancel();
+        token.ThrowIfCancellationRequested();
+    }
     var a = confirmed.Authorization.Admission;
     var e = a.HostExecution ?? throw new InvalidDataException("Missing Host execution facts.");
     var expected = confirmed.Expected;
@@ -91,7 +123,8 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
         new(expected.Documents.Policy, expected.Documents.Session, expected.Documents.Execution,
             expected.Documents.Result, expected.Documents.Manifest, expected.Documents.Commit),
         expected.InvocationId, expected.AttemptId, expected.ClaimId,
-        new(StudioCSharpHlsValidationMode.Engineering, "Standard", "1", []),
+        new(StudioCSharpHlsValidationMode.Engineering, expected.Requested.Profile, expected.Requested.RequirementsVersion,
+            expected.Requested.ProviderIds),
         expected.RequestSha256, expected.SnapshotSha256, expected.SemanticProfile,
         expected.ProducerImageSha256, expected.ProducerSourceSnapshotSha256,
         expected.RuntimeInventorySha256, expected.CompilationSha256, expected.IsolationReceiptSha256,
@@ -102,21 +135,23 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
         new(docs.Policy.Bytes.ToArray(), docs.Session.Bytes.ToArray(), docs.Execution.Bytes.ToArray(), docs.Result.Bytes.ToArray(),
             docs.AppliedRunManifest.Bytes.ToArray(), confirmed.Commit.Bytes.ToArray()),
         expected.WorkspaceManifestSha256, studioExpected);
+    var session = inspectedSession ?? throw new InvalidDataException("Missing inspected Studio workspace.");
     var adapter = new StudioTrustedPublicationAdapter(_ => Task.FromResult<StudioTrustedPublicationAdapter.TrustedPublicationDelivery?>(delivery),
-        value => accepted = value);
-    accepted = await adapter.AcceptAsync(token);
+        new LiveAcceptedPublicationConsumer(value => accepted = value), revalidate);
+    await adapter.AcceptWorkspaceAsync(session, token);
+    if (accepted is null)
+        throw new InvalidDataException("The Studio consumer did not acknowledge publication.");
     if (lostAck)
         throw new IOException("Simulated lost Studio ACK after reader acceptance.");
     var capability = StudioAppliedRunV2Capability.Create(accepted,
-        "f420d3ce58ec317bd27ac0f5ac7a07e5c577f392",
-        "8c535b8c4c9a95046408702c84ea3a43f12c4bc9",
-        "840a3e4a78f16286684239ebf62cb874e72d6a23",
+        coreRevision, hbRevision, studioRevision,
         "net11.0 Release SDK 11.0.101",
         ["dotnet build --no-restore", "LocalProjectHost.RunForPublicationAsync", "StudioTrustedPublicationAdapter.AcceptAsync"],
         DateTimeOffset.UtcNow);
-    File.WriteAllBytes(Path.Combine(outputParent, "published-applied-run-capability-v1.json"), capability.Bytes);
-    capabilitySha = capability.Sha256;
     revalidate();
+    capabilityBytes = capability.Bytes;
+    acceptedCommitBytes = delivery.Documents.Commit.ToArray();
+    capabilitySha = capability.Sha256;
     commitSha = confirmed.Commit.Sha256;
     ledgerSha = expected.LedgerSha256;
     workspaceSha = expected.WorkspaceManifestSha256;
@@ -128,12 +163,65 @@ async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, 
 try
 {
 await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputParent,
-    CancellationToken.None, context, Sha(File.ReadAllBytes(context)), workspace, projectId, claim,
+    hostCancellation.Token, context, Sha(File.ReadAllBytes(context)), workspace, projectId, claim,
     async (scope, token) =>
     {
         var a = scope.ReadAdmissionContext(token);
         invocation = a.InvocationId;
         attempt = a.AttemptId;
+        if (Environment.GetEnvironmentVariable("CW_LIVE_READ_PREDECESSOR_BIR") == "1")
+        {
+            var bir = scope.ReadPredecessorBir(token);
+            Console.WriteLine(JsonSerializer.Serialize(new { status = "LocalPredecessorBirRead", attempt,
+                a.LeaseId, a.PredecessorManifestSha256, bir.Sha256, byteLength = bir.Bytes.Length }));
+        }
+        if (gcReleasedCapture)
+        {
+            var retainedStage = await scope.ReadAdmittedCompilationStageAsync(token);
+            releasedStageSha = retainedStage.Sha256;
+            releasedScope = scope;
+            releasedCaptureSha = a.CaptureSha256;
+            return;
+        }
+        if (gcActiveReader)
+        {
+            string capturePath = Path.Combine(authorityRoot, a.CaptureSha256 + ".capture");
+            using var reader = File.Open(capturePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var collector = new CoreHlsCaptureEngineV1(authorityRoot, authorityKey, create: false);
+            collector.CollectUnleasedCaptures(token);
+            string readback = Convert.ToHexStringLower(await SHA256.HashDataAsync(reader, token));
+            if (readback != a.CaptureSha256 || !File.Exists(capturePath))
+                throw new InvalidDataException("Collection did not preserve the leased capture.");
+            Console.WriteLine(JsonSerializer.Serialize(new { status = "GcReaderPreserved", a.AttemptId, a.CaptureSha256, readback }));
+        }
+        var isolation = await scope.ReadVerifiedCompilerIsolationAsync(token);
+        var evaluated = required.Select(id =>
+        {
+            bool passed = a.VerifiedAdmissionChecks.Contains(id, StringComparer.Ordinal) ||
+                id == "types-widths" && a.Compilation.VerifiedHwirTypesAndWidths ||
+                id == "interfaces" && a.Compilation.VerifiedHwirInterface ||
+                id == "csharp-semantics" && a.Compilation.VerifiedSemanticAdmission ||
+                id == "effect-order" && a.Compilation.VerifiedPureScalarEffects ||
+                id == "cfg-ssa-bir" && a.Compilation.BehavioralBoundarySha256 is not null ||
+                id == "alias" && a.Compilation.VerifiedAliasFreeScalarBoundary ||
+                (id is "scheduling" or "allocation") && a.Compilation.VerifiedStaticSchedule ||
+                id == "reuse" && a.Compilation.VerifiedFreshCompile ||
+                id == "isolation" && isolation is not null;
+            return new { id, outcome = passed ? "Passed" : "NotRun", reasonCode = passed ? null : "ExecutionAssessmentUnavailable" };
+        }).ToArray();
+        string[] missingChecks = evaluated.Where(check => check.outcome != "Passed").Select(check => check.id).ToArray();
+        if (missingChecks.Length != 0)
+        {
+            var stage = await scope.ReadAdmittedCompilationStageAsync(token);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "RetainedCompilationStageRead", a.AttemptId, a.LeaseId,
+                stage.Sha256, byteLength = stage.Bytes.Length, isolationReceiptSha256 = isolation?.Sha256,
+                a.Compilation.BehavioralBoundarySha256
+            }));
+            throw new RequiredExecutionAssessmentUnavailable(a.VerifiedAdmissionChecks, missingChecks, a.Compilation.CompilationTrace);
+        }
+
         var execution = a.HostExecution ?? throw new InvalidDataException("Missing Host execution pins.");
         string? design = a.Compilation.DesignIndexSha256;
         string? producerSource = execution.ProducerSourceSnapshotSha256;
@@ -141,7 +229,7 @@ await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputP
             throw new InvalidDataException("Missing exact publication pins.");
         DateTimeOffset deadline = a.DeadlineUtc;
         string deadlineText = deadline.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", System.Globalization.CultureInfo.InvariantCulture);
-        object selection = new { mode = "Engineering", profile = "Standard", requirementsVersion = "1", providerIds = Array.Empty<string>() };
+        object selection = new { mode = "Engineering", profile, requirementsVersion = "1", providerIds = Array.Empty<string>() };
         byte[] session = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.csharp-hls-applied-run-session/v2", invocationId = a.InvocationId.ToString("N"), attemptId = a.AttemptId.ToString("N"),
@@ -151,8 +239,8 @@ await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputP
             deadlineUtc = deadlineText, policySha256 = policySha, requested = selection
         }, JsonSerializerOptions.Web);
         string sessionSha = Sha(session);
-        string[] required = ["csharp-semantics", "cfg-ssa-bir", "types-widths", "effect-order", "alias", "scheduling", "allocation", "interfaces", "identity", "integrity", "reuse", "cancellation", "isolation", "freshness"];
-        var checks = required.Select(id => new { id, outcome = "Passed", reasonCode = (string?)null }).ToArray();
+        var checks = evaluated
+            .Concat(observations.Select(id => new { id, outcome = "NotRun", reasonCode = (string?)"ObservationUnavailable" })).ToArray();
         byte[] executionDoc = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.csharp-hls-applied-run-execution/v2", sessionSha256 = sessionSha,
@@ -163,7 +251,8 @@ await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputP
         byte[] result = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = "circuitweave.csharp-hls-applied-run-result/v2", executionSha256 = executionSha, applied = selection,
-            authority = "Local", compilation = "CandidateOnly", verification = "Passed", publication = "PendingCommit", evidence = "Complete", qualification = "NotRequested"
+            authority = "Local", compilation = "CandidateOnly", verification = "Passed", publication = "PendingCommit",
+            evidence = observations.Length == 0 ? "Complete" : "Incomplete", qualification = "NotRequested"
         }, JsonSerializerOptions.Web);
         string resultSha = Sha(result);
         byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new
@@ -181,22 +270,87 @@ await LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputP
                 ("csharp-hls-applied-run-manifest-v2", manifest, "candidateRunProvenance")
             ]);
         var docs = new LocalPublicationScope.StagedPublicationDocuments(policyBytes, session, executionDoc, result, manifest, outer);
+        string pointerPath = Path.Combine(actualWorkspace, "studio.project.json");
+        string outerSha = Sha(outer);
+        await using (var pointer = new FileStream(pointerPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await pointer.WriteAsync(outer, token);
+        var inspectedWorkspace = await new StudioWorkspaceLoader().OpenPinnedAsync(pointerPath, outerSha, token);
+        if (!inspectedWorkspace.Success || !string.Equals(inspectedWorkspace.Value?.ProjectManifestSha256,
+            outerSha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Studio refused the staged workspace: " + inspectedWorkspace.Error);
+        inspectedSession = inspectedWorkspace.Value;
+        Console.WriteLine(JsonSerializer.Serialize(new { status = "StudioWorkspaceInspected", attempt, workspaceSha = outerSha }));
         recoveryWorkspaceManifest = outer;
         var auth = await scope.AuthorizePublicationClaimAsync(docs, token);
+        if (cancelBeforeCas)
+        {
+            releasedCaptureSha = a.CaptureSha256;
+            hostCancellation.Cancel();
+        }
+        using var ledgerReader = interruptLedgerInstall
+            ? File.Open(Path.Combine(authorityRoot, "authority.v1"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+            : null;
         await scope.CommitAndDeliverAuthorizedPublicationAsync(auth, token);
     },
     new LocalCompilerHost.ImagePin(policyPath, policySha),
     new LocalCompilerHost.ImagePin(provenancePath, provenanceSha), Authorize, stagedWorkspace,
     Consume);
 }
-catch (Exception error) when (lostAck)
+catch (RequiredExecutionAssessmentUnavailable refusal)
+{
+    Console.Error.WriteLine(JsonSerializer.Serialize(new
+    {
+        schema = "circuitweave.csharp-hls-local-publication-refusal/v1",
+        status = "Refused", code = "CWHLS2010", requestedMode = "Engineering", requestedProfile = profile,
+        requirementsVersion = "1", appliedMode = (string?)null, appliedProfile = (string?)null,
+        authority = "None", reasonCode = "AppliedRunAuthorityUnavailable",
+        compilation = "CandidateOnly", verification = "NotRun", publication = "NotRun"
+    }));
+    Console.Error.WriteLine(JsonSerializer.Serialize(new
+    {
+        invocation, attempt, claim, refusal.VerifiedAdmissionChecks, refusal.MissingChecks, refusal.CompilationTrace
+    }));
+    Environment.ExitCode = 2;
+    return;
+}
+catch (OperationCanceledException) when (cancelBeforeCas && hostCancellation.IsCancellationRequested)
+{
+    string captureSha = releasedCaptureSha ?? throw new InvalidDataException("Missing authorized capture.");
+    string capturePath = Path.Combine(authorityRoot, captureSha + ".capture");
+    if (accepted is not null || !File.Exists(capturePath) || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+        throw new InvalidDataException("Pre-CAS cancellation did not leave the expected uncommitted capture.");
+    workspace.CollectUnleasedCaptures();
+    if (File.Exists(capturePath))
+        throw new InvalidDataException("The cancelled capture still has a store pin.");
+    Console.WriteLine(JsonSerializer.Serialize(new { status = "CancelledBeforeCas", invocation, attempt, claim, captureSha }));
+    return;
+}
+catch (CoreHlsAdvanceUncertainException error) when (interruptLedgerInstall && error.LocalPublicationRecovery is not null)
+{
+    var recovery = error.LocalPublicationRecovery;
+    if (attempt is not { } interruptedAttempt || recoveryWorkspaceManifest is null || accepted is not null ||
+        recovery.Proposal.Publication.AttemptId != interruptedAttempt || recovery.Proposal.Publication.ClaimId != claim)
+        throw new InvalidDataException("Uncertain Advance lost the original Local publication pins.", error);
+    string staged = Path.Combine(outputParent, interruptedAttempt.ToString("N"), "capture", "scalar-stage.json.design-workspace");
+    var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(authorityRoot, authorityKey, recovery,
+        staged, recoveryWorkspaceManifest);
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        status = "UncertainAdvanceRecovered", invocation, attempt, claim, receipt.LedgerSha256,
+        receipt.Publication.Generation, receipt.Publication.WorkspaceManifestSha256,
+        receipt.Publication.AppliedRunManifestSha256, casRepeats = 0
+    }));
+    return;
+}
+catch (Exception error) when ((lostAck && accepted is not null) ||
+    (cancelAfterCas && error is OperationCanceledException && hostCancellation.IsCancellationRequested))
 {
     var recovery = error.Data["CircuitWeave.HardwareBridge.ConfirmedLocalPublication"] as CoreHlsLocalPublicationRecoveryPin
         ?? throw new InvalidDataException("Lost ACK did not retain a publication recovery pin.", error);
     if (attempt is not { } recoveredAttempt || recoveryWorkspaceManifest is null)
         throw new InvalidDataException("Lost ACK recovery lacks the original attempt or workspace manifest.", error);
     string recoveredWorkspace = Path.Combine(outputParent, recoveredAttempt.ToString("N"), "capture", "scalar-stage.json.design-workspace");
-    if (Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK_EXIT") == "1")
+    if (!cancelAfterCas && Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK_EXIT") == "1")
     {
         string manifestPath = Path.Combine(outputParent, "lost-ack-recovery-manifest.json");
         File.WriteAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"), authorityKey);
@@ -210,18 +364,74 @@ catch (Exception error) when (lostAck)
     }
     var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(authorityRoot, authorityKey, recovery,
         recoveredWorkspace, recoveryWorkspaceManifest, token: CancellationToken.None);
+    if (cancelAfterCas && (receipt != cancelledReceipt || accepted is not null || capabilityBytes is not null))
+        throw new InvalidDataException("Post-CAS cancellation did not preserve the original receipt without delivery.", error);
     Console.WriteLine(JsonSerializer.Serialize(new
     {
-        status = "LostAckRecovered", invocation, attempt, claim, receipt.Publication.AppliedRunManifestSha256,
+        status = cancelAfterCas ? "CancelledAfterCasRecovered" : "LostAckRecovered", invocation, attempt, claim, receipt.Publication.AppliedRunManifestSha256,
         receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256, receipt.AuthorityGeneration,
         casRepeats = 0, readerAcceptedBeforeAckLoss = accepted is not null
     }));
     return;
 }
 
+if (gcReleasedCapture)
+{
+    string captureSha = releasedCaptureSha ?? throw new InvalidDataException("Missing admitted capture.");
+    var expiredScope = releasedScope ?? throw new InvalidDataException("Missing original publication scope.");
+    try
+    {
+        await expiredScope.ReadAdmittedCompilationStageAsync();
+        throw new InvalidDataException("Retained stage remained readable after Host scope disposal.");
+    }
+    catch (ObjectDisposedException) { }
+
+    string capturePath = Path.Combine(authorityRoot, captureSha + ".capture");
+    if (!File.Exists(capturePath) || accepted is not null)
+        throw new InvalidDataException("Expected the released capture before collection and no publication.");
+    workspace.CollectUnleasedCaptures();
+    if (File.Exists(capturePath))
+        throw new InvalidDataException("Collection did not reclaim the released capture.");
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        status = "GcReleasedCaptureReclaimed", invocation, attempt, claim, captureSha,
+        retainedStageSha256 = releasedStageSha, postReleaseRead = "ObjectDisposedException"
+    }));
+    return;
+}
+
+if (capabilityBytes is null || capabilitySha is null || acceptedCommitBytes is null ||
+    recoveryWorkspaceManifest is null || attempt is not { } acceptedAttempt ||
+    Sha(acceptedCommitBytes) != commitSha || Sha(recoveryWorkspaceManifest) != workspaceSha)
+    throw new InvalidDataException("The Host completed without an accepted publication capability.");
+string captureDirectory = Path.Combine(outputParent, acceptedAttempt.ToString("N"), "capture");
+using (var commitFile = new FileStream(Path.Combine(captureDirectory, "applied-run-v2.commit.json"),
+    FileMode.CreateNew, FileAccess.Write, FileShare.None))
+    commitFile.Write(acceptedCommitBytes);
+using (var manifestFile = new FileStream(Path.Combine(captureDirectory, "applied-run-v2.workspace-manifest.json"),
+    FileMode.CreateNew, FileAccess.Write, FileShare.None))
+    manifestFile.Write(recoveryWorkspaceManifest);
+string destination = Path.Combine(outputParent, extendedPolicyPath is null
+    ? "published-applied-run-capability-v1.json" : "published-extended-local-capability-v1.json");
+string pendingCapability = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+try
+{
+    File.WriteAllBytes(pendingCapability, capabilityBytes);
+    File.Move(pendingCapability, destination, overwrite: true);
+}
+finally { File.Delete(pendingCapability); }
+
 Console.WriteLine(JsonSerializer.Serialize(new { status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha, invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha, commitDocumentSha = commitSha, commitLength, accepted = accepted is not null, authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1" }));
 
 static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+static string ReadRevision(string name)
+{
+    string? revision = Environment.GetEnvironmentVariable(name);
+    if (revision is not { Length: 40 } || !revision.All(char.IsAsciiHexDigitLower))
+        throw new InvalidDataException($"Expected a full Git revision in {name}.");
+    return revision;
+}
 
 static (byte[] OuterManifest, string Address) AddAppliedRunArtifacts(string workspace,
     (string Id, byte[] Bytes, string Kind)[] additions)
@@ -255,4 +465,17 @@ static (byte[] OuterManifest, string Address) AddAppliedRunArtifacts(string work
         artifact["relativePath"] = "snapshots/" + address + "/" + artifact["relativePath"]!.GetValue<string>();
     byte[] outer = JsonSerializer.SerializeToUtf8Bytes(detached, JsonSerializerOptions.Web);
     return (outer, address);
+}
+
+sealed class LiveAcceptedPublicationConsumer(Action<StudioAppliedRunV2> accept) : IAcceptedPublicationConsumer
+{
+    public void Accept(StudioAppliedRunV2 publication) => accept(publication);
+}
+
+sealed class RequiredExecutionAssessmentUnavailable(ImmutableArray<string> verifiedAdmissionChecks,
+    string[] missingChecks, LocalCompilationTrace? compilationTrace) : InvalidOperationException
+{
+    internal ImmutableArray<string> VerifiedAdmissionChecks { get; } = verifiedAdmissionChecks;
+    internal string[] MissingChecks { get; } = missingChecks;
+    internal LocalCompilationTrace? CompilationTrace { get; } = compilationTrace;
 }

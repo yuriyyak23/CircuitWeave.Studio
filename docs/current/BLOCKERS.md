@@ -25,3 +25,11 @@ G3 handoff/v1 и transport/v1 имеют ReaderReady для StudioG3AppliedPinSe
 ## Updated P2 status · 2026-12-23
 
 The prior Core Host / protected parent P2 blocker is closed for ordinary Local Standard by the live caller and capability artifact recorded in the RepairPlan handoffs. Remaining blockers are resumed/recovery and fault/concurrency evidence, protected G3 deployment, independent qualification, channel intent and EDA supplier inputs. LegacyStrict and typed refusal remain the rollback path for those scopes.
+
+### 2026-12-23 — Local capability publication blocked
+
+Mandatory execution assessment provenance is missing. Historical Standard and ExtendedLocal transport receipts are retained. The live caller returns AppliedRunAuthorityUnavailable before CAS and the capability paths have been withdrawn.
+
+### 2026-12-23 — fresh Windows Local capability restored
+
+Standard and ExtendedLocal completed live CAS and Studio reader acceptance with assessed mandatory checks. ExtendedLocal native observations remain NotRun. Resumed and independently qualified routes remain open.

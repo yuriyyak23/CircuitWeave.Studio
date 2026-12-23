@@ -2,6 +2,12 @@ using System.Security.Cryptography;
 
 namespace CircuitWeave.Studio.Integration;
 
+/// <summary>Receives a validated applied-run publication from trusted Host delivery.</summary>
+public interface IAcceptedPublicationConsumer
+{
+    void Accept(StudioAppliedRunV2 publication);
+}
+
 /// <summary>Consumer-side adapter for a trusted Host delivery. The Host owns the
 /// HB call and CAS. This adapter validates the owned draft 1 bytes before exposing
 /// an accepted Studio session.</summary>
@@ -16,6 +22,7 @@ public sealed class StudioTrustedPublicationAdapter
 
     private readonly TrustedDelivery _delivery;
     private readonly Action<StudioAppliedRunV2> _accept;
+    private readonly Action? _revalidateHost;
     private readonly object _claimGate = new();
     private Guid? _acceptedClaim;
 
@@ -26,7 +33,8 @@ public sealed class StudioTrustedPublicationAdapter
         DuplicateClaim,
         PinMismatch,
         ReaderRejected,
-        ConsumerRejected
+        ConsumerRejected,
+        LeaseRevoked
     }
 
     public sealed class RefusedException(RefusalReason reason, string message, Exception? inner = null)
@@ -42,7 +50,36 @@ public sealed class StudioTrustedPublicationAdapter
         _accept = accept ?? throw new ArgumentNullException(nameof(accept));
     }
 
-    public async Task<StudioAppliedRunV2> AcceptAsync(CancellationToken token = default)
+    public StudioTrustedPublicationAdapter(TrustedDelivery delivery,
+        IAcceptedPublicationConsumer consumer, Action revalidateHost)
+    {
+        _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
+        ArgumentNullException.ThrowIfNull(consumer);
+        _accept = consumer.Accept;
+        _revalidateHost = revalidateHost ?? throw new ArgumentNullException(nameof(revalidateHost));
+    }
+
+    public Task<StudioAppliedRunV2> AcceptAsync(CancellationToken token = default) => AcceptCoreAsync(_revalidateHost, token);
+
+    /// <summary>Holds the loader-admitted workspace through the typed Host delivery.</summary>
+    public async Task<StudioAppliedRunV2> AcceptWorkspaceAsync(StudioWorkspaceSession session, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (_revalidateHost is null)
+            throw new InvalidOperationException("Workspace acceptance requires a bound Host lease.");
+        using var lease = await StudioPublicationFiles.HoldAsync(session, token).ConfigureAwait(false);
+        return await AcceptCoreAsync(_revalidateHost, token, session).ConfigureAwait(false);
+    }
+
+    /// <summary>Revalidates the original Host lease immediately before consuming the claim.</summary>
+    public Task<StudioAppliedRunV2> AcceptAsync(Action revalidateHost, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(revalidateHost);
+        return AcceptCoreAsync(_revalidateHost ?? revalidateHost, token);
+    }
+
+    private async Task<StudioAppliedRunV2> AcceptCoreAsync(Action? revalidateHost, CancellationToken token,
+        StudioWorkspaceSession? workspace = null)
     {
         token.ThrowIfCancellationRequested();
         TrustedPublicationDelivery? delivered;
@@ -57,6 +94,9 @@ public sealed class StudioTrustedPublicationAdapter
         }
         TrustedPublicationDelivery delivery = delivered ??
             throw new RefusedException(RefusalReason.DeliveryUnavailable, "Trusted Host delivery was unavailable.");
+        if (workspace is not null && !string.Equals(workspace.ProjectManifestSha256,
+            delivery.ExpectedContext.WorkspaceManifestSha256, StringComparison.OrdinalIgnoreCase))
+            throw new RefusedException(RefusalReason.PinMismatch, "The loaded workspace differs from the original Host publication.");
         token.ThrowIfCancellationRequested();
         if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
             throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
@@ -76,9 +116,17 @@ public sealed class StudioTrustedPublicationAdapter
             throw new RefusedException(RefusalReason.PinMismatch,
                 "Applied-run manifest bytes changed during Studio admission.");
 
-        token.ThrowIfCancellationRequested();
+        try { revalidateHost?.Invoke(); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or OperationCanceledException)
+        {
+            throw new RefusedException(RefusalReason.LeaseRevoked, "The original Host lease could not be revalidated.", error);
+        }
         lock (_claimGate)
         {
+            token.ThrowIfCancellationRequested();
+            if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
+                throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
             if (_acceptedClaim is not null)
                 throw new RefusedException(RefusalReason.DuplicateClaim, "A publication claim is already accepted.");
             _acceptedClaim = delivery.ExpectedContext.ClaimId;
