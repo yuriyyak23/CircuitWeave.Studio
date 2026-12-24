@@ -267,6 +267,12 @@ public static class StudioPackedTransitionCandidateV1Reader
             refusalCode = validationStage;
             return false;
         }
+        catch (PackedCandidateRefusalException error)
+        {
+            candidate = null;
+            refusalCode = error.Code;
+            return false;
+        }
     }
 
     private static void CheckHostIntent(JsonElement intent,
@@ -621,6 +627,18 @@ public static class StudioPackedTransitionCandidateV1Reader
     private static void CheckBinding(JsonElement binding, JsonElement companion,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
+        if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
+            companion.TryGetProperty("selection", out JsonElement selection) &&
+            selection.ValueKind == JsonValueKind.Object &&
+            selection.TryGetProperty("stateRefKind", out JsonElement refKind) &&
+            refKind.ValueKind == JsonValueKind.String && refKind.GetString() == "Ref")
+            throw new PackedCandidateRefusalException("packed_binding_state_ref_kind");
+        if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
+            companion.TryGetProperty("registerControls", out JsonElement controls) &&
+            controls.ValueKind == JsonValueKind.Object && controls.EnumerateObject().Any(property =>
+                property.Value.ValueKind == JsonValueKind.Object && !property.Value.TryGetProperty("enablePort", out _)))
+            throw new PackedCandidateRefusalException("packed_binding_register_enable_port_missing");
+
         Fields(binding, "schema", "status", "invocationId", "attemptId", "manifestSha256",
             "snapshotRequestSha256", "localSnapshotSha256", "contextSha256", "companionSha256",
             "verifiedPolicySha256", "semanticSnapshotSha256", "profileId", "selectedMethodDocumentationId", "transition");
@@ -872,5 +890,10 @@ public static class StudioPackedTransitionCandidateV1Reader
     private static void Require(bool condition)
     {
         if (!condition) throw new InvalidDataException("Packed CandidateOnly receipt or Host pins do not match.");
+    }
+
+    private sealed class PackedCandidateRefusalException(string code) : Exception
+    {
+        public string Code { get; } = code;
     }
 }
