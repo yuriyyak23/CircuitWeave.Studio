@@ -67,5 +67,113 @@ public static partial class CSharpHlsProducerHost
             await adapter.AcceptWorkspaceAsync(workspace, acceptWorkspace, token).ConfigureAwait(false);
         };
     }
+
+    /// <summary>Bind the adapter lifetime to the Host-owned claim passed to one Local Host run.</summary>
+    /// <remarks>Call once for each Host claim. The claim is checked against the confirmed Host context;
+    /// distinct attempts bind distinct adapters, while a repeated delivery for this claim reuses its adapter.</remarks>
+    public static LocalPublicationScope.PublicationConsumer BindLocalPublicationConsumer(Guid hostClaimId,
+        Func<LocalPublicationScope.ConfirmedPublicationContext, CancellationToken, Task<StudioWorkspaceSession>> loadWorkspace,
+        IAcceptedPublicationConsumer consumer,
+        Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task> acceptWorkspace)
+    {
+        if (hostClaimId == Guid.Empty)
+            throw new ArgumentException("A Host-owned publication claim is required.", nameof(hostClaimId));
+        ArgumentNullException.ThrowIfNull(loadWorkspace);
+        ArgumentNullException.ThrowIfNull(consumer);
+        ArgumentNullException.ThrowIfNull(acceptWorkspace);
+
+        var serial = new SemaphoreSlim(1, 1);
+        StudioTrustedPublicationAdapter.TrustedPublicationDelivery? activeDelivery = null;
+        Action? activeRevalidate = null;
+        LocalPublicationScope.ExpectedPublicationContext? firstHostContext = null;
+        Task<StudioTrustedPublicationAdapter.TrustedPublicationDelivery?> ReadDelivery(CancellationToken deliveryToken)
+        {
+            deliveryToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Volatile.Read(ref activeDelivery));
+        }
+        void RevalidateActiveHost() =>
+            (Volatile.Read(ref activeRevalidate) ?? throw new InvalidOperationException(
+                "The Local Host delivery context is unavailable.")).Invoke();
+        var adapter = new StudioTrustedPublicationAdapter(ReadDelivery, consumer, RevalidateActiveHost);
+
+        return async (confirmed, revalidate, token) =>
+        {
+            await serial.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                var expected = confirmed.Expected;
+                if (expected.ClaimId != hostClaimId)
+                    throw new StudioTrustedPublicationAdapter.RefusedException(
+                        StudioTrustedPublicationAdapter.RefusalReason.PinMismatch,
+                        "The confirmed Host claim differs from the claim bound to this adapter.");
+                if (firstHostContext is null)
+                    firstHostContext = expected;
+                else if (!SameBoundHostContext(firstHostContext, expected))
+                    throw new StudioTrustedPublicationAdapter.RefusedException(
+                        StudioTrustedPublicationAdapter.RefusalReason.PinMismatch,
+                        "The confirmed Host context changed within the claim-bound adapter lifetime.");
+
+                var raw = confirmed.Authorization;
+                if (!Enum.TryParse(expected.Requested.Mode, ignoreCase: false, out StudioCSharpHlsValidationMode mode) ||
+                    !Enum.IsDefined(mode) || mode.ToString() != expected.Requested.Mode)
+                    throw new InvalidDataException("Local Host delivered an unsupported validation mode.");
+
+                var context = new StudioAppliedRunV2ExpectedContext(
+                    new(expected.Documents.Policy, expected.Documents.Session, expected.Documents.Execution,
+                        expected.Documents.Result, expected.Documents.Manifest, expected.Documents.Commit),
+                    expected.InvocationId, expected.AttemptId, expected.ClaimId,
+                    new(mode, expected.Requested.Profile, expected.Requested.RequirementsVersion, expected.Requested.ProviderIds),
+                    expected.RequestSha256, expected.SnapshotSha256, expected.SemanticProfile,
+                    expected.ProducerImageSha256, expected.ProducerSourceSnapshotSha256, expected.RuntimeInventorySha256,
+                    expected.CompilationSha256, expected.IsolationReceiptSha256, expected.DesignSetSha256,
+                    expected.WorkspaceManifestSha256, expected.PredecessorManifestSha256, expected.DeadlineUtc,
+                    expected.LedgerSha256, expected.Generation, expected.AuthorityScope, expected.CommitConfirmed);
+                var delivery = new StudioTrustedPublicationAdapter.TrustedPublicationDelivery(
+                    new(raw.Policy.Bytes.ToArray(), raw.Session.Bytes.ToArray(), raw.Execution.Bytes.ToArray(),
+                        raw.Result.Bytes.ToArray(), raw.AppliedRunManifest.Bytes.ToArray(), confirmed.Commit.Bytes.ToArray()),
+                    expected.WorkspaceManifestSha256, context);
+                StudioWorkspaceSession workspace = await loadWorkspace(confirmed, token).ConfigureAwait(false);
+                Volatile.Write(ref activeRevalidate, revalidate);
+                Volatile.Write(ref activeDelivery, delivery);
+                await adapter.AcceptWorkspaceAsync(workspace, acceptWorkspace, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Volatile.Write(ref activeDelivery, null);
+                Volatile.Write(ref activeRevalidate, null);
+                serial.Release();
+            }
+        };
+    }
+
+    private static bool SameBoundHostContext(LocalPublicationScope.ExpectedPublicationContext first,
+        LocalPublicationScope.ExpectedPublicationContext current) =>
+        first.Documents == current.Documents &&
+        first.InvocationId == current.InvocationId &&
+        first.AttemptId == current.AttemptId &&
+        first.ClaimId == current.ClaimId &&
+        first.Requested.Mode == current.Requested.Mode &&
+        first.Requested.Profile == current.Requested.Profile &&
+        first.Requested.RequirementsVersion == current.Requested.RequirementsVersion &&
+        first.Requested.ProviderIds.IsDefault == current.Requested.ProviderIds.IsDefault &&
+        (first.Requested.ProviderIds.IsDefault ||
+            first.Requested.ProviderIds.SequenceEqual(current.Requested.ProviderIds, StringComparer.Ordinal)) &&
+        first.RequestSha256 == current.RequestSha256 &&
+        first.SnapshotSha256 == current.SnapshotSha256 &&
+        first.SemanticProfile == current.SemanticProfile &&
+        first.ProducerImageSha256 == current.ProducerImageSha256 &&
+        first.ProducerSourceSnapshotSha256 == current.ProducerSourceSnapshotSha256 &&
+        first.RuntimeInventorySha256 == current.RuntimeInventorySha256 &&
+        first.CompilationSha256 == current.CompilationSha256 &&
+        first.IsolationReceiptSha256 == current.IsolationReceiptSha256 &&
+        first.DesignSetSha256 == current.DesignSetSha256 &&
+        first.WorkspaceManifestSha256 == current.WorkspaceManifestSha256 &&
+        first.PredecessorManifestSha256 == current.PredecessorManifestSha256 &&
+        first.DeadlineUtc == current.DeadlineUtc &&
+        first.LedgerSha256 == current.LedgerSha256 &&
+        first.Generation == current.Generation &&
+        first.AuthorityScope == current.AuthorityScope &&
+        first.CommitConfirmed == current.CommitConfirmed;
 }
 #endif

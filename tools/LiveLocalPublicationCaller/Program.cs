@@ -8,14 +8,22 @@ using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
 
-if (Environment.GetEnvironmentVariable("CW_LIVE_MEASURE_COST") == "1")
+if (Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_RECOVER_ONLY") == "1")
+{
+    await LiveLocalPublication.VerifyProcessCrashRecoveryAsync();
+}
+else if (Environment.GetEnvironmentVariable("CW_LIVE_STALE_LEDGER_RACE") == "1")
+{
+    await LiveLocalPublication.RunStaleLedgerRaceAsync();
+}
+else if (Environment.GetEnvironmentVariable("CW_LIVE_MEASURE_COST") == "1")
 {
     var before = CoreHlsLedgerCountersV1.Read();
     long started = Stopwatch.GetTimestamp();
     bool returned = false;
     try
     {
-        await LiveLocalPublication.RunAsync();
+        await RunWithOwnerLifetimeAsync();
         returned = true;
     }
     finally
@@ -32,17 +40,226 @@ if (Environment.GetEnvironmentVariable("CW_LIVE_MEASURE_COST") == "1")
 }
 else
 {
-    await LiveLocalPublication.RunAsync();
+    await RunWithOwnerLifetimeAsync();
+}
+
+static async Task RunWithOwnerLifetimeAsync()
+{
+    using var ownerLifetime = new CancellationTokenSource();
+    await LiveLocalPublication.RunAsync(ownerToken: ownerLifetime.Token, disconnectOwner: ownerLifetime.Cancel);
 }
 
 public static class LiveLocalPublication
 {
+    public static async Task RunStaleLedgerRaceAsync()
+    {
+        const string projectId = "csharp-hls-local-a43966528b148e6ffad53cc9e8137557ba19a643";
+        string outputParent = Path.GetFullPath(Environment.GetEnvironmentVariable("CW_LIVE_OUTPUT_PARENT")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "CW-S2", "stale-ledger-race"));
+        Directory.CreateDirectory(outputParent);
+        string authorityRoot = Path.Combine(outputParent, "authority-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(authorityRoot);
+        byte[] authorityKey = RandomNumberGenerator.GetBytes(32);
+        string keyPath = Path.Combine(outputParent, "lost-ack-authority.key");
+        CoreHlsProjectPinV1 initialPredecessor;
+        using (var seed = new CoreHlsCaptureEngineV1(authorityRoot, authorityKey, create: true))
+        {
+            initialPredecessor = seed.ReadProjectPin(projectId);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "StaleLedgerRaceAuthorityCreatedByHost",
+                authorityRoot,
+                authorityKeySha256 = Sha(authorityKey),
+                predecessor = initialPredecessor
+            }));
+        }
+        if (initialPredecessor.Retention is not null)
+            throw new InvalidDataException("Fresh stale-race authority unexpectedly has a project predecessor.");
+        File.WriteAllBytes(keyPath, authorityKey);
+        Environment.SetEnvironmentVariable("CW_SHARED_AUTHORITY_ROOT", authorityRoot);
+        Environment.SetEnvironmentVariable("CW_LIVE_OUTPUT_PARENT", outputParent);
+        foreach (string name in new[]
+        {
+            "CW_LIVE_EXTENDED_POLICY", "CW_LIVE_LOST_ACK", "CW_LIVE_LOST_ACK_EXIT", "CW_LIVE_DEFER_WORKSPACE_COMMIT",
+            "CW_LIVE_GC_ACTIVE_READER", "CW_LIVE_GC_RELEASED_CAPTURE", "CW_LIVE_INTERRUPT_LEDGER_INSTALL",
+            "CW_LIVE_CANCEL_BEFORE_CAS", "CW_LIVE_CANCEL_AFTER_CAS", "CW_LIVE_EXPIRE_BEFORE_CAS",
+            "CW_LIVE_MUTATE_STAGED_BEFORE_CAS", "CW_LIVE_OWNER_DISCONNECT_BEFORE_CAS",
+            "CW_LIVE_DUPLICATE_AUTHORIZATION", "CW_LIVE_DUPLICATE_READER_CLAIM", "CW_LIVE_COLLECT_ONLY",
+            "CW_LIVE_COLLECT_BEFORE_ADMISSION", "CW_LIVE_RECOVER_ONLY"
+        })
+            Environment.SetEnvironmentVariable(name, null);
+
+        string readyFile = Path.Combine(outputParent, "held-scope-authorized.json");
+        string releaseFile = Path.Combine(outputParent, "release-held-scope.json");
+        using var heldLifetime = new CancellationTokenSource();
+        Task held = RunAsync(ownerToken: heldLifetime.Token, staleLedgerRole: "held",
+            staleReadyFile: readyFile, staleReleaseFile: releaseFile);
+        DateTimeOffset readyDeadline = DateTimeOffset.UtcNow.AddMinutes(2);
+        while (!File.Exists(readyFile))
+        {
+            if (held.IsCompleted)
+            {
+                await held.ConfigureAwait(false);
+                throw new InvalidDataException("The held Host scope ended before publication authorization.");
+            }
+            if (DateTimeOffset.UtcNow >= readyDeadline)
+                throw new TimeoutException("The held Host scope did not reach authorization in time.");
+            await Task.Delay(TimeSpan.FromMilliseconds(100)).ConfigureAwait(false);
+        }
+        using JsonDocument heldEvidence = JsonDocument.Parse(File.ReadAllBytes(readyFile));
+        string heldPredecessorManifest = heldEvidence.RootElement.GetProperty("predecessorManifestSha256").GetString() ?? "<none>";
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status = "StaleLedgerRaceHeldScopeReady",
+            invocationId = heldEvidence.RootElement.GetProperty("invocationId").GetString(),
+            attemptId = heldEvidence.RootElement.GetProperty("attemptId").GetString(),
+            claimId = heldEvidence.RootElement.GetProperty("claimId").GetString(),
+            leaseId = heldEvidence.RootElement.GetProperty("leaseId").GetString(),
+            predecessorManifestSha256 = heldPredecessorManifest
+        }));
+
+        Exception? winnerFailure = null;
+        try
+        {
+            await RunAsync(staleLedgerRole: "winner").ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            winnerFailure = error;
+            Console.Error.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "StaleLedgerRaceWinnerFailed", error = error.ToString()
+            }));
+        }
+        string winnerEvidencePath = Path.Combine(outputParent, "stale-ledger-winner.json");
+        bool winnerEvidenceValid = false;
+        if (File.Exists(winnerEvidencePath))
+        {
+            using JsonDocument winnerEvidence = JsonDocument.Parse(File.ReadAllBytes(winnerEvidencePath));
+            JsonElement winner = winnerEvidence.RootElement;
+            string winnerPredecessorManifest = winner.GetProperty("predecessorManifestSha256").GetString() ?? "<none>";
+            winnerEvidenceValid = winner.GetProperty("status").GetString() == "CrossProjectIntegrated" &&
+                winner.GetProperty("accepted").GetBoolean() &&
+                winner.GetProperty("generation").GetInt64() == 1 &&
+                winnerPredecessorManifest == (heldPredecessorManifest == "<none>" ? "<none>" : heldPredecessorManifest) &&
+                winner.GetProperty("commitSha").GetString() is { Length: 64 };
+        }
+        if (!winnerEvidenceValid || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+            winnerFailure ??= new InvalidDataException("The second Host scope did not leave exactly one confirmed publication winner.");
+        if (winnerFailure is null)
+        {
+            File.WriteAllText(releaseFile, JsonSerializer.Serialize(new
+            {
+                winnerCompleted = true,
+                winnerEvidencePath,
+                winnerEvidenceSha256 = Sha(File.ReadAllBytes(winnerEvidencePath)),
+                completedUtc = DateTimeOffset.UtcNow
+            }, JsonSerializerOptions.Web));
+            await held.ConfigureAwait(false);
+        }
+        else
+        {
+            heldLifetime.Cancel();
+            try { await held.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+        }
+        if (winnerFailure is not null)
+            throw new InvalidOperationException("The second Host scope did not complete as the stale-race winner.", winnerFailure);
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status = "StaleLedgerRaceCompleted",
+            heldPredecessorManifestSha256 = heldPredecessorManifest,
+            winnerCompleted = true,
+            authorityRoot
+        }));
+    }
+
+    public static Task VerifyProcessCrashRecoveryAsync()
+    {
+        string readyFile = Path.GetFullPath(Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_READY_FILE")
+            ?? throw new InvalidDataException("Missing process termination ready record."));
+        using JsonDocument ready = JsonDocument.Parse(File.ReadAllBytes(readyFile));
+        JsonElement record = ready.RootElement;
+        if (record.GetProperty("schema").GetString() != "circuitweave.local-host-process-termination-ready/v1")
+            throw new InvalidDataException("The process termination record has an unknown schema.");
+        string authorityRoot = Path.GetFullPath(record.GetProperty("authorityRoot").GetString()
+            ?? throw new InvalidDataException("Missing authority root."));
+        string keyPath = Path.GetFullPath(record.GetProperty("authorityKeyPath").GetString()
+            ?? throw new InvalidDataException("Missing authority key path."));
+        byte[] key = File.ReadAllBytes(keyPath);
+        if (key.Length != 32 || Sha(key) != record.GetProperty("authorityKeySha256").GetString())
+            throw new InvalidDataException("The recovered authority key does not match the Host record.");
+        if (record.GetProperty("preparedPresent").GetBoolean())
+            throw new InvalidDataException("The Host recorded a prepared authority before process termination.");
+        LocalAdmissionContext admission = record.GetProperty("admission").Deserialize<LocalAdmissionContext>(JsonSerializerOptions.Web)
+            ?? throw new InvalidDataException("Missing admitted Host context.");
+        if (DateTimeOffset.UtcNow < admission.DeadlineUtc)
+            throw new InvalidOperationException("Authority recovery must wait until the original Host lease deadline.");
+
+        string authorityFile = Path.Combine(authorityRoot, "authority.v1");
+        string beforeRecoverySha = Sha(File.ReadAllBytes(authorityFile));
+        if (beforeRecoverySha != admission.AdmittedRevision.LedgerSha256)
+            throw new InvalidDataException("Authority changed after the child was terminated and before recovery.");
+        if (File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+            throw new InvalidDataException("An unresolved authority preparation exists after process termination.");
+
+        CoreHlsProjectPinV1 recovered;
+        using (var workspace = new CoreHlsCaptureEngineV1(authorityRoot, key, create: false))
+            recovered = workspace.ReadProjectPin(admission.Predecessor.ProjectId);
+        string afterRecoverySha = Sha(File.ReadAllBytes(authorityFile));
+        bool preparedAfterRecovery = File.Exists(Path.Combine(authorityRoot, "authority.prepared"));
+        string outputParent = Path.GetDirectoryName(readyFile)
+            ?? throw new InvalidDataException("Missing process evidence directory.");
+        bool capabilityPresent = File.Exists(Path.Combine(outputParent, "published-applied-run-capability-v1.json")) ||
+            File.Exists(Path.Combine(outputParent, "published-extended-local-capability-v1.json"));
+        bool publicationUnchanged = recovered.Generation == admission.Predecessor.Generation &&
+            recovered.Retention == admission.Predecessor.Retention;
+        bool leaseExpiredAndReaped = afterRecoverySha != beforeRecoverySha;
+        bool success = publicationUnchanged && leaseExpiredAndReaped && !preparedAfterRecovery && !capabilityPresent;
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            schema = "circuitweave.local-host-process-termination-recovery/v1",
+            status = success ? "HostProcessTerminatedAuthorityRecoveredNoCommit" : "HostProcessTerminationRecoveryRefused",
+            childProcessId = record.GetProperty("processId").GetInt32(),
+            invocationId = admission.InvocationId,
+            attemptId = admission.AttemptId,
+            claimId = admission.ClaimId,
+            leaseId = admission.LeaseId,
+            deadlineUtc = admission.DeadlineUtc,
+            requestSha256 = admission.IntentSha256,
+            snapshotSha256 = admission.Compilation.SemanticSnapshotSha256,
+            policySha256 = admission.PolicySha256,
+            captureSha256 = admission.CaptureSha256,
+            producerImageSha256 = admission.HostExecution?.CoreCliSha256,
+            producerSourceSnapshotSha256 = admission.HostExecution?.ProducerSourceSnapshotSha256,
+            documentPins = record.GetProperty("documents"),
+            beforeRecoveryAuthoritySha256 = beforeRecoverySha,
+            afterRecoveryAuthoritySha256 = afterRecoverySha,
+            predecessor = admission.Predecessor,
+            admittedRevision = admission.AdmittedRevision,
+            recoveredRevision = recovered,
+            leaseExpiredAndReaped,
+            publicationUnchanged,
+            preparedAfterRecovery,
+            capabilityPresent,
+            cas = "NotRunAfterChildTermination",
+            readerDelivery = "NotRunAfterChildTermination"
+        }));
+        if (!success) Environment.ExitCode = 2;
+        return Task.CompletedTask;
+    }
+
     /// <summary>Runs a publication using the pinned local deployment and an optional owning workspace callback.</summary>
     public static async Task RunAsync(string? requestedProject = null, StudioCSharpHlsValidationMode? requestedMode = null,
         string? requestedProfile = null,
         Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task>? workspaceOwner = null,
-        CancellationToken ownerToken = default)
+        CancellationToken ownerToken = default, Action? disconnectOwner = null,
+        string? staleLedgerRole = null, string? staleReadyFile = null, string? staleReleaseFile = null)
     {
+        bool terminateAfterAuthorization = Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_TERMINATE_AFTER_AUTH") == "1";
+        string? processCrashReadyFile = Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_READY_FILE");
+        if (terminateAfterAuthorization && (Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_ARM") != "LOCAL-HOST-PROCESS-TERMINATION-V1" || string.IsNullOrWhiteSpace(processCrashReadyFile)))
+            throw new InvalidDataException("Process termination mode is not armed by the supervisor; refusing before authority or capture work.");
         const string provisionedProject = @"C:\Users\Yuriy\Desktop\8080-emulator-net-master\emu8080.Core\emu8080.Core.csproj";
         string project = requestedProject is null ? provisionedProject : Path.GetFullPath(requestedProject);
         if (!string.Equals(project, provisionedProject, StringComparison.OrdinalIgnoreCase))
@@ -66,6 +283,34 @@ public static class LiveLocalPublication
         bool interruptLedgerInstall = Environment.GetEnvironmentVariable("CW_LIVE_INTERRUPT_LEDGER_INSTALL") == "1";
         bool cancelBeforeCas = Environment.GetEnvironmentVariable("CW_LIVE_CANCEL_BEFORE_CAS") == "1";
         bool cancelAfterCas = Environment.GetEnvironmentVariable("CW_LIVE_CANCEL_AFTER_CAS") == "1";
+        bool expireBeforeCas = Environment.GetEnvironmentVariable("CW_LIVE_EXPIRE_BEFORE_CAS") == "1";
+        bool mutateStagedBeforeCas = Environment.GetEnvironmentVariable("CW_LIVE_MUTATE_STAGED_BEFORE_CAS") == "1";
+        bool disconnectBeforeCas = Environment.GetEnvironmentVariable("CW_LIVE_OWNER_DISCONNECT_BEFORE_CAS") == "1";
+        bool duplicateAuthorization = Environment.GetEnvironmentVariable("CW_LIVE_DUPLICATE_AUTHORIZATION") == "1";
+        bool revokeLocalLeaseAfterAuthorization = Environment.GetEnvironmentVariable("CW_LIVE_REVOKE_LOCAL_LEASE_AFTER_AUTH") == "1";
+        bool revokeLocalLeaseAfterCas = Environment.GetEnvironmentVariable("CW_LIVE_REVOKE_LOCAL_LEASE_AFTER_CAS") == "1";
+        bool duplicateReaderClaim = Environment.GetEnvironmentVariable("CW_LIVE_DUPLICATE_READER_CLAIM") == "1";
+        LocalAdmissionContext? staleLedgerAdmission = null;
+        string? staleLedgerAuthoritySha = null;
+        LocalAdmissionContext? duplicateAdmission = null;
+        string? duplicateAuthoritySha = null;
+        LocalAdmissionContext? disconnectAdmission = null;
+        string? disconnectAuthoritySha = null;
+        LocalAdmissionContext? mutationAdmission = null;
+        string? mutationOriginalSha = null, mutationChangedSha = null, mutationAuthoritySha = null;
+        bool mutationObserved = false;
+        LocalAdmissionContext? revokedLeaseAdmission = null;
+        string? revokedLeaseAuthorityBeforeSha = null;
+        CoreHlsProjectPinV1? revokedLeaseFinalRevision = null;
+        bool deadlineWaitStarted = false;
+        Guid? deadlineLeaseId = null;
+        DateTimeOffset? deadlineUtc = null;
+        string? deadlineStageSha = null;
+        int? deadlineStageLength = null;
+        string? deadlineCaptureSha = null;
+        string? deadlineAuthoritySha = null;
+        CoreHlsProjectPinV1? deadlinePredecessor = null;
+        CoreHlsProjectPinV1? deadlineAdmission = null;
         using var hostCancellation = CancellationTokenSource.CreateLinkedTokenSource(ownerToken);
         bool recoverOnly = Environment.GetEnvironmentVariable("CW_LIVE_RECOVER_ONLY") == "1";
 
@@ -121,6 +366,15 @@ public static class LiveLocalPublication
         string authorityRoot = sharedAuthorityRoot ?? Path.Combine(outputParent, "authority-" + Guid.NewGuid().ToString("N"));
         if (sharedAuthorityRoot is null) Directory.CreateDirectory(authorityRoot);
         using var workspace = new CoreHlsCaptureEngineV1(authorityRoot, authorityKey, sharedAuthorityRoot is null);
+        string processCrashKeyPath = Path.Combine(outputParent, "process-crash-authority.key");
+        if (terminateAfterAuthorization)
+        {
+            if (sharedAuthorityRoot is not null || string.IsNullOrWhiteSpace(processCrashReadyFile))
+                throw new InvalidDataException("Process termination probe requires a fresh authority and a ready-file path.");
+            using var keyOutput = new FileStream(processCrashKeyPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            keyOutput.Write(authorityKey);
+            keyOutput.Flush(flushToDisk: true);
+        }
         bool observeAuthority = Environment.GetEnvironmentVariable("CW_LIVE_OBSERVE_AUTHORITY") == "1";
         string? openedAuthoritySha = observeAuthority ? Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1"))) : null;
         if (Environment.GetEnvironmentVariable("CW_LIVE_COLLECT_ONLY") == "1")
@@ -178,7 +432,8 @@ public static class LiveLocalPublication
             var expected = confirmed.Expected;
             var docs = confirmed.Authorization;
             var session = inspectedSession ?? throw new InvalidDataException("Missing inspected Studio workspace.");
-            var consumer = new LiveAcceptedPublicationConsumer(value => accepted = value);
+            int consumerAcceptCount = 0;
+            var consumer = new LiveAcceptedPublicationConsumer(value => { consumerAcceptCount++; accepted = value; });
             Action? deferredAction = null;
             Task AcceptWorkspace(StudioWorkspaceSession heldSession, StudioAppliedRunV2 publication,
                 Action acceptForCommit, CancellationToken deliveryToken)
@@ -194,7 +449,7 @@ public static class LiveLocalPublication
             }
 #if PINNED_STUDIO_LOCAL_PROVIDER
             var deliver = CircuitWeave.Studio.ToolProviders.External.CSharpHlsProducerHost.BindLocalPublicationConsumer(
-                (_, _) => Task.FromResult(session), consumer, AcceptWorkspace);
+                claim, (_, _) => Task.FromResult(session), consumer, AcceptWorkspace);
             Func<Task> deliverWorkspace = () => deliver(confirmed, revalidate, token);
 
 #else
@@ -218,7 +473,40 @@ public static class LiveLocalPublication
                 consumer, revalidate);
             Func<Task> deliverWorkspace = () => adapter.AcceptWorkspaceAsync(session, AcceptWorkspace, token);
 #endif
-            try { await deliverWorkspace(); }
+            try
+            {
+                await deliverWorkspace();
+                if (duplicateReaderClaim)
+                {
+                    var originalAccepted = accepted ?? throw new InvalidDataException("Missing original reader acceptance.");
+                    string authorityBeforeRepeat = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    revalidate();
+                    try
+                    {
+                        await deliverWorkspace();
+                        throw new InvalidDataException("The original Studio adapter accepted the same claim twice.");
+                    }
+                    catch (StudioTrustedPublicationAdapter.RefusedException refusal) when (
+                        refusal.Reason == StudioTrustedPublicationAdapter.RefusalReason.DuplicateClaim)
+                    {
+                        string authorityAfterRepeat = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                        revalidate();
+                        if (consumerAcceptCount != 1 || !ReferenceEquals(accepted, originalAccepted) ||
+                            authorityBeforeRepeat != authorityAfterRepeat || capabilityBytes is not null)
+                            throw new InvalidDataException("Duplicate reader claim changed acceptance or authority.");
+                        Console.WriteLine(JsonSerializer.Serialize(new
+                        {
+                            status = "DuplicateReaderClaimRefused", expected.InvocationId, expected.AttemptId,
+                            expected.ClaimId, a.LeaseId, expected.RequestSha256, expected.SnapshotSha256,
+                            policySha256 = expected.Documents.Policy, expected.ProducerImageSha256, expected.ProducerSourceSnapshotSha256,
+                            expected.WorkspaceManifestSha256, expected.LedgerSha256, expected.Generation,
+                            commitSha256 = confirmed.Commit.Sha256, authorityBeforeRepeat, authorityAfterRepeat,
+                            consumerAcceptCount, reason = refusal.Reason.ToString(), casRepeats = 0,
+                            capabilityReplacement = false
+                        }));
+                    }
+                }
+            }
             catch (StudioTrustedPublicationAdapter.RefusedException refusal) when (deferWorkspaceCommit &&
                 refusal.Reason == StudioTrustedPublicationAdapter.RefusalReason.ConsumerRejected && deferredAction is not null)
             {
@@ -268,6 +556,49 @@ public static class LiveLocalPublication
                 var a = scope.ReadAdmissionContext(token);
                 invocation = a.InvocationId;
                 attempt = a.AttemptId;
+                if (expireBeforeCas)
+                {
+                    var staged = await scope.ReadAdmittedCompilationStageAsync(token);
+                    deadlineLeaseId = a.LeaseId;
+                    deadlineUtc = a.DeadlineUtc;
+                    deadlineStageSha = staged.Sha256;
+                    deadlineStageLength = staged.Bytes.Length;
+                    deadlineCaptureSha = a.CaptureSha256;
+                    deadlinePredecessor = a.Predecessor;
+                    deadlineAdmission = a.AdmittedRevision;
+                    deadlineAuthoritySha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "HostDeadlineWaitStarted", a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId,
+                        a.IntentSha256, a.DeadlineUtc, a.PolicySha256, a.CaptureSha256, a.Predecessor,
+                        a.AdmittedRevision, snapshotSha256 = a.Compilation.SemanticSnapshotSha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        retainedStageSha256 = staged.Sha256, authoritySha256 = deadlineAuthoritySha
+                    }));
+                    deadlineWaitStarted = true;
+                    TimeSpan remaining = a.DeadlineUtc - DateTimeOffset.UtcNow;
+                    if (remaining > TimeSpan.Zero)
+                    {
+                        try { await Task.Delay(remaining + TimeSpan.FromSeconds(1), token).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested && DateTimeOffset.UtcNow >= a.DeadlineUtc) { }
+                    }
+                    if (DateTimeOffset.UtcNow < a.DeadlineUtc)
+                        throw new InvalidDataException("The Local Host deadline did not expire during the retained-stage wait.");
+                    try
+                    {
+                        _ = await scope.ReadAdmittedCompilationStageAsync(CancellationToken.None).ConfigureAwait(false);
+                        throw new InvalidDataException("The admitted stage remained readable after the original Host deadline.");
+                    }
+                    catch (OperationCanceledException) { }
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "HostDeadlineExpiredBeforeCas", invocation, attempt, claim, deadlineLeaseId,
+                        deadlineUtc, retainedStageSha256 = deadlineStageSha, retainedStageLength = deadlineStageLength,
+                        authorityShaBeforeExpiry = deadlineAuthoritySha
+                    }));
+                    return;
+                }
                 if (Environment.GetEnvironmentVariable("CW_LIVE_READ_PREDECESSOR_BIR") == "1")
                 {
                     var bir = scope.ReadPredecessorBir(token);
@@ -393,6 +724,200 @@ public static class LiveLocalPublication
                 Console.WriteLine(JsonSerializer.Serialize(new { status = "StudioWorkspaceInspected", attempt, workspaceSha = outerSha }));
                 recoveryWorkspaceManifest = outer;
                 var auth = await scope.AuthorizePublicationClaimAsync(docs, token);
+                if (revokeLocalLeaseAfterAuthorization)
+                {
+                    revokedLeaseAdmission = a;
+                    revokedLeaseAuthorityBeforeSha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    revokedLeaseFinalRevision = scope.RevokeAuthorizedLocalLease(auth, token);
+                    string authorityAfterRevoke = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    if (revokedLeaseFinalRevision.LedgerSha256 != authorityAfterRevoke ||
+                        revokedLeaseFinalRevision == a.AdmittedRevision ||
+                        File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                        throw new InvalidDataException("Explicit Local lease revocation did not produce one resolved authority revision.");
+                    byte[] refusalEvidence = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        schema = "circuitweave.local-host-lease-revocation/v1",
+                        status = "HostLeaseRevokedAfterAuthorizationBeforeCas",
+                        invocationId = a.InvocationId, attemptId = a.AttemptId, claimId = a.ClaimId, leaseId = a.LeaseId,
+                        deadlineUtc = a.DeadlineUtc, requestSha256 = a.IntentSha256,
+                        snapshotSha256 = a.Compilation.SemanticSnapshotSha256, policySha256 = a.PolicySha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        captureSha256 = a.CaptureSha256, predecessor = a.Predecessor,
+                        admittedRevision = a.AdmittedRevision, authorityBeforeSha256 = revokedLeaseAuthorityBeforeSha,
+                        finalRevision = revokedLeaseFinalRevision, authorityAfterSha256 = authorityAfterRevoke,
+                        documents = new
+                        {
+                            policy = new { auth.Policy.Sha256, byteLength = auth.Policy.Bytes.Length },
+                            session = new { auth.Session.Sha256, byteLength = auth.Session.Bytes.Length },
+                            execution = new { auth.Execution.Sha256, byteLength = auth.Execution.Bytes.Length },
+                            result = new { auth.Result.Sha256, byteLength = auth.Result.Bytes.Length },
+                            appliedRunManifest = new { auth.AppliedRunManifest.Sha256, byteLength = auth.AppliedRunManifest.Bytes.Length },
+                            outerWorkspaceManifest = new { auth.WorkspaceManifest.Sha256, byteLength = auth.WorkspaceManifest.Bytes.Length }
+                        },
+                        cas = "NotRun", commitProposalPresent = false, publication = "NotRun", readerDelivery = "NotRun"
+                    }, JsonSerializerOptions.Web);
+                    string evidencePath = Path.Combine(outputParent, "local-host-lease-revocation.json");
+                    await File.WriteAllBytesAsync(evidencePath, refusalEvidence, token);
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "HostLeaseRevokedAfterAuthorizationBeforeCas", a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId,
+                        requestSha256 = a.IntentSha256, snapshotSha256 = a.Compilation.SemanticSnapshotSha256,
+                        policySha256 = a.PolicySha256, producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        authorityBeforeSha256 = revokedLeaseAuthorityBeforeSha, finalRevision = revokedLeaseFinalRevision,
+                        authorityAfterSha256 = authorityAfterRevoke, evidenceSha256 = Sha(refusalEvidence),
+                        cas = "NotRun", commitProposalPresent = false, publication = "NotRun", readerDelivery = "NotRun"
+                    }));
+                }
+                if (terminateAfterAuthorization)
+                {
+                    var crashEvidence = new
+                    {
+                        schema = "circuitweave.local-host-process-termination-ready/v1",
+                        processId = Environment.ProcessId,
+                        authorityRoot,
+                        authorityKeyPath = processCrashKeyPath,
+                        authorityKeySha256 = Sha(authorityKey),
+                        authorityBeforeSha256 = openedAuthoritySha,
+                        authorityAfterAuthorizationSha256 = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1"))),
+                        admission = a,
+                        documents = new
+                        {
+                            policySha256 = auth.Policy.Sha256,
+                            sessionSha256 = auth.Session.Sha256,
+                            executionSha256 = auth.Execution.Sha256,
+                            resultSha256 = auth.Result.Sha256,
+                            appliedRunManifestSha256 = auth.AppliedRunManifest.Sha256,
+                            workspaceManifestSha256 = auth.WorkspaceManifest.Sha256,
+                            runtimeInventorySha256 = auth.RuntimeInventory.Sha256,
+                            isolationReceiptSha256 = auth.IsolationReceipt.Sha256,
+                            compilationSha256 = auth.Compilation.Sha256,
+                            producerProvenanceSha256 = auth.ProducerProvenance.Sha256
+                        },
+                        preparedPresent = File.Exists(Path.Combine(authorityRoot, "authority.prepared")),
+                        readyUtc = DateTimeOffset.UtcNow
+                    };
+                    byte[] readyBytes = JsonSerializer.SerializeToUtf8Bytes(crashEvidence, JsonSerializerOptions.Web);
+                    string readyPath = Path.GetFullPath(processCrashReadyFile
+                        ?? throw new InvalidDataException("Missing process termination ready-file path."));
+                    string readyTemporary = readyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    using (var readyOutput = new FileStream(readyTemporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        readyOutput.Write(readyBytes);
+                        readyOutput.Flush(flushToDisk: true);
+                    }
+                    File.Move(readyTemporary, readyPath);
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "HostProcessTerminationReadyAfterAuthorization",
+                        processId = Environment.ProcessId,
+                        attempt = a.AttemptId,
+                        readyFileSha256 = Sha(readyBytes)
+                    }));
+                    Console.Out.Flush();
+                    await Task.Delay(Timeout.InfiniteTimeSpan).ConfigureAwait(false);
+                    throw new InvalidOperationException("Supervised process termination probe unexpectedly resumed.");
+                }
+                if (staleLedgerRole is not null)
+                {
+                    if (staleLedgerRole is not ("held" or "winner"))
+                        throw new InvalidDataException("Invalid stale-ledger race role.");
+                    staleLedgerAdmission = a;
+                    staleLedgerAuthoritySha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "StaleLedgerScopeAuthorized", role = staleLedgerRole,
+                        a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId, a.DeadlineUtc,
+                        a.IntentSha256, a.CaptureSha256, a.PolicySha256,
+                        snapshotSha256 = a.Compilation.SemanticSnapshotSha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        a.PredecessorManifestSha256, a.Predecessor, a.AdmittedRevision,
+                        authoritySha256 = staleLedgerAuthoritySha
+                    }));
+                    if (staleLedgerRole == "held")
+                    {
+                        string readyFile = staleReadyFile
+                            ?? throw new InvalidDataException("Missing stale-ledger readiness path.");
+                        string releaseFile = staleReleaseFile
+                            ?? throw new InvalidDataException("Missing stale-ledger release path.");
+                        File.WriteAllText(readyFile, JsonSerializer.Serialize(new
+                        {
+                            a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId,
+                            a.PredecessorManifestSha256, a.Predecessor, a.AdmittedRevision,
+                            authoritySha256 = staleLedgerAuthoritySha
+                        }, JsonSerializerOptions.Web));
+                        while (!File.Exists(releaseFile))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (DateTimeOffset.UtcNow >= a.DeadlineUtc)
+                                throw new TimeoutException("The held stale-ledger Host scope reached its original deadline.");
+                            await Task.Delay(TimeSpan.FromMilliseconds(100), token).ConfigureAwait(false);
+                        }
+                        Console.WriteLine(JsonSerializer.Serialize(new
+                        {
+                            status = "StaleLedgerHeldScopeReleased", a.InvocationId, a.AttemptId,
+                            releaseFileSha256 = Sha(File.ReadAllBytes(releaseFile))
+                        }));
+                    }
+                }
+                if (duplicateAuthorization)
+                {
+                    duplicateAdmission = a;
+                    duplicateAuthoritySha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "DuplicateAuthorizationRequested", a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId,
+                        a.IntentSha256, a.PolicySha256, a.DeadlineUtc, a.CaptureSha256,
+                        snapshotSha256 = a.Compilation.SemanticSnapshotSha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        authoritySha256 = duplicateAuthoritySha, a.Predecessor, a.AdmittedRevision
+                    }));
+                    _ = await scope.AuthorizePublicationClaimAsync(docs, token);
+                    throw new InvalidDataException("Duplicate authorization was unexpectedly accepted.");
+                }
+                if (disconnectBeforeCas)
+                {
+                    disconnectAdmission = a;
+                    disconnectAuthoritySha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "OwnerDisconnectRequested", a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId,
+                        a.IntentSha256, a.PolicySha256, a.DeadlineUtc, a.CaptureSha256,
+                        snapshotSha256 = a.Compilation.SemanticSnapshotSha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        authoritySha256 = disconnectAuthoritySha, a.Predecessor, a.AdmittedRevision
+                    }));
+                    (disconnectOwner ?? throw new InvalidDataException("Missing owner lifetime."))();
+                    token.ThrowIfCancellationRequested();
+                }
+                if (mutateStagedBeforeCas)
+                {
+                    string stagedPath = Path.Combine(actualWorkspace, "snapshots", address, "csharp-hls-applied-run-result-v2.json");
+                    byte[] original = File.ReadAllBytes(stagedPath);
+                    if (Sha(original) != auth.Result.Sha256 || original.Length < 2)
+                        throw new InvalidDataException("The staged result does not match the authorized bytes.");
+                    byte[] changed = original.ToArray();
+                    changed[0] ^= 1;
+                    File.WriteAllBytes(stagedPath, changed);
+                    mutationAdmission = a;
+                    mutationOriginalSha = Sha(original);
+                    mutationChangedSha = Sha(File.ReadAllBytes(stagedPath));
+                    mutationAuthoritySha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    mutationObserved = true;
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "StagedResultMutatedAfterAuthorization", a.InvocationId, a.AttemptId, a.ClaimId, a.LeaseId,
+                        a.IntentSha256, a.PolicySha256, a.DeadlineUtc, snapshotSha256 = a.Compilation.SemanticSnapshotSha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        originalSha256 = mutationOriginalSha, changedSha256 = mutationChangedSha,
+                        authoritySha256 = mutationAuthoritySha, a.Predecessor, a.AdmittedRevision
+                    }));
+                }
                 if (cancelBeforeCas)
                 {
                     releasedCaptureSha = a.CaptureSha256;
@@ -401,7 +926,78 @@ public static class LiveLocalPublication
                 using var ledgerReader = interruptLedgerInstall
                     ? File.Open(Path.Combine(authorityRoot, "authority.v1"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
                     : null;
-                await scope.CommitAndDeliverAuthorizedPublicationAsync(auth, token);
+                CoreHlsLocalPublicationReceipt casReceipt = await scope.CommitAndDeliverAuthorizedPublicationAsync(auth, token);
+                if (revokeLocalLeaseAfterCas)
+                {
+                    string authorityAtCasSha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    string? refusalType = null;
+                    string? refusalMessage = null;
+                    try
+                    {
+                        _ = scope.RevokeAuthorizedLocalLease(auth, token);
+                    }
+                    catch (InvalidOperationException refusal)
+                    {
+                        refusalType = refusal.GetType().FullName;
+                        refusalMessage = refusal.Message;
+                    }
+                    string authorityAfterCasRevokeSha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    string? capabilityAfterRevokeSha = capabilityBytes is null ? null : Sha(capabilityBytes);
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "CasFirstRevokeDiagnostics", refusalType, refusalMessage,
+                        authorityAtCasSha, authorityAfterCasRevokeSha, receiptLedgerSha = casReceipt.LedgerSha256,
+                        casReceipt.AuthorityGeneration, accepted = accepted is not null,
+                        acceptedCommitPresent = acceptedCommitBytes is not null,
+                        capabilityPresent = capabilityBytes is not null, capabilityAfterRevokeSha
+                    }));
+                    if (refusalType != typeof(InvalidOperationException).FullName ||
+                        refusalMessage != "Lease revocation requires the original uncommitted Host authorization." ||
+                        authorityAfterCasRevokeSha != authorityAtCasSha || capabilityBytes is not null ||
+                        capabilityAfterRevokeSha is not null || casReceipt.LedgerSha256 != authorityAtCasSha ||
+                        casReceipt.AuthorityGeneration is null || accepted is null || acceptedCommitBytes is null)
+                        throw new InvalidDataException("CAS-first Local lease revocation did not produce the expected bounded no-change refusal.");
+                    byte[] evidence = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        schema = "circuitweave.local-host-lease-revocation/v1",
+                        status = "HostLeaseRevokeRefusedAfterConfirmedCas",
+                        invocationId = a.InvocationId, attemptId = a.AttemptId, claimId = a.ClaimId, leaseId = a.LeaseId,
+                        deadlineUtc = a.DeadlineUtc, requestSha256 = a.IntentSha256,
+                        snapshotSha256 = a.Compilation.SemanticSnapshotSha256, policySha256 = a.PolicySha256,
+                        producerImageSha256 = a.HostExecution?.CoreCliSha256,
+                        producerSourceSnapshotSha256 = a.HostExecution?.ProducerSourceSnapshotSha256,
+                        captureSha256 = a.CaptureSha256, predecessor = a.Predecessor, admittedRevision = a.AdmittedRevision,
+                        documents = new
+                        {
+                            policy = new { auth.Policy.Sha256, byteLength = auth.Policy.Bytes.Length },
+                            session = new { auth.Session.Sha256, byteLength = auth.Session.Bytes.Length },
+                            execution = new { auth.Execution.Sha256, byteLength = auth.Execution.Bytes.Length },
+                            result = new { auth.Result.Sha256, byteLength = auth.Result.Bytes.Length },
+                            appliedRunManifest = new { auth.AppliedRunManifest.Sha256, byteLength = auth.AppliedRunManifest.Bytes.Length },
+                            outerWorkspaceManifest = new { auth.WorkspaceManifest.Sha256, byteLength = auth.WorkspaceManifest.Bytes.Length }
+                        },
+                        cas = "CommittedOnce", ledgerSha256 = casReceipt.LedgerSha256,
+                        generation = casReceipt.AuthorityGeneration,
+                        commit = new { sha256 = casReceipt.Publication.AppliedRunManifestSha256,
+                            workspaceManifestSha256 = casReceipt.Publication.WorkspaceManifestSha256 },
+                        readerDelivery = "Accepted", acceptedCommitSha256 = Sha(acceptedCommitBytes),
+                        authorityAtCasSha256 = authorityAtCasSha,
+                        refusal = new { type = refusalType, message = refusalMessage },
+                        authorityAfterRevokeSha256 = authorityAfterCasRevokeSha,
+                        capabilityAtCallbackReturn = "NotMinted; standard capability is derived after Host callback returns"
+                    }, JsonSerializerOptions.Web);
+                    string evidencePath = Path.Combine(outputParent, "local-host-lease-revocation-after-cas.json");
+                    await File.WriteAllBytesAsync(evidencePath, evidence, token);
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "HostLeaseRevokeRefusedAfterConfirmedCas", a.InvocationId, a.AttemptId,
+                        a.ClaimId, a.LeaseId, ledgerSha256 = casReceipt.LedgerSha256,
+                        generation = casReceipt.AuthorityGeneration, authorityAtCasSha,
+                        authorityAfterRevokeSha256 = authorityAfterCasRevokeSha,
+                        capabilityAtCallbackReturn = "NotMintedUntilHostCallbackReturns", refusalType, refusalMessage,
+                        evidenceSha256 = Sha(evidence)
+                    }));
+                }
             },
             new LocalCompilerHost.ImagePin(policyPath, policySha),
             new LocalCompilerHost.ImagePin(provenancePath, provenanceSha), Authorize, stagedWorkspace,
@@ -436,6 +1032,150 @@ public static class LiveLocalPublication
             Environment.ExitCode = 2;
             return;
         }
+        catch (InvalidOperationException error) when (duplicateAuthorization && duplicateAdmission is not null &&
+            error.Message == "Local publication claim authorization is single-use.")
+        {
+            var admission = duplicateAdmission;
+            var after = workspace.ReadProjectPin(projectId);
+            string authorityAfter = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+            if (accepted is not null || capabilityBytes is not null || duplicateAuthoritySha is null ||
+                after.Retention != admission.Predecessor.Retention || after.Generation != admission.Predecessor.Generation ||
+                after.LedgerSha256 != authorityAfter || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                throw new InvalidDataException("Duplicate authorization changed publication authority.", error);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "DuplicateAuthorizationRefusedBeforeCas", reason = error.Message, admission.InvocationId,
+                admission.AttemptId, admission.ClaimId, admission.LeaseId, admission.IntentSha256, admission.PolicySha256,
+                admission.DeadlineUtc, admission.CaptureSha256, snapshotSha256 = admission.Compilation.SemanticSnapshotSha256,
+                producerImageSha256 = admission.HostExecution?.CoreCliSha256,
+                producerSourceSnapshotSha256 = admission.HostExecution?.ProducerSourceSnapshotSha256,
+                authorityBeforeSha256 = duplicateAuthoritySha, authorityAfterSha256 = authorityAfter,
+                admission.Predecessor, admission.AdmittedRevision, after,
+                cas = "NotRun", publication = "NotRun", readerDelivery = "NotRun", commitProposalPresent = false
+            }));
+            Environment.ExitCode = 0;
+            return;
+        }
+        catch (CoreHlsPinConflictException error) when (staleLedgerRole == "held" && staleLedgerAdmission is not null)
+        {
+            var admission = staleLedgerAdmission;
+            var after = workspace.ReadProjectPin(projectId);
+            string authorityAfter = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+            if (accepted is not null || capabilityBytes is not null || staleLedgerAuthoritySha is null ||
+                after.LedgerSha256 == admission.AdmittedRevision.LedgerSha256 ||
+                after.LedgerSha256 != authorityAfter || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                throw new InvalidDataException("Stale ledger refusal did not preserve the single committed winner.", error);
+            string winnerEvidencePath = Path.Combine(outputParent, "stale-ledger-winner.json");
+            if (!File.Exists(winnerEvidencePath))
+                throw new InvalidDataException("Stale ledger refusal has no confirmed winner record.", error);
+            using JsonDocument winnerEvidence = JsonDocument.Parse(File.ReadAllBytes(winnerEvidencePath));
+            JsonElement winner = winnerEvidence.RootElement;
+            string heldPredecessorManifest = admission.PredecessorManifestSha256 ?? "<none>";
+            string winnerPredecessorManifest = winner.GetProperty("predecessorManifestSha256").GetString() ?? "<none>";
+            if (winner.GetProperty("status").GetString() != "CrossProjectIntegrated" ||
+                !winner.GetProperty("accepted").GetBoolean() ||
+                winnerPredecessorManifest != heldPredecessorManifest ||
+                winner.GetProperty("generation").GetInt64() != 1)
+                throw new InvalidDataException("Held and winning Host scopes did not share the publication predecessor.", error);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "StaleLedgerRefusedBeforeCas", reason = error.Message,
+                admission.InvocationId, admission.AttemptId, admission.ClaimId, admission.LeaseId,
+                admission.DeadlineUtc, admission.IntentSha256, admission.CaptureSha256, admission.PolicySha256,
+                snapshotSha256 = admission.Compilation.SemanticSnapshotSha256,
+                producerImageSha256 = admission.HostExecution?.CoreCliSha256,
+                producerSourceSnapshotSha256 = admission.HostExecution?.ProducerSourceSnapshotSha256,
+                admission.PredecessorManifestSha256, admission.Predecessor, admission.AdmittedRevision,
+                authorityAtAuthorizationSha256 = staleLedgerAuthoritySha,
+                authorityAfterCleanupSha256 = authorityAfter, after,
+                sharedPublicationPredecessor = heldPredecessorManifest,
+                winnerInvocationId = winner.GetProperty("invocation").GetString(),
+                winnerAttemptId = winner.GetProperty("attempt").GetString(),
+                winnerClaimId = winner.GetProperty("claim").GetString(),
+                winnerLeaseId = winner.GetProperty("lease").GetString(),
+                winnerCommitSha256 = winner.GetProperty("commitSha").GetString(),
+                winnerGeneration = winner.GetProperty("generation").GetInt64(),
+                winnerAuthoritySha256 = winner.GetProperty("finalAuthoritySha256").GetString(),
+                winnerEvidenceSha256 = Sha(File.ReadAllBytes(winnerEvidencePath)),
+                cas = "NotRun", publication = "NotRun", readerDelivery = "NotRun", commitProposalPresent = false
+            }));
+            Environment.ExitCode = 0;
+            return;
+        }
+        catch (InvalidDataException error) when (mutationObserved && error.Message == "Workspace capture digest mismatch.")
+        {
+            var admission = mutationAdmission ?? throw new InvalidDataException("Missing original mutation admission.");
+            var after = workspace.ReadProjectPin(projectId);
+            string authorityAfter = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+            if (accepted is not null || capabilityBytes is not null || mutationOriginalSha == mutationChangedSha ||
+                after.Retention != admission.Predecessor.Retention || after.Generation != admission.Predecessor.Generation ||
+                after.LedgerSha256 != authorityAfter || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                throw new InvalidDataException("Staged mutation refusal changed publication authority.", error);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "StagedBytesRefusedBeforeCas", reason = error.Message, admission.InvocationId, admission.AttemptId,
+                admission.ClaimId, admission.LeaseId, admission.IntentSha256, admission.PolicySha256,
+                admission.DeadlineUtc, snapshotSha256 = admission.Compilation.SemanticSnapshotSha256,
+                producerImageSha256 = admission.HostExecution?.CoreCliSha256,
+                producerSourceSnapshotSha256 = admission.HostExecution?.ProducerSourceSnapshotSha256,
+                originalSha256 = mutationOriginalSha, changedSha256 = mutationChangedSha,
+                authorityBeforeSha256 = mutationAuthoritySha, authorityAfterSha256 = authorityAfter,
+                admission.Predecessor, admission.AdmittedRevision, after,
+                cas = "NotRun", publication = "NotRun", readerDelivery = "NotRun", commitProposalPresent = false
+            }));
+            Environment.ExitCode = 0;
+            return;
+        }
+        catch (OperationCanceledException error) when (disconnectBeforeCas && ownerToken.IsCancellationRequested && disconnectAdmission is not null)
+        {
+            var admission = disconnectAdmission;
+            var after = workspace.ReadProjectPin(projectId);
+            string authorityAfter = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+            if (accepted is not null || capabilityBytes is not null || disconnectAuthoritySha is null ||
+                after.Retention != admission.Predecessor.Retention || after.Generation != admission.Predecessor.Generation ||
+                after.LedgerSha256 != authorityAfter || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                throw new InvalidDataException("Owner disconnect changed publication authority.", error);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "OwnerDisconnectRefusedBeforeCas", admission.InvocationId, admission.AttemptId,
+                admission.ClaimId, admission.LeaseId, admission.IntentSha256, admission.PolicySha256,
+                admission.DeadlineUtc, snapshotSha256 = admission.Compilation.SemanticSnapshotSha256,
+                producerImageSha256 = admission.HostExecution?.CoreCliSha256,
+                producerSourceSnapshotSha256 = admission.HostExecution?.ProducerSourceSnapshotSha256,
+                authorityBeforeSha256 = disconnectAuthoritySha, authorityAfterSha256 = authorityAfter,
+                admission.Predecessor, admission.AdmittedRevision, after,
+                cas = "NotRun", publication = "NotRun", readerDelivery = "NotRun", commitProposalPresent = false
+            }));
+            Environment.ExitCode = 0;
+            return;
+        }
+        catch (LocalPublicationScope.LocalPublicationLeaseRevokedException error) when
+            (revokeLocalLeaseAfterAuthorization && revokedLeaseAdmission is not null && revokedLeaseFinalRevision is not null)
+        {
+            var admission = revokedLeaseAdmission;
+            var after = workspace.ReadProjectPin(projectId);
+            string authorityAfter = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+            if (accepted is not null || capabilityBytes is not null || revokedLeaseAuthorityBeforeSha is null ||
+                error.AttemptId != admission.AttemptId || error.ClaimId != admission.ClaimId || error.LeaseId != admission.LeaseId ||
+                error.AuthorityRevision != revokedLeaseFinalRevision || after != revokedLeaseFinalRevision ||
+                after.LedgerSha256 != authorityAfter || File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                throw new InvalidDataException("Explicit Host lease revocation did not refuse the original CAS without side effects.", error);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "HostLeaseRevocationRefusedBeforeCas", reason = error.Message,
+                admission.InvocationId, admission.AttemptId, admission.ClaimId, admission.LeaseId,
+                admission.DeadlineUtc, admission.IntentSha256, admission.CaptureSha256, admission.PolicySha256,
+                snapshotSha256 = admission.Compilation.SemanticSnapshotSha256,
+                producerImageSha256 = admission.HostExecution?.CoreCliSha256,
+                producerSourceSnapshotSha256 = admission.HostExecution?.ProducerSourceSnapshotSha256,
+                admission.Predecessor, admission.AdmittedRevision,
+                authorityBeforeSha256 = revokedLeaseAuthorityBeforeSha, authorityAfterSha256 = authorityAfter,
+                finalRevision = revokedLeaseFinalRevision, after,
+                cas = "NotRun", publication = "NotRun", readerDelivery = "NotRun", commitProposalPresent = false
+            }));
+            Environment.ExitCode = 0;
+            return;
+        }
         catch (OperationCanceledException) when (cancelBeforeCas && hostCancellation.IsCancellationRequested)
         {
             string captureSha = releasedCaptureSha ?? throw new InvalidDataException("Missing authorized capture.");
@@ -446,6 +1186,31 @@ public static class LiveLocalPublication
             if (File.Exists(capturePath))
                 throw new InvalidDataException("The cancelled capture still has a store pin.");
             Console.WriteLine(JsonSerializer.Serialize(new { status = "CancelledBeforeCas", invocation, attempt, claim, captureSha }));
+            return;
+        }
+        catch (OperationCanceledException) when (expireBeforeCas && deadlineWaitStarted && DateTimeOffset.UtcNow >= deadlineUtc)
+        {
+            string finalDeadlineAuthoritySha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+            string captureSha = deadlineCaptureSha
+                ?? throw new InvalidDataException("The original Local claim has no pinned capture after deadline expiry.");
+            var predecessor = deadlinePredecessor ?? throw new InvalidDataException("Missing original project revision.");
+            var admission = deadlineAdmission ?? throw new InvalidDataException("Missing admitted project revision.");
+            var afterCleanup = workspace.ReadProjectPin(projectId);
+            if (accepted is not null || deadlineAuthoritySha is null || afterCleanup.Retention != predecessor.Retention ||
+                afterCleanup.Generation != predecessor.Generation || afterCleanup.LedgerSha256 != finalDeadlineAuthoritySha ||
+                File.Exists(Path.Combine(authorityRoot, "authority.prepared")))
+                throw new InvalidDataException("Host deadline refusal changed authority or left a publication proposal.");
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "HostDeadlineRefusedBeforeCas", invocation, attempt, claim, deadlineLeaseId,
+                deadlineUtc, retainedStageSha256 = deadlineStageSha, retainedStageLength = deadlineStageLength,
+                captureSha256 = captureSha, authorityBeforeSha256 = deadlineAuthoritySha,
+                authorityAfterSha256 = finalDeadlineAuthoritySha, predecessor, admission, afterCleanup,
+                authorityChangedByCleanup = finalDeadlineAuthoritySha != deadlineAuthoritySha,
+                publicationRetentionUnchanged = true,
+                publication = "NotRun", cas = "NotRun", commitProposalPresent = false
+            }));
+            Environment.ExitCode = 0;
             return;
         }
         catch (CoreHlsAdvanceUncertainException error) when (interruptLedgerInstall && error.LocalPublicationRecovery is not null)
@@ -545,7 +1310,29 @@ public static class LiveLocalPublication
         finally { File.Delete(pendingCapability); }
 
         string? finalAuthoritySha = observeAuthority ? Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1"))) : null;
-        Console.WriteLine(JsonSerializer.Serialize(new { status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha, invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha, commitDocumentSha = commitSha, commitLength, accepted = accepted is not null, authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1", openedAuthoritySha, finalAuthoritySha }));
+        if (staleLedgerRole == "winner" && staleLedgerAdmission is not null)
+        {
+            File.WriteAllText(Path.Combine(outputParent, "stale-ledger-winner.json"), JsonSerializer.Serialize(new
+            {
+                status = "CrossProjectIntegrated", accepted = accepted is not null,
+                invocation, attempt, claim, lease = staleLedgerAdmission.LeaseId,
+                predecessorManifestSha256 = staleLedgerAdmission.PredecessorManifestSha256,
+                commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha,
+                finalAuthoritySha256 = finalAuthoritySha
+            }, JsonSerializerOptions.Web));
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha,
+            invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha,
+            commitDocumentSha = commitSha, commitLength, accepted = accepted is not null,
+            authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1",
+            openedAuthoritySha, finalAuthoritySha,
+            staleLedgerRole,
+            staleLedgerPredecessorManifestSha256 = staleLedgerAdmission?.PredecessorManifestSha256,
+            staleLedgerAdmissionRevision = staleLedgerAdmission?.AdmittedRevision,
+            staleLedgerCaptureSha256 = staleLedgerAdmission?.CaptureSha256
+        }));
     }
 
     static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
