@@ -40,6 +40,7 @@ public static class Program
         {
             StartupOptions.Error = ex.Message;
             StartupOptions.InitialProject = null;
+            StartupOptions.InitialProjectSha256 = null;
             StartupOptions.InitialToolProfile = null;
         }
 
@@ -58,6 +59,7 @@ internal static class StartupOptions
 {
     internal static Program.LocalHardwareImport? LocalHost { get; set; }
     internal static string? InitialProject { get; set; }
+    internal static string? InitialProjectSha256 { get; set; }
     internal static string? InitialToolProfile { get; set; }
     internal static string? Error { get; set; }
     internal static UiUserPreferences Preferences { get; set; } = UiUserPreferences.Default;
@@ -65,6 +67,7 @@ internal static class StartupOptions
     internal static void ResolveArguments(IReadOnlyList<string> args)
     {
         List<string> projectArguments = new List<string>();
+        string? projectSha256 = null;
         for (int i = 0; i < args.Count; i++)
         {
             if (args[i] == "--external-tools-profile")
@@ -75,9 +78,21 @@ internal static class StartupOptions
                     throw new ArgumentException("A single absolute --external-tools-profile <local.json> is required.");
                 InitialToolProfile = Path.GetFullPath(args[i]);
             }
+            else if (args[i] == "--project-sha256")
+            {
+                if (projectSha256 is not null || ++i >= args.Count ||
+                    args[i].Length != 64 || !args[i].All(char.IsAsciiHexDigit))
+                    throw new ArgumentException("A single --project-sha256 <64-hex manifest SHA-256> is required.");
+                projectSha256 = args[i];
+            }
             else projectArguments.Add(args[i]);
         }
         InitialProject = ResolveProject(projectArguments);
+        if (projectSha256 is not null && InitialProject is null)
+            throw new ArgumentException("--project-sha256 requires --project <absolute studio.project.json>.");
+        if (projectSha256 is not null && !Path.GetFileName(InitialProject).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("--project-sha256 pins a studio.project.json manifest, not a Studio solution.");
+        InitialProjectSha256 = projectSha256?.ToLowerInvariant();
     }
 
     internal static string? ResolveProject(IReadOnlyList<string> args)
@@ -89,7 +104,7 @@ internal static class StartupOptions
         else if (args.Count == 1 && !args[0].StartsWith("-", StringComparison.Ordinal))
             path = args[0];
         else
-            throw new ArgumentException("Usage: UIv2 [--project <absolute publication or Studio solution path>]");
+            throw new ArgumentException("Usage: UIv2 [--project <absolute publication or Studio solution path>] [--project-sha256 <64-hex manifest SHA-256>]");
 
         if (!Path.IsPathFullyQualified(path) ||
             (!Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase) &&

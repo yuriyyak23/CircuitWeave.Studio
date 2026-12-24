@@ -99,7 +99,12 @@ internal static class PackedCandidateReaderProgram
             {
                 schema = "circuitweave.studio-packed-candidate-host-result/v1",
                 status = "Refused",
-                reasonCode = "HostOrReaderRefused",
+                reasonCode = error switch
+                {
+                    CSharpHlsHostException host => host.Kind.ToString(),
+                    OperationCanceledException => "Cancelled",
+                    _ => "CallerFailed"
+                },
                 failureType = error.GetType().Name,
                 detail = (error.Message ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ')[..Math.Min(256, error.Message?.Length ?? 0)],
                 admission = "NotRun",
