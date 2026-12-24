@@ -146,3 +146,23 @@ Studio and Actual8080 collateral include local license files and runtime provena
 ### 2026-12-24 · PQ-16 independent observer assessment
 
 Studio has bounded readers and physical pin correlation, but PQ-16 requires an independent observer linking the original attempt, actual policy, inputs, limits, outputs and physical reports. Current evidence is producer-reported and lacks an independent observer receipt plus complete attempt-linked report set. PQ-16 remains `Blocked / NotRun`; existing physical artifacts stay `CandidateOnly`.
+
+### 2026-12-24 · PQ-17/PQ-20 verdict assessment
+
+PQ-17 remains `Blocked / NotRun`. Studio has bounded publication and candidate readers, but no independent qualifier verdict with trusted signer, subject digest, verifier identity, evidence list, validity/expiry and scope. No G5 decision exists, so CandidateOnly cannot become IndependentlyQualified.
+
+PQ-20 remains `Blocked / NotRun`. Ordinary Local `CrossProjectIntegrated` evidence covers G4 runtime behavior only. The required complete profile package lacks G1/G2/G3 protected evidence, independent G5, signed deployment/controller records, and COST correlation. No profile acceptance, downgrade promotion or qualification status is inferred from the ordinary Local capability. Native/Race remain NotRun.
+
+### 2026-12-24 · PQ-07/PQ-08/PQ-12/PQ-19 protected-host assessment
+
+The protected-host phase remains `Blocked / EvidenceUnavailable` for all four gates. PQ-07 lacks deployment-issued credentials, independently pinned server/client DER certificates, TLS 1.3 mTLS runtime, revocation and shutdown/replay evidence. PQ-08 lacks an approved GuestSupervisor with observable final guest pidfd/lifetime, pinned image, UID/GID/cgroup and exclusive IPC endpoint backed by signed deployment and containment policy. PQ-12 has Local receipt and recovery pins, but lacks an independent authority signature binding invocation/challenge, attempt, manifest, input/snapshot identity, applied pins, outcome and publication. PQ-19 lacks an authority-issued distributed host context, audience/session lease, protocol replay/idempotency receipt and signed deployment owner evidence. Existing ordinary Local capability is not promoted to protected qualification.
+
+### 2026-12-24 · UI-RP-21 cancel and stale attempt binding audit
+
+Studio UIv2 already binds asynchronous operations to owned cancellation tokens, producer tickets, workspace revisions and accepted session identity. `StudioRoot` rejects stale graph callbacks by session/revision, clears stale accepted captures, and preserves cancellation outcomes without admitting a matrix or publication. The existing runtime applied-run attempt and claim pins provide the reader-side binding. UI-RP-21 source review found no production gap requiring a contract change. Release UIv2 build with `--no-restore` completed with 0 errors and 161 existing analyzer/Reactor/CsWinRT warnings. UI-RP-21 remains implemented at the production code level, while UI smoke remains `NotRun`.
+
+### 2026-12-24 · UI-RP-22 append-only attempt history audit
+
+Studio UIv2 production already implements append-only policy attempt history in `Evidence/PolicyAttemptHistory.cs`. Each accepted refusal/publication/backend-failure record is serialized under a per-workspace mutex to a bounded local file (`16 KiB`) through write-through staging plus no-overwrite `File.Move`; an existing attempt identity is either idempotently recognized (including the documented v8→v9 checkpoint enrichment) or rejected as a conflicting history entry. Reader-side validation rechecks filename identity, workspace/attempt binding, schema/version invariants, digest/evidence links, local-path/no-link policy, duplicate attempt files and bounded corruption/unavailable counts. `VerificationWorkspacePage` renders the bounded page and preserves an explicit persistent-history-unavailable outcome when append cannot be completed. No production gap was found; no source change was required. UI-RP-22 remains implemented in UIv2, with UI smoke still `NotRun`.
+
+Release build command: `dotnet build src\\CircuitWeave.Studio.UIv2\\CircuitWeave.Studio.UIv2.csproj -c Release --no-restore` (2026-12-24 04:33 +03:00) — succeeded, 0 warnings, 0 errors.
