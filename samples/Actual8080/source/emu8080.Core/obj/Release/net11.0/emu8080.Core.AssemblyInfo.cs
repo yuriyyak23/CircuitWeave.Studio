@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("emu8080.Core")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+bf859832eab79eb83aa7b21715a76b24bdaed70b")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c7d136ac67af6f4d901378ae14e9335a895e2ca7")]
 [assembly: System.Reflection.AssemblyProductAttribute("emu8080.Core")]
 [assembly: System.Reflection.AssemblyTitleAttribute("emu8080.Core")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

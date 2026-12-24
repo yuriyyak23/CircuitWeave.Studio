@@ -1,6 +1,6 @@
 # Actual8080 opcode and retirement coverage
 
-All 256 bytes map in managed Cpu._ops. This is static source evidence. Clocked decode acceptance does not establish semantic equivalence.
+All 256 bytes map in the exhaustive managed Cpu.ProcessOp switch. This is static source evidence. Clocked decode acceptance does not establish semantic equivalence.
 
 ## Retirement comparison
 
