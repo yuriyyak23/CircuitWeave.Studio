@@ -641,6 +641,11 @@ public static class StudioPackedTransitionCandidateV1Reader
         string companionSchema = Text(companion, "schema");
         bool controlsSchema = companionSchema is "circuitweave.packed-transition/v2" or "circuitweave.packed-transition/v3";
         bool objectState = companionSchema == "circuitweave.packed-transition/v3";
+        bool legacyRefControls = companionSchema == "circuitweave.packed-transition/v2" &&
+            companion.TryGetProperty("selection", out JsonElement legacySelection) &&
+            legacySelection.ValueKind == JsonValueKind.Object &&
+            legacySelection.TryGetProperty("stateRefKind", out JsonElement legacyRefKind) &&
+            legacyRefKind.ValueKind == JsonValueKind.String && legacyRefKind.GetString() == "Ref";
         bool legacySchema = companionSchema == "circuitweave.packed-transition/v1";
         Require(controlsSchema || legacySchema);
         if (legacySchema)
@@ -675,7 +680,9 @@ public static class StudioPackedTransitionCandidateV1Reader
             sourcePath.Split('/', '\\').All(part => part.Length > 0 && part != "." && part != "..") &&
             Pin(selection, "sourceSha256") == expected.SourceSha256 &&
             Text(selection, "methodDocumentationId") == expected.SelectedMethodDocumentationId &&
-            Int64(selection, "stateOrdinal") >= 0 && Int64(selection, "stateRefKind") == (objectState ? 0 : 1) &&
+            Int64(selection, "stateOrdinal") >= 0 &&
+            (legacyRefControls ? Text(selection, "stateRefKind") == "Ref" :
+                Int64(selection, "stateRefKind") == (objectState ? 0 : 1)) &&
             Int64(selection, "packedWidth") is > 0 and <= 4096);
         if (objectState)
             Require(Text(selection, "receiverDomain") == "NonNullSelectedPaths");
@@ -715,12 +722,15 @@ public static class StudioPackedTransitionCandidateV1Reader
             foreach (JsonProperty property in controls.EnumerateObject())
             {
                 Require(fieldNames.Contains(property.Name));
-                Fields(property.Value, "resetBits", "enablePort");
+                if (legacyRefControls)
+                    Fields(property.Value, "resetBits");
+                else
+                    Fields(property.Value, "resetBits", "enablePort");
                 string bits = Text(property.Value, "resetBits");
                 Require(bits.Length is > 0 and <= 64 && bits.All(bit => bit is '0' or '1') &&
                     fields.EnumerateArray().Any(row => Text(row, "fieldName") == property.Name &&
                         Int64(row, "width") == bits.Length));
-                if (property.Value.GetProperty("enablePort").ValueKind != JsonValueKind.Null)
+                if (!legacyRefControls && property.Value.GetProperty("enablePort").ValueKind != JsonValueKind.Null)
                     Require(Identifier(Text(property.Value, "enablePort")) && enables.Add(Text(property.Value, "enablePort")));
             }
         }
