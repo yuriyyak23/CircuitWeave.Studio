@@ -23,9 +23,21 @@ if (profilePin.ReadByte() != -1) throw new InvalidDataException("Selected OpenRO
 string profileSha256 = Convert.ToHexString(SHA256.HashData(profileBytes));
 
 ExternalToolProfile selected = await ExternalToolProfileReader.ReadAsync(fullProfilePath);
+profilePin.Position = 0;
+byte[] profileAfterRead = new byte[profileBytes.Length];
+await profilePin.ReadExactlyAsync(profileAfterRead);
+if (profilePin.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
+        SHA256.HashData(profileBytes), SHA256.HashData(profileAfterRead)))
+    throw new InvalidDataException("Selected OpenROAD profile changed while production reader parsed it.");
 OpenRoadWslRuntimeProfile runtime = selected.OpenRoadWslRuntime
     ?? throw new InvalidDataException("The selected profile has no OpenROAD WSL runtime.");
 OpenRoadWslRuntimeSnapshot snapshot = await OpenRoadWslRuntimeSnapshot.CaptureAsync(runtime);
+profilePin.Position = 0;
+byte[] profileAfterCapture = new byte[profileBytes.Length];
+await profilePin.ReadExactlyAsync(profileAfterCapture);
+if (profilePin.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
+        SHA256.HashData(profileBytes), SHA256.HashData(profileAfterCapture)))
+    throw new InvalidDataException("Selected OpenROAD profile changed during runtime capture.");
 
 var evidence = new
 {
