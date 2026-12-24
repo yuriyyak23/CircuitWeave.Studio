@@ -2,7 +2,7 @@
   "schema": "circuitweave.studio.actual8080-candidate-entry/v1",
   "status": "CandidateOnly",
   "evidenceScope": "StructuralOnly",
-  "sourcePath": "../../source/emu8080.Core/ClockedCpuExecute.cs",
+  "sourcePath": "../../../source/emu8080.Core/ClockedCpuExecute.cs",
   "sourceSha256": "17fd24752daeccda36fef9f1006b910c045218bceef69f144a95388ea01a2d55",
   "requestPath": "evidence/actual8080-cycle-v1-request.json",
   "requestSha256": "a24ec389b040c4eec72076b32c8cb063bda91130d7e527b8b44f4fd56632437e",
@@ -16,3 +16,4 @@
   "independentSemanticVerification": "NotRun",
   "authority": "CandidateOnly; no Integrated or publication authority"
 }
+
