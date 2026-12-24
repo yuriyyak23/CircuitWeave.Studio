@@ -544,7 +544,8 @@ public static class LiveLocalPublication
         }
         finally { File.Delete(pendingCapability); }
 
-        Console.WriteLine(JsonSerializer.Serialize(new { status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha, invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha, commitDocumentSha = commitSha, commitLength, accepted = accepted is not null, authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1" }));
+        string? finalAuthoritySha = observeAuthority ? Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1"))) : null;
+        Console.WriteLine(JsonSerializer.Serialize(new { status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha, invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha, commitDocumentSha = commitSha, commitLength, accepted = accepted is not null, authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1", openedAuthoritySha, finalAuthoritySha }));
     }
 
     static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
