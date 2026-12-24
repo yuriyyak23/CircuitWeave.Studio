@@ -14,3 +14,9 @@ C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu808
 C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\bin\Release\net11.0\emu8080.Core.deps.json
 C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\bin\Release\net11.0\emu8080.Core.dll
 C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\source\emu8080.Core\bin\Release\net11.0\emu8080.Core.pdb
+C:\Users\Yuriy\Desktop\CW-S2\v1-ram-candidate\sem2-bound\actual8080-build\emu8080.Core.deps.json
+C:\Users\Yuriy\Desktop\CW-S2\v1-ram-candidate\sem2-bound\actual8080-build\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CW-S2\v1-ram-candidate\sem2-bound\actual8080-build\emu8080.Core.pdb
+C:\Users\Yuriy\Desktop\CW-S2\v1-ram-candidate\cpu-execute\managed\emu8080.Core.deps.json
+C:\Users\Yuriy\Desktop\CW-S2\v1-ram-candidate\cpu-execute\managed\emu8080.Core.dll
+C:\Users\Yuriy\Desktop\CW-S2\v1-ram-candidate\cpu-execute\managed\emu8080.Core.pdb

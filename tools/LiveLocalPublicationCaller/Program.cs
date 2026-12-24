@@ -413,7 +413,7 @@ public static class LiveLocalPublication
             {
                 schema = "circuitweave.project-reuse-refusal/v1", status = "Refused", code = "CWHLS3001",
                 reasonCode = "Incompatible", detailCode = refusal.Reason.ToString(), attemptId = refusal.AttemptId,
-                hasFreshCscEvidence = false, compilation = refusal.Reason == LocalScalarResumeRefusalReason.PolicyPinMismatch ? "NotRun" : "Refused", verification = "NotRun", publication = "NotRun",
+                hasFreshCscEvidence = false, compilation = refusal.Reason == LocalScalarResumeRefusalReason.ResultPinMismatch ? "Refused" : "NotRun", verification = "NotRun", publication = "NotRun",
                 openedAuthoritySha, refusedAuthoritySha = observeAuthority ? Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1"))) : null
             }));
             Environment.ExitCode = 2;
