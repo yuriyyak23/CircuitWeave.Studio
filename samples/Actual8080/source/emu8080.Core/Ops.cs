@@ -44,7 +44,7 @@ namespace emu8080.Core
 
         private static ushort POP(Memory memory, Cpu cpu)
         {
-            ushort res = Utils.GetValue(memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))], memory[cpu.Registers.StackPointer]);
+            ushort res = memory.ReadAddress(cpu.Registers.StackPointer);
             cpu.Registers.StackPointer += 2;
             cpu.Registers.ProgramCounter++;
             return res;
@@ -61,8 +61,9 @@ namespace emu8080.Core
 
         private static int JUMP_FLAG(Memory memory, Cpu cpu, bool flag)
         {
+            ushort target = cpu.Registers.ReadImmediate(memory);
             if (flag)
-                cpu.Registers.ProgramCounter = cpu.Registers.ReadImmediate(memory);
+                cpu.Registers.ProgramCounter = target;
             else
                 cpu.Registers.ProgramCounter += 3;
 
@@ -85,6 +86,7 @@ namespace emu8080.Core
         {
             if (flag) return CALL(memory, cpu);
 
+            _ = cpu.Registers.ReadImmediate(memory);
             cpu.Registers.ProgramCounter += 3;
             return 11;
         }
@@ -1354,16 +1356,14 @@ namespace emu8080.Core
         // 0xcd , (SP-1)<-PC.hi;(SP-2)<-PC.lo;SP<-SP-2;PC=adr
         public static int CALL(Memory memory, Cpu cpu)
         {
-            // adding +3 so that 
-            var retAddr = cpu.Registers.ProgramCounter + 3;
-
-            memory[unchecked((ushort)(cpu.Registers.StackPointer - 1))] = retAddr.GetHigh();
-            memory[unchecked((ushort)(cpu.Registers.StackPointer - 2))] = retAddr.GetLow();
-
-            cpu.Registers.StackPointer -= 2;// TODO: I'm not sure about this
-
-            cpu.Registers.ProgramCounter = cpu.Registers.ReadImmediate(memory);
-
+            // Fetch both operands before a potentially overlapping stack write.
+            ushort target = cpu.Registers.ReadImmediate(memory);
+            ushort returnAddress = unchecked((ushort)(cpu.Registers.ProgramCounter + 3));
+            ushort stack = unchecked((ushort)(cpu.Registers.StackPointer - 2));
+            memory[unchecked((ushort)(stack + 1))] = returnAddress.GetHigh();
+            memory[stack] = returnAddress.GetLow();
+            cpu.Registers.StackPointer = stack;
+            cpu.Registers.ProgramCounter = target;
             return 17;
         }
 
@@ -1559,13 +1559,9 @@ namespace emu8080.Core
         // 0xf1 , flags <- (sp); A <- (sp+1); sp <- sp+2
         public static int POP_PSW(Memory memory, Cpu cpu)
         {
-            cpu.Registers.A = memory[unchecked((ushort)(cpu.Registers.StackPointer + 1))];
-            var psw = memory[cpu.Registers.StackPointer];
-
-            cpu.Registers.Flags.PSW = psw;
-
-            cpu.Registers.StackPointer += 2;
-            cpu.Registers.ProgramCounter++;
+            ushort word = POP(memory, cpu);
+            cpu.Registers.Flags.PSW = word.GetLow();
+            cpu.Registers.A = word.GetHigh();
             return 10;
         }
 

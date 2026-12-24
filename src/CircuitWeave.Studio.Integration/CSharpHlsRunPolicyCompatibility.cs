@@ -349,6 +349,10 @@ public sealed record StudioPolicyRefusal(StudioCSharpHlsValidationMode Requested
     public IReadOnlyList<StudioRunPolicyStage> Stages { get; private init; } = [];
     public string PublicationOutcome => "NotRun";
     public string VerificationOutcome => "NotRun";
+    // Both refusal-v1 and refusal-v3 are emitted only by the policy gate that
+    // returns before any compilation stage. This is a reader projection and is
+    // intentionally absent from the exact refusal wire documents.
+    public string CompilationOutcome => "NotRun";
 
     internal bool SameRefusal(StudioPolicyRefusal other) =>
         MissingAuthorities.SequenceEqual(other.MissingAuthorities, StringComparer.Ordinal) &&

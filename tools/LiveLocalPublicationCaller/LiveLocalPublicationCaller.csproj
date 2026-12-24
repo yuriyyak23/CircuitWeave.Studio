@@ -16,6 +16,9 @@
   <PropertyGroup Condition="'$(OpenRoadRuntimeCapture)' == 'true'">
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <ItemGroup Condition="'$(OpenRoadRuntimeCapture)' != 'true'">
+    <Compile Remove="OpenRoadRuntimeCaptureProgram.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(OpenRoadRuntimeCapture)' == 'true'">
     <Compile Include="OpenRoadRuntimeCaptureProgram.cs" />
   </ItemGroup>

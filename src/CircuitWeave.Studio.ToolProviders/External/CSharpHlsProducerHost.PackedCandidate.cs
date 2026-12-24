@@ -1,0 +1,44 @@
+using CircuitWeave.Studio.Integration;
+
+namespace CircuitWeave.Studio.ToolProviders.External;
+
+public static partial class CSharpHlsProducerHost
+{
+    /// <summary>
+    /// Delivers a verified packed CandidateOnly stage to the Host's in-process decision callback.
+    /// This path does not admit a Local store item and does not create an applied-run/v2 publication.
+    /// </summary>
+    public static bool DeliverPackedCandidateForHost(
+        StudioPackedTransitionCandidateV1Documents documents,
+        StudioPackedTransitionCandidateV1ExpectedContext expected,
+        Action revalidateHost,
+        Func<StudioPackedTransitionCandidateV1, bool> decide,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(revalidateHost);
+        ArgumentNullException.ThrowIfNull(decide);
+
+        CheckDeadline();
+        if (!StudioPackedTransitionCandidateV1Reader.TryRead(documents, expected, token,
+                out StudioPackedTransitionCandidateV1? candidate, out string? refusalCode) || candidate is null)
+            throw new CSharpHlsHostException(CSharpHlsHostFailure.Refused,
+                $"Studio rejected packed CandidateOnly material ({refusalCode ?? "reader_refused"}).");
+
+        CheckDeadline();
+        revalidateHost();
+        CheckDeadline();
+        bool accepted = decide(candidate);
+        CheckDeadline();
+        return accepted;
+
+        void CheckDeadline()
+        {
+            token.ThrowIfCancellationRequested();
+            if (expected.DeadlineUtc.Offset != TimeSpan.Zero || expected.DeadlineUtc <= DateTimeOffset.UtcNow)
+                throw new CSharpHlsHostException(CSharpHlsHostFailure.Refused,
+                    "Packed CandidateOnly Host delivery expired or has an invalid deadline.");
+        }
+    }
+}

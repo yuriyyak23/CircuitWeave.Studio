@@ -13,7 +13,11 @@ public static class ClockedCpuExecution
 
     public sealed record Result(string Authority, string Outcome, int Edges, int Retirements, ushort ProgramCounter,
         ushort StackPointer, ulong Registers, byte Opcode, string RomSha256,
-        long PortWriteCount, IReadOnlyList<PortWrite> FirstPortWrites);
+        long PortWriteCount, IReadOnlyList<PortWrite> FirstPortWrites)
+    {
+        /// <summary>Sum of retired instruction durations, excluding incomplete transfers.</summary>
+        public long TStates { get; init; }
+    }
 
     /// <summary>
     /// Load a ROM at address zero and advance the candidate with immediately ready memory and I/O.
@@ -38,6 +42,7 @@ public static class ClockedCpuExecution
         var adapter = new ClockedCpuBusAdapter(memory, bus);
         int edges = 0;
         int retirements = 0;
+        long tStates = 0;
         string outcome = "EdgeBudget";
         while (edges < maxEdges)
         {
@@ -50,7 +55,10 @@ public static class ClockedCpuExecution
                 break;
             }
             if ((state.PendingBusRegister & 0x40) != 0 && !state.InstructionActive)
+            {
                 retirements++;
+                tStates += state.PendingBusRegister & 0x1f;
+            }
             if (state.Halted)
             {
                 outcome = "Halted";
@@ -60,6 +68,6 @@ public static class ClockedCpuExecution
         ClockedCpuState final = adapter.State;
         return new Result("CandidateOnly", outcome, edges, retirements, final.ProgramCounter, final.StackPointer,
             final.Registers, final.Opcode, romSha256,
-            writeCount, writes.AsReadOnly());
+            writeCount, writes.AsReadOnly()) { TStates = tStates };
     }
 }

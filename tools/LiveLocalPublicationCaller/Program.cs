@@ -8,7 +8,17 @@ using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
 
-if (Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_RECOVER_ONLY") == "1")
+if (Environment.GetEnvironmentVariable("CW_PACKED_CANDIDATE_READER") == "1")
+{
+#if PINNED_STUDIO_LOCAL_PROVIDER
+    if (!OperatingSystem.IsWindows())
+        throw new PlatformNotSupportedException("The Local Host packed reader caller requires Windows.");
+    await PackedCandidateReaderProgram.RunAsync();
+#else
+    throw new InvalidOperationException("Packed CandidateOnly reader requires a pinned Studio ToolProviders build.");
+#endif
+}
+else if (Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_RECOVER_ONLY") == "1")
 {
     await LiveLocalPublication.VerifyProcessCrashRecoveryAsync();
 }
