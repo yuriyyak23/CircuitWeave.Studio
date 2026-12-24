@@ -4,11 +4,93 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Reflection;
 using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
 
-if (Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_RECOVER_ONLY") == "1")
+if (Environment.GetEnvironmentVariable("CW_CAPTURE_OPENROAD_RUNTIME") == "1")
+{
+    string profilePath = Environment.GetEnvironmentVariable("CW_OPENROAD_PROFILE_PATH")
+        ?? throw new InvalidOperationException("CW_OPENROAD_PROFILE_PATH is required.");
+    string outputPath = Environment.GetEnvironmentVariable("CW_OPENROAD_CAPTURE_OUTPUT")
+        ?? throw new InvalidOperationException("CW_OPENROAD_CAPTURE_OUTPUT is required.");
+    string fullProfilePath = Path.GetFullPath(profilePath);
+    string fullOutputPath = Path.GetFullPath(outputPath);
+    string fullOutputDirectory = Path.GetDirectoryName(fullOutputPath)!;
+    if (!Path.GetFileName(fullOutputDirectory).StartsWith("pq15-openroad-runtime-capture-", StringComparison.Ordinal) ||
+        (File.Exists(fullOutputPath) || Directory.Exists(fullOutputPath)))
+        throw new InvalidDataException("Capture output must be a new file under a dedicated PQ-15 evidence directory.");
+    if (!Directory.Exists(fullOutputDirectory)) Directory.CreateDirectory(fullOutputDirectory);
+    if ((File.GetAttributes(fullOutputDirectory) & FileAttributes.ReparsePoint) != 0)
+        throw new InvalidDataException("Capture evidence directory cannot be a reparse point.");
+    await using FileStream profilePin = new(fullProfilePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+        64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+    if (profilePin.Length is < 1 or > 128 * 1024)
+        throw new InvalidDataException("Selected OpenROAD profile exceeds its 128 KiB bound.");
+    byte[] profileBytes = new byte[(int)profilePin.Length];
+    await profilePin.ReadExactlyAsync(profileBytes);
+    if (profilePin.ReadByte() != -1) throw new InvalidDataException("Selected OpenROAD profile changed while pinned.");
+    string profileSha256 = Convert.ToHexString(SHA256.HashData(profileBytes));
+    Assembly provider = Assembly.Load("CircuitWeave.Studio.ToolProviders");
+    Type readerType = provider.GetType("CircuitWeave.Studio.ToolProviders.External.ExternalToolProfileReader", throwOnError: true)!;
+    object? readTaskObject = readerType.GetMethod("ReadAsync", BindingFlags.Public | BindingFlags.Static,
+        [typeof(string), typeof(CancellationToken)])!.Invoke(null, [fullProfilePath, CancellationToken.None]);
+    Task readTask = (Task)(readTaskObject ?? throw new InvalidOperationException("Profile reader returned no task."));
+    await readTask;
+    object selected = readTask.GetType().GetProperty("Result")!.GetValue(readTask)!;
+    object runtime = selected.GetType().GetProperty("OpenRoadWslRuntime")!.GetValue(selected)
+        ?? throw new InvalidDataException("The selected profile has no OpenROAD WSL runtime.");
+    Type snapshotType = provider.GetType("CircuitWeave.Studio.ToolProviders.External.OpenRoadWslRuntimeSnapshot", throwOnError: true)!;
+    object captureTaskObject = snapshotType.GetMethod("CaptureAsync", BindingFlags.Public | BindingFlags.Static,
+        [runtime.GetType(), typeof(CancellationToken)])!.Invoke(null, [runtime, CancellationToken.None])!;
+    Task captureTask = (Task)captureTaskObject;
+    await captureTask;
+    object snapshot = captureTask.GetType().GetProperty("Result")!.GetValue(captureTask)!;
+    var fileInventory = ((System.Collections.IEnumerable)snapshot.GetType().GetProperty("Files")!.GetValue(snapshot)!)
+        .Cast<object>().Select(pair =>
+        {
+            Type pairType = pair.GetType();
+            object value = pairType.GetProperty("Value")!.GetValue(pair)!;
+            return new
+            {
+                path = pairType.GetProperty("Key")!.GetValue(pair)!.ToString(),
+                length = (long)value.GetType().GetField("Item1")!.GetValue(value)!,
+                sha256 = value.GetType().GetField("Item2")!.GetValue(value)!.ToString()
+            };
+        }).OrderBy(item => item.path, StringComparer.Ordinal).ToArray();
+    var evidence = new
+    {
+        schema = "circuitweave.openroad-wsl-runtime-capture/v1",
+        status = "CaptureAccepted",
+        capturedUtc = DateTimeOffset.UtcNow,
+        profilePath = fullProfilePath,
+        profileSha256,
+        profile = runtime,
+        runtimeFileCount = fileInventory.Length,
+        totalBytes = (long)snapshot.GetType().GetProperty("TotalBytes")!.GetValue(snapshot)!,
+        bounds = new
+        {
+            manifestBytes = (int)snapshotType.GetField("MaximumManifestBytes")!.GetRawConstantValue()!,
+            fileCount = (int)snapshotType.GetField("MaximumFileCount")!.GetRawConstantValue()!,
+            fileBytes = (long)snapshotType.GetField("MaximumFileBytes")!.GetRawConstantValue()!,
+            totalBytes = (long)snapshotType.GetField("MaximumTotalBytes")!.GetRawConstantValue()!
+        },
+        files = fileInventory
+    };
+    byte[] resultBytes = JsonSerializer.SerializeToUtf8Bytes(evidence, new JsonSerializerOptions { WriteIndented = true });
+    if (resultBytes.Length > 1024 * 1024)
+        throw new InvalidDataException("Capture evidence exceeds its 1 MiB output bound.");
+    await using (FileStream output = new(fullOutputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        await output.WriteAsync(resultBytes);
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        status = evidence.status, outputPath = fullOutputPath,
+        resultSha256 = Convert.ToHexString(SHA256.HashData(resultBytes)),
+        evidence.runtimeFileCount, evidence.totalBytes
+    }));
+}
+else if (Environment.GetEnvironmentVariable("CW_LIVE_PROCESS_CRASH_RECOVER_ONLY") == "1")
 {
     await LiveLocalPublication.VerifyProcessCrashRecoveryAsync();
 }
@@ -930,13 +1012,14 @@ public static class LiveLocalPublication
                 if (revokeLocalLeaseAfterCas)
                 {
                     string authorityAtCasSha = Sha(File.ReadAllBytes(Path.Combine(authorityRoot, "authority.v1")));
+                    string? capabilityAtCasSha = capabilityBytes is null ? null : Sha(capabilityBytes);
                     string? refusalType = null;
                     string? refusalMessage = null;
                     try
                     {
                         _ = scope.RevokeAuthorizedLocalLease(auth, token);
                     }
-                    catch (InvalidOperationException refusal)
+                    catch (InvalidDataException refusal)
                     {
                         refusalType = refusal.GetType().FullName;
                         refusalMessage = refusal.Message;
@@ -947,15 +1030,15 @@ public static class LiveLocalPublication
                     {
                         status = "CasFirstRevokeDiagnostics", refusalType, refusalMessage,
                         authorityAtCasSha, authorityAfterCasRevokeSha, receiptLedgerSha = casReceipt.LedgerSha256,
-                        casReceipt.AuthorityGeneration, accepted = accepted is not null,
+                        generation = casReceipt.AuthorityGeneration ?? casReceipt.Publication.Generation, accepted = accepted is not null,
                         acceptedCommitPresent = acceptedCommitBytes is not null,
                         capabilityPresent = capabilityBytes is not null, capabilityAfterRevokeSha
                     }));
-                    if (refusalType != typeof(InvalidOperationException).FullName ||
-                        refusalMessage != "Lease revocation requires the original uncommitted Host authorization." ||
-                        authorityAfterCasRevokeSha != authorityAtCasSha || capabilityBytes is not null ||
-                        capabilityAfterRevokeSha is not null || casReceipt.LedgerSha256 != authorityAtCasSha ||
-                        casReceipt.AuthorityGeneration is null || accepted is null || acceptedCommitBytes is null)
+                    if (refusalType != typeof(InvalidDataException).FullName ||
+                        refusalMessage != "Lease revocation does not match the original Host authorization and admission." ||
+                        authorityAfterCasRevokeSha != authorityAtCasSha || capabilityAtCasSha is null ||
+                        capabilityAfterRevokeSha != capabilityAtCasSha || casReceipt.LedgerSha256 != authorityAtCasSha ||
+                        accepted is null || acceptedCommitBytes is null)
                         throw new InvalidDataException("CAS-first Local lease revocation did not produce the expected bounded no-change refusal.");
                     byte[] evidence = JsonSerializer.SerializeToUtf8Bytes(new
                     {
@@ -977,14 +1060,14 @@ public static class LiveLocalPublication
                             outerWorkspaceManifest = new { auth.WorkspaceManifest.Sha256, byteLength = auth.WorkspaceManifest.Bytes.Length }
                         },
                         cas = "CommittedOnce", ledgerSha256 = casReceipt.LedgerSha256,
-                        generation = casReceipt.AuthorityGeneration,
+                        generation = casReceipt.AuthorityGeneration ?? casReceipt.Publication.Generation,
                         commit = new { sha256 = casReceipt.Publication.AppliedRunManifestSha256,
                             workspaceManifestSha256 = casReceipt.Publication.WorkspaceManifestSha256 },
                         readerDelivery = "Accepted", acceptedCommitSha256 = Sha(acceptedCommitBytes),
                         authorityAtCasSha256 = authorityAtCasSha,
                         refusal = new { type = refusalType, message = refusalMessage },
                         authorityAfterRevokeSha256 = authorityAfterCasRevokeSha,
-                        capabilityAtCallbackReturn = "NotMinted; standard capability is derived after Host callback returns"
+                        capabilitySha256 = capabilityAtCasSha, capabilityAfterRevokeSha256 = capabilityAfterRevokeSha
                     }, JsonSerializerOptions.Web);
                     string evidencePath = Path.Combine(outputParent, "local-host-lease-revocation-after-cas.json");
                     await File.WriteAllBytesAsync(evidencePath, evidence, token);
@@ -992,9 +1075,10 @@ public static class LiveLocalPublication
                     {
                         status = "HostLeaseRevokeRefusedAfterConfirmedCas", a.InvocationId, a.AttemptId,
                         a.ClaimId, a.LeaseId, ledgerSha256 = casReceipt.LedgerSha256,
-                        generation = casReceipt.AuthorityGeneration, authorityAtCasSha,
+                        generation = casReceipt.AuthorityGeneration ?? casReceipt.Publication.Generation, authorityAtCasSha,
                         authorityAfterRevokeSha256 = authorityAfterCasRevokeSha,
-                        capabilityAtCallbackReturn = "NotMintedUntilHostCallbackReturns", refusalType, refusalMessage,
+                        capabilitySha256 = capabilityAtCasSha, capabilityAfterRevokeSha256 = capabilityAfterRevokeSha,
+                        refusalType, refusalMessage,
                         evidenceSha256 = Sha(evidence)
                     }));
                 }
