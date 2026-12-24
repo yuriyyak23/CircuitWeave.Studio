@@ -2,7 +2,8 @@
 # Production Host capture, packed compilation and structural synthesis only.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Probe,
+    [Parameter(Mandatory, ParameterSetName='Host')][string]$Probe,
+    [Parameter(Mandatory, ParameterSetName='Reader')][string]$StudioCaller,
     [Parameter(Mandatory)][string]$Graph,
     [Parameter(Mandatory)][string]$Core,
     [Parameter(Mandatory)][string]$OutputParent
@@ -13,16 +14,14 @@ function Assert-Actual8080Pin([string]$File, [string]$Expected) {
 }
 $project = Join-Path $PSScriptRoot 'source/emu8080.Core/emu8080.Core.csproj'
 $assets = Join-Path (Split-Path $project) 'obj/project.assets.json'
-$context = Join-Path $PSScriptRoot 'actual8080-packed-semantic-context.json'
-$contextPin = '0ef4361e330d7cf1fde65de75a7e363c673c2fc69ef3ad8e2db6b9304186591f'
-$bundle = Join-Path $PSScriptRoot 'candidate-projects/Actual8080CycleV1'
-$entry = Join-Path $bundle 'candidate-entry.json'
-Assert-Actual8080Pin $entry '9fadeb2b8708c4407e89227c4481121f99e2651901fceac870cd9a1979ec349b'
-$selection = Get-Content -LiteralPath $entry -Raw | ConvertFrom-Json
-$companion = Join-Path $bundle $selection.companionPath
-Assert-Actual8080Pin $companion $selection.companionSha256
+$context = Join-Path $PSScriptRoot 'actual8080-local-v2-context.json'
+$contextPin = '5e4f9a7457c2f5610659765f9bad832a3f27a242481773dcd718f01c0a256203'
+$companion = Join-Path $PSScriptRoot 'actual8080-packed-transition.json'
+$companionPin = '974f6cd1297271ea62285b719bb64ac8754a231be6825df0f0da4df5d9bf4a83'
+Assert-Actual8080Pin $companion $companionPin
 Assert-Actual8080Pin $context $contextPin
-Assert-Actual8080Pin (Join-Path $PSScriptRoot $selection.sourcePath) $selection.sourceSha256
+$selection = (Get-Content -LiteralPath $companion -Raw | ConvertFrom-Json).selection
+Assert-Actual8080Pin (Join-Path (Split-Path $project) $selection.sourcePath) $selection.sourceSha256
 Assert-Actual8080Pin $project '88ca3e5ac5d4b53b55305e3d1a368e32b5a0f55a0aa42be834419351470b31e6'
 Assert-Actual8080Pin $assets '8f2d06ab47173dfea1025a7ee384b6244e58465427081439a4dafb4241fdbb21'
 $restore = Get-Content -LiteralPath $assets -Raw | ConvertFrom-Json
@@ -40,24 +39,76 @@ if (![IO.Path]::IsPathFullyQualified($OutputParent) -or (Test-Path -LiteralPath 
     throw 'Supply a new absolute output directory.'
 }
 $root = (New-Item -ItemType Directory -Path $OutputParent).FullName
-$argv = @('exec', $Probe, '--local-compile-packed-transition-v1', $project, $sdk, $Graph, $Core,
-          $root, $context, $contextPin, $companion, $selection.companionSha256)
-$tools = @($dotnet, $Probe, $Graph, $Core, $yosys, (Join-Path (Split-Path $Probe) 'HardwareBridge.CSharpCapture.dll'))
-@{ date=Get-Date -Format o; executable=$dotnet; argv=$argv; tools=Get-FileHash -LiteralPath $tools
-   policy=$null; producerProvenance=$null } | ConvertTo-Json -Depth 5 > "$root/command.json"
-& $dotnet @argv > "$root/host.log" 2> "$root/host.err"
-$hostCode = $LASTEXITCODE
-$hostCode > "$root/host.exit"
-if ($hostCode) { throw "Host exit $hostCode. See $root/host.err" }
-$result = Get-Content "$root/host.log" -Tail 1 | ConvertFrom-Json
-if ($result.schema -cne 'hardwarebridge/local-packed-transition-preparation-observation/v1' -or
-    $result.status -cne 'CandidateOnly' -or $result.compilation -cne 'CandidateOnly' -or
-    $result.contextSha256 -cne $contextPin -or $result.companionSha256 -cne $selection.companionSha256) {
-    throw 'Missing matching Host candidate.'
+$readerMode = $PSCmdlet.ParameterSetName -eq 'Reader'
+$environmentPins = @{}
+if ($readerMode) {
+    $bin = Split-Path $StudioCaller
+    $argv = @('exec', $StudioCaller)
+    $environmentPins = @{
+        CW_PACKED_CANDIDATE_READER = '1'
+        CW_PACKED_PROJECT = $project
+        CW_PACKED_SDK = $sdk
+        CW_PACKED_GRAPH_TOOL = $Graph
+        CW_PACKED_CORE_TOOL = $Core
+        CW_PACKED_OUTPUT_PARENT = $root
+        CW_PACKED_CONTEXT_PATH = $context
+        CW_PACKED_CONTEXT_SHA256 = $contextPin
+        CW_PACKED_COMPANION_PATH = $companion
+        CW_PACKED_COMPANION_SHA256 = $companionPin
+    }
+} else {
+    $bin = Split-Path $Probe
+    $argv = @('exec', $Probe, '--local-compile-packed-transition-v1', $project, $sdk, $Graph, $Core,
+              $root, $context, $contextPin, $companion, $companionPin)
 }
+$tools = @($dotnet, $Graph, $Core, $yosys, (Join-Path $bin 'HardwareBridge.CSharpCapture.dll'),
+           (Join-Path $bin 'CscLaunchProbe.dll'), (Join-Path $bin 'CscLaunchProbe.exe'))
+if ($readerMode) {
+    $tools += @($StudioCaller, (Join-Path $bin 'CircuitWeave.Studio.ToolProviders.dll'),
+                (Join-Path $bin 'CircuitWeave.Studio.Integration.dll'))
+}
+@{ date=Get-Date -Format o; executable=$dotnet; argv=$argv; tools=Get-FileHash -LiteralPath $tools
+   environment=$environmentPins; policy=$null; producerProvenance=$null } | ConvertTo-Json -Depth 5 > "$root/command.json"
+$original = @{}
+try {
+    foreach ($key in $environmentPins.Keys) {
+        $original[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key, $environmentPins[$key])
+    }
+    & $dotnet @argv > "$root/host.log" 2> "$root/host.err"
+    $hostCode = $LASTEXITCODE
+    $hostCode > "$root/host.exit"
+} finally {
+    foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key, $original[$key]) }
+}
+if ($hostCode) { throw "Host exit $hostCode. See $root/host.log and host.err" }
+if ($readerMode) {
+    $tail = @(Get-Content "$root/host.log" -Tail 2)
+    $completion = $tail[-1] | ConvertFrom-Json
+    $result = $tail[-2] | ConvertFrom-Json
+    if ($completion.schema -cne 'circuitweave.studio-packed-candidate-host-result/v1' -or
+        $completion.exitCode -ne 0 -or $completion.status -cne 'CandidateOnlyVerified' -or
+        $result.schema -cne 'circuitweave.studio-packed-candidate-reader-result/v1' -or
+        $result.status -cne 'CandidateOnlyVerified' -or $result.requestSha256 -cne $result.hostIntentSha256) {
+        throw 'Missing matching final Studio Host and reader receipts.'
+    }
+} else {
+    $result = Get-Content "$root/host.log" -Tail 1 | ConvertFrom-Json
+    if ($result.schema -cne 'hardwarebridge/local-packed-transition-preparation-observation/v1' -or
+        $result.status -cne 'CandidateOnly' -or $result.compilation -cne 'CandidateOnly') {
+        throw 'Missing matching Host candidate.'
+    }
+}
+if ($result.contextSha256 -cne $contextPin -or $result.companionSha256 -cne $companionPin -or
+    $result.admission -cne 'NotRun' -or $result.publication -cne 'NotRun') { throw 'Unexpected Host pins or scope.' }
 $capture = Join-Path $root ([guid]$result.attemptId).ToString('N') 'capture'
 $stage = Join-Path $capture 'packed-transition-stage.json'
 Assert-Actual8080Pin $stage $result.stageReceiptSha256
+$receipt = Get-Content -LiteralPath $stage -Raw | ConvertFrom-Json
+if ($receipt.attemptId -cne $result.attemptId -or $receipt.invocationId -cne $result.invocationId -or
+    $receipt.status -cne 'CandidateOnly' -or $receipt.rtlSha256 -cne $result.rtlSha256 -or
+    $receipt.hwirSha256 -cne $result.hwirSha256 -or $receipt.companionSha256 -cne $companionPin -or
+    $receipt.contextSha256 -cne $contextPin) { throw 'Stage identity or pins changed.' }
 Assert-Actual8080Pin "$stage.hwir.json" $result.hwirSha256
 Assert-Actual8080Pin "$stage.sv" $result.rtlSha256
 $previousPath = $env:PATH
