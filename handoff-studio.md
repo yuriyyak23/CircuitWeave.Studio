@@ -142,3 +142,7 @@ Studio integration contains snapshot/BIR/HWIR and implementation pin readers, pl
 ### 2026-12-24 · PQ-14 supplier release assessment
 
 Studio and Actual8080 collateral include local license files and runtime provenance fragments, but PQ-14 requires an independent supplier release digest, provenance chain, license/SBOM inventory and signed composition tying every physical component to the delivered collateral. No issuer-backed supplier manifest or signed component inventory is provisioned. Status remains `Blocked / NotRun`; existing collateral stays CandidateOnly and does not imply supplier approval.
+
+### 2026-12-24 · PQ-16 independent observer assessment
+
+Studio has bounded readers and physical pin correlation, but PQ-16 requires an independent observer linking the original attempt, actual policy, inputs, limits, outputs and physical reports. Current evidence is producer-reported and lacks an independent observer receipt plus complete attempt-linked report set. PQ-16 remains `Blocked / NotRun`; existing physical artifacts stay `CandidateOnly`.
