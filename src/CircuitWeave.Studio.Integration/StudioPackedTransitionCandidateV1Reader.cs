@@ -628,14 +628,14 @@ public static class StudioPackedTransitionCandidateV1Reader
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
-            companion.TryGetProperty("selection", out JsonElement selection) &&
-            selection.ValueKind == JsonValueKind.Object &&
-            selection.TryGetProperty("stateRefKind", out JsonElement refKind) &&
+            companion.TryGetProperty("selection", out JsonElement selectionProbe) &&
+            selectionProbe.ValueKind == JsonValueKind.Object &&
+            selectionProbe.TryGetProperty("stateRefKind", out JsonElement refKind) &&
             refKind.ValueKind == JsonValueKind.String && refKind.GetString() == "Ref")
             throw new PackedCandidateRefusalException("packed_binding_state_ref_kind");
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
-            companion.TryGetProperty("registerControls", out JsonElement controls) &&
-            controls.ValueKind == JsonValueKind.Object && controls.EnumerateObject().Any(property =>
+            companion.TryGetProperty("registerControls", out JsonElement controlsProbe) &&
+            controlsProbe.ValueKind == JsonValueKind.Object && controlsProbe.EnumerateObject().Any(property =>
                 property.Value.ValueKind == JsonValueKind.Object && !property.Value.TryGetProperty("enablePort", out _)))
             throw new PackedCandidateRefusalException("packed_binding_register_enable_port_missing");
 
