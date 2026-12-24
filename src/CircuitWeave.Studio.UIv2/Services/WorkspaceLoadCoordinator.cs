@@ -16,7 +16,8 @@ internal sealed record WorkspaceLoadRequest(
     StudioSavedScheduledVariant? ExpectedScheduledVariant = null,
     StudioSavedRamVariant? ExpectedRamVariant = null, string? ExpectedRamRecordSha256 = null,
     PreparedScalarPublication? PreparedScalar = null, StudioWorkspaceSession? ReloadFrom = null,
-    string? ReloadNode = null, TrustedLocalWorkspaceDelivery? TrustedLocal = null);
+    string? ReloadNode = null, TrustedLocalWorkspaceDelivery? TrustedLocal = null,
+    string? ExpectedManifestSha256 = null);
 
 internal sealed record TrustedLocalWorkspaceDelivery(StudioWorkspaceSession Session,
     StudioAppliedRunV2 Publication, Action RevalidateHost)
@@ -151,13 +152,18 @@ internal sealed class WorkspaceLoadCoordinator(
                 return WorkspaceLoadResult.Refused("Raw producer receipts cannot authorize publication. Open through the approved scalar host.");
             if (request.Kind == WorkspaceOpenKind.Reload && request.ReloadFrom is null)
                 return WorkspaceLoadResult.Refused("Reload requires the accepted publication.");
+            if (request.ExpectedManifestSha256 is { } expectedProjectManifest &&
+                (request.Kind != WorkspaceOpenKind.Publication || expectedProjectManifest.Length != 64 ||
+                 !expectedProjectManifest.All(char.IsAsciiHexDigit)))
+                return WorkspaceLoadResult.Refused("The startup manifest pin is invalid or belongs to a non-publication route.");
             if (request.ReloadFrom is { } prior &&
                 (request.Kind != WorkspaceOpenKind.Reload || prior.ProjectPath != request.Candidate ||
                  prior.Project.ProjectId != request.ExpectedProjectId))
                 return WorkspaceLoadResult.Refused("Reload requires the accepted project and publication path.");
             int publicationContexts = (request.TrustedLocal is null ? 0 : 1) + (request.PreparedScalar is null ? 0 : 1) + (request.Scheduled is null ? 0 : 1) + (request.Packed is null ? 0 : 1) +
                 (request.ProducerReceiptBytes is null ? 0 : 1) + (request.ExpectedScheduledVariant is null ? 0 : 1) +
-                (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1);
+                (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1) +
+                (request.ExpectedManifestSha256 is null ? 0 : 1);
             bool pinnedReload = request.Kind == WorkspaceOpenKind.Reload && request.ExpectedRamRecordSha256 is not null;
             if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication && !pinnedReload))
                 return WorkspaceLoadResult.Refused("Conflicting publication admission context.");
@@ -218,7 +224,7 @@ internal sealed class WorkspaceLoadCoordinator(
             else
             {
                 if (request.Scheduled is null) ordinaryValidation = publication;
-                string? expectedManifest = request.ExpectedRamVariant?.Design.Key.ManifestSha256 ??
+                string? expectedManifest = request.ExpectedManifestSha256 ?? request.ExpectedRamVariant?.Design.Key.ManifestSha256 ??
                     request.ExpectedScheduledVariant?.Design.Key.ManifestSha256 ?? request.Scheduled?.ManifestSha256 ??
                     request.Packed?.ManifestSha256;
                 if (expectedManifest is null)
