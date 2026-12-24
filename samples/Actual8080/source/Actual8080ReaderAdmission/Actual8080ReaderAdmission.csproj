@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="CircuitWeave.Studio.Integration">
+      <HintPath>../../../../src/CircuitWeave.Studio.Integration/bin/Release/net11.0/CircuitWeave.Studio.Integration.dll</HintPath>
+    </Reference>
+    <Reference Include="CircuitWeave.Studio.Contracts">
+      <HintPath>../../../../src/CircuitWeave.Studio.Contracts/bin/Release/net11.0/CircuitWeave.Studio.Contracts.dll</HintPath>
+    </Reference>
+    <Reference Include="CircuitWeave.Studio.Model">
+      <HintPath>../../../../src/CircuitWeave.Studio.Model/bin/Release/net11.0/CircuitWeave.Studio.Model.dll</HintPath>
+    </Reference>
+    <Reference Include="CircuitWeave.Studio.Traces">
+      <HintPath>../../../../src/CircuitWeave.Studio.Traces/bin/Release/net11.0/CircuitWeave.Studio.Traces.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
