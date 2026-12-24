@@ -89,9 +89,15 @@ public static class ClockedCpuExecute
         bool daa = oldOpcode == 0x27;
         bool xchg = oldOpcode == 0xeb;
         bool sphl = oldOpcode == 0xf9;
+        bool xthl = oldOpcode == 0xe3;
         bool stax = (oldOpcode == 0x02) | (oldOpcode == 0x12);
         bool ldax = (oldOpcode == 0x0a) | (oldOpcode == 0x1a);
-        bool supported = (oldOpcode == 0x00) | (oldOpcode == 0x76) | movOpcode | aluOpcode | immediate | incDec | incPair | decPair | addPair | stack | rotate | registerFlags | daa | xchg | sphl | stax | ldax;
+        bool directStore = oldOpcode == 0x32;
+        bool directLoad = oldOpcode == 0x3a;
+        bool directStorePair = oldOpcode == 0x22;
+        bool directLoadPair = oldOpcode == 0x2a;
+        bool directMemory = directStore | directLoad | directStorePair | directLoadPair;
+        bool supported = (oldOpcode == 0x00) | (oldOpcode == 0x76) | movOpcode | aluOpcode | immediate | incDec | incPair | decPair | addPair | stack | rotate | registerFlags | daa | xchg | sphl | xthl | stax | ldax | directMemory;
         bool execute = accept & supported;
         bool refuse = accept & !supported;
         byte source = (byte)(oldOpcode & 7);
@@ -103,8 +109,8 @@ public static class ClockedCpuExecute
         byte immediateTarget = (byte)((oldOpcode >> 3) & 7);
         bool incDecMemory = incDec & (destination == 6);
         bool startImmediate = execute & immediate;
-        bool startBus = execute & (memoryRead | memoryWrite | aluMemory | startImmediate | incDecMemory | stack | stax | ldax);
-        bool advancePc = execute & (!mov | (!(memoryRead | memoryWrite))) & !aluMemory & !immediate & !incDecMemory & !stack & !(stax | ldax);
+        bool startBus = execute & (memoryRead | memoryWrite | aluMemory | startImmediate | incDecMemory | stack | stax | ldax | directMemory | xthl);
+        bool advancePc = execute & (!mov | (!(memoryRead | memoryWrite))) & !aluMemory & !immediate & !directMemory & !incDecMemory & !stack & !(stax | ldax) & !xthl;
 
 
         if (incDec) source = destination;
@@ -112,7 +118,17 @@ public static class ClockedCpuExecute
         if (source == 7) sourceShift = 56;
         byte sourceValue = unchecked((byte)(oldRegisters >> sourceShift));
         bool immediateComplete = complete & !oldBusWrite & (oldPendingRegister == 9);
-        bool jumpLow = immediateComplete & (jump | loadPair);
+        bool addressLowComplete = immediateComplete & (jump | loadPair | directMemory);
+        bool jumpLow = addressLowComplete & !directMemory;
+        bool directLowComplete = addressLowComplete & directMemory;
+        bool directHighComplete = complete & !oldBusWrite & (oldPendingRegister == 18);
+        bool directDataComplete = complete & (oldPendingRegister == 19);
+        bool directSecondComplete = complete & (oldPendingRegister == 20);
+        bool xthlReadLow = complete & (oldPendingRegister == 21);
+        bool xthlWriteLow = complete & oldBusWrite & (oldPendingRegister == 22);
+        bool xthlReadHigh = complete & (oldPendingRegister == 23);
+        bool xthlWriteHigh = complete & oldBusWrite & (oldPendingRegister == 24);
+
         bool stackFirst = complete & (oldPendingRegister == 14);
         bool stackLast = complete & (oldPendingRegister == 15);
         bool jumpHigh = complete & !oldBusWrite & (oldPendingRegister == 13);
@@ -156,30 +172,29 @@ public static class ClockedCpuExecute
             auxCarry = ((resultByte & 15) == 0) & !decrement |
                 ((resultByte & 15) != 15) & decrement;
         }
-        int parity = resultByte ^ (resultByte >> 4);
-        parity = parity ^ (parity >> 2);
-        parity = parity ^ (parity >> 1);
-        int nextFlags = (resultByte & 0x80) | 2;
-        if (resultByte == 0) nextFlags = nextFlags | 0x40;
-        if ((parity & 1) == 0) nextFlags = nextFlags | 4;
-        if (resultCarry) nextFlags = nextFlags | 1;
-        if (auxCarry) nextFlags = nextFlags | 8;
         int daaValue = a;
         bool daaCarry = (flags & 1) != 0 | (a > 0x99);
         int daaLowAdjust = 0;
-        if (((a & 0x0f) > 9) | ((flags & 8) != 0)) daaLowAdjust = 6;
+        if (((a & 0x0f) > 9) | ((flags & 0x10) != 0)) daaLowAdjust = 6;
         bool daaAuxCarry = ((a & 0x0f) + daaLowAdjust) > 0x0f;
         daaValue = a + daaLowAdjust;
         if (daaCarry) daaValue = daaValue + 0x60;
         byte daaResult = unchecked((byte)daaValue);
-        int daaParity = daaResult ^ (daaResult >> 4);
-        daaParity = daaParity ^ (daaParity >> 2);
-        daaParity = daaParity ^ (daaParity >> 1);
-        int daaFlags = (daaResult & 0x80) | 2;
-        if (daaResult == 0) daaFlags = daaFlags | 0x40;
-        if ((daaParity & 1) == 0) daaFlags = daaFlags | 4;
-        if (daaCarry) daaFlags = daaFlags | 1;
-        if (daaAuxCarry) daaFlags = daaFlags | 8;
+        bool daaExecute = execute & daa;
+        byte flagValue = resultByte;
+        if (daaExecute) flagValue = daaResult;
+        bool flagCarry = resultCarry;
+        bool flagAuxCarry = auxCarry;
+        if (daaExecute) flagCarry = daaCarry;
+        if (daaExecute) flagAuxCarry = daaAuxCarry;
+        int parity = flagValue ^ (flagValue >> 4);
+        parity = parity ^ (parity >> 2);
+        parity = parity ^ (parity >> 1);
+        int nextFlags = (flagValue & 0x80) | 2;
+        if (flagValue == 0) nextFlags = nextFlags | 0x40;
+        if ((parity & 1) == 0) nextFlags = nextFlags | 4;
+        if (flagCarry) nextFlags = nextFlags | 1;
+        if (flagAuxCarry) nextFlags = nextFlags | 0x10;
         bool applyAlu = (execute & aluOpcode & !aluMemory) | aluComplete;
         if (execute & rotate)
         {
@@ -202,7 +217,7 @@ public static class ClockedCpuExecute
         if (execute & daa)
         {
             a = daaResult;
-            flags = (byte)daaFlags;
+            flags = (byte)nextFlags;
         }
         if (applyAlu & (aluClass != 7)) a = resultByte;
         bool registerMove = execute & mov & !memoryRead & !memoryWrite;
@@ -217,6 +232,11 @@ public static class ClockedCpuExecute
         if (registerIncDec) writeValue = adjustedByte;
         bool writeRegisterValid = registerMove | immediateMove | memoryMove | registerIncDec;
         if (ldaxComplete) a = memoryReadData;
+        if (directDataComplete & directLoad) a = memoryReadData;
+        if (directDataComplete & directLoadPair) l = memoryReadData;
+        if (directSecondComplete & directLoadPair) h = memoryReadData;
+        if (xthlReadLow) l = memoryReadData;
+        if (xthlReadHigh) h = memoryReadData;
 
         int pairIndex = (oldOpcode >> 4) & 3;
         ushort oldHl = (ushort)((h << 8) | l);
@@ -267,8 +287,10 @@ public static class ClockedCpuExecute
             nextRegisters = (nextRegisters & ~(0xFFUL << writeShift)) | ((ulong)writeValue << writeShift);
         ushort nextPc = oldPc;
         if (redirect) nextPc = programCounterInput;
-        else if (advancePc | (complete & !mviMemoryImmediateComplete & !incDecRead & !jumpLow & !stackFirst)) nextPc = unchecked((ushort)(oldPc + 1));
-        if ((immediateComplete & !mviMemoryImmediateComplete & !jumpLow) | mviMemoryWriteComplete) nextPc = unchecked((ushort)(oldPc + 2));
+        else if (advancePc | (complete & !mviMemoryImmediateComplete & !incDecRead & !addressLowComplete & !stackFirst & !directHighComplete & !directDataComplete & !xthlReadLow & !xthlWriteLow & !xthlReadHigh)) nextPc = unchecked((ushort)(oldPc + 1));
+        if ((immediateComplete & !mviMemoryImmediateComplete & !jumpLow & !directLowComplete) | mviMemoryWriteComplete) nextPc = unchecked((ushort)(oldPc + 2));
+        if ((directDataComplete & !(directStorePair | directLoadPair)) | directSecondComplete) nextPc = unchecked((ushort)(oldPc + 3));
+        if (xthlWriteHigh) nextPc = unchecked((ushort)(oldPc + 1));
         int condition = (oldOpcode >> 3) & 7;
         bool conditionSet = ((condition < 2) & ((flags & 0x40) != 0)) |
             (((condition & 6) == 2) & ((flags & 1) != 0)) |
@@ -288,7 +310,7 @@ public static class ClockedCpuExecute
         bool nextOpcodeValid = publishOpcode | (oldOpcodeValid & !execute & !refuse & !redirect);
         bool nextDiscardRead = oldReadPending & !readComplete & (redirect | oldDiscardRead);
         bool nextHalted = oldHalted | (execute & (oldOpcode == 0x76));
-        bool continueBus = startBus | mviMemoryImmediateComplete | incDecRead | jumpLow | stackFirst;
+        bool continueBus = startBus | mviMemoryImmediateComplete | incDecRead | jumpLow | stackFirst | directLowComplete | directHighComplete | (directDataComplete & (directStorePair | directLoadPair)) | xthlReadLow | xthlWriteLow | xthlReadHigh;
         bool nextInstructionActive = continueBus | (oldInstructionActive & !complete);
         bool nextBusRequestValid = continueBus | (oldBusRequestValid & !complete);
         byte nextPendingRegister = oldPendingRegister;
@@ -301,12 +323,20 @@ public static class ClockedCpuExecute
         if (startBus & incDecMemory) nextPendingRegister = 11;
         if (incDecRead) nextPendingRegister = 12;
         if (jumpLow) nextPendingRegister = 13;
+        if (directLowComplete) nextPendingRegister = 18;
+        if (directHighComplete) nextPendingRegister = 19;
+        if (directDataComplete & (directStorePair | directLoadPair)) nextPendingRegister = 20;
         if (startBus & stack) nextPendingRegister = 14;
         if (startBus & ldax) nextPendingRegister = 16;
         if (startBus & stax) nextPendingRegister = 17;
         if (stackFirst) nextPendingRegister = 15;
+        if (execute & xthl) nextPendingRegister = 21;
+        if (xthlReadLow) nextPendingRegister = 22;
+        if (xthlWriteLow) nextPendingRegister = 23;
+        if (xthlReadHigh) nextPendingRegister = 24;
         ushort nextBusAddress = oldBusAddress;
         if (startImmediate) nextBusAddress = unchecked((ushort)(oldPc + 1));
+        if (execute & xthl) nextBusAddress = sp;
         else if (startBus & (stax | ldax))
         {
             if ((oldOpcode & 0x10) == 0) nextBusAddress = (ushort)((b << 8) | c);
@@ -315,6 +345,10 @@ public static class ClockedCpuExecute
         else if (startBus) nextBusAddress = (ushort)((h << 8) | l);
         if (mviMemoryImmediateComplete) nextBusAddress = (ushort)((h << 8) | l);
         if (jumpLow) nextBusAddress = unchecked((ushort)(oldPc + 2));
+        if (directLowComplete) nextBusAddress = unchecked((ushort)(oldPc + 2));
+        if (directHighComplete) nextBusAddress = (ushort)((memoryReadData << 8) | oldBusWriteData);
+        if (directDataComplete & (directStorePair | directLoadPair)) nextBusAddress = unchecked((ushort)(oldBusAddress + 1));
+        if (xthlWriteLow) nextBusAddress = unchecked((ushort)(sp + 1));
         ushort stackAddress = sp;
         if (push) stackAddress = unchecked((ushort)(sp - 1));
         if (stackFirst & push) stackAddress = unchecked((ushort)(sp - 2));
@@ -323,13 +357,27 @@ public static class ClockedCpuExecute
         bool nextBusWrite = oldBusWrite;
         if (startBus) nextBusWrite = memoryWrite | push | stax;
         if (mviMemoryImmediateComplete | incDecRead) nextBusWrite = true;
+        if (directHighComplete) nextBusWrite = directStore | directStorePair;
+        if (directDataComplete & (directStorePair | directLoadPair)) nextBusWrite = directStorePair;
+        if (execute & xthl) nextBusWrite = false;
+        if (xthlReadLow | xthlWriteLow) nextBusWrite = xthlReadLow;
+        if (xthlReadHigh) nextBusWrite = true;
+        if (xthlWriteHigh) nextBusWrite = false;
         byte nextWriteData = oldBusWriteData;
         if (startBus & memoryWrite) nextWriteData = sourceValue;
         if (startBus & stax) nextWriteData = a;
+        if (directHighComplete & directStore) nextWriteData = a;
+        if (directHighComplete & directStorePair) nextWriteData = l;
+        if (directDataComplete & directStorePair) nextWriteData = h;
         if (mviMemoryImmediateComplete | jumpLow | (stackFirst & pop)) nextWriteData = memoryReadData;
+        if (directLowComplete) nextWriteData = memoryReadData;
         if (startBus & push) nextWriteData = (byte)(stackWord >> 8);
         if (stackFirst & push) nextWriteData = unchecked((byte)stackWord);
         if (incDecRead) nextWriteData = adjustedByte;
+        if (execute & xthl) nextWriteData = l;
+        if (xthlReadLow) nextWriteData = (byte)(oldRegisters >> 8);
+        if (xthlWriteLow) nextWriteData = h;
+        if (xthlReadHigh) nextWriteData = (byte)(oldRegisters >> 16);
 
         state.Registers = nextRegisters;
         state.ProgramCounter = nextPc;
@@ -348,3 +396,5 @@ public static class ClockedCpuExecute
         state.BusWrite = nextBusWrite;
     }
 }
+
+
