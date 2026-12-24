@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "cwstudio.build-state/v1",
+  "projectId": "transition-a24ec389b040c4eec72076b3",
+  "buildId": "transition-8d24dc43802e77cf3e0fdbc7",
+  "status": "candidateOnly",
+  "hwirDigest": "577bd056ef2f7242576822120a69520be9c6b002af535b17a90f40ffbb14004b",
+  "sourceDigest": "42153b547efc32632250ba5c50b4b0c75a237ca7da3400a8dd98d68b4e40f0da",
+  "targetName": "RAM accumulator",
+  "targetFamily": "generic",
+  "backendId": "circt",
+  "stages": [
+    {
+      "stage": "BindingAuthorization",
+      "status": "notRun",
+      "message": "Explicit source contract only. No independent binding authorization."
+    },
+    {
+      "stage": "SymbolResolution",
+      "status": "completed",
+      "message": "Next-state values derived from one explicitly bound packed-state method."
+    },
+    {
+      "stage": "SourceAdmission",
+      "status": "completed",
+      "message": "Next-state values derived from one explicitly bound packed-state method."
+    },
+    {
+      "stage": "HardwareIrValidation",
+      "status": "completed",
+      "message": "Next-state values derived from one explicitly bound packed-state method."
+    },
+    {
+      "stage": "RtlEmission",
+      "status": "completed",
+      "message": "Managed clocked RTL candidate emitted."
+    },
+    {
+      "stage": "IndependentVerification",
+      "status": "notRun",
+      "message": "Outside the synchronous candidate publication."
+    },
+    {
+      "stage": "EvidencePromotion",
+      "status": "notRun",
+      "message": "Outside the synchronous candidate publication."
+    }
+  ],
+  "notice": "STRUCTURAL ONLY \u2014 an artifact digest or a backend status does not certify C#\u2194RTL."
+}

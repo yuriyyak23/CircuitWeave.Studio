@@ -1,0 +1,107 @@
+[
+  {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "path": ".studio-publish.lock"
+  },
+  {
+    "bytes": 5803,
+    "sha256": "fc69245a703a2fa2c915a67d690406fe3a3563d33b6a4444651a0de59f2458ea",
+    "path": "cli-output.json"
+  },
+  {
+    "bytes": 657,
+    "sha256": "620a3e9b5e0cc3ac79a0cb639b96776475505b5e426c1f574cad701476579bad",
+    "path": "command.txt"
+  },
+  {
+    "bytes": 45555,
+    "sha256": "ad96568e9ad7b52425ff8482589e00eed1e121284fe18728ed268e5298aec824",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/captured-sources.json"
+  },
+  {
+    "bytes": 1518,
+    "sha256": "ab0e555f0e263442b117135dc1b7d40fd1a53192e60d6d9d1fb48e0f0fbf48cb",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/csharp-hls-design-index.json"
+  },
+  {
+    "bytes": 858,
+    "sha256": "077c2784e2855834324c57595fed9b31780a623e36cc9762b439982a9b6a84ab",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/csharp-hls-rtl-location-map.v1.json"
+  },
+  {
+    "bytes": 1248876,
+    "sha256": "499735cc8e48490d2cc0ffd31e4050dc457edd796b1aec1518af37188d7a7b21",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/graph.dot"
+  },
+  {
+    "bytes": 4635686,
+    "sha256": "ab23a301d2fd4291e5a3794163d0ef0bd5f41d21c7547f04e563f78842260601",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/graph.json"
+  },
+  {
+    "bytes": 3332830,
+    "sha256": "92fe84034dd512527139b354862d39fec2595b91af183887a3abbf05455de2b9",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/hwir-preview.json"
+  },
+  {
+    "bytes": 2992,
+    "sha256": "abf53853737b55b9c3a3de514ee381f8380c11b2a0b89ffd5b61b8a6f9921f19",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/packed-transition.json"
+  },
+  {
+    "bytes": 236261,
+    "sha256": "aa50c64cfc945621ca35818787ae1075c89c327875caeef7abf7475de39dd0b9",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/source-inventory.json"
+  },
+  {
+    "bytes": 2197633,
+    "sha256": "dbac5352f696de4f2dd222d75a7c44b1c66a9d1761b53257002491aef5dd5fd8",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/source-map.json"
+  },
+  {
+    "bytes": 1708,
+    "sha256": "a5bee3532117d3319b29e0286dda1e6cd6434603e7c61991dc3ef7ba7525787f",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/studio-build-state.json"
+  },
+  {
+    "bytes": 1003,
+    "sha256": "08cc35dea87330cc47acbde70ce1b3d5726e373de6ef9a2a329aec0e43ef909c",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/studio-provenance.json"
+  },
+  {
+    "bytes": 3389,
+    "sha256": "ff923230f1a66b2eb967495dd506eb5a3a1bdd4a6767abd4f553dae6ad949b8d",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/studio.project.json"
+  },
+  {
+    "bytes": 37573,
+    "sha256": "714c026c32201dc6e64df4c60ef645d9a39d862b084ce5e30e58a70de59b0e89",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/transition-provenance.json"
+  },
+  {
+    "bytes": 2055964,
+    "sha256": "8d24dc43802e77cf3e0fdbc71f921dd76a87797e013aa73fc349030a0d98fd2f",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/transition.hwir.json"
+  },
+  {
+    "bytes": 330831,
+    "sha256": "f70ec21652d24b2825b54860c05bf24dffe63b424fa0c04694f68cc9c9ef025a",
+    "path": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/transition.sv"
+  },
+  {
+    "bytes": 4214,
+    "sha256": "be0d681f29c537bc9d28c17861196ebad62bf085c49b26657e0e6c6a487354c0",
+    "path": "studio.project.json"
+  },
+  {
+    "bytes": 298,
+    "sha256": "23aec0971605222f758b7279ac114e83cfa420402f727747a175bdd574e8c939",
+    "path": "yosys-command.txt"
+  },
+  {
+    "bytes": 272620,
+    "sha256": "e49c7760fb6e181632d81827686c720ad13f1fbba790a9c2e1c8f40be773b51f",
+    "path": "yosys.log"
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "schema": "circuitweave.studio.actual8080-candidate-entry/v1",
+  "status": "CandidateOnly",
+  "evidenceScope": "StructuralOnly",
+  "sourcePath": "../../source/emu8080.Core/ClockedCpuExecute.cs",
+  "sourceSha256": "17fd24752daeccda36fef9f1006b910c045218bceef69f144a95388ea01a2d55",
+  "requestPath": "evidence/actual8080-cycle-v1-request.json",
+  "requestSha256": "a24ec389b040c4eec72076b32c8cb063bda91130d7e527b8b44f4fd56632437e",
+  "companionPath": "snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/packed-transition.json",
+  "companionSha256": "abf53853737b55b9c3a3de514ee381f8380c11b2a0b89ffd5b61b8a6f9921f19",
+  "productionProjectSha256": "be0d681f29c537bc9d28c17861196ebad62bf085c49b26657e0e6c6a487354c0",
+  "productionRawInventorySha256": "6981cba6fe6550fa71958e4e75d684879b204a10018d1747b72069a4dd48c48a",
+  "rtlSha256": "f70ec21652d24b2825b54860c05bf24dffe63b424fa0c04694f68cc9c9ef025a",
+  "canonicalHwirSha256": "8d24dc43802e77cf3e0fdbc71f921dd76a87797e013aa73fc349030a0d98fd2f",
+  "publication": "NotRun",
+  "independentSemanticVerification": "NotRun",
+  "authority": "CandidateOnly; no Integrated or publication authority"
+}

@@ -1,0 +1,1 @@
+read_verilog -sv /mnt/c/Users/Yuriy/Desktop/CW-S2/v1-ram-candidate/cpu-execute/actual8080-cycle-v1-output/snapshots/eadbd95bb06419876aa9252214c56a527dd2bdd99d71cbee1e62fb67bf6451c9/transition.sv; hierarchy -check -top actual8080_clocked_execute; synth -top actual8080_clocked_execute; check -assert

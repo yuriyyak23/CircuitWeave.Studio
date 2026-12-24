@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "cwstudio.producer-provenance/v1",
+  "projectId": "transition-a24ec389b040c4eec72076b3",
+  "buildId": "transition-8d24dc43802e77cf3e0fdbc7",
+  "status": "candidateOnly",
+  "evidenceScope": "candidateUnqualified",
+  "sourceDigest": "42153b547efc32632250ba5c50b4b0c75a237ca7da3400a8dd98d68b4e40f0da",
+  "hwirClaimDigest": "577bd056ef2f7242576822120a69520be9c6b002af535b17a90f40ffbb14004b",
+  "hwirPreviewFileSha256": "92fe84034dd512527139b354862d39fec2595b91af183887a3abbf05455de2b9",
+  "graphFileSha256": "ab23a301d2fd4291e5a3794163d0ef0bd5f41d21c7547f04e563f78842260601",
+  "target": {
+    "name": "RAM accumulator",
+    "family": "generic",
+    "backend": "circt",
+    "identityDigest": "a3a4f5904eecf3241ef7284aa1e6a3eb72e19da64dfdb8ea589e8bb6c424e110"
+  },
+  "toolchain": {
+    "backendId": "circt"
+  },
+  "rtl": [],
+  "transformationMap": "unknown",
+  "notice": "File digests and lexical RTL tokens are not independently attested source-to-RTL mappings."
+}
