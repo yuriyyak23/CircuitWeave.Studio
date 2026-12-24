@@ -90,8 +90,10 @@ internal static class StartupOptions
         InitialProject = ResolveProject(projectArguments);
         if (projectSha256 is not null && InitialProject is null)
             throw new ArgumentException("--project-sha256 requires --project <absolute studio.project.json>.");
-        if (projectSha256 is not null && !Path.GetFileName(InitialProject).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("--project-sha256 pins a studio.project.json manifest, not a Studio solution.");
+        if (projectSha256 is not null &&
+            !Path.GetFileName(InitialProject).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase) &&
+            !StudioSolutionFile.HasSolutionExtension(InitialProject))
+            throw new ArgumentException("--project-sha256 requires a publication manifest or Studio solution.");
         InitialProjectSha256 = projectSha256?.ToLowerInvariant();
     }
 

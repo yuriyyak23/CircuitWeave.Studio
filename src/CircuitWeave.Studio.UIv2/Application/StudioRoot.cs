@@ -3560,7 +3560,8 @@ internal sealed class StudioRoot : Component
             if (StartupOptions.InitialProject is { } initial)
                 _ = OpenAsync(new(initial, StudioSolutionFile.HasSolutionExtension(initial)
                     ? WorkspaceOpenKind.Solution : WorkspaceOpenKind.Publication,
-                    ExpectedManifestSha256: StartupOptions.InitialProjectSha256));
+                    ExpectedManifestSha256: StartupOptions.InitialProjectSha256,
+                    ExpectedCSharpHlsRootId: StartupOptions.InitialCSharpHlsRootId));
             return () =>
             {
                 closeEffectRetired = true;

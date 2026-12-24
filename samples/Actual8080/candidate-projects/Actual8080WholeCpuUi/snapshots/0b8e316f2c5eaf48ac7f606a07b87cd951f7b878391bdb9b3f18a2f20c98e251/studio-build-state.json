@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "cwstudio.build-state/v1",
+  "projectId": "transition-f33b0addad006e32c5bae142",
+  "buildId": "transition-9e9a62c823a8f0eb279d571b",
+  "status": "candidateOnly",
+  "hwirDigest": "31061954ecbf7e17c1ad394e227f36e60b7bb56d721088479388a3cf8180f43b",
+  "sourceDigest": "c897303da864844a947c2cf842cc073b88a095c1240954e6e46d2727f63fcd8b",
+  "targetName": "Actual8080",
+  "targetFamily": "generic",
+  "backendId": "circt",
+  "stages": [
+    {
+      "stage": "BindingAuthorization",
+      "status": "notRun",
+      "message": "Explicit source contract only. No independent binding authorization."
+    },
+    {
+      "stage": "SymbolResolution",
+      "status": "completed",
+      "message": "Next-state values derived from one explicitly bound packed-state method."
+    },
+    {
+      "stage": "SourceAdmission",
+      "status": "completed",
+      "message": "Next-state values derived from one explicitly bound packed-state method."
+    },
+    {
+      "stage": "HardwareIrValidation",
+      "status": "completed",
+      "message": "Next-state values derived from one explicitly bound packed-state method."
+    },
+    {
+      "stage": "RtlEmission",
+      "status": "completed",
+      "message": "Managed clocked RTL candidate emitted."
+    },
+    {
+      "stage": "IndependentVerification",
+      "status": "notRun",
+      "message": "Outside the synchronous candidate publication."
+    },
+    {
+      "stage": "EvidencePromotion",
+      "status": "notRun",
+      "message": "Outside the synchronous candidate publication."
+    }
+  ],
+  "notice": "STRUCTURAL ONLY \u2014 an artifact digest or a backend status does not certify C#\u2194RTL."
+}

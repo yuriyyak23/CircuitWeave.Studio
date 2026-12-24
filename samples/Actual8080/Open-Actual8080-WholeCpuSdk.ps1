@@ -2,13 +2,14 @@ param([switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actual8080PathSafety.ps1')
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$bundle = Get-ContainedFullPath -Path 'candidate-projects/Actual8080WholeCpuSdk' -Root $PSScriptRoot -Description 'Whole CPU SDK workspace'
+$bundle = Get-ContainedFullPath -Path 'candidate-projects/Actual8080WholeCpuUi20261225' -Root $PSScriptRoot -Description 'Whole CPU SDK workspace'
 $projectPath = Get-ContainedFullPath -Path 'studio.project.json' -Root $bundle -Description 'Whole CPU SDK manifest'
 # Reviewed SDK export, independent of the manifest being loaded. No Host authority.
-$expected = '773ed80c4dcb4818d3fb3d9802a66dc725078da8644b4f32e880d695e338075a'
+$expected = 'd56068b3186c5a2da953a2b7c8d8c8f58331379e0c911b792e8ad2811dfbb13c'
 if ((Get-FileHash -LiteralPath $projectPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Whole CPU manifest pin mismatch.' }
 $project = Get-Content -LiteralPath $projectPath -Raw | ConvertFrom-Json
-if ($project.projectId -cne 'transition-f5949a656696fb7e88f0ae2b' -or $project.artifacts.Count -ne 11) { throw 'Unexpected whole CPU workspace identity/inventory.' }
+if ($project.projectId -cne 'transition-4e9150858fe97e0dcbd72060' -or $project.artifacts.Count -ne 11) { throw 'Unexpected whole CPU workspace identity/inventory.' }
+$expectedRoot = 'packed-a461ace53535a09c002fb84ce6fd825d0826d57a13275ddf90fe5eca4b1505fe'
 foreach ($artifact in $project.artifacts) {
     $path = Get-ContainedFullPath -Path $artifact.relativePath -Root $bundle -Description "Whole CPU artifact $($artifact.id)"
     if ((Get-Item -LiteralPath $path).Length -ne $artifact.byteLength -or
@@ -31,12 +32,17 @@ foreach ($source in $inventory.capturedSourceFiles) {
         (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $source.sha256 -or
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne $encoded[0].bytes) { throw "CPU source changed since SDK export: $($source.relativePath)" }
 }
+$solution = Get-ContainedFullPath -Path 'Actual8080-WholeCpu.cwsolution' -Root $PSScriptRoot -Description 'Whole CPU Studio solution'
+$container = Get-Content -LiteralPath $solution -Raw | ConvertFrom-Json
+if ($container.schema -cne 'cwstudio.solution/v1' -or
+    $container.publication -cne 'candidate-projects/Actual8080WholeCpuUi20261225/studio.project.json' -or
+    $container.cSharpInputs.Count -ne 1 -or $container.cSharpInputs[0] -cne 'source/emu8080.Core/emu8080.Core.csproj') { throw 'Whole CPU solution points at a different workspace.' }
 if ($VerifyOnly) {
     Write-Output "Pinned bytes verified: 12 sources, 11 artifacts; ExplicitFilesOnly / CandidateOnly. UI replay and Host publication are separate gates. manifest=$expected"
     exit 0
 }
-$app = Join-Path $repo 'src/CircuitWeave.Studio.UIv2/bin/Release/net11.0-windows10.0.22621.0/win-x64/CircuitWeave.Studio.UIv2.exe'
+$app = Join-Path $repo 'src/CircuitWeave.Studio.UIv2/bin/x64/Release/net11.0-windows10.0.22621.0/win-x64/CircuitWeave.Studio.UIv2.exe'
 if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Release UIv2 is unavailable. Build its project in Release with --no-restore.' }
 Write-Output 'Opening whole CPU SDK CandidateOnly workspace. Source/HWIR/RTL mapping, simulation, independent verification and publication retain their actual evidence status.'
-& $app --project $projectPath --project-sha256 $expected
+& $app --project $solution --project-sha256 $expected --csharp-root-id $expectedRoot
 exit $LASTEXITCODE

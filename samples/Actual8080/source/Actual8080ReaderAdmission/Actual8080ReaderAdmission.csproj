@@ -20,4 +20,15 @@
       <HintPath>../../../../src/CircuitWeave.Studio.Traces/bin/Release/net11.0/CircuitWeave.Studio.Traces.dll</HintPath>
     </Reference>
   </ItemGroup>
+  <!-- Optional live Host entry. The normal workspace loader remains standalone. -->
+  <PropertyGroup Condition="'$(Actual8080HostDirectory)' != ''">
+    <AssemblyName>Actual8080Host</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Actual8080HostDirectory)' != ''">
+    <Compile Remove="Program.cs" />
+    <Compile Include="../../Actual8080Host.cs" Link="Actual8080Host.cs" />
+    <Reference Include="HardwareBridge.CSharpCapture" HintPath="$(Actual8080HostDirectory)/HardwareBridge.CSharpCapture.dll" />
+    <Reference Include="CircuitWeave.Studio.ToolProviders" HintPath="$(Actual8080HostDirectory)/CircuitWeave.Studio.ToolProviders.dll" />
+    <Content Include="$(Actual8080HostDirectory)/CscLaunchProbe.*;$(Actual8080HostDirectory)/CscTargetInputCapture.targets;$(Actual8080HostDirectory)/Dia2Lib.dll;$(Actual8080HostDirectory)/Microsoft.Diagnostics.*.dll;$(Actual8080HostDirectory)/OSExtensions.dll;$(Actual8080HostDirectory)/TraceReloggerLib.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

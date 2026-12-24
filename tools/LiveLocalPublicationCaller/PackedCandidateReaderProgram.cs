@@ -34,8 +34,8 @@ internal static class PackedCandidateReaderProgram
                     Read(observation.CaptureManifest, StudioPackedTransitionCandidateV1Reader.MaximumCaptureEnvelopeBytes),
                     Read(observation.SnapshotRequest, StudioPackedTransitionCandidateV1Reader.MaximumSnapshotRequestBytes),
                     Read(observation.Context, StudioPackedTransitionCandidateV1Reader.MaximumContextBytes),
-                    observation.Policy is null ? null : Read(observation.Policy, StudioPackedTransitionCandidateV1Reader.MaximumPolicyBytes),
-                    observation.ProducerProvenance is null ? null : Read(observation.ProducerProvenance, StudioPackedTransitionCandidateV1Reader.MaximumProducerProvenanceBytes),
+                    Optional(observation.Policy, StudioPackedTransitionCandidateV1Reader.MaximumPolicyBytes),
+                    Optional(observation.ProducerProvenance, StudioPackedTransitionCandidateV1Reader.MaximumProducerProvenanceBytes),
                     Read(observation.PreparedReceipt, StudioPackedTransitionCandidateV1Reader.MaximumPreparedReceiptBytes),
                     Read(observation.PreparedBinding, StudioPackedTransitionCandidateV1Reader.MaximumBindingBytes),
                     Read(observation.StageReceipt, StudioPackedTransitionCandidateV1Reader.MaximumStageReceiptBytes),
@@ -103,6 +103,8 @@ internal static class PackedCandidateReaderProgram
                 {
                     CSharpHlsHostException host => host.Kind.ToString(),
                     OperationCanceledException => "Cancelled",
+                    InvalidDataException { Message: "Unsupported file-bearing compiler option /sourcelink." } =>
+                        "HostCompilerInputUnsupported",
                     _ => "CallerFailed"
                 },
                 failureType = error.GetType().Name,
@@ -155,6 +157,15 @@ internal static class PackedCandidateReaderProgram
         Environment.GetEnvironmentVariable(name) is { Length: 64 } value && value.All(char.IsAsciiHexDigitLower)
             ? value
             : throw new InvalidDataException($"Expected a lowercase SHA-256 pin in {name}.");
+
+    // Preserve absence before the byte[] to ReadOnlyMemory conversion. A null
+    // array would otherwise become a present, empty optional document.
+    private static ReadOnlyMemory<byte>? Optional(
+        LocalMsBuildCompiler.LocalPackedTransitionCandidateFile? file, int maximumBytes)
+    {
+        if (file is null) return null;
+        return Read(file, maximumBytes);
+    }
 
     private static byte[] Read(LocalMsBuildCompiler.LocalPackedTransitionCandidateFile file, int maximumBytes) =>
         file.ReadVerified(Math.Min(maximumBytes, checked((int)file.MaximumBytes)));

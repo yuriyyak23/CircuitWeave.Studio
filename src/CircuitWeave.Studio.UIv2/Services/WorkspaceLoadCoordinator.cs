@@ -153,7 +153,7 @@ internal sealed class WorkspaceLoadCoordinator(
             if (request.Kind == WorkspaceOpenKind.Reload && request.ReloadFrom is null)
                 return WorkspaceLoadResult.Refused("Reload requires the accepted publication.");
             if (request.ExpectedManifestSha256 is { } expectedProjectManifest &&
-                (request.Kind != WorkspaceOpenKind.Publication || expectedProjectManifest.Length != 64 ||
+                (request.Kind is not (WorkspaceOpenKind.Publication or WorkspaceOpenKind.Solution) || expectedProjectManifest.Length != 64 ||
                  !expectedProjectManifest.All(char.IsAsciiHexDigit)))
                 return WorkspaceLoadResult.Refused("The startup manifest pin is invalid or belongs to a non-publication route.");
             if (request.ReloadFrom is { } prior &&
@@ -165,7 +165,8 @@ internal sealed class WorkspaceLoadCoordinator(
                 (request.ExpectedRamVariant is null ? 0 : 1) + (request.ExpectedRamRecordSha256 is null ? 0 : 1) +
                 (request.ExpectedManifestSha256 is null ? 0 : 1);
             bool pinnedReload = request.Kind == WorkspaceOpenKind.Reload && request.ExpectedRamRecordSha256 is not null;
-            if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication && !pinnedReload))
+            bool pinnedSolution = request.Kind == WorkspaceOpenKind.Solution && request.ExpectedManifestSha256 is not null;
+            if (publicationContexts > 1 || (publicationContexts != 0 && request.Kind != WorkspaceOpenKind.Publication && !pinnedReload && !pinnedSolution))
                 return WorkspaceLoadResult.Refused("Conflicting publication admission context.");
             if (request.OpenSources && request.OpenHwir)
                 return WorkspaceLoadResult.Refused("Select a single initial workspace view.");

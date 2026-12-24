@@ -31,6 +31,8 @@ public static partial class CSharpHlsProducerHost
         CheckDeadline();
         bool accepted = decide(candidate);
         CheckDeadline();
+        revalidateHost();
+        CheckDeadline();
         return accepted;
 
         void CheckDeadline()

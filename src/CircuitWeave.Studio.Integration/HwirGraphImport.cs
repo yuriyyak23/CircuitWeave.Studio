@@ -121,8 +121,11 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     string? opcode = Text(op, "opcode");
                     string? outputPort = Text(op, "outputPort");
                     bool channel = IsChannel(op);
+                    bool register = Text(op, "kind") == "register";
                     string? width = null;
                     Dictionary<string, string>? channelProperties = null;
+                    Dictionary<string, string>? registerProperties = null;
+                    SignalType? registerType = null;
                     if (channel)
                     {
                         if (!op.TryGetProperty("payloadType", out JsonElement payload) ||
@@ -134,12 +137,71 @@ public sealed class HwirGraphImport : IStudioGraphReader
                         width = bits.ToString(System.Globalization.CultureInfo.InvariantCulture);
                         channelProperties = new(StringComparer.Ordinal) { ["clockDomain"] = Text(op, "clockDomain")! };
                     }
+                    if (register)
+                    {
+                        if (!op.TryGetProperty("type", out JsonElement declaredType) ||
+                            declaredType.ValueKind != JsonValueKind.Object ||
+                            !declaredType.TryGetProperty("width", out _))
+                            return new(null, "Invalid HWIR register type shape.");
+                        registerType = ReadSignalType(op, false);
+                        if (registerType is null ||
+                            !TryRegisterReference(op, "clock", out _) ||
+                            !TryRegisterReference(op, "nextValue", out _) ||
+                            !TryOptionalRegisterReference(op, "enable", out string? enable) ||
+                            !TryOptionalRegisterPolicy(op, out string? enablePolicy))
+                            return new(null, "Invalid HWIR register type or control shape.");
+                        string? resetSignal = null;
+                        string? resetKind = null;
+                        string? resetPolarity = null;
+                        string? resetValue = null;
+                        if (op.TryGetProperty("reset", out JsonElement reset) && reset.ValueKind != JsonValueKind.Null)
+                        {
+                            if (reset.ValueKind != JsonValueKind.Object ||
+                                !TryRegisterReference(reset, "signal", out string parsedResetSignal) ||
+                                Text(reset, "kind") is not ("Synchronous" or "Asynchronous") ||
+                                Text(reset, "polarity") is not ("ActiveHigh" or "ActiveLow") ||
+                                Text(reset, "value") is not { } parsedResetValue ||
+                                !IsBitPattern(parsedResetValue, registerType.Value.Width, registerType.Value.FourState))
+                                return new(null, "Invalid HWIR register reset shape or value.");
+                            resetSignal = parsedResetSignal;
+                            resetKind = Text(reset, "kind");
+                            resetPolarity = Text(reset, "polarity");
+                            resetValue = parsedResetValue;
+                        }
+                        string? initialValue = null;
+                        if (op.TryGetProperty("initialValue", out JsonElement initial))
+                        {
+                            if (initial.ValueKind != JsonValueKind.Null &&
+                                (initial.ValueKind != JsonValueKind.String || initial.GetString() is not { } parsedInitial ||
+                                 !IsBitPattern(parsedInitial, registerType.Value.Width, registerType.Value.FourState)))
+                                return new(null, "Invalid HWIR register initial value.");
+                            if (initial.ValueKind == JsonValueKind.String) initialValue = initial.GetString();
+                        }
+                        width = registerType.Value.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        registerProperties = new(StringComparer.Ordinal)
+                        {
+                            ["signedness"] = registerType.Value.Signedness switch { 0 => "Unsigned", 1 => "Signed", _ => "Mixed" },
+                            ["fourState"] = registerType.Value.FourState ? "true" : "false",
+                            ["clock"] = Text(op, "clock")!,
+                            ["nextValue"] = Text(op, "nextValue")!
+                        };
+                        if (enable is not null) registerProperties["enable"] = enable;
+                        if (enablePolicy is not null) registerProperties["enablePolicy"] = enablePolicy;
+                        if (resetSignal is not null)
+                        {
+                            registerProperties["resetSignal"] = resetSignal;
+                            registerProperties["resetKind"] = resetKind!;
+                            registerProperties["resetPolarity"] = resetPolarity!;
+                            registerProperties["resetValue"] = resetValue!;
+                        }
+                        if (initialValue is not null) registerProperties["initialValue"] = initialValue;
+                    }
                     bool isWire = op.TryGetProperty("wireType", out JsonElement wireType) && wireType.ValueKind == JsonValueKind.Object;
                     bool isMux = op.TryGetProperty("condition", out _) && op.TryGetProperty("whenTrue", out _) && op.TryGetProperty("whenFalse", out _);
                     nodes.Add(new(nodeId, opcode ?? (outputPort is not null ? "drive " + outputPort : isWire ? "wire" : isMux ? "mux" : id),
-                        channel ? StudioGraphNodeKind.Channel : opcode is not null || outputPort is not null || isWire || isMux
+                        register ? StudioGraphNodeKind.Register : channel ? StudioGraphNodeKind.Channel : opcode is not null || outputPort is not null || isWire || isMux
                             ? StudioGraphNodeKind.Operation : StudioGraphNodeKind.Unknown,
-                        moduleId, width, Properties: channelProperties));
+                        moduleId, width, Properties: registerProperties ?? channelProperties));
                     edges.Add(new("owns:" + nodeId, "module:" + moduleId, nodeId,
                         StudioGraphEdgeKind.Data, "HWIR node"));
                 }
@@ -183,6 +245,39 @@ public sealed class HwirGraphImport : IStudioGraphReader
                     string? id = Text(op, "id");
                     if (string.IsNullOrWhiteSpace(id)) continue;
                     string destination = OperationId(moduleId, id);
+                    if (Text(op, "kind") == "register")
+                    {
+                        string? nextValue = Text(op, "nextValue");
+                        string? clock = Text(op, "clock");
+                        string? enable = null;
+                        TryOptionalRegisterReference(op, "enable", out enable);
+                        string? resetSignal = null;
+                        if (op.TryGetProperty("reset", out JsonElement reset) && reset.ValueKind == JsonValueKind.Object)
+                            resetSignal = Text(reset, "signal");
+                        string? nextNode = nextValue is null ? null : OperandNode(nextValue);
+                        string? clockNode = clock is null ? null : OperandNode(clock);
+                        string? enableNode = enable is null ? null : OperandNode(enable);
+                        string? resetNode = resetSignal is null ? null : OperandNode(resetSignal);
+                        if (nextNode is null || clockNode is null || clockNode == destination ||
+                            (enable is not null && (enableNode is null || enableNode == destination)) ||
+                            (resetSignal is not null && (resetNode is null || resetNode == destination)))
+                            return new(null, "Unresolved or ambiguous HWIR register control reference.");
+                        SignalType expectedControl = new(1, 0, false);
+                        SignalType? SignalTypeFor(string name) => declaredPorts.TryGetValue(name, out JsonElement port)
+                            ? ReadSignalType(port, true) : ReadSignalType(declaredOps[name], false);
+                        SignalType? nextType = SignalTypeFor(nextValue!);
+                        if ((nextType.HasValue && nextType.Value != ReadSignalType(op, false)) ||
+                            (enable is not null && SignalTypeFor(enable) is { } enableType && enableType != expectedControl) ||
+                            (resetSignal is not null && SignalTypeFor(resetSignal) is { } resetType && resetType != expectedControl) ||
+                            (SignalTypeFor(clock!) is { } clockType && clockType != expectedControl))
+                            return new(null, "HWIR register signal type does not match its declared state or control.");
+                        edges.Add(new($"ref:{moduleId}:{id}:nextValue", nextNode, destination, StudioGraphEdgeKind.Data, "next value"));
+                        edges.Add(new($"ref:{moduleId}:{id}:clock", clockNode, destination, StudioGraphEdgeKind.Clock, "clock"));
+                        if (enableNode is not null)
+                            edges.Add(new($"ref:{moduleId}:{id}:enable", enableNode, destination, StudioGraphEdgeKind.Protocol, "enable"));
+                        if (resetNode is not null)
+                            edges.Add(new($"ref:{moduleId}:{id}:reset", resetNode, destination, StudioGraphEdgeKind.Reset, "reset"));
+                    }
                     if (IsChannel(op))
                     {
                         string valid = Text(op, "valid")!;
@@ -408,6 +503,36 @@ public sealed class HwirGraphImport : IStudioGraphReader
     }
 
     private readonly record struct SignalType(int Width, int Signedness, bool FourState);
+
+    private static bool TryRegisterReference(JsonElement source, string key, out string reference)
+    {
+        reference = Text(source, key) ?? string.Empty;
+        return reference.Length is > 0 and <= 256 && !string.IsNullOrWhiteSpace(reference);
+    }
+
+    private static bool TryOptionalRegisterReference(JsonElement source, string key, out string? reference)
+    {
+        reference = null;
+        if (!source.TryGetProperty(key, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            return true;
+        if (value.ValueKind != JsonValueKind.String) return false;
+        reference = value.GetString();
+        return reference is { Length: > 0 and <= 256 } && !string.IsNullOrWhiteSpace(reference);
+    }
+
+    private static bool TryOptionalRegisterPolicy(JsonElement source, out string? policy)
+    {
+        policy = null;
+        if (!source.TryGetProperty("enablePolicy", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            return true;
+        if (value.ValueKind != JsonValueKind.String || value.GetString() != "ResetDominatesHold") return false;
+        policy = value.GetString();
+        return true;
+    }
+
+    private static bool IsBitPattern(string value, int width, bool fourState) =>
+        value.Length == width && value.All(c => c is '0' or '1' ||
+            (fourState && c is 'x' or 'X' or 'z' or 'Z'));
 
     // Older structural previews omit types. An explicitly supplied type must
     // describe a valid bit vector, using the HWIR defaults for omitted fields.

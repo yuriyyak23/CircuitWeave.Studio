@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "cwstudio.producer-provenance/v1",
+  "projectId": "transition-f33b0addad006e32c5bae142",
+  "buildId": "transition-9e9a62c823a8f0eb279d571b",
+  "status": "candidateOnly",
+  "evidenceScope": "candidateUnqualified",
+  "sourceDigest": "c897303da864844a947c2cf842cc073b88a095c1240954e6e46d2727f63fcd8b",
+  "hwirClaimDigest": "31061954ecbf7e17c1ad394e227f36e60b7bb56d721088479388a3cf8180f43b",
+  "hwirPreviewFileSha256": "1d4fc2804d82849804b1273e5f0a19be729b8ace0467b3229e66fd7b7da5556a",
+  "graphFileSha256": "3261e72cfbdb877dd6977a391ef5fb8cf1250cd6884f2be9ed1087695852b6fd",
+  "target": {
+    "name": "Actual8080",
+    "family": "generic",
+    "backend": "circt",
+    "identityDigest": "277e432ab430ff51506ea8fc57acfcd7e6d8cb7a17f190787d2609fe02a63e65"
+  },
+  "toolchain": {
+    "backendId": "circt"
+  },
+  "rtl": [],
+  "transformationMap": "unknown",
+  "notice": "File digests and lexical RTL tokens are not independently attested source-to-RTL mappings."
+}

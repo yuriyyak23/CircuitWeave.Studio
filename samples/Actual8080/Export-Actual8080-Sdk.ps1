@@ -27,11 +27,11 @@ $core = Join-Path (Resolve-Path -LiteralPath $CoreCheckout).Path 'src/CircuitWea
 $dotnet = (Get-Command dotnet.exe).Source
 $reader = Join-Path $PSScriptRoot 'source/Actual8080ReaderAdmission/bin/Release/net11.0/Actual8080ReaderAdmission.dll'
 $readerPins = @{
-    'Actual8080ReaderAdmission' = '9c48773c8ad8bb02216d4761f29ba85029c5daa7230615415664e80594de1c7e'
-    'CircuitWeave.Studio.Integration' = '6c49ab05b680455c429d64245fcd598b9b11c49d0f086fc9c65cbf9d65f04828'
-    'CircuitWeave.Studio.Contracts' = '6c154eee9e87162ea64e040a9dcdbb3ef4c86e234c103f71e3c6660d2de38f9e'
-    'CircuitWeave.Studio.Model' = '41e4d8b05965e873071043179a9f83a0254b808fdba9703783bc629b7824844b'
-    'CircuitWeave.Studio.Traces' = '978270dacfcaedacdf8c13c26ad25a9e3f948cee8fb83e33ccedec3262b9cb55'
+    'Actual8080ReaderAdmission' = '5497e782c7e9f3e7afb190f706de126c82d661f43db826818cab2ff42c4c645e'
+    'CircuitWeave.Studio.Integration' = '5ee6cd132ce609f6f73d8519c68bebdbf990b8de399240368449626080bd35ab'
+    'CircuitWeave.Studio.Contracts' = '1380b02685b2bf0a1c8b84507587c7015769fa17949e4dbf007c0b03b269cc9b'
+    'CircuitWeave.Studio.Model' = 'ef249dd053731b4f6bbefe8ebf8a31557487b8341e52d0468158b82dba480b34'
+    'CircuitWeave.Studio.Traces' = '930c4df5ce9689d577fc045fb7bc3a73641a2708b7a2283f20b03dd503ac9671'
 }
 function Assert-Actual8080Reader {
     foreach ($assembly in $readerPins.Keys) {
@@ -60,6 +60,12 @@ $request.snapshot.sources = @(foreach ($file in Get-ChildItem -LiteralPath $src 
 $selection = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($request.companion.base64)) | ConvertFrom-Json
 if ($selection.selection.sourceSha256 -ne (Get-Actual8080Sha "$src/ClockedCpuExecute.cs") -or
     $selection.moduleName -cne 'actual8080_clocked_execute') { throw 'Tick or top changed. Update the SDK selection.' }
+# Use the sample-owned exact companion shape agreed for the current packed reader.
+$companionPath = Join-Path $PSScriptRoot 'actual8080-sdk-ui-companion.json'
+$companionPin = Get-Actual8080Sha $companionPath
+if ($companionPin -cne 'b5a5328c291c0fa8100cb6c91e84052ca0eb7861c3c21c6de3d9015b865d70be') { throw 'Current packed companion pin mismatch.' }
+$request.companion.base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($companionPath))
+$request.companion.sha256 = $companionPin
 $request.target.name = 'Actual8080'
 $request.sourceIdentity.repository = ([Uri](Resolve-Path "$PSScriptRoot/../..").Path).AbsoluteUri
 $request.sourceIdentity.commit = git -C $src rev-parse HEAD

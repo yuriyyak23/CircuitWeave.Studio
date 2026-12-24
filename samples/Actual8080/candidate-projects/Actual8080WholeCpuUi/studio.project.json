@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "transition-f33b0addad006e32c5bae142",
+  "title": "C# transition actual8080_clocked_execute (STRUCTURAL ONLY \u2014 NOT VERIFIED)",
+  "artifacts": [
+    {
+      "id": "csharp-hls-captured-sources",
+      "kind": "capturedSources",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/captured-sources.json",
+      "sha256": "de48ea2ced5bc81fa3f7ab2c11de90fbd815b4b437c44ccea95fc2683f4951f6",
+      "byteLength": 176583,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-design-index",
+      "kind": "candidateRunProvenance",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/csharp-hls-design-index.json",
+      "sha256": "4a2ae7029077edf7dec247c682d138b5379fc7dc330d039b904a7a3d1ba4b3d1",
+      "byteLength": 1518,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-rtl-location-map",
+      "kind": "candidateRunProvenance",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/csharp-hls-rtl-location-map.v1.json",
+      "sha256": "c4a8975ea0a2df7cc883a8af3e635064856ba0629abba32074780e4e9741aca5",
+      "byteLength": 858,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-source-inventory",
+      "kind": "sourceInventory",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/source-inventory.json",
+      "sha256": "1fe71f5a47de870e3efbbe904d32c86d91e629487d29ef803b0124f10b168425",
+      "byteLength": 366635,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "dot",
+      "kind": "dotGraph",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/graph.dot",
+      "sha256": "499735cc8e48490d2cc0ffd31e4050dc457edd796b1aec1518af37188d7a7b21",
+      "byteLength": 1248876,
+      "mediaType": "text/vnd.graphviz"
+    },
+    {
+      "id": "hwir",
+      "kind": "hardwareIr",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/hwir-preview.json",
+      "sha256": "1d4fc2804d82849804b1273e5f0a19be729b8ace0467b3229e66fd7b7da5556a",
+      "byteLength": 3332830,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "packed-transition",
+      "kind": "candidateRunProvenance",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/packed-transition.json",
+      "sha256": "b5a5328c291c0fa8100cb6c91e84052ca0eb7861c3c21c6de3d9015b865d70be",
+      "byteLength": 3280,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "source-map",
+      "kind": "sourceMap",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/source-map.json",
+      "sha256": "7b42aaa8087e2af2aa907a48fd13b1bc1760bd16ff44beab3ea3211c6c640a1e",
+      "byteLength": 2197633,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "transition-design",
+      "kind": "hardwareIr",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/transition.hwir.json",
+      "sha256": "9e9a62c823a8f0eb279d571bc337a87a70c10f9f25a870aff6f9716f7e56ddf6",
+      "byteLength": 2055964,
+      "mediaType": "application/octet-stream"
+    },
+    {
+      "id": "transition-provenance",
+      "kind": "candidateRunProvenance",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/transition-provenance.json",
+      "sha256": "661b9ef16343f2f3a93868811d12ae8c03e9d6357461ea532a76753f1698a6e6",
+      "byteLength": 37573,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "transition-rtl",
+      "kind": "systemVerilog",
+      "relativePath": "snapshots/0b8e316f2c5eaf48ac7f606a07b87cd951f7b878391bdb9b3f18a2f20c98e251/transition.sv",
+      "sha256": "0ce2b24a099bec7d59a2515140e2efa55ad032c75a0f75602dec90c5567b91ae",
+      "byteLength": 330831,
+      "mediaType": "text/x-systemverilog"
+    }
+  ],
+  "defaultGraphArtifactId": "hwir"
+}

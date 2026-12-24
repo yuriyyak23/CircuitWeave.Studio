@@ -294,7 +294,6 @@ namespace emu8080.Core
         public static int DCR_C(Memory memory, Cpu cpu)
         {
             cpu.Registers.C = Utils.Decrement(cpu.Registers.C, cpu.Registers);
-            cpu.Registers.Flags.CalcSZPC(cpu.Registers.C);
             cpu.Registers.ProgramCounter++;
             return 5;
         }

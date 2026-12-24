@@ -31,6 +31,12 @@ public sealed class ClockedCpuBusAdapter
 
     public ClockedCpuState State => state;
 
+    public enum TransferKind { Fetch, MemoryRead, MemoryWrite, PortRead, PortWrite }
+    public readonly record struct Transfer(TransferKind Kind, ushort Address, byte Data);
+
+    /// <summary>Transfer consumed by the last Tick. Empty on waits, disable and reset.</summary>
+    public Transfer? LastTransfer { get; private set; }
+
     /// <summary>Queue an RST interrupt in arrival order.</summary>
     public void AddInterrupt(byte opcode)
     {
@@ -46,6 +52,7 @@ public sealed class ClockedCpuBusAdapter
     public void Reset()
     {
         state = default;
+        LastTransfer = null;
         while (interrupts.TryDequeue(out _)) { }
         bus.Interrupt(false);
     }
@@ -64,6 +71,7 @@ public sealed class ClockedCpuBusAdapter
         bool memoryReady = true, bool ioReady = true, bool interruptValid = false,
         byte interruptOpcode = 0, bool loadProgramCounter = false, ushort programCounter = 0)
     {
+        LastTransfer = null;
         if (!enable) return;
         bool queuedOffer = interrupts.TryPeek(out byte queuedOpcode);
         if (interruptValid && queuedOffer)
@@ -80,17 +88,25 @@ public sealed class ClockedCpuBusAdapter
         bool readReady = state.ReadPending && fetchReady;
         bool complete = state.InstructionActive && state.BusRequestValid;
         bool ioRequest = (state.InterruptState & 0x8000) != 0;
-        if (readReady) fetchData = memory[state.BusAddress];
+        if (readReady)
+        {
+            fetchData = memory[state.BusAddress];
+            LastTransfer = new(TransferKind.Fetch, state.BusAddress, fetchData);
+        }
         if (complete && ioRequest && ioReady)
         {
             byte port = unchecked((byte)state.BusAddress);
             if (state.BusWrite) bus.WritePort(port, state.BusWriteData);
             else ioData = bus.ReadPort(port);
+            LastTransfer = new(state.BusWrite ? TransferKind.PortWrite : TransferKind.PortRead,
+                port, state.BusWrite ? state.BusWriteData : ioData);
         }
         else if (complete && !ioRequest && memoryReady)
         {
             if (state.BusWrite) memory[state.BusAddress] = state.BusWriteData;
             else memoryData = memory[state.BusAddress];
+            LastTransfer = new(state.BusWrite ? TransferKind.MemoryWrite : TransferKind.MemoryRead,
+                state.BusAddress, state.BusWrite ? state.BusWriteData : memoryData);
         }
 
         ClockedCpuExecute.Tick(ref state, fetch, interruptValid, interruptOpcode,
