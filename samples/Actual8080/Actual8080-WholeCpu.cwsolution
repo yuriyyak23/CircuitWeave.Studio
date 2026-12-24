@@ -1,0 +1,7 @@
+{
+  "schema": "cwstudio.solution/v1",
+  "publication": "candidate-projects/Actual8080WholeCpuSdk/studio.project.json",
+  "cSharpInputs": ["source/emu8080.Core/emu8080.Core.csproj"],
+  "tabs": ["Overview", "Sources", "Bindings", "Hwir", "Optimization", "Rtl", "Simulation", "Verification", "Physical"],
+  "activeTab": "Sources"
+}
