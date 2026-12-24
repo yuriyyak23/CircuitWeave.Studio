@@ -13,6 +13,12 @@
   <PropertyGroup Condition="'$(PinnedStudioLocalProvider)' != ''">
     <DefineConstants>$(DefineConstants);PINNED_STUDIO_LOCAL_PROVIDER</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(OpenRoadRuntimeCapture)' == 'true'">
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OpenRoadRuntimeCapture)' == 'true'">
+    <Compile Include="OpenRoadRuntimeCaptureProgram.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(PinnedStudioLocalProvider)' != ''">
     <Reference Include="CircuitWeave.Studio.ToolProviders" HintPath="$(PinnedStudioLocalProvider)" />
   </ItemGroup>
