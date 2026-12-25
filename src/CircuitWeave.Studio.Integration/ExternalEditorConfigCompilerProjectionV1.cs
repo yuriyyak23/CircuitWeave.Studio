@@ -44,7 +44,8 @@ public static class ExternalEditorConfigCompilerProjectionV1
         IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
         ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
         IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs,
-        ImmutableArray<StudioExternalEditorConfigRawInputV1> fullClosure, CancellationToken token)
+        ImmutableArray<StudioExternalEditorConfigRawInputV1> fullClosure, CancellationToken token,
+        Action<ImmutableArray<string>>? preflight = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         ArgumentNullException.ThrowIfNull(capture);
@@ -111,6 +112,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
         var frozenExpected = expected with { OrderedSources = frozenSources, OrderedAnalyzerConfigs = frozenConfigs };
         var material = ExternalEditorConfigCaptureV1Reader.PrepareScopeMaterial(capture, frozenExpected, frozenBytes);
         string[] planned = Project(material.Plan);
+        preflight?.Invoke(ImmutableArray.CreateRange(planned));
 
         // Physical staging starts only after all joins and the argv budget have passed.
         var stage = ExternalEditorConfigScopeMaterializerV1.StageCore(capture, frozenExpected, frozenBytes, fullClosure, token);
@@ -121,6 +123,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
                 !material.Plan.AnalyzerConfigs.SequenceEqual(stage.Plan.AnalyzerConfigs) ||
                 !planned.SequenceEqual(Project(stage.Plan), StringComparer.Ordinal))
                 throw Refuse("Materialized stage differs from the preflight plan.");
+            preflight?.Invoke(ImmutableArray.CreateRange(planned));
             var unverified = fullClosure.IsDefault
                 ? pins.Where(pin => pin.Kind is not ("source" or "analyzerConfig" or "embeddedFile")).ToImmutableArray()
                 : ImmutableArray<StudioCompilerInputProjectionPinV1>.Empty;

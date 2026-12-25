@@ -1960,7 +1960,7 @@ internal sealed class StudioRoot : Component
                                     if (!delivered)
                                         throw new InvalidDataException("The original UI ticket refused the Local publication.");
                                     return true;
-                                });
+                                }, preserveCompletedResult: true);
                             }, importToken), importToken);
                         if (!delivered)
                             throw new InvalidDataException("The Local Host returned without an accepted workspace.");
@@ -2435,16 +2435,19 @@ internal sealed class StudioRoot : Component
                             trusted.Publication.Binding.PredecessorManifestSha256, StringComparison.OrdinalIgnoreCase))
                         return ReportUnprepared(WorkspaceLoadResult.Refused(
                             "The trusted Local publication has a different predecessor. Reopen the current workspace first."));
+                    if (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested)
+                        return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                     trusted.ValidateCommit(accepted, loadToken);
                 }
-                if (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested)
+                if (request.TrustedLocal is null &&
+                    (!OwnsLoad() || !_gates.Load.IsCurrent(ticket) || loadToken.IsCancellationRequested))
                     return ReportUnprepared(outcome.AtDelivery(OwnsLoad(), loadToken));
                 // Commit before ancillary UI/preferences. A late cancellation or a
                 // failure in presentation must not discard the accepted publication.
-                committed = true;
                 try
                 {
-                    PublishAccepted(nextAccepted);
+                    try { PublishAccepted(nextAccepted); }
+                    finally { committed = ReferenceEquals(_acceptedWorkspace, nextAccepted); }
                     if (accepted.DesignCatalog is { DefaultDesign: { } ramKey } catalog &&
                         catalog.Find(ramKey) is { RamArchitecture: not null } ramDesign)
                     {

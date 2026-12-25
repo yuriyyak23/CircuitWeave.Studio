@@ -335,7 +335,7 @@ internal static class HardwareSourceExportDialog
     }
 
     internal static async Task<T> DispatchAsync<T>(Microsoft.UI.Dispatching.DispatcherQueue dispatcher,
-        CancellationToken token, Func<Task<T>> callback)
+        CancellationToken token, Func<Task<T>> callback, bool preserveCompletedResult = false)
     {
         token.ThrowIfCancellationRequested();
         if (dispatcher.HasThreadAccess) return await callback();
@@ -354,7 +354,7 @@ internal static class HardwareSourceExportDialog
             {
                 token.ThrowIfCancellationRequested();
                 T result = await callback();
-                token.ThrowIfCancellationRequested();
+                if (!preserveCompletedResult) token.ThrowIfCancellationRequested();
                 delivery.TrySetResult(result);
             }
             catch (OperationCanceledException ex) { delivery.TrySetCanceled(ex.CancellationToken); }

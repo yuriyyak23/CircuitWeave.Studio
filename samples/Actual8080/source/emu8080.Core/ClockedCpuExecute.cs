@@ -203,8 +203,6 @@ public static class ClockedCpuExecute
         if (subtract) auxCarry = (a & 15) >= (aluValue & 15) + extra;
         if (aluClass == 4) auxCarry = ((a | aluValue) & 8) != 0;
         if ((aluClass == 5) | (aluClass == 6)) auxCarry = false;
-        // Managed ADI updates SZPC and leaves the auxiliary carry unchanged.
-        if (oldOpcode == 0xc6) auxCarry = (flags & 0x10) != 0;
         bool resultCarry = arithmetic & ((result > 255) | (result < 0));
         byte incDecOperand = sourceValue;
         if (incDecRead) incDecOperand = memoryReadData;

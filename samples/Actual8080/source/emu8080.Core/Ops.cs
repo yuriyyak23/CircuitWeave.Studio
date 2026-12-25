@@ -1327,6 +1327,7 @@ namespace emu8080.Core
         {
             byte data = memory[unchecked((ushort)(cpu.Registers.ProgramCounter + 1))];
             ushort sum = (ushort)(cpu.Registers.A + data);
+            cpu.Registers.Flags.CalcAuxCarryFlag(cpu.Registers.A, data);
             cpu.Registers.A = (byte)(sum & 0xFF);
             cpu.Registers.Flags.CalcSZPC(sum);
             cpu.Registers.ProgramCounter += 2;

@@ -125,15 +125,7 @@ public static class ExternalEditorConfigScopeMaterializerV1
                     output.Write(row.Bytes.AsSpan());
                     output.Flush(flushToDisk: true);
                 }
-                SafeFileHandle fileHandle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
-                if (fileHandle.IsInvalid) { fileHandle.Dispose(); throw Error("Open staged input"); }
-                if (!GetFileInformationByHandle(fileHandle, out FileInformation fileInfo) ||
-                    (fileInfo.Attributes & (0x10 | 0x400)) != 0 || fileInfo.Links != 1)
-                {
-                    fileHandle.Dispose();
-                    throw new InvalidDataException("Staged input is not a private regular file.");
-                }
-                var input = new FileStream(fileHandle, FileAccess.Read);
+                var input = OpenRegularFile(path);
                 handles.Add(input);
                 if (input.Length != row.Path.ByteLength ||
                     !Convert.ToHexStringLower(SHA256.HashData(input)).Equals(row.Path.Sha256, StringComparison.Ordinal))
@@ -208,7 +200,20 @@ public static class ExternalEditorConfigScopeMaterializerV1
         return paths.ToImmutable();
     }
 
-    private static SafeFileHandle LockDirectory(string path)
+    internal static FileStream OpenRegularFile(string path)
+    {
+        SafeFileHandle fileHandle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        if (fileHandle.IsInvalid) { fileHandle.Dispose(); throw Error("Open pinned input"); }
+        if (!GetFileInformationByHandle(fileHandle, out FileInformation fileInfo) ||
+            (fileInfo.Attributes & (0x10 | 0x400)) != 0 || fileInfo.Links != 1)
+        {
+            fileHandle.Dispose();
+            throw new InvalidDataException("Pinned input is not a single-link regular file.");
+        }
+        return new FileStream(fileHandle, FileAccess.Read);
+    }
+
+    internal static SafeFileHandle LockDirectory(string path)
     {
         // FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, with no FILE_SHARE_DELETE.
         SafeFileHandle handle = CreateFileW(path, 0x81, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);

@@ -39,7 +39,14 @@ public static class ExternalEditorConfigRawClosureV1
     public static StudioExternalEditorConfigRawClosurePlanV1 StageAndPlan(
         StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
         ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
-        IReadOnlyList<StudioExternalEditorConfigRawInputV1> orderedInputs, CancellationToken token = default)
+        IReadOnlyList<StudioExternalEditorConfigRawInputV1> orderedInputs, CancellationToken token = default) =>
+        StageAndPlanWithPreflight(capture, expected, responseBytes, expectedResponseSha256, orderedInputs, token, null);
+
+    internal static StudioExternalEditorConfigRawClosurePlanV1 StageAndPlanWithPreflight(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
+        IReadOnlyList<StudioExternalEditorConfigRawInputV1> orderedInputs, CancellationToken token,
+        Action<ImmutableArray<string>>? preflight)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(orderedInputs);
@@ -98,7 +105,7 @@ public static class ExternalEditorConfigRawClosureV1
             throw Refuse("Scope inventories do not cover the raw source and config rows.");
         var frozenExpected = expected with { OrderedSources = sources, OrderedAnalyzerConfigs = configs };
         var projection = ExternalEditorConfigCompilerProjectionV1.StageAndPlanCore(capture, frozenExpected,
-            sourceBytes, responseBytes, expectedResponseSha256, pins, frozen, token);
+            sourceBytes, responseBytes, expectedResponseSha256, pins, frozen, token, preflight);
         return new(projection, frozen);
     }
 
