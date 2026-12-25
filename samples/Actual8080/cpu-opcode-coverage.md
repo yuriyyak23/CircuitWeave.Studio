@@ -8,7 +8,7 @@ Cpu.Step prioritizes a queued software RST when enabled. HALT returns four T-sta
 
 ## How to read the rows
 
-The 244 official encodings and 12 managed aliases use the same dispatch for both source models. Decoded means reachable by inspection of the Tick predicates. TURNMON and the Altair disk loader cover 48/256 opcode bytes, including 0/12 aliases. Counts below cover only observed states across 512 TURNMON, 1600 disk loader three disk ROM boundary and 27 TURNMON print and 235 TURNMON FD5Eh and 185 TURNMON FD69h redirect retirements. No divergence occurred on matching port responses. Remaining bytes require independent execution evidence. Include both sides of each condition and both input carry values where consumed. Use the [phase contract](cpu-bus-contract.md) for all rows, including waits and boundary crossings.
+The 244 official encodings and 12 managed aliases use the same dispatch for both source models. Decoded means reachable by inspection of the Tick predicates. TURNMON and the Altair disk loader cover 53/256 opcode bytes, including 0/12 aliases. Counts below cover the observed states recorded in the current coverage audit. Each redirected entry is identified separately. No divergence occurred on matching port responses. Remaining bytes require independent execution evidence. Include both sides of each condition and both input carry values where consumed. Use the [phase contract](cpu-bus-contract.md) for all rows, including waits and boundary crossings.
 
 M means the byte at HL. d8 and nn are the next byte and little-endian word. All address and data arithmetic wraps to the destination width. push(w) writes high then low at original SP−1 and SP−2 and subtracts two from SP. pop() reads low then high at SP and SP+1 and adds two to SP. All unmentioned flags and registers remain unchanged. SZP refers to sign, zero and even parity of the low byte. Compare the packed flags as (raw AND D5h) OR 02h. The reset vector of the RTL itself is all zero. For AND, x3 and A3 denote operand bit 3 and pre-operation accumulator bit 3.
 
@@ -23,8 +23,8 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `02` | STAX B | `STAX_B` | official | [BC] = A, PC += 1 | preserved | 7 | Decoded | NotRun |
 | `03` | INX B | `INX_B` | official | increment BC, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `04` | INR B | `INR_B` | official | B + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
-| `05` | DCR B | `DCR_B` | official | B - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | TURNMON print ×1, TURNMON FD69h ×1 |
-| `06` | MVI B | `MVI_B` | official | immediate byte to B, PC += 2 | preserved | 7 | Decoded | TURNMON print ×1 |
+| `05` | DCR B | `DCR_B` | official | B - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | TURNMON print ×1, TURNMON FD69h ×1, TURNMON FD8Eh ×1, TURNMON FD31h ×1 |
+| `06` | MVI B | `MVI_B` | official | immediate byte to B, PC += 2 | preserved | 7 | Decoded | TURNMON print ×1, TURNMON FD31h ×1 |
 | `07` | RLC | `RLC` | official | A rol 1, CY ← old A7, PC += 1 | CY updated, other flags preserved | 4 | Decoded | NotRun |
 | `08` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
 | `09` | DAD B | `DAD_B` | official | HL += BC modulo 16 bits, PC += 1 | CY updated | 10 | Decoded | NotRun |
@@ -33,15 +33,15 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `0C` | INR C | `INR_C` | official | C + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
 | `0D` | DCR C | `DCR_C` | official | C - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | Disk loader ×230 |
 | `0E` | MVI C | `MVI_C` | official | immediate byte to C, PC += 2 | preserved | 7 | Decoded | Disk loader ×1, TURNMON FD69h ×1 |
-| `0F` | RRC | `RRC` | official | A ror 1, CY ← old A0, PC += 1 | CY updated, other flags preserved | 4 | Decoded | TURNMON ×215, TURNMON print ×2, TURNMON FD69h ×73 |
+| `0F` | RRC | `RRC` | official | A ror 1, CY ← old A0, PC += 1 | CY updated, other flags preserved | 4 | Decoded | TURNMON ×215, TURNMON print ×2, TURNMON FD69h ×73, TURNMON FD31h ×17 |
 | `10` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
-| `11` | LXI D | `LXI_D` | official | load immediate DE, PC += 3 | preserved | 10 | Decoded | Disk loader ×1 |
+| `11` | LXI D | `LXI_D` | official | load immediate DE, PC += 3 | preserved | 10 | Decoded | Disk loader ×1, TURNMON FD31h nonzero ×1, TURNMON XCHG nonzero ×1, TURNMON SUB/SBB nonzero ×1 |
 | `12` | STAX D | `STAX_D` | official | [DE] = A, PC += 1 | preserved | 7 | Decoded | NotRun |
-| `13` | INX D | `INX_D` | official | increment DE, PC += 1 | preserved | 5 | Decoded | Disk loader ×230 |
+| `13` | INX D | `INX_D` | official | increment DE, PC += 1 | preserved | 5 | Decoded | Disk loader ×230, TURNMON FD8Eh ×1 |
 | `14` | INR D | `INR_D` | official | D + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
 | `15` | DCR D | `DCR_D` | official | D - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
 | `16` | MVI D | `MVI_D` | official | immediate byte to D, PC += 2 | preserved | 7 | Decoded | NotRun |
-| `17` | RAL | `RAL` | official | shift A left through CY, PC += 1 | CY updated, other flags preserved | 4 | Decoded | TURNMON print ×3 |
+| `17` | RAL | `RAL` | official | shift A left through CY, PC += 1 | CY updated, other flags preserved | 4 | Decoded | TURNMON print ×3, TURNMON FD31h ×4 |
 | `18` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
 | `19` | DAD D | `DAD_D` | official | HL += DE modulo 16 bits, PC += 1 | CY updated | 10 | Decoded | NotRun |
 | `1A` | LDAX D | `LDAX_D` | official | A = [DE], PC += 1 | preserved | 7 | Decoded | Disk loader ×230 |
@@ -51,7 +51,7 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `1E` | MVI E | `MVI_E` | official | immediate byte to E, PC += 2 | preserved | 7 | Decoded | NotRun |
 | `1F` | RAR | `RAR` | official | shift A right through CY, PC += 1 | CY updated, other flags preserved | 4 | Decoded | NotRun |
 | `20` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
-| `21` | LXI H | `LXI_H` | official | load immediate HL, PC += 3 | preserved | 10 | Decoded | Disk loader ×1 |
+| `21` | LXI H | `LXI_H` | official | load immediate HL, PC += 3 | preserved | 10 | Decoded | Disk loader ×1, TURNMON FD31h nonzero ×1, TURNMON XCHG nonzero ×1, TURNMON SUB/SBB nonzero ×1 |
 | `22` | SHLD | `SHLD` | official | [nn] ← L, [nn+1] ← H, PC += 3 | preserved | 16 | Decoded | NotRun |
 | `23` | INX H | `INX_H` | official | increment HL, PC += 1 | preserved | 5 | Decoded | Disk loader ×230, TURNMON FD69h ×1 |
 | `24` | INR H | `INR_H` | official | H + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
@@ -59,28 +59,28 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `26` | MVI H | `MVI_H` | official | immediate byte to H, PC += 2 | preserved | 7 | Decoded | NotRun |
 | `27` | DAA | `DAA` | official | decimal adjust A, PC += 1 | S,Z,P,AC,CY updated | 4 | Decoded | NotRun |
 | `28` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
-| `29` | DAD H | `DAD_H` | official | HL += HL modulo 16 bits, PC += 1 | CY updated | 10 | Decoded | TURNMON print ×2 |
+| `29` | DAD H | `DAD_H` | official | HL += HL modulo 16 bits, PC += 1 | CY updated | 10 | Decoded | TURNMON print ×2, TURNMON FD31h ×4 |
 | `2A` | LHLD | `LHLD` | official | L ← [nn], H ← [nn+1], PC += 3 | preserved | 16 | Decoded | NotRun |
-| `2B` | DCX H | `DCX_HL` | official | decrement HL, PC += 1 | preserved | 5 | Decoded | NotRun |
+| `2B` | DCX H | `DCX_HL` | official | decrement HL, PC += 1 | preserved | 5 | Decoded | TURNMON FD8Eh ×1 |
 | `2C` | INR L | `INR_L` | official | L + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
 | `2D` | DCR L | `DCR_L` | official | L - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
 | `2E` | MVI L | `MVI_L` | official | immediate byte to L, PC += 2 | preserved | 7 | Decoded | NotRun |
 | `2F` | CMA | `CMA` | official | complement A, PC += 1 | preserved | 4 | Decoded | NotRun |
 | `30` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
-| `31` | LXI SP | `LXI_SP` | official | load immediate SP, PC += 3 | preserved | 10 | Decoded | TURNMON ×1, Disk loader ×1, TURNMON print ×1, TURNMON FD5Eh ×1, TURNMON FD69h ×1, TURNMON FD16h ×1, TURNMON FD3Eh ×1 |
+| `31` | LXI SP | `LXI_SP` | official | load immediate SP, PC += 3 | preserved | 10 | Decoded | TURNMON ×1, Disk loader ×1, TURNMON print ×1, TURNMON FD5Eh ×1, TURNMON FD69h ×1, TURNMON FD16h ×1, TURNMON FD3Eh ×1, TURNMON FD8Eh ×1, TURNMON FD31h ×1, TURNMON RZ taken ×1 |
 | `32` | STA | `STA` | official | [nn] ← A, PC += 3 | preserved | 13 | Decoded | NotRun |
 | `33` | INX SP | `INX_SP` | official | increment SP, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `34` | INR M | `INR_M` | official | M + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 10 | Decoded | NotRun |
 | `35` | DCR M | `DCR_M` | official | M - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 10 | Decoded | NotRun |
 | `36` | MVI M | `MVI_M` | official | immediate byte to M, PC += 2 | preserved | 10 | Decoded | NotRun |
-| `37` | STC | `STC` | official | set CY, PC += 1 | CY updated | 4 | Decoded | NotRun |
+| `37` | STC | `STC` | official | set CY, PC += 1 | CY updated | 4 | Decoded | TURNMON RZ taken ×1 |
 | `38` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |
 | `39` | DAD SP | `DAD_SP` | official | HL += SP modulo 16 bits, PC += 1 | CY updated | 10 | Decoded | NotRun |
 | `3A` | LDA | `LDA` | official | A ← [nn], PC += 3 | preserved | 13 | Decoded | NotRun |
 | `3B` | DCX SP | `DCX_SP` | official | decrement SP, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `3C` | INR A | `INR_A` | official | A + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
 | `3D` | DCR A | `DCR_A` | official | A - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
-| `3E` | MVI A | `MVI_A` | official | immediate byte to A, PC += 2 | preserved | 7 | Decoded | TURNMON ×5, Disk loader ×1, TURNMON print ×2, TURNMON FD5Eh ×2, TURNMON FD69h ×3, TURNMON FD16h ×2, TURNMON FD3Eh ×2 |
+| `3E` | MVI A | `MVI_A` | official | immediate byte to A, PC += 2 | preserved | 7 | Decoded | TURNMON ×5, Disk loader ×1, TURNMON print ×2, TURNMON FD5Eh ×2, TURNMON FD69h ×3, TURNMON FD16h ×2, TURNMON FD3Eh ×2, TURNMON FD8Eh ×2, TURNMON FD31h ×2, TURNMON RZ taken ×3 |
 | `3F` | CMC | `CMC` | official | complement CY, PC += 1 | CY updated | 4 | Decoded | NotRun |
 | `40` | MOV B,B | `MOV_B_B` | official | B ← B, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `41` | MOV B,C | `MOV_B_C` | official | B ← C, PC += 1 | preserved | 5 | Decoded | NotRun |
@@ -97,12 +97,12 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `4C` | MOV C,H | `MOV_C_H` | official | C ← H, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `4D` | MOV C,L | `MOV_C_L` | official | C ← L, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `4E` | MOV C,M | `MOV_C_M` | official | C ← M, PC += 1 | preserved | 7 | Decoded | NotRun |
-| `4F` | MOV C,A | `MOV_C_A` | official | C ← A, PC += 1 | preserved | 5 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×3 |
+| `4F` | MOV C,A | `MOV_C_A` | official | C ← A, PC += 1 | preserved | 5 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×3, TURNMON FD31h ×2 |
 | `50` | MOV D,B | `MOV_D_B` | official | D ← B, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `51` | MOV D,C | `MOV_D_C` | official | D ← C, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `52` | MOV D,D | `MOV_D_D` | official | D ← D, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `53` | MOV D,E | `MOV_D_E` | official | D ← E, PC += 1 | preserved | 5 | Decoded | NotRun |
-| `54` | MOV D,H | `MOV_D_H` | official | D ← H, PC += 1 | preserved | 5 | Decoded | NotRun |
+| `54` | MOV D,H | `MOV_D_H` | official | D ← H, PC += 1 | preserved | 5 | Decoded | TURNMON FD31h ×1, TURNMON FD31h nonzero ×1 |
 | `55` | MOV D,L | `MOV_D_L` | official | D ← L, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `56` | MOV D,M | `MOV_D_M` | official | D ← M, PC += 1 | preserved | 7 | Decoded | NotRun |
 | `57` | MOV D,A | `MOV_D_A` | official | D ← A, PC += 1 | preserved | 5 | Decoded | NotRun |
@@ -111,7 +111,7 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `5A` | MOV E,D | `MOV_E_D` | official | E ← D, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `5B` | MOV E,E | `MOV_E_E` | official | E ← E, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `5C` | MOV E,H | `MOV_E_H` | official | E ← H, PC += 1 | preserved | 5 | Decoded | NotRun |
-| `5D` | MOV E,L | `MOV_E_L` | official | E ← L, PC += 1 | preserved | 5 | Decoded | NotRun |
+| `5D` | MOV E,L | `MOV_E_L` | official | E ← L, PC += 1 | preserved | 5 | Decoded | TURNMON FD31h ×1, TURNMON FD31h nonzero ×1 |
 | `5E` | MOV E,M | `MOV_E_M` | official | E ← M, PC += 1 | preserved | 7 | Decoded | NotRun |
 | `5F` | MOV E,A | `MOV_E_A` | official | E ← A, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `60` | MOV H,B | `MOV_H_B` | official | H ← B, PC += 1 | preserved | 5 | Decoded | NotRun |
@@ -121,7 +121,7 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `64` | MOV H,H | `MOV_H_H` | official | H ← H, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `65` | MOV H,L | `MOV_H_L` | official | H ← L, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `66` | MOV H,M | `MOV_H_M` | official | H ← M, PC += 1 | preserved | 7 | Decoded | NotRun |
-| `67` | MOV H,A | `MOV_H_A` | official | H ← A, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1 |
+| `67` | MOV H,A | `MOV_H_A` | official | H ← A, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1, TURNMON SUB/SBB nonzero ×1 |
 | `68` | MOV L,B | `MOV_L_B` | official | L ← B, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `69` | MOV L,C | `MOV_L_C` | official | L ← C, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `6A` | MOV L,D | `MOV_L_D` | official | L ← D, PC += 1 | preserved | 5 | Decoded | NotRun |
@@ -129,7 +129,7 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `6C` | MOV L,H | `MOV_L_H` | official | L ← H, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `6D` | MOV L,L | `MOV_L_L` | official | L ← L, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `6E` | MOV L,M | `MOV_L_M` | official | L ← M, PC += 1 | preserved | 7 | Decoded | NotRun |
-| `6F` | MOV L,A | `MOV_L_A` | official | L ← A, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1 |
+| `6F` | MOV L,A | `MOV_L_A` | official | L ← A, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1, TURNMON SUB/SBB nonzero ×1 |
 | `70` | MOV M,B | `MOV_M_B` | official | M ← B, PC += 1 | preserved | 7 | Decoded | NotRun |
 | `71` | MOV M,C | `MOV_M_C` | official | M ← C, PC += 1 | preserved | 7 | Decoded | NotRun |
 | `72` | MOV M,D | `MOV_M_D` | official | M ← D, PC += 1 | preserved | 7 | Decoded | NotRun |
@@ -142,12 +142,12 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `79` | MOV A,C | `MOV_A_C` | official | A ← C, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `7A` | MOV A,D | `MOV_A_D` | official | A ← D, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `7B` | MOV A,E | `MOV_A_E` | official | A ← E, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1 |
-| `7C` | MOV A,H | `MOV_A_H` | official | A ← H, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×2 |
-| `7D` | MOV A,L | `MOV_A_L` | official | A ← L, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1 |
+| `7C` | MOV A,H | `MOV_A_H` | official | A ← H, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×2, TURNMON SUB/SBB nonzero ×1 |
+| `7D` | MOV A,L | `MOV_A_L` | official | A ← L, PC += 1 | preserved | 5 | Decoded | TURNMON FD69h ×1, TURNMON SUB/SBB nonzero ×1 |
 | `7E` | MOV A,M | `MOV_A_M` | official | A ← M, PC += 1 | preserved | 7 | Decoded | NotRun |
 | `7F` | MOV A,A | `MOV_A_A` | official | A ← A, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `80` | ADD B | `ADD_B` | official | A ← A + B, PC += 1 | SZP, CY and AC from sum | 4 | Decoded | NotRun |
-| `81` | ADD C | `ADD_C` | official | A ← A + C, PC += 1 | SZP, CY and AC from sum | 4 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×3 |
+| `81` | ADD C | `ADD_C` | official | A ← A + C, PC += 1 | SZP, CY and AC from sum | 4 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×3, TURNMON FD31h ×2 |
 | `82` | ADD D | `ADD_D` | official | A ← A + D, PC += 1 | SZP, CY and AC from sum | 4 | Decoded | NotRun |
 | `83` | ADD E | `ADD_E` | official | A ← A + E, PC += 1 | SZP, CY and AC from sum | 4 | Decoded | NotRun |
 | `84` | ADD H | `ADD_H` | official | A ← A + H, PC += 1 | SZP, CY and AC from sum | 4 | Decoded | NotRun |
@@ -165,14 +165,14 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `90` | SUB B | `SUB_B` | official | A ← A − B, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `91` | SUB C | `SUB_C` | official | A ← A − C, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `92` | SUB D | `SUB_D` | official | A ← A − D, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
-| `93` | SUB E | `SUB_E` | official | A ← A − E, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | TURNMON FD69h ×1 |
+| `93` | SUB E | `SUB_E` | official | A ← A − E, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | TURNMON FD69h ×1, TURNMON SUB/SBB nonzero ×1 |
 | `94` | SUB H | `SUB_H` | official | A ← A − H, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `95` | SUB L | `SUB_L` | official | A ← A − L, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `96` | SUB M | `SUB_M` | official | A ← A − M, PC += 1 | SZP, CY=borrow, AC=no low borrow | 7 | Decoded | NotRun |
 | `97` | SUB A | `SUB_A` | official | A ← A − A, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `98` | SBB B | `SBB_B` | official | A ← A − B − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `99` | SBB C | `SBB_C` | official | A ← A − C − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
-| `9A` | SBB D | `SBB_D` | official | A ← A − D − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | TURNMON FD69h ×1 |
+| `9A` | SBB D | `SBB_D` | official | A ← A − D − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | TURNMON FD69h ×1, TURNMON SUB/SBB nonzero ×1 |
 | `9B` | SBB E | `SBB_E` | official | A ← A − E − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `9C` | SBB H | `SBB_H` | official | A ← A − H − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `9D` | SBB L | `SBB_L` | official | A ← A − L − CY, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
@@ -193,7 +193,7 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `AC` | XRA H | `XRA_H` | official | A ← A XOR H, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | NotRun |
 | `AD` | XRA L | `XRA_L` | official | A ← A XOR L, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | NotRun |
 | `AE` | XRA M | `XRA_M` | official | A ← A XOR M, PC += 1 | SZP, CY=AC=0 | 7 | Decoded | NotRun |
-| `AF` | XRA A | `XRA_A` | official | A ← A XOR A, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | Disk loader ×1 |
+| `AF` | XRA A | `XRA_A` | official | A ← A XOR A, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | Disk loader ×1, TURNMON FD31h ×1 |
 | `B0` | ORA B | `ORA_B` | official | A ← A OR B, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | NotRun |
 | `B1` | ORA C | `ORA_C` | official | A ← A OR C, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | NotRun |
 | `B2` | ORA D | `ORA_D` | official | A ← A OR D, PC += 1 | SZP, CY=AC=0 | 4 | Decoded | NotRun |
@@ -212,32 +212,32 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `BF` | CMP A | `CMP_A` | official | compare A − A, retain A, PC += 1 | SZP, CY=borrow, AC=no low borrow | 4 | Decoded | NotRun |
 | `C0` | RNZ | `RNZ` | official | Z=0 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
 | `C1` | POP B | `POP_BC` | official | BC ← pop(), PC += 1 | preserved | 10 | Decoded | NotRun |
-| `C2` | JNZ | `JNZ` | official | Z=0 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | Disk loader ×299, TURNMON FD69h ×1, TURNMON FD16h ×1 |
-| `C3` | JMP | `JMP` | official | PC ← nn | preserved | 10 | Decoded | TURNMON ×1, Disk loader ×2 |
+| `C2` | JNZ | `JNZ` | official | Z=0 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | Disk loader ×299, TURNMON FD69h ×1, TURNMON FD16h ×1, TURNMON FD8Eh ×1, TURNMON FD31h ×1 |
+| `C3` | JMP | `JMP` | official | PC ← nn | preserved | 10 | Decoded | TURNMON ×1, Disk loader ×2, TURNMON FD31h ×1 |
 | `C4` | CNZ | `CNZ` | official | Z=0 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
 | `C5` | PUSH B | `PUSH_B` | official | push(BC), PC += 1 | preserved | 11 | Decoded | NotRun |
 | `C6` | ADI | `ADI` | official | A ← A + d8, PC += 2 | SZP,CY, preserve AC | 7 | Decoded | NotRun |
 | `C7` | RST 0 | `RST_0` | official | push(PC+1), PC ← 00h | preserved | 11 | Decoded | NotRun |
-| `C8` | RZ | `RZ` | official | Z=1 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
-| `C9` | RET | `RET` | official | PC ← pop() | preserved | 10 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×2 |
+| `C8` | RZ | `RZ` | official | Z=1 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | TURNMON RZ taken ×1 |
+| `C9` | RET | `RET` | official | PC ← pop() | preserved | 10 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×2, TURNMON FD31h ×1 |
 | `CA` | JZ | `JZ` | official | Z=1 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | TURNMON FD16h ×1, TURNMON FD3Eh ×1 |
 | `CB` | JMP | `JMP` | managed alias | PC ← nn | preserved | 10 | Decoded | NotRun |
 | `CC` | CZ | `CZ` | official | Z=1 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | TURNMON FD16h ×1 |
-| `CD` | CALL | `CALL` | official | push(PC+3), PC ← nn | preserved | 17 | Decoded | TURNMON ×4, TURNMON print ×2, TURNMON FD69h ×3 |
+| `CD` | CALL | `CALL` | official | push(PC+3), PC ← nn | preserved | 17 | Decoded | TURNMON ×4, TURNMON print ×2, TURNMON FD69h ×3, TURNMON FD31h ×3 |
 | `CE` | ACI | `ACI` | official | A ← A + d8 + CY, PC += 2 | SZP, CY and AC from sum | 7 | Decoded | NotRun |
 | `CF` | RST 1 | `RST_1` | official | push(PC+1), PC ← 08h | preserved | 11 | Decoded | NotRun |
 | `D0` | RNC | `RNC` | official | CY=0 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
 | `D1` | POP D | `POP_DE` | official | DE ← pop(), PC += 1 | preserved | 10 | Decoded | NotRun |
-| `D2` | JNC | `JNC` | official | CY=0 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | TURNMON ×133, TURNMON print ×1, TURNMON FD69h ×36 |
-| `D3` | OUT | `OUT` | official | port[d8] ← A, PC += 2 | preserved | 10 | Decoded | TURNMON ×5, Disk loader ×2, TURNMON print ×3, TURNMON FD5Eh ×2, TURNMON FD69h ×4, TURNMON FD16h ×2, TURNMON FD3Eh ×2 |
+| `D2` | JNC | `JNC` | official | CY=0 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | TURNMON ×133, TURNMON print ×1, TURNMON FD69h ×36, TURNMON FD31h ×8 |
+| `D3` | OUT | `OUT` | official | port[d8] ← A, PC += 2 | preserved | 10 | Decoded | TURNMON ×5, Disk loader ×2, TURNMON print ×3, TURNMON FD5Eh ×2, TURNMON FD69h ×4, TURNMON FD16h ×2, TURNMON FD3Eh ×2, TURNMON FD8Eh ×2, TURNMON FD31h ×3, TURNMON RZ taken ×2 |
 | `D4` | CNC | `CNC` | official | CY=0 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
 | `D5` | PUSH D | `PUSH_DE` | official | push(DE), PC += 1 | preserved | 11 | Decoded | NotRun |
 | `D6` | SUI | `SUI` | official | A ← A − d8, PC += 2 | SZP, CY=borrow, AC=no low borrow | 7 | Decoded | NotRun |
 | `D7` | RST 2 | `RST_2` | official | push(PC+1), PC ← 10h | preserved | 11 | Decoded | NotRun |
 | `D8` | RC | `RC` | official | CY=1 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
 | `D9` | RET | `RET` | managed alias | PC ← pop() | preserved | 10 | Decoded | NotRun |
-| `DA` | JC | `JC` | official | CY=1 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | TURNMON FD3Eh ×1 |
-| `DB` | IN | `IN_D8` | official | A ← port[d8], PC += 2 | preserved | 10 | Decoded | TURNMON ×133, Disk loader ×70, TURNMON print ×1, TURNMON FD69h ×37 |
+| `DA` | JC | `JC` | official | CY=1 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | TURNMON FD3Eh ×1, TURNMON XCHG nonzero ×1 |
+| `DB` | IN | `IN_D8` | official | A ← port[d8], PC += 2 | preserved | 10 | Decoded | TURNMON ×133, Disk loader ×70, TURNMON print ×1, TURNMON FD69h ×37, TURNMON FD31h ×9 |
 | `DC` | CC | `CC` | official | CY=1 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
 | `DD` | CALL | `CALL` | managed alias | push(PC+3), PC ← nn | preserved | 17 | Decoded | NotRun |
 | `DE` | SBI | `SBI` | official | A ← A − d8 − CY, PC += 2 | SZP, CY=borrow, AC=no low borrow | 7 | Decoded | NotRun |
@@ -248,23 +248,23 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `E3` | XTHL | `XTHL` | official | L ↔ [SP], H ↔ [SP+1], PC += 1 | preserved | 18 | Decoded | NotRun |
 | `E4` | CPO | `CPO` | official | P=0 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
 | `E5` | PUSH H | `PUSH_HL` | official | push(HL), PC += 1 | preserved | 11 | Decoded | NotRun |
-| `E6` | ANI | `ANI` | official | A ← A AND d8, PC += 2 | SZP, CY=0, AC=(A3 OR x3) | 7 | Decoded | Disk loader ×70, TURNMON print ×2 |
+| `E6` | ANI | `ANI` | official | A ← A AND d8, PC += 2 | SZP, CY=0, AC=(A3 OR x3) | 7 | Decoded | Disk loader ×70, TURNMON print ×2, TURNMON FD31h ×2 |
 | `E7` | RST 4 | `RST_4` | official | push(PC+1), PC ← 20h | preserved | 11 | Decoded | NotRun |
 | `E8` | RPE | `RPE` | official | P=1 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
 | `E9` | PCHL | `PCHL` | official | PC = HL | preserved | 5 | Decoded | NotRun |
 | `EA` | JPE | `JPE` | official | P=1 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | NotRun |
-| `EB` | XCHG | `XCHG` | official | exchange DE and HL, PC += 1 | preserved | 4 | Decoded | TURNMON FD3Eh ×1 |
+| `EB` | XCHG | `XCHG` | official | exchange DE and HL, PC += 1 | preserved | 4 | Decoded | TURNMON FD3Eh ×1, TURNMON XCHG nonzero ×1 |
 | `EC` | CPE | `CPE` | official | P=1 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
 | `ED` | CALL | `CALL` | managed alias | push(PC+3), PC ← nn | preserved | 17 | Decoded | NotRun |
 | `EE` | XRI | `XRI` | official | A ← A XOR d8, PC += 2 | SZP, CY=AC=0 | 7 | Decoded | NotRun |
 | `EF` | RST 5 | `RST_5` | official | push(PC+1), PC ← 28h | preserved | 11 | Decoded | NotRun |
 | `F0` | RP | `RP` | official | S=0 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
-| `F1` | POP PSW | `POP_PSW` | official | A:PSW ← pop(), PC += 1 | restore S,Z,AC,P,CY | 10 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×2 |
+| `F1` | POP PSW | `POP_PSW` | official | A:PSW ← pop(), PC += 1 | restore S,Z,AC,P,CY | 10 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×2, TURNMON FD31h ×1 |
 | `F2` | JP | `JP` | official | S=0 → PC ← nn, else PC += 3 | preserved | 10 | Decoded | TURNMON FD5Eh ×1 |
 | `F3` | DI | `DI` | official | disable interrupts, clear delay, PC += 1 | preserved | 4 | Decoded | Disk loader ×1 |
 | `F4` | CP | `CP` | official | S=0 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
-| `F5` | PUSH PSW | `PUSH_PSW` | official | push(A:PSW), PC += 1 | preserved | 11 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×3 |
-| `F6` | ORI | `ORI_D` | official | A ← A OR d8, PC += 2 | SZP, CY=AC=0 | 7 | Decoded | TURNMON print ×1 |
+| `F5` | PUSH PSW | `PUSH_PSW` | official | push(A:PSW), PC += 1 | preserved | 11 | Decoded | TURNMON ×3, TURNMON print ×1, TURNMON FD69h ×3, TURNMON FD31h ×2 |
+| `F6` | ORI | `ORI_D` | official | A ← A OR d8, PC += 2 | SZP, CY=AC=0 | 7 | Decoded | TURNMON print ×1, TURNMON FD31h ×2 |
 | `F7` | RST 6 | `RST_6` | official | push(PC+1), PC ← 30h | preserved | 11 | Decoded | NotRun |
 | `F8` | RM | `RM` | official | S=1 → PC ← pop(), else PC += 1 | preserved | 11 taken / 5 not taken | Decoded | NotRun |
 | `F9` | SPHL | `SPHL` | official | SP = HL, PC += 1 | preserved | 5 | Decoded | NotRun |
@@ -272,5 +272,5 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `FB` | EI | `EI` | official | schedule enable after next instruction, PC += 1 | preserved | 4 | Decoded | NotRun |
 | `FC` | CM | `CM` | official | S=1 → push(PC+3), PC ← nn, else PC += 3 | preserved | 17 taken / 11 not taken | Decoded | NotRun |
 | `FD` | CALL | `CALL` | managed alias | push(PC+3), PC ← nn | preserved | 17 | Decoded | NotRun |
-| `FE` | CPI | `CPI` | official | compare A − d8, retain A, PC += 2 | SZP, CY=borrow, AC=no low borrow | 7 | Decoded | TURNMON FD16h ×3 |
+| `FE` | CPI | `CPI` | official | compare A − d8, retain A, PC += 2 | SZP, CY=borrow, AC=no low borrow | 7 | Decoded | TURNMON FD16h ×3, TURNMON RZ taken ×1 |
 | `FF` | RST 7 | `RST_7` | official | push(PC+1), PC ← 38h | preserved | 11 | Decoded | NotRun |

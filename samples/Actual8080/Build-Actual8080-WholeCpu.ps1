@@ -15,7 +15,7 @@ function Assert-Actual8080Pin([string]$File, [string]$Expected) {
 $project = Join-Path $PSScriptRoot 'source/emu8080.Core/emu8080.Core.csproj'
 $assets = Join-Path (Split-Path $project) 'obj/project.assets.json'
 $context = Join-Path $PSScriptRoot 'actual8080-local-v2-context.json'
-$contextPin = '29a0b3aa94c66e4ea32b582b909130325422476221f2dc2b6bc1f4c155c00bc5'
+$contextPin = '006fa6b77bf948dd2a7b607744ab547d4b0b49c7ce97c4b033b6ae1b00e19deb'
 $companion = Join-Path $PSScriptRoot 'actual8080-packed-transition.json'
 $companionPin = '974f6cd1297271ea62285b719bb64ac8754a231be6825df0f0da4df5d9bf4a83'
 Assert-Actual8080Pin $companion $companionPin
