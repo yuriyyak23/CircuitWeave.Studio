@@ -7,6 +7,9 @@ open System.IO
 open System.Security.Cryptography
 open System.Text.Json
 
+// The pinned disk-ROM production trace has 1,600 retirement rows; retain it with bounded headroom.
+let maximumManagedRecordedRetirements = 2048
+
 let arguments = fsi.CommandLineArgs
 if arguments.Length <> 8 && arguments.Length <> 10 then
     failwith "Usage: Run-Actual8080-Clocked.fsx <rom> <sha256> <max-edges> <load-address> <initial-pc> <port-reads-json-or--> <port-reads-sha256-or--> [clocked|managed <max-steps>]"
@@ -106,7 +109,7 @@ let result =
             let duration = cpu.Step(memory)
             stepCount <- stepCount + 1
             totalTStates <- totalTStates + int64 duration
-            if rows.Count < 512 then
+            if rows.Count < maximumManagedRecordedRetirements then
                 let after = [| int registers.ProgramCounter; (int registers.A <<< 8) ||| int registers.Flags.PSW;
                                int registers.BC; int registers.DE; int registers.HL; int registers.StackPointer; duration |]
                 let row = Dictionary<string, obj>()

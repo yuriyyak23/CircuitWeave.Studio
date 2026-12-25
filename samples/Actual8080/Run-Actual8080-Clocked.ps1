@@ -6,7 +6,9 @@ param(
     [ValidateRange(0, 65535)][int]$LoadAddress = 0,
     [ValidateRange(0, 65535)][int]$InitialPc = 0,
     [string]$PortReadsPath,
-    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedPortReadsSha256
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedPortReadsSha256,
+    [ValidateSet('Clocked', 'Managed')][string]$ExecutionModel = 'Clocked',
+    [ValidateRange(1, 10000000)][int]$MaxSteps = 512
 )
 $ErrorActionPreference = 'Stop'
 $romFile = (Resolve-Path -LiteralPath $RomPath).Path
@@ -48,5 +50,5 @@ if (-not [string]::IsNullOrWhiteSpace($PortReadsPath)) {
 $runner = Join-Path $PSScriptRoot 'Run-Actual8080-Clocked.fsx'
 if (-not [System.IO.File]::Exists($runner)) { throw 'Clocked runner entry is missing.' }
 $dotnet = (Get-Command dotnet.exe -ErrorAction Stop).Source
-& $dotnet fsi --quiet --exec $runner -- $romFile $actualSha $MaxEdges $LoadAddress $InitialPc $portReadsArg $portReadsShaArg
+& $dotnet fsi --quiet --exec $runner -- $romFile $actualSha $MaxEdges $LoadAddress $InitialPc $portReadsArg $portReadsShaArg $ExecutionModel.ToLowerInvariant() $MaxSteps
 if ($LASTEXITCODE -ne 0) { throw "Clocked runner exit $LASTEXITCODE." }
