@@ -765,6 +765,10 @@ Rechecked the source and artifact pins for `whole8080-20261225-port-replay-03`. 
 
 This distinction is material: the accepted Host10 RTL SHA-256 `7d2b18f5f78444d260fa254c8363e122ddd17c326c421510055d2cbd2fb25421` was captured from a source closure whose `ClockedCpuExecute.cs`, `ClockedCpuExecution.cs`, and `Ops.cs` hashes differ from the current sample. The historical 512-row four-way evidence uses RTL SHA-256 `0ce2b24a099bec7d59a2515140e2efa55ad032c75a0f75602dec90c5567b91ae`; it remains valid for those exact historical inputs and source pins, not as current-source proof. Do not merge this clocked-only 512-row run into the existing four-way 81/256 opcode coverage count. A fresh same-source Host RTL and retirement comparison is still required; no new ROM, fixture, or test harness was created here.
 
+### Existing DCR C carry-state evidence scan · 2026-12-25
+
+Read-only scan of all 27 existing `four-way.json` files under the relocated `TempEnv/CW-S2` found DCR C in two traces: 15 observations in `disk-boot` and 230 in `disk-long`. Using the preceding MAME retirement row’s AF bit 0 as input CY, all 245 observations have CY=0; none cover CY=1. These traces overlap and add no distinct opcode coverage. Exact file pins and scan method are in [dcr-c-carry-scan.json](<C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/CW-S2/whole8080-20261225-disk-managed-01/dcr-c-carry-scan.json>), SHA-256 `ad172eee11a691d216c303d2418aaf6bddd55840d81c715c57559a507134ac9c`. DCR C with CY=1 therefore remains NotRun and still needs an allowed existing execution path/input that reaches the instruction with carry set, followed by current managed/clocked and fresh same-source RTL comparison.
+
 The full pin reconciliation is in [current-source-semantic-reconciliation.json](<C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/CW-S2/whole8080-20261225-port-replay-03/current-source-semantic-reconciliation.json>). Discard the current-source comparison if any CPU source, ROM, MAME trace, port response, or runner binary changes.
 
 ### TURNMON current-source clocked bus trace · 2026-12-25 13:02 UTC
