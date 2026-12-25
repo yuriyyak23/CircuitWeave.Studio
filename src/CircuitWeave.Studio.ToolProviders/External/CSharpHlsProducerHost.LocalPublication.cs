@@ -6,6 +6,10 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 
 public static partial class CSharpHlsProducerHost
 {
+    public delegate Task LocalScalarResumeRetentionObserver(LocalAdmissionContext admission,
+        LocalPublicationScope.PublicationDocument stage, LocalPublicationScope.PublicationDocument selection,
+        CancellationToken token);
+
     /// <summary>Run under an authority and input pins supplied by the owning deployment.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static Task<int> RunLocalPublicationAsync(string project, string sdk, string graph, string core,
@@ -19,6 +23,7 @@ public static partial class CSharpHlsProducerHost
         token.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(policyPin);
         ArgumentNullException.ThrowIfNull(producerProvenancePin);
+        ArgumentNullException.ThrowIfNull(retain);
         ArgumentNullException.ThrowIfNull(authorize);
         ArgumentNullException.ThrowIfNull(consume);
         ArgumentException.ThrowIfNullOrWhiteSpace(stagedWorkspace);
@@ -26,6 +31,76 @@ public static partial class CSharpHlsProducerHost
         return LocalProjectHost.RunForPublicationAsync(project, sdk, graph, core, outputParent, token,
             contextPath, contextSha, workspace, projectId, claimId, retain, policyPin, producerProvenancePin,
             authorize, stagedWorkspace, consume);
+    }
+
+    /// <summary>Preserve the ordinary route unless the deployment supplies an independent X2 approval callback.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static Task<int> RunLocalPublicationAsync(string project, string sdk, string graph, string core,
+        string outputParent, CancellationToken token, string contextPath, string contextSha,
+        CoreHlsCaptureEngineV1 workspace, string projectId, Guid claimId,
+        Func<LocalPublicationScope, CancellationToken, Task> retain, LocalCompilerHost.ImagePin policyPin,
+        LocalCompilerHost.ImagePin producerProvenancePin,
+        Func<LocalPublicationScope.PublicationAuthorizationRequest, CancellationToken, Task<bool>> authorize,
+        string stagedWorkspace, LocalPublicationScope.PublicationConsumer consume,
+        LocalMsBuildCompiler.ScalarResumeSelectionApprover? approveSelection,
+        LocalScalarResumeRetentionObserver? observePairedResume)
+    {
+        if (approveSelection is null)
+        {
+            if (observePairedResume is not null)
+                throw new ArgumentException("A paired-resume observer requires independent approval.", nameof(observePairedResume));
+            return RunLocalPublicationAsync(project, sdk, graph, core, outputParent, token, contextPath, contextSha,
+                workspace, projectId, claimId, retain, policyPin, producerProvenancePin, authorize, stagedWorkspace, consume);
+        }
+        return RunApprovedScalarResumeForLocalPublicationAsync(project, sdk, graph, core, outputParent, token,
+            contextPath, contextSha, workspace, projectId, claimId, retain, policyPin, producerProvenancePin,
+            authorize, stagedWorkspace, consume, approveSelection, observePairedResume);
+    }
+
+    /// <summary>Opt in to Host-owned X2 scalar resume after independent selection approval.</summary>
+    /// <remarks>The callback must return an independently approved pin for the exact candidate bytes and deadline.
+    /// This adapter does not create approval; a missing or refused approval remains a Host refusal.</remarks>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static Task<int> RunApprovedScalarResumeForLocalPublicationAsync(string project, string sdk, string graph,
+        string core, string outputParent, CancellationToken token, string contextPath, string contextSha,
+        CoreHlsCaptureEngineV1 workspace, string projectId, Guid claimId,
+        Func<LocalPublicationScope, CancellationToken, Task> retain, LocalCompilerHost.ImagePin policyPin,
+        LocalCompilerHost.ImagePin producerProvenancePin,
+        Func<LocalPublicationScope.PublicationAuthorizationRequest, CancellationToken, Task<bool>> authorize,
+        string stagedWorkspace, LocalPublicationScope.PublicationConsumer consume,
+        LocalMsBuildCompiler.ScalarResumeSelectionApprover approveSelection,
+        LocalScalarResumeRetentionObserver? observePairedResume = null)
+    {
+        token.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(policyPin);
+        ArgumentNullException.ThrowIfNull(producerProvenancePin);
+        ArgumentNullException.ThrowIfNull(retain);
+        ArgumentNullException.ThrowIfNull(authorize);
+        ArgumentNullException.ThrowIfNull(consume);
+        ArgumentNullException.ThrowIfNull(approveSelection);
+        ArgumentException.ThrowIfNullOrWhiteSpace(stagedWorkspace);
+        CSharpHlsBridgeWorkspace.VerifySdk(workspace);
+
+        async Task RetainAfterPairedResumeEvidenceAsync(LocalPublicationScope scope, CancellationToken retainToken)
+        {
+            var admission = scope.ReadAdmissionContext(retainToken);
+            if (!admission.Compilation.VerifiedResumedCompile ||
+                admission.Compilation.ApprovedScalarSelectionSha256 is not { } approvedSelectionSha256)
+                throw new InvalidDataException("X2 retention requires a Host-admitted approved scalar resume.");
+
+            // Read the stage and approval document together under one live admission revision before
+            // allowing the deployment's normal retained callback to observe the scope.
+            var paired = await scope.ReadAdmittedScalarResumeAsync(approvedSelectionSha256, retainToken)
+                .ConfigureAwait(false);
+            if (observePairedResume is not null)
+                await observePairedResume(paired.Admission, paired.Stage, paired.Selection, retainToken)
+                    .ConfigureAwait(false);
+            await retain(scope, retainToken).ConfigureAwait(false);
+        }
+
+        return LocalProjectHost.RunApprovedScalarResumeForPublicationAsync(project, sdk, graph, core, outputParent,
+            token, contextPath, contextSha, workspace, projectId, claimId, RetainAfterPairedResumeEvidenceAsync, policyPin,
+            producerProvenancePin, authorize, stagedWorkspace, consume, approveSelection);
     }
 
     /// <summary>Bind the original Host CAS delivery to Studio's admitted workspace and owner.</summary>

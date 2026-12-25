@@ -282,6 +282,44 @@ public static class LiveLocalPublication
         const string context = @"C:\Users\Yuriy\Desktop\CW-Local8080\1f958ec1636d4e0dbbe09ee0ce0f2fcf\capture\getvalue-semantic-context.json";
         const string standardPolicyPath = @"C:\Users\Yuriy\AppData\Local\CircuitWeave\LocalRetention\1ec1fe762fdf47aaba158a4b48466f08\policy.json";
         const string stagedWorkspace = LocalProjectHost.HostGeneratedStagedWorkspace;
+        bool resumeScalar = Environment.GetEnvironmentVariable("CW_LIVE_SCALAR_RESUME") == "1";
+        string? approvalActorPath = Environment.GetEnvironmentVariable("CW_LIVE_SCALAR_RESUME_APPROVER_EXE");
+        string? approvalActorSha = Environment.GetEnvironmentVariable("CW_LIVE_SCALAR_RESUME_APPROVER_SHA256");
+        if (resumeScalar)
+        {
+            if (approvalActorPath is null || !Path.IsPathFullyQualified(approvalActorPath) ||
+                approvalActorSha is not { Length: 64 } || !approvalActorSha.All(char.IsAsciiHexDigitLower))
+                throw new InvalidDataException("X2 requires a deployment-pinned external approver executable and lowercase SHA-256.");
+            approvalActorPath = Path.GetFullPath(approvalActorPath);
+            if (!string.Equals(Path.GetExtension(approvalActorPath), ".exe", StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(approvalActorPath) ||
+                string.Equals(approvalActorPath, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The X2 approver must be a present external deployment executable.");
+        }
+        else if (approvalActorPath is not null || approvalActorSha is not null)
+            throw new InvalidDataException("X2 approver inputs require explicit CW_LIVE_SCALAR_RESUME=1 opt-in.");
+#if !PINNED_STUDIO_LOCAL_PROVIDER
+        if (resumeScalar)
+            throw new InvalidOperationException("X2 requires the SHA-pinned Studio ToolProviders deployment.");
+#endif
+        LocalMsBuildCompiler.ScalarResumeSelectionApprover? approveSelection = resumeScalar
+            ? (candidate, deadlineUtc, approvalToken) => RequestDeploymentScalarApprovalAsync(
+                approvalActorPath!, approvalActorSha!, candidate, deadlineUtc, approvalToken)
+            : null;
+        LocalAdmissionContext? pairedResumeAdmission = null;
+        LocalPublicationScope.PublicationDocument? pairedResumeStage = null;
+        string? pairedResumeSelectionSha256 = null;
+#if PINNED_STUDIO_LOCAL_PROVIDER
+        CircuitWeave.Studio.ToolProviders.External.CSharpHlsProducerHost.LocalScalarResumeRetentionObserver? observePairedResume =
+            resumeScalar ? (admission, stage, selection, observationToken) =>
+            {
+                observationToken.ThrowIfCancellationRequested();
+                pairedResumeAdmission = admission;
+                pairedResumeStage = stage;
+                pairedResumeSelectionSha256 = selection.Sha256;
+                return Task.CompletedTask;
+            } : null;
+#endif
         string outputParent = Path.GetFullPath(Environment.GetEnvironmentVariable("CW_LIVE_OUTPUT_PARENT")
             ?? @"C:\Users\Yuriy\Desktop\CW-Local8080\live-v2");
         const string projectId = "csharp-hls-local-a43966528b148e6ffad53cc9e8137557ba19a643";
@@ -566,9 +604,19 @@ public static class LiveLocalPublication
                 var a = scope.ReadAdmissionContext(token);
                 invocation = a.InvocationId;
                 attempt = a.AttemptId;
+                if (resumeScalar &&
+                    (pairedResumeAdmission is not { } pairedAdmission || pairedResumeStage is null ||
+                     pairedResumeSelectionSha256 is null || pairedAdmission.InvocationId != a.InvocationId ||
+                     pairedAdmission.AttemptId != a.AttemptId || pairedAdmission.ClaimId != a.ClaimId ||
+                     pairedAdmission.LeaseId != a.LeaseId || pairedAdmission.CaptureSha256 != a.CaptureSha256 ||
+                     pairedAdmission.AdmittedRevision != a.AdmittedRevision ||
+                     pairedAdmission.Compilation.ApprovedScalarSelectionSha256 != pairedResumeSelectionSha256 ||
+                     pairedResumeSelectionSha256 != approvalSha ||
+                     pairedResumeStage.Sha256 != a.HostExecution?.CandidateResultSha256))
+                    throw new InvalidDataException("Paired X2 evidence differs from the current retained Host admission.");
                 if (expireBeforeCas)
                 {
-                    var staged = await scope.ReadAdmittedCompilationStageAsync(token);
+                    var staged = pairedResumeStage ?? await scope.ReadAdmittedCompilationStageAsync(token);
                     deadlineLeaseId = a.LeaseId;
                     deadlineUtc = a.DeadlineUtc;
                     deadlineStageSha = staged.Sha256;
@@ -629,7 +677,7 @@ public static class LiveLocalPublication
                 }
                 if (gcReleasedCapture)
                 {
-                    var retainedStage = await scope.ReadAdmittedCompilationStageAsync(token);
+                    var retainedStage = pairedResumeStage ?? await scope.ReadAdmittedCompilationStageAsync(token);
                     releasedStageSha = retainedStage.Sha256;
                     releasedScope = scope;
                     releasedCaptureSha = a.CaptureSha256;
@@ -664,11 +712,12 @@ public static class LiveLocalPublication
                 string[] missingChecks = evaluated.Where(check => check.outcome != "Passed").Select(check => check.id).ToArray();
                 if (missingChecks.Length != 0)
                 {
-                    var stage = await scope.ReadAdmittedCompilationStageAsync(token);
+                    var stage = pairedResumeStage ?? await scope.ReadAdmittedCompilationStageAsync(token);
                     Console.WriteLine(JsonSerializer.Serialize(new
                     {
                         status = "RetainedCompilationStageRead", a.AttemptId, a.LeaseId,
                         stage.Sha256, byteLength = stage.Bytes.Length, isolationReceiptSha256 = isolation?.Sha256,
+                        approvedScalarSelectionSha256 = pairedResumeSelectionSha256,
                         a.Compilation.BehavioralBoundarySha256
                     }));
                     throw new RequiredExecutionAssessmentUnavailable(a.VerifiedAdmissionChecks, missingChecks, a.Compilation.CompilationTrace);
@@ -1013,7 +1062,11 @@ public static class LiveLocalPublication
             },
             new LocalCompilerHost.ImagePin(policyPath, policySha),
             new LocalCompilerHost.ImagePin(provenancePath, provenanceSha), Authorize, stagedWorkspace,
+#if PINNED_STUDIO_LOCAL_PROVIDER
+            Consume, approveSelection, observePairedResume);
+#else
             Consume);
+#endif
         }
         catch (LocalScalarResumeRefusedException refusal)
         {
@@ -1337,6 +1390,9 @@ public static class LiveLocalPublication
         {
             status = "CrossProjectIntegrated", writerReady = true, integrated = true, capabilitySha,
             invocation, attempt, claim, commitSha, ledgerSha, generation, workspaceSha, appliedManifestSha,
+            scalarResume = resumeScalar ? "HostAdmitted" : "NotRequested",
+            approvedScalarSelectionSha256 = pairedResumeSelectionSha256,
+            retainedScalarStageSha256 = pairedResumeStage?.Sha256,
             commitDocumentSha = commitSha, commitLength, accepted = accepted is not null,
             authority = "Local", publication = "Committed", reader = "applied-run/v2 draft 1",
             openedAuthoritySha, finalAuthoritySha,
@@ -1345,6 +1401,163 @@ public static class LiveLocalPublication
             staleLedgerAdmissionRevision = staleLedgerAdmission?.AdmittedRevision,
             staleLedgerCaptureSha256 = staleLedgerAdmission?.CaptureSha256
         }));
+    }
+
+    private sealed record DeploymentScalarResumeApprovalRequest(string Schema, string RequestId,
+        DateTimeOffset DeadlineUtc, string CandidateSha256, int CandidateByteLength, string CandidateBase64);
+
+    private static async Task<LocalCompilerHost.ImagePin?> RequestDeploymentScalarApprovalAsync(string actorPath,
+        string actorSha256, ImmutableArray<byte> candidate, DateTimeOffset deadlineUtc, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (candidate.IsDefaultOrEmpty || candidate.Length > 4096 || deadlineUtc <= DateTimeOffset.UtcNow)
+            return null;
+        if (!Path.IsPathFullyQualified(actorPath) || actorSha256 is not { Length: 64 } ||
+            !actorSha256.All(char.IsAsciiHexDigitLower) ||
+            !string.Equals(Path.GetExtension(actorPath), ".exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Path.GetFullPath(actorPath), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("X2 requires a separately pinned deployment approver executable.");
+
+        await using var actorImage = new FileStream(actorPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 64 * 1024, useAsync: true);
+        string actualActorSha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(actorImage, token).ConfigureAwait(false));
+        if (actualActorSha256 != actorSha256)
+            throw new InvalidDataException("Deployment approver executable differs from its supplied SHA-256.");
+
+        string candidateSha256 = Convert.ToHexStringLower(SHA256.HashData(candidate.AsSpan()));
+        string requestId = Guid.NewGuid().ToString("N");
+        byte[] requestBytes = JsonSerializer.SerializeToUtf8Bytes(new DeploymentScalarResumeApprovalRequest(
+            "circuitweave.local-scalar-resume-approval-request/v1", requestId, deadlineUtc,
+            candidateSha256, candidate.Length, Convert.ToBase64String(candidate.AsSpan())), JsonSerializerOptions.Web);
+        if (requestBytes.Length + 1 > 8192)
+            throw new InvalidDataException("X2 approval request exceeds its 8192-byte transport bound.");
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = actorPath,
+            WorkingDirectory = Path.GetDirectoryName(actorPath)!,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        startInfo.Environment.Clear();
+        foreach (string platformName in new[] { "SystemRoot", "WINDIR", "PATH", "TEMP", "TMP" })
+            if (Environment.GetEnvironmentVariable(platformName) is { } platformValue)
+                startInfo.Environment[platformName] = platformValue;
+
+        using var actor = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+        if (!actor.Start() || actor.Id == Environment.ProcessId)
+            throw new InvalidOperationException("The deployment approval actor did not start as a separate process.");
+        Task<byte[]> outputTask = ReadBoundedProcessStreamAsync(actor.StandardOutput.BaseStream, 8192, token);
+        Task<byte[]> errorTask = ReadBoundedProcessStreamAsync(actor.StandardError.BaseStream, 4096, token);
+        try
+        {
+            await actor.StandardInput.BaseStream.WriteAsync(requestBytes, token).ConfigureAwait(false);
+            await actor.StandardInput.BaseStream.WriteAsync(new byte[] { (byte)'\n' }, token).ConfigureAwait(false);
+            await actor.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
+            actor.StandardInput.Close();
+
+            Task exitTask = actor.WaitForExitAsync(token);
+            Task completed = await Task.WhenAny(exitTask, outputTask, errorTask).ConfigureAwait(false);
+            if (completed == outputTask) _ = await outputTask.ConfigureAwait(false);
+            if (completed == errorTask) _ = await errorTask.ConfigureAwait(false);
+            await exitTask.ConfigureAwait(false);
+            byte[] responseBytes = await outputTask.ConfigureAwait(false);
+            _ = await errorTask.ConfigureAwait(false);
+            if (actor.ExitCode != 0 || responseBytes.Length == 0)
+                return null;
+
+            using JsonDocument responseDocument = JsonDocument.Parse(responseBytes,
+                new JsonDocumentOptions { MaxDepth = 8, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            JsonElement root = responseDocument.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Deployment approval response must be one JSON object.");
+            var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (JsonProperty property in root.EnumerateObject())
+                if (!fields.TryAdd(property.Name, property.Value))
+                    throw new InvalidDataException("Deployment approval response contains a duplicate field.");
+            string[] allowed = ["schema", "requestId", "candidateSha256", "decision", "approvedSelectionPath",
+                "approvedSelectionSha256", "refusalCode"];
+            if (fields.Keys.Any(name => !allowed.Contains(name, StringComparer.Ordinal)))
+                throw new InvalidDataException("Deployment approval response contains an unsupported field.");
+            string ReadString(string name, int maximumLength, bool required = true)
+            {
+                if (!fields.TryGetValue(name, out JsonElement value))
+                {
+                    if (!required) return "";
+                    throw new InvalidDataException($"Deployment approval response omitted {name}.");
+                }
+                if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } parsed || parsed.Length > maximumLength)
+                    throw new InvalidDataException($"Deployment approval response has an invalid {name}.");
+                return parsed;
+            }
+
+            if (ReadString("schema", 96) != "circuitweave.local-scalar-resume-approval-response/v1" ||
+                ReadString("requestId", 64) != requestId || ReadString("candidateSha256", 64) != candidateSha256)
+                throw new InvalidDataException("Deployment approval response is not bound to this exact request and candidate.");
+            string decision = ReadString("decision", 16);
+            if (decision == "Refused")
+            {
+                if (fields.ContainsKey("approvedSelectionPath") || fields.ContainsKey("approvedSelectionSha256"))
+                    throw new InvalidDataException("Refused deployment response must not carry an approval pin.");
+                _ = ReadString("refusalCode", 128, required: false);
+                return null;
+            }
+            if (decision != "Approved" || fields.ContainsKey("refusalCode"))
+                throw new InvalidDataException("Deployment approval response has an unsupported decision.");
+
+            string approvedPath = ReadString("approvedSelectionPath", 2048);
+            string approvedSha256 = ReadString("approvedSelectionSha256", 64);
+            if (!Path.IsPathFullyQualified(approvedPath) || approvedSha256.Length != 64 ||
+                !approvedSha256.All(char.IsAsciiHexDigitLower))
+                throw new InvalidDataException("Approved selection must include an absolute path and lowercase SHA-256.");
+            approvedPath = Path.GetFullPath(approvedPath);
+            byte[] approvedBytes = await ReadBoundedFileAsync(approvedPath, 4096, token).ConfigureAwait(false);
+            if (Convert.ToHexStringLower(SHA256.HashData(approvedBytes)) != approvedSha256 ||
+                !approvedBytes.AsSpan().SequenceEqual(candidate.AsSpan()))
+                throw new InvalidDataException("Deployment-approved selection bytes do not match the exact X2 candidate and pin.");
+            return new LocalCompilerHost.ImagePin(approvedPath, approvedSha256);
+        }
+        catch
+        {
+            if (!actor.HasExited)
+            {
+                try { actor.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+            }
+            try { await actor.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); }
+            catch (InvalidOperationException) { }
+            throw;
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedFileAsync(string path, int maximumBytes, CancellationToken token)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: Math.Min(maximumBytes, 4096), useAsync: true);
+        if (stream.Length > maximumBytes)
+            throw new InvalidDataException("Deployment-approved selection exceeds its 4096-byte bound.");
+        byte[] bytes = new byte[checked((int)stream.Length)];
+        await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (stream.ReadByte() != -1)
+            throw new InvalidDataException("Deployment-approved selection changed while it was read.");
+        return bytes;
+    }
+
+    private static async Task<byte[]> ReadBoundedProcessStreamAsync(Stream stream, int maximumBytes, CancellationToken token)
+    {
+        using var output = new MemoryStream(Math.Min(maximumBytes, 4096));
+        byte[] buffer = new byte[1024];
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+            if (read == 0) return output.ToArray();
+            if (output.Length + read > maximumBytes)
+                throw new InvalidDataException("Deployment approval actor exceeded a bounded output stream.");
+            output.Write(buffer, 0, read);
+        }
     }
 
     static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
