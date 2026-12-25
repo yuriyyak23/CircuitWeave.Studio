@@ -9,7 +9,7 @@ Open with `samples/Actual8080/Open-Actual8080.cmd`. The launcher verifies all 12
 
 Coverage is `ExplicitFilesOnly`, CandidateOnly, with `ClockedCpuExecute.Tick` as the selected compilation entry. This does not claim hardware lowering of every managed method.
 
-To inspect canonical state, open Overview and choose **Select root in workspace** for `actual8080_clocked_execute`. This admits the indexed canonical `transition-design` graph. The ordinary preview remains the exact producer-published preview; it is not silently rewritten. **Open this root HWIR** opens the raw artifact inspector, which has its own bounded text-preview limit.
+The normal sample opener explicitly supplies the reviewed canonical root ID together with the independent manifest SHA. HWIR therefore opens the canonical `transition-design` graph immediately. When opening this manifest through an ordinary unpinned picker, choose **Select root in workspace** in Overview to make that selection explicitly. The producer-published preview remains unchanged. **Open this root HWIR** opens the raw artifact inspector, which has its own bounded text-preview limit.
 
 The canonical graph displays 16 registers / 175 declared state bits, exact next-value/clock/enable/reset references and available connections. ProgramCounter is 16 bits. Unknown non-register nodes retain their actual classification. Source/HWIR/RTL mapping remains `Unmapped` where no admitted relation was supplied. No name-based mapping is inferred.
 

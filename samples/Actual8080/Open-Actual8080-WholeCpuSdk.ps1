@@ -15,6 +15,15 @@ foreach ($artifact in $project.artifacts) {
     if ((Get-Item -LiteralPath $path).Length -ne $artifact.byteLength -or
         (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $artifact.sha256) { throw "Whole CPU artifact pin mismatch: $($artifact.id)" }
 }
+$indexRows = @($project.artifacts | Where-Object id -CEQ 'csharp-hls-design-index')
+if ($indexRows.Count -ne 1) { throw 'Missing unique compilation index.' }
+$index = Get-Content -LiteralPath (Join-Path $bundle $indexRows[0].relativePath) -Raw | ConvertFrom-Json
+$roots = @($index.roots | Where-Object rootId -CEQ $expectedRoot)
+if ($roots.Count -ne 1 -or $roots[0].status -cne 'CandidateHwirPublished' -or
+    $roots[0].moduleName -cne 'actual8080_clocked_execute' -or
+    $roots[0].designArtifactId -cne 'transition-design' -or $roots[0].rtlArtifactId -cne 'transition-rtl') {
+    throw 'The explicitly selected canonical root differs from the reviewed compilation entry.'
+}
 $inventoryRow = @($project.artifacts | Where-Object id -CEQ 'csharp-hls-source-inventory')
 $capturedRow = @($project.artifacts | Where-Object id -CEQ 'csharp-hls-captured-sources')
 if ($inventoryRow.Count -ne 1 -or $capturedRow.Count -ne 1) { throw 'Missing source lineage documents.' }

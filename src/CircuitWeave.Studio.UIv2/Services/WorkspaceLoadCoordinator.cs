@@ -17,7 +17,7 @@ internal sealed record WorkspaceLoadRequest(
     StudioSavedRamVariant? ExpectedRamVariant = null, string? ExpectedRamRecordSha256 = null,
     PreparedScalarPublication? PreparedScalar = null, StudioWorkspaceSession? ReloadFrom = null,
     string? ReloadNode = null, TrustedLocalWorkspaceDelivery? TrustedLocal = null,
-    string? ExpectedManifestSha256 = null);
+    string? ExpectedManifestSha256 = null, string? ExpectedCSharpHlsRootId = null);
 
 internal sealed record TrustedLocalWorkspaceDelivery(StudioWorkspaceSession Session,
     StudioAppliedRunV2 Publication, Action RevalidateHost)
@@ -156,6 +156,11 @@ internal sealed class WorkspaceLoadCoordinator(
                 (request.Kind is not (WorkspaceOpenKind.Publication or WorkspaceOpenKind.Solution) || expectedProjectManifest.Length != 64 ||
                  !expectedProjectManifest.All(char.IsAsciiHexDigit)))
                 return WorkspaceLoadResult.Refused("The startup manifest pin is invalid or belongs to a non-publication route.");
+            if (request.ExpectedCSharpHlsRootId is { } startupRoot &&
+                (request.Kind is not (WorkspaceOpenKind.Publication or WorkspaceOpenKind.Solution) ||
+                 request.ExpectedManifestSha256 is null || startupRoot.Length is < 1 or > 256 ||
+                 startupRoot.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))))
+                return WorkspaceLoadResult.Refused("Explicit startup root requires a pinned publication and a bounded exact root ID.");
             if (request.ReloadFrom is { } prior &&
                 (request.Kind != WorkspaceOpenKind.Reload || prior.ProjectPath != request.Candidate ||
                  prior.Project.ProjectId != request.ExpectedProjectId))
@@ -352,6 +357,12 @@ internal sealed class WorkspaceLoadCoordinator(
             // A manifest default alone never selects a root.
             string? selectedRoot = request.ReloadFrom?.SelectedCSharpHlsRootId ??
                 session.CSharpHlsProducerReceipt?.DefaultRootId;
+            if (request.ExpectedCSharpHlsRootId is { } requestedStartupRoot)
+            {
+                if (selectedRoot is not null && selectedRoot != requestedStartupRoot)
+                    return WorkspaceLoadResult.Refused("Startup and producer select different roots.", observedPublication: observed);
+                selectedRoot = requestedStartupRoot;
+            }
             if (request.ExpectedScheduledVariant is { } savedSelection)
             {
                 if (savedSelection.Design.PhysicalVariant?.RootId is not { Length: > 0 } savedRoot ||
