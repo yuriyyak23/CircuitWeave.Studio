@@ -64,6 +64,22 @@ public sealed record StudioExternalEditorConfigScopePlanV1(
         "Drive-relative source/config path plan only; byte staging and path-sensitive compiler equivalence are not established.";
 }
 
+/// <summary>Raw source bytes supplied by the Host in compiler input order.</summary>
+public sealed record StudioExternalEditorConfigScopeSourceBytesV1(
+    int InputOrdinal, string Path, ImmutableArray<byte> Bytes);
+
+public sealed record StudioExternalEditorConfigScopeMaterialRowV1(
+    StudioExternalEditorConfigStagePathV1 Path, ImmutableArray<byte> Bytes);
+
+/// <summary>Verified inputs for a Host-owned materializer. No files have been written.</summary>
+public sealed record StudioExternalEditorConfigScopeMaterialV1(
+    StudioExternalEditorConfigScopePlanV1 Plan,
+    ImmutableArray<StudioExternalEditorConfigScopeMaterialRowV1> Sources,
+    ImmutableArray<StudioExternalEditorConfigScopeMaterialRowV1> AnalyzerConfigs)
+{
+    public bool CanAuthorizeCompilerExecution => false;
+}
+
 /// <summary>Strict reader for HardwareBridge hardwarebridge/external-editorconfig-capture/v1.</summary>
 public static class ExternalEditorConfigCaptureV1Reader
 {
@@ -277,6 +293,60 @@ public static class ExternalEditorConfigCaptureV1Reader
         }
 
         return new(stagingRoot, sourceRows.MoveToImmutable(), configRows.MoveToImmutable());
+    }
+
+    /// <summary>
+    /// Prepares ordered immutable bytes for the previously planned paths. The Host supplies
+    /// source bytes independently of the capture and keeps ownership of filesystem staging.
+    /// </summary>
+    public static StudioExternalEditorConfigScopeMaterialV1 PrepareScopeMaterial(
+        StudioExternalEditorConfigCaptureV1 capture,
+        StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(orderedSourceBytes);
+        StudioExternalEditorConfigScopePlanV1 prior = capture.ScopePlan
+            ?? throw Refuse("A validated scope plan is required before preparing material.");
+        ArgumentNullException.ThrowIfNull(expected.OrderedSources);
+        ArgumentNullException.ThrowIfNull(expected.OrderedAnalyzerConfigs);
+        if (expected.OrderedSources.Count is < 1 or > 512 ||
+            expected.OrderedAnalyzerConfigs.Count is < 1 or > MaximumConfigCount ||
+            orderedSourceBytes.Count != expected.OrderedSources.Count)
+            throw Refuse("Material inventories are outside the scope plan bounds.");
+        // Freeze the caller's lists before validation and use only these copies afterwards.
+        var sourcePins = new StudioExternalEditorConfigScopeSourcePinV1[expected.OrderedSources.Count];
+        var configPins = new StudioExternalEditorConfigScopeConfigPinV1[expected.OrderedAnalyzerConfigs.Count];
+        var sourceInputs = new StudioExternalEditorConfigScopeSourceBytesV1[sourcePins.Length];
+        for (int i = 0; i < sourcePins.Length; i++)
+        {
+            sourcePins[i] = expected.OrderedSources[i];
+            sourceInputs[i] = orderedSourceBytes[i];
+        }
+        for (int i = 0; i < configPins.Length; i++) configPins[i] = expected.OrderedAnalyzerConfigs[i];
+        var frozenExpected = expected with { OrderedSources = sourcePins, OrderedAnalyzerConfigs = configPins };
+        StudioExternalEditorConfigScopePlanV1 plan = PlanScopePreservingStage(capture, frozenExpected);
+        if (!PathEquals(prior.StagingRoot, plan.StagingRoot) ||
+            !prior.Sources.SequenceEqual(plan.Sources) ||
+            !prior.AnalyzerConfigs.SequenceEqual(plan.AnalyzerConfigs))
+            throw Refuse("The existing scope plan differs from the independently pinned plan.");
+        var sources = ImmutableArray.CreateBuilder<StudioExternalEditorConfigScopeMaterialRowV1>(plan.Sources.Length);
+        for (int i = 0; i < plan.Sources.Length; i++)
+        {
+            StudioExternalEditorConfigStagePathV1 path = plan.Sources[i];
+            StudioExternalEditorConfigScopeSourceBytesV1 source = sourceInputs[i];
+            if (source is null || source.InputOrdinal != path.InputOrdinal ||
+                !PathEquals(AbsolutePath(source.Path, "source byte path"), path.OriginalPath) ||
+                source.Bytes.IsDefault || source.Bytes.Length != path.ByteLength || Sha(source.Bytes.AsSpan()) != path.Sha256)
+                throw Refuse("Source bytes differ from the ordered scope plan pin.");
+            sources.Add(new(path, source.Bytes));
+        }
+
+        var configs = ImmutableArray.CreateBuilder<StudioExternalEditorConfigScopeMaterialRowV1>(plan.AnalyzerConfigs.Length);
+        for (int i = 0; i < plan.AnalyzerConfigs.Length; i++)
+            configs.Add(new(plan.AnalyzerConfigs[i], configPins[i].Bytes));
+        return new(plan, sources.MoveToImmutable(), configs.MoveToImmutable());
     }
 
     private static void ValidateExpected(StudioExternalEditorConfigCaptureExpectedV1 expected)

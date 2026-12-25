@@ -10,6 +10,34 @@ public static partial class CSharpHlsProducerHost
         LocalPublicationScope.PublicationDocument stage, LocalPublicationScope.PublicationDocument selection,
         CancellationToken token);
 
+    /// <summary>Bind one deployment-owned claim to the existing Local publication route.</summary>
+    /// <remarks>The deployment supplies authority and pins. The same consumer remains bound
+    /// to the claim throughout delivery and acknowledgement reconciliation.</remarks>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static Task<int> RunClaimBoundLocalPublicationAsync(string project, string sdk, string graph,
+        string core, string outputParent, CancellationToken token, string contextPath, string contextSha,
+        CoreHlsCaptureEngineV1 workspace, string projectId, Guid claimId,
+        Func<LocalPublicationScope, CancellationToken, Task> retain, LocalCompilerHost.ImagePin policyPin,
+        LocalCompilerHost.ImagePin producerProvenancePin,
+        Func<LocalPublicationScope.PublicationAuthorizationRequest, CancellationToken, Task<bool>> authorize,
+        string stagedWorkspace,
+        Func<LocalPublicationScope.ConfirmedPublicationContext, CancellationToken, Task<StudioWorkspaceSession>> loadWorkspace,
+        IAcceptedPublicationConsumer consumer,
+        Func<StudioWorkspaceSession, StudioAppliedRunV2, Action, CancellationToken, Task> acceptWorkspace,
+        LocalMsBuildCompiler.ScalarResumeSelectionApprover? approveSelection = null,
+        LocalScalarResumeRetentionObserver? observePairedResume = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (observePairedResume is not null && approveSelection is null)
+            throw new ArgumentException("A paired-resume observer requires independent approval.", nameof(observePairedResume));
+
+        LocalPublicationScope.PublicationConsumer consume = BindLocalPublicationConsumer(
+            claimId, loadWorkspace, consumer, acceptWorkspace);
+        return RunLocalPublicationAsync(project, sdk, graph, core, outputParent, token, contextPath,
+            contextSha, workspace, projectId, claimId, retain, policyPin, producerProvenancePin,
+            authorize, stagedWorkspace, consume, approveSelection, observePairedResume);
+    }
+
     /// <summary>Run under an authority and input pins supplied by the owning deployment.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static Task<int> RunLocalPublicationAsync(string project, string sdk, string graph, string core,
