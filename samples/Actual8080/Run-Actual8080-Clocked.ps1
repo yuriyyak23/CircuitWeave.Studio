@@ -8,7 +8,12 @@ param(
     [string]$PortReadsPath,
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedPortReadsSha256,
     [ValidateSet('Clocked', 'Managed')][string]$ExecutionModel = 'Clocked',
-    [ValidateRange(1, 10000000)][int]$MaxSteps = 512
+    [ValidateRange(1, 10000000)][int]$MaxSteps = 512,
+    [ValidateRange(0, 65535)][int]$InitialAF = 0,
+    [ValidateRange(0, 65535)][int]$InitialBC = 0,
+    [ValidateRange(0, 65535)][int]$InitialDE = 0,
+    [ValidateRange(0, 65535)][int]$InitialHL = 0,
+    [ValidateRange(0, 65535)][int]$InitialSP = 0
 )
 $ErrorActionPreference = 'Stop'
 $romFile = (Resolve-Path -LiteralPath $RomPath).Path
@@ -49,6 +54,14 @@ if (-not [string]::IsNullOrWhiteSpace($PortReadsPath)) {
 }
 $runner = Join-Path $PSScriptRoot 'Run-Actual8080-Clocked.fsx'
 if (-not [System.IO.File]::Exists($runner)) { throw 'Clocked runner entry is missing.' }
+$hasInitialState = $InitialAF -ne 0 -or $InitialBC -ne 0 -or $InitialDE -ne 0 -or $InitialHL -ne 0 -or $InitialSP -ne 0
+if ($ExecutionModel -eq 'Clocked' -and $hasInitialState) {
+    throw 'Clocked execution does not accept a nonzero initial architectural state.'
+}
+$runnerArguments = @($romFile, $actualSha, $MaxEdges, $LoadAddress, $InitialPc, $portReadsArg, $portReadsShaArg, $ExecutionModel.ToLowerInvariant(), $MaxSteps)
+if ($hasInitialState) {
+    $runnerArguments += @($InitialAF, $InitialBC, $InitialDE, $InitialHL, $InitialSP)
+}
 $dotnet = (Get-Command dotnet.exe -ErrorAction Stop).Source
-& $dotnet fsi --quiet --exec $runner -- $romFile $actualSha $MaxEdges $LoadAddress $InitialPc $portReadsArg $portReadsShaArg $ExecutionModel.ToLowerInvariant() $MaxSteps
+& $dotnet fsi --quiet --exec $runner -- @runnerArguments
 if ($LASTEXITCODE -ne 0) { throw "Clocked runner exit $LASTEXITCODE." }

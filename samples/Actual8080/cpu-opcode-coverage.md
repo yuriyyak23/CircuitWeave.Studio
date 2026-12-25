@@ -31,7 +31,7 @@ CpuFetchTick advances on decoder acceptance and OpcodeFetch holds one valid byte
 | `0A` | LDAX B | `LDAX_B` | official | A = [BC], PC += 1 | preserved | 7 | Decoded | NotRun |
 | `0B` | DCX B | `DCX_B` | official | decrement BC, PC += 1 | preserved | 5 | Decoded | NotRun |
 | `0C` | INR C | `INR_C` | official | C + 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | NotRun |
-| `0D` | DCR C | `DCR_C` | official | C - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | Disk ROM current Cpu.Step/MAME ×230 and Host08 RTL ×230; current clocked aggregate ×230; managed input CY=0 all, CY=1 NotRun |
+| `0D` | DCR C | `DCR_C` | official | C - 1 modulo 256, PC += 1 | S,Z,P,AC updated, CY preserved | 5 | Decoded | Disk ROM current Cpu.Step/MAME ×230 with CY=0; one injected managed Cpu.Step/MAME row with CY=1 at FF0Ch gives C=FFh, AF=0087h, PC=FF0Dh, 5T. Clocked C# and current RTL NotRun for CY=1; prior Host08 RTL rows cover CY=0 only |
 | `0E` | MVI C | `MVI_C` | official | immediate byte to C, PC += 2 | preserved | 7 | Decoded | Disk loader ×1, TURNMON FD69h ×1 |
 | `0F` | RRC | `RRC` | official | A ror 1, CY ← old A0, PC += 1 | CY updated, other flags preserved | 4 | Decoded | TURNMON ×215, TURNMON print ×2, TURNMON FD69h ×73, TURNMON FD31h ×17; TURNMON MAME port path ×135 |
 | `10` | NOP | `NOP` | managed alias | PC += 1 | preserved | 4 | Decoded | NotRun |

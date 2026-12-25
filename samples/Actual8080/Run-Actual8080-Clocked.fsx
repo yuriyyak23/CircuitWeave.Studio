@@ -11,8 +11,8 @@ open System.Text.Json
 let maximumManagedRecordedRetirements = 2048
 
 let arguments = fsi.CommandLineArgs
-if arguments.Length <> 8 && arguments.Length <> 10 then
-    failwith "Usage: Run-Actual8080-Clocked.fsx <rom> <sha256> <max-edges> <load-address> <initial-pc> <port-reads-json-or--> <port-reads-sha256-or--> [clocked|managed <max-steps>]"
+if arguments.Length <> 8 && arguments.Length <> 10 && arguments.Length <> 15 then
+    failwith "Usage: Run-Actual8080-Clocked.fsx <rom> <sha256> <max-edges> <load-address> <initial-pc> <port-reads-json-or--> <port-reads-sha256-or--> [clocked|managed <max-steps> [initial-af initial-bc initial-de initial-hl initial-sp]]"
 
 let romPath = arguments[1]
 let expectedSha256 = arguments[2].ToLowerInvariant()
@@ -21,8 +21,16 @@ let loadAddress = UInt16.Parse(arguments[4], CultureInfo.InvariantCulture)
 let initialPc = UInt16.Parse(arguments[5], CultureInfo.InvariantCulture)
 let portReadsPath = arguments[6]
 let expectedPortReadsSha256 = arguments[7].ToLowerInvariant()
-let executionModel = if arguments.Length = 10 then arguments[8].ToLowerInvariant() else "clocked"
-let maxSteps = if arguments.Length = 10 then Int32.Parse(arguments[9], CultureInfo.InvariantCulture) else 0
+let executionModel = if arguments.Length >= 10 then arguments[8].ToLowerInvariant() else "clocked"
+let maxSteps = if arguments.Length >= 10 then Int32.Parse(arguments[9], CultureInfo.InvariantCulture) else 0
+let initialAf, initialBc, initialDe, initialHl, initialSp =
+    if arguments.Length = 15 then
+        UInt16.Parse(arguments[10], CultureInfo.InvariantCulture),
+        UInt16.Parse(arguments[11], CultureInfo.InvariantCulture),
+        UInt16.Parse(arguments[12], CultureInfo.InvariantCulture),
+        UInt16.Parse(arguments[13], CultureInfo.InvariantCulture),
+        UInt16.Parse(arguments[14], CultureInfo.InvariantCulture)
+    else 0us, 0us, 0us, 0us, 0us
 
 if maxEdges < 1 || maxEdges > emu8080.Core.ClockedCpuExecution.MaximumEdges then
     failwith "MaxEdges is outside the production runner limit."
@@ -63,6 +71,8 @@ let portReads =
 
 let result =
     if executionModel = "clocked" then
+        if initialAf <> 0us || initialBc <> 0us || initialDe <> 0us || initialHl <> 0us || initialSp <> 0us then
+            failwith "Clocked execution does not accept a nonzero initial architectural state."
         match portReads with
         | Some reads ->
             box (emu8080.Core.ClockedCpuExecution.Run(
@@ -76,6 +86,12 @@ let result =
         let memory = emu8080.Core.Memory.Load(rom, int loadAddress)
         let registers = emu8080.Core.Registers()
         registers.ProgramCounter <- initialPc
+        registers.A <- byte (initialAf >>> 8)
+        registers.Flags.PSW <- byte initialAf
+        registers.BC <- initialBc
+        registers.DE <- initialDe
+        registers.HL <- initialHl
+        registers.StackPointer <- initialSp
         let mutable readsConsumed = 0
         let mutable readCount = 0
         let writes = ResizeArray<int array>()
@@ -128,6 +144,7 @@ let result =
         managedResult["executionModel"] <- box "managed-Cpu.Step"
         managedResult["outcome"] <- box outcome
         managedResult["romSha256"] <- box actualSha256
+        managedResult["initialState"] <- box [| int initialPc; int initialAf; int initialBc; int initialDe; int initialHl; int initialSp |]
         managedResult["steps"] <- box stepCount
         managedResult["retirements"] <- box stepCount
         managedResult["totalTStates"] <- box totalTStates
