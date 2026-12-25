@@ -204,7 +204,7 @@ public static class ExternalEditorConfigCaptureV1Reader
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(expected);
         string stagingRoot = AbsolutePath(expected.StagingRoot, "expected staging root");
-        if (stagingRoot.Length > 300 || !PathEquals(stagingRoot, expected.StagingRoot))
+        if (stagingRoot.Length <= 3 || stagingRoot.Length > 300 || !PathEquals(stagingRoot, expected.StagingRoot))
             throw Refuse("Expected Host staging root is noncanonical or too long.");
         ArgumentNullException.ThrowIfNull(expected.OrderedSources);
         ArgumentNullException.ThrowIfNull(expected.OrderedAnalyzerConfigs);
@@ -231,7 +231,7 @@ public static class ExternalEditorConfigCaptureV1Reader
             previousSourceOrdinal = source.InputOrdinal;
             sourceBytes += source.ByteLength;
             if (sourceBytes > 256L * 1024 * 1024) throw Refuse("Expected source inputs exceed the aggregate byte bound.");
-            string original = AbsolutePath(source.Path, "expected source input path");
+            string original = AbsoluteFilePath(source.Path, "expected source input path");
             if (!PathEquals(original, source.Path) || !sourcePaths.Add(original))
                 throw Refuse("Expected source path is noncanonical or duplicated.");
             RejectStageOverlap(stagingRoot, original);
@@ -252,7 +252,7 @@ public static class ExternalEditorConfigCaptureV1Reader
             configBytes += config.ByteLength;
             if (configBytes > MaximumAggregateConfigBytes)
                 throw Refuse("Expected analyzer-config inputs exceed the aggregate byte bound.");
-            string original = AbsolutePath(config.Path, "expected analyzer-config path");
+            string original = AbsoluteFilePath(config.Path, "expected analyzer-config path");
             if (!PathEquals(original, config.Path) || !configPaths.Add(original) ||
                 !FileName(original).Equals(".editorconfig", StringComparison.OrdinalIgnoreCase) ||
                 config.Bytes.Length != config.ByteLength || Sha(config.Bytes.AsSpan()) != config.Sha256)
@@ -428,7 +428,7 @@ public static class ExternalEditorConfigCaptureV1Reader
         return value;
     }
 
-    private static string AbsolutePath(string value, string label)
+    internal static string AbsolutePath(string value, string label)
     {
         if (value.Length is < 3 or > MaximumPathLength || !char.IsAsciiLetter(value[0]) || value[1] != ':' ||
             value[2] != '\\' || value.Contains('/') || value.IndexOfAny([';', ',', '*', '?', '\0']) >= 0 ||
@@ -437,9 +437,26 @@ public static class ExternalEditorConfigCaptureV1Reader
         string[] components = value[3..].Split('\\');
         bool root = components.Length == 1 && components[0].Length == 0;
         if (!root && components.Any(component => component.Length == 0 || component is "." or ".." ||
-                component.EndsWith('.') || component.EndsWith(' ')))
+                component.EndsWith('.') || component.EndsWith(' ') ||
+                component.IndexOfAny(['<', '>', '"', '|']) >= 0 || IsDeviceComponent(component)))
             throw Refuse("Noncanonical absolute " + label + ".");
         return value;
+    }
+
+    internal static string AbsoluteFilePath(string value, string label)
+    {
+        string path = AbsolutePath(value, label);
+        if (path.Length == 3) throw Refuse("A drive root cannot be a file: " + label + ".");
+        return path;
+    }
+
+    private static bool IsDeviceComponent(string component)
+    {
+        string stem = component.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" or "CLOCK$" ||
+            stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
+                stem.StartsWith("LPT", StringComparison.Ordinal)) &&
+                stem[3] is >= '0' and <= '9' or '¹' or '²' or '³';
     }
 
     private static bool IsWithin(string root, string path)
@@ -472,7 +489,7 @@ public static class ExternalEditorConfigCaptureV1Reader
         return descendant[prefix.Length..];
     }
 
-    private static string MapDriveRelative(string stagingRoot, string originalPath)
+    internal static string MapDriveRelative(string stagingRoot, string originalPath)
     {
         string suffix = originalPath[3..];
         string separator = stagingRoot.EndsWith('\\') ? string.Empty : "\\";
@@ -482,7 +499,7 @@ public static class ExternalEditorConfigCaptureV1Reader
         return mapped;
     }
 
-    private static void RejectStageOverlap(string stagingRoot, string originalPath)
+    internal static void RejectStageOverlap(string stagingRoot, string originalPath)
     {
         string originalDirectory = ParentDirectory(originalPath);
         if (IsWithinOrEqual(stagingRoot, originalPath) || IsWithinOrEqual(originalDirectory, stagingRoot))

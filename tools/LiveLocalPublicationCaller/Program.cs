@@ -282,7 +282,9 @@ public static class LiveLocalPublication
         const string sdk = @"C:\Program Files\dotnet\sdk\11.0.101";
         const string graph = @"C:\Users\Yuriy\Desktop\HybridCPU Compilers\artifacts\HardwareBridge\BuildCache\bin\EvaluatedProjectGraph\EvaluatedProjectGraph.dll";
         string core = Environment.GetEnvironmentVariable("CW_LIVE_CORE_IMAGE") ?? @"C:\Users\Yuriy\Desktop\CircuitWeave-main\src\CircuitWeave.Cli\bin\Release\net11.0\CircuitWeave.Cli.dll";
-        const string context = @"C:\Users\Yuriy\Desktop\CW-Local8080\1f958ec1636d4e0dbbe09ee0ce0f2fcf\capture\getvalue-semantic-context.json";
+        const string context = @"C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\CW-Local8080\1f958ec1636d4e0dbbe09ee0ce0f2fcf\capture\getvalue-semantic-context.json";
+        if (!File.Exists(context))
+            throw new FileNotFoundException("The provisioned Local semantic context is missing.", context);
         const string standardPolicyPath = @"C:\Users\Yuriy\AppData\Local\CircuitWeave\LocalRetention\1ec1fe762fdf47aaba158a4b48466f08\policy.json";
         const string stagedWorkspace = LocalProjectHost.HostGeneratedStagedWorkspace;
         bool resumeScalar = Environment.GetEnvironmentVariable("CW_LIVE_SCALAR_RESUME") == "1";
@@ -324,7 +326,7 @@ public static class LiveLocalPublication
             } : null;
 #endif
         string outputParent = Path.GetFullPath(Environment.GetEnvironmentVariable("CW_LIVE_OUTPUT_PARENT")
-            ?? @"C:\Users\Yuriy\Desktop\CW-Local8080\live-v2");
+            ?? @"C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080\CW-Local8080\live-v2");
         const string projectId = "csharp-hls-local-a43966528b148e6ffad53cc9e8137557ba19a643";
         bool lostAck = Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK") == "1";
         bool deferWorkspaceCommit = Environment.GetEnvironmentVariable("CW_LIVE_DEFER_WORKSPACE_COMMIT") == "1";
@@ -460,6 +462,43 @@ public static class LiveLocalPublication
         LocalPublicationScope? releasedScope = null;
         string? releasedStageSha = null;
         CoreHlsLocalPublicationReceipt? cancelledReceipt = null;
+        int deliveryActive = 0;
+        int consumerAcceptCount = 0;
+        Action? deferredAction = null;
+        var consumer = new LiveAcceptedPublicationConsumer(value =>
+        {
+            Interlocked.Increment(ref consumerAcceptCount);
+            accepted = value;
+        });
+
+        Task AcceptWorkspace(StudioWorkspaceSession heldSession, StudioAppliedRunV2 publication,
+            Action acceptForCommit, CancellationToken deliveryToken)
+        {
+            if (!ReferenceEquals(heldSession, inspectedSession))
+                throw new InvalidDataException("The delivered workspace was superseded.");
+            deliveryToken.ThrowIfCancellationRequested();
+            if (workspaceOwner is not null)
+                return workspaceOwner(heldSession, publication, acceptForCommit, deliveryToken);
+            if (deferWorkspaceCommit) deferredAction = acceptForCommit;
+            else acceptForCommit();
+            return Task.CompletedTask;
+        }
+
+#if PINNED_STUDIO_LOCAL_PROVIDER
+        var deliver = CircuitWeave.Studio.ToolProviders.External.CSharpHlsProducerHost.BindLocalPublicationConsumer(
+            claim, (confirmed, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                var session = inspectedSession ?? throw new InvalidDataException("Missing inspected Studio workspace.");
+                if (confirmed.Expected.ClaimId != claim ||
+                    !string.Equals(session.ProjectManifestSha256, confirmed.Expected.WorkspaceManifestSha256,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new StudioTrustedPublicationAdapter.RefusedException(
+                        StudioTrustedPublicationAdapter.RefusalReason.PinMismatch,
+                        "The inspected workspace differs from the original Host claim.");
+                return Task.FromResult(session);
+            }, consumer, AcceptWorkspace);
+#endif
 
         async Task<bool> Authorize(LocalPublicationScope.PublicationAuthorizationRequest request, CancellationToken token)
         {
@@ -470,6 +509,24 @@ public static class LiveLocalPublication
         }
 
         async Task Consume(LocalPublicationScope.ConfirmedPublicationContext confirmed, Action revalidate, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Interlocked.CompareExchange(ref deliveryActive, 1, 0) != 0)
+                throw new StudioTrustedPublicationAdapter.RefusedException(
+                    StudioTrustedPublicationAdapter.RefusalReason.DuplicateClaim,
+                    "The original Host claim is already being delivered.");
+            try
+            {
+                deferredAction = null;
+                await ConsumeCore(confirmed, revalidate, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Volatile.Write(ref deliveryActive, 0);
+            }
+        }
+
+        async Task ConsumeCore(LocalPublicationScope.ConfirmedPublicationContext confirmed, Action revalidate, CancellationToken token)
         {
             revalidate();
             if (cancelAfterCas)
@@ -483,24 +540,7 @@ public static class LiveLocalPublication
             var expected = confirmed.Expected;
             var docs = confirmed.Authorization;
             var session = inspectedSession ?? throw new InvalidDataException("Missing inspected Studio workspace.");
-            int consumerAcceptCount = 0;
-            var consumer = new LiveAcceptedPublicationConsumer(value => { consumerAcceptCount++; accepted = value; });
-            Action? deferredAction = null;
-            Task AcceptWorkspace(StudioWorkspaceSession heldSession, StudioAppliedRunV2 publication,
-                Action acceptForCommit, CancellationToken deliveryToken)
-            {
-                if (!ReferenceEquals(heldSession, inspectedSession))
-                    throw new InvalidDataException("The delivered workspace was superseded.");
-                deliveryToken.ThrowIfCancellationRequested();
-                if (workspaceOwner is not null)
-                    return workspaceOwner(heldSession, publication, acceptForCommit, deliveryToken);
-                if (deferWorkspaceCommit) deferredAction = acceptForCommit;
-                else acceptForCommit();
-                return Task.CompletedTask;
-            }
 #if PINNED_STUDIO_LOCAL_PROVIDER
-            var deliver = CircuitWeave.Studio.ToolProviders.External.CSharpHlsProducerHost.BindLocalPublicationConsumer(
-                claim, (_, _) => Task.FromResult(session), consumer, AcceptWorkspace);
             Func<Task> deliverWorkspace = () => deliver(confirmed, revalidate, token);
 
 #else

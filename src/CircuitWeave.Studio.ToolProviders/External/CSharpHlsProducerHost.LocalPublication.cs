@@ -201,7 +201,11 @@ public static partial class CSharpHlsProducerHost
 
         return async (confirmed, revalidate, token) =>
         {
-            await serial.WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!await serial.WaitAsync(0, token).ConfigureAwait(false))
+                throw new StudioTrustedPublicationAdapter.RefusedException(
+                    StudioTrustedPublicationAdapter.RefusalReason.DuplicateClaim,
+                    "The original Host claim is already being delivered.");
             try
             {
                 token.ThrowIfCancellationRequested();

@@ -1,5 +1,7 @@
 # Указания для агентов Studio
 
+Не создавай и не храни артефакты, временные окружения, результаты сборок, evidence или скопированные проекты непосредственно в корне `C:\Users\Yuriy\Desktop`. Используй `C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\TempEnv`, а для материалов Actual8080 — `C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\samples\Actual8080`. Существующие репозитории на Desktop остаются на своих местах.
+
 `CircuitWeave.Studio.WinUI` полностью исключён из чтения, правок, сборки, тестирования и запуска без явного изменения указания Юрием.
 
 ## RepairPlan handoff · Studio

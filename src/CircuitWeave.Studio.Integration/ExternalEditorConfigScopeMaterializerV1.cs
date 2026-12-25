@@ -9,6 +9,8 @@ namespace CircuitWeave.Studio.Integration;
 
 /// <summary>
 /// Holds the staged files and directory handles until the Host releases the stage.
+/// Dispose releases handles only. The Host owns cleanup or quarantine of the private
+/// root after success and after partial failure, and must not remove it while in use.
 /// This materialization establishes raw bytes and relative paths only.
 /// </summary>
 public sealed class StudioExternalEditorConfigStageV1 : IDisposable
@@ -16,8 +18,10 @@ public sealed class StudioExternalEditorConfigStageV1 : IDisposable
     private readonly List<IDisposable> _handles;
     public StudioExternalEditorConfigScopePlanV1 Plan { get; }
     public string WorkingDirectory { get; }
+    public int RequiredDirectoryHandles { get; }
     internal StudioExternalEditorConfigStageV1(StudioExternalEditorConfigScopePlanV1 plan,
-        string workingDirectory, List<IDisposable> handles) => (Plan, WorkingDirectory, _handles) = (plan, workingDirectory, handles);
+        string workingDirectory, int directoryHandles, List<IDisposable> handles) =>
+        (Plan, WorkingDirectory, RequiredDirectoryHandles, _handles) = (plan, workingDirectory, directoryHandles, handles);
 
     public void Dispose()
     {
@@ -28,18 +32,43 @@ public sealed class StudioExternalEditorConfigStageV1 : IDisposable
 
 public static class ExternalEditorConfigScopeMaterializerV1
 {
+    // Stage-only resource budget. It does not change the wire/input limits.
     /// <summary>
     /// Creates a fresh private directory under an existing Host-selected trusted parent.
-    /// The caller must own the parent and keep this lease alive throughout compiler use.
+    /// The caller must own the parent and keep this lease alive throughout stage use.
+    /// The Host owns cleanup or quarantine of the root after success or partial failure.
     /// No command-line rewriting or semantic authorization is performed here.
     /// </summary>
     public static StudioExternalEditorConfigStageV1 Stage(
         StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
         IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
-        CancellationToken token = default)
+        CancellationToken token = default) => StageCore(capture, expected, orderedSourceBytes, default, token);
+
+    internal static StudioExternalEditorConfigStageV1 StageCore(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
+        ImmutableArray<StudioExternalEditorConfigRawInputV1> fullClosure, CancellationToken token)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        _ = ExternalEditorConfigCaptureV1Reader.AbsolutePath(capture.WorkingDirectory, "working directory");
         var material = ExternalEditorConfigCaptureV1Reader.PrepareScopeMaterial(capture, expected, orderedSourceBytes);
+        var extra = new List<StudioExternalEditorConfigScopeMaterialRowV1>();
+        var files = material.Sources.Concat(material.AnalyzerConfigs).Select(row => row.Path.StagedPath).ToList();
+        if (!fullClosure.IsDefault)
+        {
+            var paths = PlanClosurePaths(material.Plan, fullClosure);
+            files.AddRange(paths.Values);
+            var seen = new HashSet<string>(material.Sources.Concat(material.AnalyzerConfigs)
+                .Select(row => row.Path.OriginalPath), StringComparer.OrdinalIgnoreCase);
+            foreach (var row in fullClosure)
+            {
+                if (!seen.Add(row.Path)) continue;
+                extra.Add(new(new(row.InputOrdinal, row.Path, paths[row.Path], row.ByteLength, row.Sha256), row.Bytes));
+            }
+        }
+        string stagedWorkingDirectory = ExternalEditorConfigCaptureV1Reader.MapDriveRelative(
+            material.Plan.StagingRoot, capture.WorkingDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        int directoryHandles = CountRequiredDirectoryHandles(material.Plan.StagingRoot, stagedWorkingDirectory, files);
         var handles = new List<IDisposable>();
         try
         {
@@ -84,11 +113,8 @@ public static class ExternalEditorConfigScopeMaterializerV1
                 }
             }
 
-            string originalWorkingDirectory = capture.WorkingDirectory;
-            string stagedWorkingDirectory = Path.Combine(root, char.ToUpperInvariant(originalWorkingDirectory[0]).ToString(),
-                originalWorkingDirectory[3..]);
-            EnsureDirectory(stagedWorkingDirectory.TrimEnd(Path.DirectorySeparatorChar));
-            foreach (var row in material.Sources.Concat(material.AnalyzerConfigs))
+            EnsureDirectory(stagedWorkingDirectory);
+            foreach (var row in material.Sources.Concat(material.AnalyzerConfigs).Concat(extra))
             {
                 token.ThrowIfCancellationRequested();
                 string path = row.Path.StagedPath;
@@ -114,7 +140,7 @@ public static class ExternalEditorConfigScopeMaterializerV1
                     throw new InvalidDataException("Staged input raw length or SHA-256 differs.");
                 input.Position = 0;
             }
-            return new(material.Plan, stagedWorkingDirectory.TrimEnd(Path.DirectorySeparatorChar), handles);
+            return new(material.Plan, stagedWorkingDirectory, directoryHandles, handles);
         }
         catch
         {
@@ -124,9 +150,68 @@ public static class ExternalEditorConfigScopeMaterializerV1
         }
     }
 
+    private static int CountRequiredDirectoryHandles(string root, string workingDirectory, IEnumerable<string> files)
+    {
+        var destinations = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+        var directories = new List<string> { root, workingDirectory };
+        foreach (string file in destinations)
+            directories.Add(Path.GetDirectoryName(file) ?? throw new InvalidDataException("Stage file has no parent."));
+        foreach (string file in destinations)
+            if (directories.Any(dir => dir.Equals(file, StringComparison.OrdinalIgnoreCase) ||
+                dir.StartsWith(file + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("A staged file is also a directory or an ancestor of the working directory.");
+
+        // Sort by components to count distinct ancestors without storing each ancestor path.
+        var components = directories.Select(dir => dir.Split('\\', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+        Array.Sort(components, (left, right) =>
+        {
+            for (int i = 0; i < Math.Min(left.Length, right.Length); i++)
+            {
+                int comparison = StringComparer.OrdinalIgnoreCase.Compare(left[i], right[i]);
+                if (comparison != 0) return comparison;
+            }
+            return left.Length.CompareTo(right.Length);
+        });
+        int count = 0;
+        string[] previous = [];
+        foreach (string[] current in components)
+        {
+            int shared = 0;
+            while (shared < Math.Min(previous.Length, current.Length) &&
+                StringComparer.OrdinalIgnoreCase.Equals(previous[shared], current[shared])) shared++;
+            count = checked(count + current.Length - shared);
+            previous = current;
+        }
+        return count;
+    }
+
+    /// <summary>Plans all raw file roles before any filesystem operation.</summary>
+    internal static ImmutableDictionary<string, string> PlanClosurePaths(StudioExternalEditorConfigScopePlanV1 plan,
+        ImmutableArray<StudioExternalEditorConfigRawInputV1> closure)
+    {
+        var paths = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in closure)
+        {
+            _ = ExternalEditorConfigCaptureV1Reader.AbsolutePath(row.Path, "closure path");
+            ExternalEditorConfigCaptureV1Reader.RejectStageOverlap(plan.StagingRoot, row.Path);
+            if (row.Bytes.IsDefault || row.Bytes.Length != row.ByteLength ||
+                Convert.ToHexStringLower(SHA256.HashData(row.Bytes.AsSpan())) != row.Sha256)
+                throw new InvalidDataException("Closure bytes differ from the raw pin.");
+            paths.TryAdd(row.Path, ExternalEditorConfigCaptureV1Reader.MapDriveRelative(plan.StagingRoot, row.Path));
+        }
+        var destinations = new HashSet<string>(paths.Values, StringComparer.OrdinalIgnoreCase);
+        if (destinations.Count != paths.Count) throw new InvalidDataException("Closure stage paths collide.");
+        foreach (string destination in destinations)
+            for (string? parent = Path.GetDirectoryName(destination); parent is not null &&
+                 !parent.Equals(plan.StagingRoot, StringComparison.OrdinalIgnoreCase); parent = Path.GetDirectoryName(parent))
+                if (destinations.Contains(parent)) throw new InvalidDataException("Closure file is also a directory.");
+        return paths.ToImmutable();
+    }
+
     private static SafeFileHandle LockDirectory(string path)
     {
-        SafeFileHandle handle = CreateFileW(path, 0x80, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        // FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, with no FILE_SHARE_DELETE.
+        SafeFileHandle handle = CreateFileW(path, 0x81, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
         if (handle.IsInvalid) { handle.Dispose(); throw Error("Open stage directory"); }
         if (!GetFileInformationByHandle(handle, out FileInformation info) ||
             (info.Attributes & 0x10) == 0 || (info.Attributes & 0x400) != 0)

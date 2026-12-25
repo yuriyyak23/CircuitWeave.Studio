@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -8,34 +7,49 @@ namespace CircuitWeave.Studio.Integration;
 /// <summary>One independently captured file-bearing compiler input in response order.</summary>
 public sealed record StudioCompilerInputProjectionPinV1(string Kind, string Path);
 
-/// <summary>Owns the stage lease for as long as projected arguments are in use.</summary>
+/// <summary>Owns a planning-stage lease. Other compiler inputs are not pinned or held.</summary>
 public sealed class StudioExternalEditorConfigCompilerProjectionV1 : IDisposable
 {
     private readonly StudioExternalEditorConfigStageV1 _stage;
-    public ImmutableArray<string> Arguments { get; }
+    public ImmutableArray<string> PlannedArguments { get; }
+    public ImmutableArray<StudioCompilerInputProjectionPinV1> UnverifiedInputs { get; }
+    public bool CanAuthorizeCompilerExecution => false;
     public string WorkingDirectory { get; }
+    public int RequiredDirectoryHandles => _stage.RequiredDirectoryHandles;
     internal StudioExternalEditorConfigCompilerProjectionV1(StudioExternalEditorConfigStageV1 stage,
-        ImmutableArray<string> arguments, string workingDirectory) =>
-        (_stage, Arguments, WorkingDirectory) = (stage, arguments, workingDirectory);
+        ImmutableArray<string> arguments, string workingDirectory,
+        ImmutableArray<StudioCompilerInputProjectionPinV1> unverifiedInputs) =>
+        (_stage, PlannedArguments, WorkingDirectory, UnverifiedInputs) =
+            (stage, arguments, workingDirectory, unverifiedInputs);
     public void Dispose() => _stage.Dispose();
 }
 
 public static class ExternalEditorConfigCompilerProjectionV1
 {
     /// <summary>
-    /// Projects a bounded captured response to an ordered argv for a Host-owned compiler caller.
+    /// Plans ordered argument paths from a bounded response. The result is not executable authority.
     /// The original working directory is retained for all unchanged relative switches.
     /// This operation supplies no compiler authority or path-sensitive equivalence evidence.
     /// </summary>
-    public static StudioExternalEditorConfigCompilerProjectionV1 StageAndProject(
+    public static StudioExternalEditorConfigCompilerProjectionV1 StageAndPlan(
         StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
         IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
         ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
-        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs, CancellationToken token = default)
+        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs, CancellationToken token = default) =>
+        StageAndPlanCore(capture, expected, orderedSourceBytes, responseBytes, expectedResponseSha256,
+            orderedInputs, default, token);
+
+    internal static StudioExternalEditorConfigCompilerProjectionV1 StageAndPlanCore(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
+        ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
+        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs,
+        ImmutableArray<StudioExternalEditorConfigRawInputV1> fullClosure, CancellationToken token)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(orderedInputs);
+        _ = ExternalEditorConfigCaptureV1Reader.AbsolutePath(capture.WorkingDirectory, "working directory");
         if (responseBytes.Length is < 1 or > 2 * 1024 * 1024 || orderedInputs.Count is < 1 or > 512)
             throw Refuse("Response or input inventory exceeds the projection bound.");
         byte[] response = responseBytes.ToArray();
@@ -45,6 +59,14 @@ public static class ExternalEditorConfigCompilerProjectionV1
         var pins = new StudioCompilerInputProjectionPinV1[orderedInputs.Count];
         for (int i = 0; i < pins.Length; i++)
             pins[i] = orderedInputs[i] ?? throw Refuse("Missing compiler input pin.");
+        if (!fullClosure.IsDefault)
+        {
+            if (fullClosure.Length != pins.Length) throw Refuse("Full closure count differs from the input pins.");
+            for (int i = 0; i < pins.Length; i++)
+                if (fullClosure[i].InputOrdinal != i || fullClosure[i].Kind != pins[i].Kind ||
+                    !fullClosure[i].Path.Equals(pins[i].Path, StringComparison.OrdinalIgnoreCase))
+                    throw Refuse("Full closure differs from the ordered input pins.");
+        }
         string[] args = Parse(response);
         var inputArgIndices = new int[pins.Length];
         int ordinal = 0;
@@ -57,7 +79,9 @@ public static class ExternalEditorConfigCompilerProjectionV1
             if (ordinal >= pins.Length || pins[ordinal].Kind != kind || value is null ||
                 value.Length == 0 || value.IndexOfAny([';', ',', '*', '?', '"', '\0']) >= 0)
                 throw Refuse("Compiler input kind or operand is ambiguous.");
+            _ = ExternalEditorConfigCaptureV1Reader.AbsoluteFilePath(pins[ordinal].Path, "compiler input pin");
             string path = Path.GetFullPath(value, capture.WorkingDirectory);
+            _ = ExternalEditorConfigCaptureV1Reader.AbsoluteFilePath(path, "compiler input operand");
             if (!Path.IsPathFullyQualified(pins[ordinal].Path) ||
                 !path.Equals(pins[ordinal].Path, StringComparison.OrdinalIgnoreCase))
                 throw Refuse("Compiler input path differs from its ordered independent pin.");
@@ -65,16 +89,59 @@ public static class ExternalEditorConfigCompilerProjectionV1
         }
         if (ordinal != pins.Length) throw Refuse("Compiler input inventory is incomplete.");
 
-        var stage = ExternalEditorConfigScopeMaterializerV1.Stage(capture, expected, orderedSourceBytes, token);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(orderedSourceBytes);
+        ArgumentNullException.ThrowIfNull(expected.OrderedSources);
+        ArgumentNullException.ThrowIfNull(expected.OrderedAnalyzerConfigs);
+        int sourceCount = expected.OrderedSources.Count;
+        int configCount = expected.OrderedAnalyzerConfigs.Count;
+        if (sourceCount is < 1 or > 512 || configCount is < 1 or > 256 ||
+            sourceCount + configCount > 512 || orderedSourceBytes.Count != sourceCount)
+            throw Refuse("Scope inventories exceed the planning bound.");
+        // Freeze all caller-owned lists before preflight and reuse the same inputs for staging.
+        var frozenSources = new StudioExternalEditorConfigScopeSourcePinV1[sourceCount];
+        var frozenBytes = new StudioExternalEditorConfigScopeSourceBytesV1[sourceCount];
+        var frozenConfigs = new StudioExternalEditorConfigScopeConfigPinV1[configCount];
+        for (int i = 0; i < sourceCount; i++)
+        {
+            frozenSources[i] = expected.OrderedSources[i];
+            frozenBytes[i] = orderedSourceBytes[i];
+        }
+        for (int i = 0; i < configCount; i++) frozenConfigs[i] = expected.OrderedAnalyzerConfigs[i];
+        var frozenExpected = expected with { OrderedSources = frozenSources, OrderedAnalyzerConfigs = frozenConfigs };
+        var material = ExternalEditorConfigCaptureV1Reader.PrepareScopeMaterial(capture, frozenExpected, frozenBytes);
+        string[] planned = Project(material.Plan);
+
+        // Physical staging starts only after all joins and the argv budget have passed.
+        var stage = ExternalEditorConfigScopeMaterializerV1.StageCore(capture, frozenExpected, frozenBytes, fullClosure, token);
         try
         {
-            var sources = stage.Plan.Sources.ToDictionary(row => row.InputOrdinal);
-            var configs = stage.Plan.AnalyzerConfigs.ToDictionary(row => row.InputOrdinal);
-            var sourcePaths = stage.Plan.Sources.ToDictionary(row => row.OriginalPath, StringComparer.OrdinalIgnoreCase);
-            foreach (var row in stage.Plan.Sources)
-                MatchPin(row.InputOrdinal, "source", row.OriginalPath);
-            foreach (var row in stage.Plan.AnalyzerConfigs)
-                MatchPin(row.InputOrdinal, "analyzerConfig", row.OriginalPath);
+            if (!material.Plan.StagingRoot.Equals(stage.Plan.StagingRoot, StringComparison.OrdinalIgnoreCase) ||
+                !material.Plan.Sources.SequenceEqual(stage.Plan.Sources) ||
+                !material.Plan.AnalyzerConfigs.SequenceEqual(stage.Plan.AnalyzerConfigs) ||
+                !planned.SequenceEqual(Project(stage.Plan), StringComparer.Ordinal))
+                throw Refuse("Materialized stage differs from the preflight plan.");
+            var unverified = fullClosure.IsDefault
+                ? pins.Where(pin => pin.Kind is not ("source" or "analyzerConfig" or "embeddedFile")).ToImmutableArray()
+                : ImmutableArray<StudioCompilerInputProjectionPinV1>.Empty;
+            return new(stage, ImmutableArray.CreateRange(planned), capture.WorkingDirectory, unverified);
+        }
+        catch
+        {
+            stage.Dispose();
+            // The Host owns quarantine/cleanup of the private stage, including failed projections.
+            throw;
+        }
+
+        string[] Project(StudioExternalEditorConfigScopePlanV1 plan)
+        {
+            var allPaths = fullClosure.IsDefault ? null :
+                ExternalEditorConfigScopeMaterializerV1.PlanClosurePaths(plan, fullClosure);
+            var sources = plan.Sources.ToDictionary(row => row.InputOrdinal);
+            var configs = plan.AnalyzerConfigs.ToDictionary(row => row.InputOrdinal);
+            var sourcePaths = plan.Sources.ToDictionary(row => row.OriginalPath, StringComparer.OrdinalIgnoreCase);
+            foreach (var row in plan.Sources) MatchPin(row.InputOrdinal, "source", row.OriginalPath);
+            foreach (var row in plan.AnalyzerConfigs) MatchPin(row.InputOrdinal, "analyzerConfig", row.OriginalPath);
 
             void MatchPin(int index, string kind, string path)
             {
@@ -83,35 +150,38 @@ public static class ExternalEditorConfigCompilerProjectionV1
                     throw Refuse("Stage plan does not join the ordered compiler input inventory.");
             }
 
+            string[] projected = (string[])args.Clone();
             for (int i = 0; i < pins.Length; i++)
             {
                 int index = inputArgIndices[i];
-                string arg = args[index];
+                string arg = projected[index];
                 switch (pins[i].Kind)
                 {
                     case "source":
                         if (!sources.TryGetValue(i, out var source)) throw Refuse("Missing staged source.");
-                        args[index] = source.StagedPath;
+                        projected[index] = source.StagedPath;
                         break;
                     case "analyzerConfig":
                         if (!configs.TryGetValue(i, out var config)) throw Refuse("Missing staged analyzer config.");
-                        args[index] = arg[..(arg.IndexOf(':') + 1)] + config.StagedPath;
+                        projected[index] = arg[..(arg.IndexOf(':') + 1)] + config.StagedPath;
                         break;
                     case "embeddedFile":
                         if (!sourcePaths.TryGetValue(pins[i].Path, out var embedded))
                             throw Refuse("Embedded input is not a staged source.");
-                        args[index] = arg[..(arg.IndexOf(':') + 1)] + embedded.StagedPath;
+                        projected[index] = arg[..(arg.IndexOf(':') + 1)] + embedded.StagedPath;
+                        break;
+                    default:
+                        if (allPaths is not null)
+                            projected[index] = arg[..(arg.IndexOf(':') + 1)] + allPaths[pins[i].Path];
                         break;
                 }
             }
             // ArgumentList callers must also account for the executable and outer switches.
-            if (args.Sum(arg => (long)arg.Length + 3) > 32760)
+            if (projected.Sum(arg => (long)arg.Length + 3) > 32760)
                 throw Refuse("Projected argv exceeds the Windows command-line budget.");
-            return new(stage, ImmutableArray.CreateRange(args), capture.WorkingDirectory);
+            return projected;
         }
-        catch { stage.Dispose(); throw; }
     }
-
     private static (string? Kind, string? Value) Classify(string arg)
     {
         if (arg.Length == 0 || arg.Any(char.IsControl) || arg.StartsWith('@'))
@@ -164,30 +234,51 @@ public static class ExternalEditorConfigCompilerProjectionV1
         try { text = new UTF8Encoding(false, true).GetString(response); }
         catch (DecoderFallbackException e) { throw new InvalidDataException("Response is not UTF-8.", e); }
         if (text.StartsWith('\uFEFF')) text = text[1..];
-        if (text.Contains('\0') || text.Contains('@') ||
-            text.Split(['\r', '\n']).Any(line => line.TrimStart().StartsWith('#')))
-            throw Refuse("Ambiguous response text.");
-        string command = "csc.exe " + text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ');
-        // The native parser has a Windows command-line length limit.
-        if (command.Length > 32760) throw Refuse("Response exceeds the native argv parsing budget.");
-        IntPtr pointer = CommandLineToArgvW(command, out int count);
-        if (pointer == IntPtr.Zero) throw Refuse("Windows argv parsing failed.");
-        try
+        // Only whole positional source paths and whole file-switch operands may be quoted.
+        // No escapes, concatenated fragments, comments or nested response syntax.
+        if (text.IndexOfAny(['#', '@']) >= 0 ||
+            text.Any(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n')) ||
+            text.Any(c => char.IsWhiteSpace(c) && c is not (' ' or '\t' or '\r' or '\n')))
+            throw Refuse("Ambiguous response grammar is outside the planning profile.");
+        static bool Separator(char c) => c is ' ' or '\t' or '\r' or '\n';
+        var args = new List<string>();
+        int position = 0;
+        while (position < text.Length)
         {
-            if (count is < 2 or > 8193) throw Refuse("Response argv count exceeds the bound.");
-            var args = new string[count - 1];
-            for (int i = 1; i < count; i++)
-                args[i - 1] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))
-                    ?? throw Refuse("Windows argv contains a null entry.");
-            return args;
+            while (position < text.Length && Separator(text[position])) position++;
+            if (position == text.Length) break;
+            int start = position;
+            while (position < text.Length && !Separator(text[position]) && text[position] != '"') position++;
+            string arg = text[start..position];
+            if (position < text.Length && text[position] == '"')
+            {
+                string prefix = arg;
+                if (prefix.Length != 0 && (prefix[0] is not ('/' or '-') ||
+                    prefix[^1] != ':' || prefix.IndexOf(':') != prefix.Length - 1))
+                    throw Refuse("Quoted response operand has an unsupported prefix.");
+                int content = ++position;
+                while (position < text.Length && text[position] != '"')
+                {
+                    if (text[position] is '\t' or '\r' or '\n')
+                        throw Refuse("Quoted response operand contains a line break or tab.");
+                    position++;
+                }
+                if (position == text.Length || position == content || text[position - 1] == '\\')
+                    throw Refuse("Unterminated, empty or escaped quoted operand.");
+                arg = prefix + text[content..position++];
+                if (position < text.Length && !Separator(text[position]))
+                    throw Refuse("Concatenated quoted response fragments are unsupported.");
+                var (kind, _) = Classify(arg);
+                if (kind is null || prefix.Length == 0 && kind != "source" ||
+                    prefix.Length != 0 && kind == "source")
+                    throw Refuse("Quotes are permitted only around a complete file operand.");
+            }
+            if (arg.Length == 0 || args.Count >= 8192) throw Refuse("Response argument count exceeds the bound.");
+            args.Add(arg);
         }
-        finally { LocalFree(pointer); }
+        if (args.Count == 0) throw Refuse("Response has no arguments.");
+        return args.ToArray();
     }
 
     private static InvalidDataException Refuse(string message) => new(message);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr pointer);
 }

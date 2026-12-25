@@ -489,7 +489,7 @@ FodyWeavers.xsd
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
 
-# Generated data at any depth. Source samples remain versioned.
+# Generated data and local samples.
 /artifacts/
 /TempEnv/
 /HWEnv/
@@ -498,3 +498,4 @@ FodyWeavers.xsd
 **/TempEnv/
 **/.nuget/
 **/.dotnet/
+/samples/
