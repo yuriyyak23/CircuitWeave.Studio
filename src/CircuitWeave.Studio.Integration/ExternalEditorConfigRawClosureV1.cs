@@ -5,7 +5,11 @@ namespace CircuitWeave.Studio.Integration;
 
 /// <summary>Independent Host pin and raw bytes for one file-bearing response input.</summary>
 public sealed record StudioExternalEditorConfigRawInputV1(
-    int InputOrdinal, string Kind, string Path, long ByteLength, string Sha256, ImmutableArray<byte> Bytes);
+    int InputOrdinal, string Kind, string Path, long ByteLength, string Sha256, ImmutableArray<byte> Bytes)
+{
+    /// <summary>Optional zero-based token index in the pinned response-expanded argv.</summary>
+    public int? ArgumentIndex { get; init; }
+}
 
 /// <summary>
 /// Owns the stage lease and verified in-memory input bytes. The full-closure path
@@ -46,7 +50,26 @@ public static class ExternalEditorConfigRawClosureV1
         StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
         ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
         IReadOnlyList<StudioExternalEditorConfigRawInputV1> orderedInputs, CancellationToken token,
-        Action<ImmutableArray<string>>? preflight)
+        Action<ImmutableArray<string>>? preflight) =>
+        StageAndPlanCore(capture, expected, responseBytes, expectedResponseSha256, orderedInputs,
+            token, preflight, requireArgumentIndices: false);
+
+    /// <summary>
+    /// Opt-in raw-closure planning that requires each row's ArgumentIndex to identify the
+    /// exact token in the response-expanded argv. Legacy StageAndPlan callers remain valid.
+    /// </summary>
+    public static StudioExternalEditorConfigRawClosurePlanV1 StageAndPlanIndexedV1(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
+        IReadOnlyList<StudioExternalEditorConfigRawInputV1> orderedInputs, CancellationToken token = default) =>
+        StageAndPlanCore(capture, expected, responseBytes, expectedResponseSha256, orderedInputs,
+            token, null, requireArgumentIndices: true);
+
+    private static StudioExternalEditorConfigRawClosurePlanV1 StageAndPlanCore(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
+        IReadOnlyList<StudioExternalEditorConfigRawInputV1> orderedInputs, CancellationToken token,
+        Action<ImmutableArray<string>>? preflight, bool requireArgumentIndices)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(orderedInputs);
@@ -62,6 +85,7 @@ public static class ExternalEditorConfigRawClosureV1
         var inputs = ImmutableArray.CreateBuilder<StudioExternalEditorConfigRawInputV1>(count);
         var pins = new StudioCompilerInputProjectionPinV1[count];
         long total = 0;
+        int previousArgumentIndex = -1;
         for (int i = 0; i < count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -71,13 +95,22 @@ public static class ExternalEditorConfigRawClosureV1
                 row.ByteLength is < 0 or > MaximumFileBytes || row.Bytes.IsDefault ||
                 row.Bytes.Length != row.ByteLength || row.ByteLength > MaximumAggregateBytes - total)
                 throw Refuse("Raw input ordinal, role or byte bound is invalid.");
+            if (requireArgumentIndices)
+            {
+                if (row.ArgumentIndex is not int argumentIndex || argumentIndex < 0 || argumentIndex <= previousArgumentIndex)
+                    throw Refuse("Indexed raw closure requires unique increasing response token indices.");
+                previousArgumentIndex = argumentIndex;
+            }
+            else if (row.ArgumentIndex is not null)
+                throw Refuse("ArgumentIndex requires the explicit indexed raw-closure entry point.");
             _ = ExternalEditorConfigCaptureV1Reader.AbsoluteFilePath(row.Path, "raw input path");
             if (row.Sha256 is not { Length: 64 } ||
-                !Convert.ToHexStringLower(SHA256.HashData(row.Bytes.AsSpan())).Equals(row.Sha256, StringComparison.Ordinal))
+                !ExternalEditorConfigCscInputProjectionV1Reader.Sha256WithCancellation(
+                    row.Bytes.AsSpan(), token).Equals(row.Sha256, StringComparison.Ordinal))
                 throw Refuse("Raw input SHA-256 differs from its independent pin.");
             total += row.ByteLength;
             inputs.Add(row);
-            pins[i] = new(row.Kind, row.Path);
+            pins[i] = new(row.Kind, row.Path) { ArgumentIndex = row.ArgumentIndex };
         }
         var frozen = inputs.MoveToImmutable();
         ValidatePathRoles(frozen);
@@ -104,8 +137,11 @@ public static class ExternalEditorConfigRawClosureV1
         if (sourceRows != sourceCount || configRows != configCount)
             throw Refuse("Scope inventories do not cover the raw source and config rows.");
         var frozenExpected = expected with { OrderedSources = sources, OrderedAnalyzerConfigs = configs };
+        ImmutableArray<int> argumentIndices = requireArgumentIndices
+            ? ImmutableArray.CreateRange(frozen.Select(row => row.ArgumentIndex!.Value))
+            : default;
         var projection = ExternalEditorConfigCompilerProjectionV1.StageAndPlanCore(capture, frozenExpected,
-            sourceBytes, responseBytes, expectedResponseSha256, pins, frozen, token, preflight);
+            sourceBytes, responseBytes, expectedResponseSha256, pins, frozen, argumentIndices, token, preflight);
         return new(projection, frozen);
     }
 

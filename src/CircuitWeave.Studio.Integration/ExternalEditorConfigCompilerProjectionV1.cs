@@ -5,7 +5,15 @@ using System.Text;
 namespace CircuitWeave.Studio.Integration;
 
 /// <summary>One independently captured file-bearing compiler input in response order.</summary>
-public sealed record StudioCompilerInputProjectionPinV1(string Kind, string Path);
+public sealed record StudioCompilerInputProjectionPinV1(string Kind, string Path)
+{
+    /// <summary>
+    /// Optional zero-based token index in the pinned response-expanded argv. The legacy
+    /// planning entry point ignores no supplied index and refuses indexed rows; use the
+    /// explicit indexed entry point to validate this field.
+    /// </summary>
+    public int? ArgumentIndex { get; init; }
+}
 
 /// <summary>Owns a planning-stage lease. Other compiler inputs are not pinned or held.</summary>
 public sealed class StudioExternalEditorConfigCompilerProjectionV1 : IDisposable
@@ -35,16 +43,65 @@ public static class ExternalEditorConfigCompilerProjectionV1
         StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
         IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
         ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
-        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs, CancellationToken token = default) =>
-        StageAndPlanCore(capture, expected, orderedSourceBytes, responseBytes, expectedResponseSha256,
-            orderedInputs, default, token);
+        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs, CancellationToken token = default)
+    {
+        ImmutableArray<StudioCompilerInputProjectionPinV1> frozenInputs = FreezePins(orderedInputs);
+        return StageAndPlanCore(capture, expected, orderedSourceBytes, responseBytes, expectedResponseSha256,
+            frozenInputs, default, default, token);
+    }
+
+    /// <summary>
+    /// Opt-in planning path for HB rows whose ArgumentIndex is the zero-based token index
+    /// in the independently pinned response-expanded argv. It excludes the external @rsp
+    /// token and any Host-injected prefix. Existing StageAndPlan callers keep their contract.
+    /// </summary>
+    public static StudioExternalEditorConfigCompilerProjectionV1 StageAndPlanIndexedV1(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
+        IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
+        ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
+        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs, CancellationToken token = default)
+    {
+        ImmutableArray<StudioCompilerInputProjectionPinV1> frozenInputs = FreezePins(orderedInputs);
+        if (frozenInputs.Length is < 1 or > 512)
+            throw Refuse("Indexed compiler input inventory is outside the existing projection bound.");
+        var indices = new int[frozenInputs.Length];
+        int previous = -1;
+        for (int i = 0; i < frozenInputs.Length; i++)
+        {
+            StudioCompilerInputProjectionPinV1 pin = frozenInputs[i];
+            if (pin.ArgumentIndex is not int index || index < 0 || index <= previous)
+                throw Refuse("Indexed compiler input rows require unique increasing response token indices.");
+            indices[i] = index;
+            previous = index;
+        }
+        return StageAndPlanCore(capture, expected, orderedSourceBytes, responseBytes, expectedResponseSha256,
+            frozenInputs, default, ImmutableArray.CreateRange(indices), token);
+    }
+
+    private static ImmutableArray<StudioCompilerInputProjectionPinV1> FreezePins(
+        IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs)
+    {
+        ArgumentNullException.ThrowIfNull(orderedInputs);
+        int count = orderedInputs.Count;
+        if (count is < 1 or > 512)
+            throw Refuse("Compiler input inventory is outside the existing projection bound.");
+        var frozen = ImmutableArray.CreateBuilder<StudioCompilerInputProjectionPinV1>(count);
+        for (int i = 0; i < count; i++)
+        {
+            StudioCompilerInputProjectionPinV1 pin = orderedInputs[i] ??
+                throw Refuse("Compiler input pin is missing.");
+            frozen.Add(pin with { });
+        }
+        return frozen.MoveToImmutable();
+    }
 
     internal static StudioExternalEditorConfigCompilerProjectionV1 StageAndPlanCore(
         StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected,
         IReadOnlyList<StudioExternalEditorConfigScopeSourceBytesV1> orderedSourceBytes,
         ReadOnlyMemory<byte> responseBytes, string expectedResponseSha256,
         IReadOnlyList<StudioCompilerInputProjectionPinV1> orderedInputs,
-        ImmutableArray<StudioExternalEditorConfigRawInputV1> fullClosure, CancellationToken token,
+        ImmutableArray<StudioExternalEditorConfigRawInputV1> fullClosure,
+        ImmutableArray<int> expectedArgumentIndices, CancellationToken token,
         Action<ImmutableArray<string>>? preflight = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
@@ -60,12 +117,28 @@ public static class ExternalEditorConfigCompilerProjectionV1
         var pins = new StudioCompilerInputProjectionPinV1[orderedInputs.Count];
         for (int i = 0; i < pins.Length; i++)
             pins[i] = orderedInputs[i] ?? throw Refuse("Missing compiler input pin.");
+        bool indexed = !expectedArgumentIndices.IsDefault;
+        if (!indexed && pins.Any(pin => pin.ArgumentIndex is not null))
+            throw Refuse("ArgumentIndex requires the explicit indexed planning entry point.");
+        if (indexed && expectedArgumentIndices.Length != pins.Length)
+            throw Refuse("Indexed argument positions differ from the ordered compiler input inventory.");
+        if (indexed)
+        {
+            int previousIndex = -1;
+            for (int i = 0; i < pins.Length; i++)
+            {
+                if (pins[i].ArgumentIndex != expectedArgumentIndices[i] || expectedArgumentIndices[i] <= previousIndex)
+                    throw Refuse("Indexed compiler input rows changed or are not in unique response token order.");
+                previousIndex = expectedArgumentIndices[i];
+            }
+        }
         if (!fullClosure.IsDefault)
         {
             if (fullClosure.Length != pins.Length) throw Refuse("Full closure count differs from the input pins.");
             for (int i = 0; i < pins.Length; i++)
                 if (fullClosure[i].InputOrdinal != i || fullClosure[i].Kind != pins[i].Kind ||
-                    !fullClosure[i].Path.Equals(pins[i].Path, StringComparison.OrdinalIgnoreCase))
+                    !fullClosure[i].Path.Equals(pins[i].Path, StringComparison.OrdinalIgnoreCase) ||
+                    indexed && fullClosure[i].ArgumentIndex != expectedArgumentIndices[i])
                     throw Refuse("Full closure differs from the ordered input pins.");
         }
         string[] args = Parse(response);
@@ -80,6 +153,8 @@ public static class ExternalEditorConfigCompilerProjectionV1
             if (ordinal >= pins.Length || pins[ordinal].Kind != kind || value is null ||
                 value.Length == 0 || value.IndexOfAny([';', ',', '*', '?', '"', '\0']) >= 0)
                 throw Refuse("Compiler input kind or operand is ambiguous.");
+            if (indexed && expectedArgumentIndices[ordinal] != i)
+                throw Refuse("Compiler input token index differs from its independently pinned ArgumentIndex.");
             _ = ExternalEditorConfigCaptureV1Reader.AbsoluteFilePath(pins[ordinal].Path, "compiler input pin");
             string path = Path.GetFullPath(value, capture.WorkingDirectory);
             _ = ExternalEditorConfigCaptureV1Reader.AbsoluteFilePath(path, "compiler input operand");
@@ -139,7 +214,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
         string[] Project(StudioExternalEditorConfigScopePlanV1 plan)
         {
             var allPaths = fullClosure.IsDefault ? null :
-                ExternalEditorConfigScopeMaterializerV1.PlanClosurePaths(plan, fullClosure);
+                ExternalEditorConfigScopeMaterializerV1.PlanClosurePaths(plan, fullClosure, token);
             var sources = plan.Sources.ToDictionary(row => row.InputOrdinal);
             var configs = plan.AnalyzerConfigs.ToDictionary(row => row.InputOrdinal);
             var sourcePaths = plan.Sources.ToDictionary(row => row.OriginalPath, StringComparer.OrdinalIgnoreCase);

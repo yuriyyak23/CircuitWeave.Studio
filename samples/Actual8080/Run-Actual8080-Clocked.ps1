@@ -2,7 +2,11 @@
 param(
     [Parameter(Mandatory = $true)][string]$RomPath,
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedRomSha256,
-    [ValidateRange(1, 10000000)][int]$MaxEdges = 100000
+    [ValidateRange(1, 10000000)][int]$MaxEdges = 100000,
+    [ValidateRange(0, 65535)][int]$LoadAddress = 0,
+    [ValidateRange(0, 65535)][int]$InitialPc = 0,
+    [string]$PortReadsPath,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedPortReadsSha256
 )
 $ErrorActionPreference = 'Stop'
 $romFile = (Resolve-Path -LiteralPath $RomPath).Path
@@ -10,7 +14,9 @@ if (-not [System.IO.File]::Exists($romFile)) { throw 'ROM must be a file.' }
 $stream = [System.IO.File]::OpenRead($romFile)
 try {
     $length = $stream.Length
-    if ($length -lt 1 -or $length -gt 65536) { throw 'ROM must contain 1 to 65536 bytes.' }
+    if ($length -lt 1 -or $length -gt (65536 - $LoadAddress)) {
+        throw 'ROM must fit in the 64 KiB address space at LoadAddress.'
+    }
     $rom = [byte[]]::new([int]$length)
     $offset = 0
     while ($offset -lt $rom.Length) {
@@ -26,8 +32,21 @@ $sha = [System.Security.Cryptography.SHA256]::Create()
 try { $actualSha = [System.BitConverter]::ToString($sha.ComputeHash($rom)).Replace('-', '').ToLowerInvariant() }
 finally { $sha.Dispose() }
 if ($actualSha -ne $ExpectedRomSha256.ToLowerInvariant()) { throw 'ROM SHA-256 mismatch.' }
-$dll = Join-Path $PSScriptRoot 'source/emu8080.Core/bin/Release/net11.0/emu8080.Core.dll'
-if (-not [System.IO.File]::Exists($dll)) { throw 'Build emu8080.Core in Release with --no-restore first.' }
-Add-Type -Path $dll
-$result = [emu8080.Core.ClockedCpuExecution]::Run($rom, $MaxEdges)
-$result | ConvertTo-Json -Depth 5
+$portReadsArg = '-'
+$portReadsShaArg = '-'
+if ([string]::IsNullOrWhiteSpace($PortReadsPath) -xor [string]::IsNullOrWhiteSpace($ExpectedPortReadsSha256)) {
+    throw 'PortReadsPath and ExpectedPortReadsSha256 must be supplied together.'
+}
+if (-not [string]::IsNullOrWhiteSpace($PortReadsPath)) {
+    $portReadsFile = (Resolve-Path -LiteralPath $PortReadsPath).Path
+    if (-not [System.IO.File]::Exists($portReadsFile)) { throw 'Port read trace must be a file.' }
+    $actualPortReadsSha = (Get-FileHash -LiteralPath $portReadsFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualPortReadsSha -ne $ExpectedPortReadsSha256.ToLowerInvariant()) { throw 'Port read trace SHA-256 mismatch.' }
+    $portReadsArg = $portReadsFile
+    $portReadsShaArg = $actualPortReadsSha
+}
+$runner = Join-Path $PSScriptRoot 'Run-Actual8080-Clocked.fsx'
+if (-not [System.IO.File]::Exists($runner)) { throw 'Clocked runner entry is missing.' }
+$dotnet = (Get-Command dotnet.exe -ErrorAction Stop).Source
+& $dotnet fsi --quiet --exec $runner -- $romFile $actualSha $MaxEdges $LoadAddress $InitialPc $portReadsArg $portReadsShaArg
+if ($LASTEXITCODE -ne 0) { throw "Clocked runner exit $LASTEXITCODE." }

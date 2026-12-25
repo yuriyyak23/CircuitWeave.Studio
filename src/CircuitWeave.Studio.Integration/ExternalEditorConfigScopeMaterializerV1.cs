@@ -56,7 +56,7 @@ public static class ExternalEditorConfigScopeMaterializerV1
         var files = material.Sources.Concat(material.AnalyzerConfigs).Select(row => row.Path.StagedPath).ToList();
         if (!fullClosure.IsDefault)
         {
-            var paths = PlanClosurePaths(material.Plan, fullClosure);
+            var paths = PlanClosurePaths(material.Plan, fullClosure, token);
             files.AddRange(paths.Values);
             var seen = new HashSet<string>(material.Sources.Concat(material.AnalyzerConfigs)
                 .Select(row => row.Path.OriginalPath), StringComparer.OrdinalIgnoreCase);
@@ -122,13 +122,21 @@ public static class ExternalEditorConfigScopeMaterializerV1
                 EnsureDirectory(dir);
                 using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    output.Write(row.Bytes.AsSpan());
+                    ReadOnlySpan<byte> source = row.Bytes.AsSpan();
+                    for (int offset = 0; offset < source.Length; offset += 64 * 1024)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        output.Write(source.Slice(offset, Math.Min(64 * 1024, source.Length - offset)));
+                    }
                     output.Flush(flushToDisk: true);
                 }
                 var input = OpenRegularFile(path);
                 handles.Add(input);
-                if (input.Length != row.Path.ByteLength ||
-                    !Convert.ToHexStringLower(SHA256.HashData(input)).Equals(row.Path.Sha256, StringComparison.Ordinal))
+                long expectedLength = row.Path.ByteLength;
+                (long stagedLength, string stagedSha256) =
+                    ExternalEditorConfigCscInputProjectionV1Reader.HashStreamWithCancellation(input, token);
+                if (input.Length != expectedLength || stagedLength != expectedLength ||
+                    !stagedSha256.Equals(row.Path.Sha256, StringComparison.Ordinal))
                     throw new InvalidDataException("Staged input raw length or SHA-256 differs.");
                 input.Position = 0;
             }
@@ -179,15 +187,17 @@ public static class ExternalEditorConfigScopeMaterializerV1
 
     /// <summary>Plans all raw file roles before any filesystem operation.</summary>
     internal static ImmutableDictionary<string, string> PlanClosurePaths(StudioExternalEditorConfigScopePlanV1 plan,
-        ImmutableArray<StudioExternalEditorConfigRawInputV1> closure)
+        ImmutableArray<StudioExternalEditorConfigRawInputV1> closure, CancellationToken token = default)
     {
         var paths = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in closure)
         {
+            token.ThrowIfCancellationRequested();
             _ = ExternalEditorConfigCaptureV1Reader.AbsolutePath(row.Path, "closure path");
             ExternalEditorConfigCaptureV1Reader.RejectStageOverlap(plan.StagingRoot, row.Path);
             if (row.Bytes.IsDefault || row.Bytes.Length != row.ByteLength ||
-                Convert.ToHexStringLower(SHA256.HashData(row.Bytes.AsSpan())) != row.Sha256)
+                !ExternalEditorConfigCscInputProjectionV1Reader.Sha256WithCancellation(
+                    row.Bytes.AsSpan(), token).Equals(row.Sha256, StringComparison.Ordinal))
                 throw new InvalidDataException("Closure bytes differ from the raw pin.");
             paths.TryAdd(row.Path, ExternalEditorConfigCaptureV1Reader.MapDriveRelative(plan.StagingRoot, row.Path));
         }

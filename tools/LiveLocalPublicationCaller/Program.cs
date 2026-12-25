@@ -377,6 +377,31 @@ public static class LiveLocalPublication
             string manifestPath = meta.RootElement.GetProperty("manifestPath").GetString()!;
             var recovery = meta.RootElement.GetProperty("recovery").Deserialize<CoreHlsLocalPublicationRecoveryPin>(JsonSerializerOptions.Web)
                 ?? throw new InvalidDataException("Missing persisted publication recovery pin.");
+            string recordedUiCallbackDiagnostic = meta.RootElement.TryGetProperty("uiCallbackDiagnosticUntrusted", out JsonElement uiOutcomeElement)
+                ? uiOutcomeElement.GetString() ?? "NotRecorded"
+                : "NotRecorded";
+            if (recordedUiCallbackDiagnostic is not ("CompletedAndPinsMatched" or "NotConfirmed" or "NotRecorded"))
+                throw new InvalidDataException("Persisted UI callback diagnostic has an unknown value.");
+            bool readerAcceptanceObservedDiagnostic = false;
+            if (meta.RootElement.TryGetProperty("readerAcceptanceObservedDiagnostic", out JsonElement readerAcceptanceElement))
+            {
+                if (readerAcceptanceElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException("Persisted reader acceptance diagnostic is not a JSON boolean.");
+                readerAcceptanceObservedDiagnostic = readerAcceptanceElement.GetBoolean();
+            }
+            if (recordedUiCallbackDiagnostic == "CompletedAndPinsMatched")
+            {
+                var publication = recovery.Proposal.Publication;
+                if (!readerAcceptanceObservedDiagnostic ||
+                    meta.RootElement.GetProperty("uiInvocationId").GetGuid() != publication.InvocationId ||
+                    meta.RootElement.GetProperty("uiAttemptId").GetGuid() != publication.AttemptId ||
+                    meta.RootElement.GetProperty("uiClaimId").GetGuid() != publication.ClaimId ||
+                    !string.Equals(meta.RootElement.GetProperty("uiAppliedRunManifestSha256").GetString(),
+                        publication.AppliedRunManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(meta.RootElement.GetProperty("uiWorkspaceManifestSha256").GetString(),
+                        publication.WorkspaceManifestSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Persisted UI callback outcome differs from the original Local publication pins.");
+            }
             byte[] recoverAuthorityKey = File.ReadAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"));
             byte[] manifest = File.ReadAllBytes(manifestPath);
             var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(recoverAuthorityRoot, recoverAuthorityKey, recovery,
@@ -387,7 +412,10 @@ public static class LiveLocalPublication
                 receipt.Publication.ClaimId, publicationGeneration = receipt.Publication.Generation,
                 receipt.Publication.PredecessorManifestSha256, receipt.Publication.AppliedRunManifestSha256,
                 receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256,
-                receipt.AuthorityGeneration, casRepeats = 0
+                receipt.AuthorityGeneration, casRepeats = 0, casConfirmed = true,
+                readerAcceptanceObservedDiagnostic,
+                recordedUiCallbackDiagnosticUntrusted = recordedUiCallbackDiagnostic,
+                uiCallbackDiagnosticTrust = "UntrustedLocalRecoverySidecar"
             }));
             return;
         }
@@ -462,6 +490,7 @@ public static class LiveLocalPublication
         LocalPublicationScope? releasedScope = null;
         string? releasedStageSha = null;
         CoreHlsLocalPublicationReceipt? cancelledReceipt = null;
+        string uiCallbackDiagnostic = "NotConfirmed";
         int deliveryActive = 0;
         int consumerAcceptCount = 0;
         Action? deferredAction = null;
@@ -567,6 +596,18 @@ public static class LiveLocalPublication
             try
             {
                 await deliverWorkspace();
+                if (accepted is null)
+                    throw new InvalidDataException("The Studio consumer callback completed without a reader acceptance.");
+                var appliedBinding = accepted.Binding;
+                if (appliedBinding.InvocationId != expected.InvocationId ||
+                    appliedBinding.AttemptId != expected.AttemptId ||
+                    appliedBinding.ClaimId != expected.ClaimId ||
+                    !string.Equals(appliedBinding.Documents.Manifest, expected.Documents.Manifest,
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(appliedBinding.WorkspaceManifestSha256, expected.WorkspaceManifestSha256,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The completed Studio callback outcome differs from the original Host publication pins.");
+                uiCallbackDiagnostic = "CompletedAndPinsMatched";
                 if (duplicateReaderClaim)
                 {
                     var originalAccepted = accepted ?? throw new InvalidDataException("Missing original reader acceptance.");
@@ -1353,9 +1394,16 @@ public static class LiveLocalPublication
                 File.WriteAllBytes(manifestPath, recoveryWorkspaceManifest);
                 File.WriteAllText(Path.Combine(outputParent, "lost-ack-recovery.json"), JsonSerializer.Serialize(new
                 {
-                    authorityRoot, recoveredWorkspace, manifestPath, recovery
+                    authorityRoot, recoveredWorkspace, manifestPath, recovery,
+                    uiCallbackDiagnosticUntrusted = uiCallbackDiagnostic,
+                    readerAcceptanceObservedDiagnostic = accepted is not null,
+                    uiInvocationId = accepted?.Binding.InvocationId,
+                    uiAttemptId = accepted?.Binding.AttemptId,
+                    uiClaimId = accepted?.Binding.ClaimId,
+                    uiAppliedRunManifestSha256 = accepted?.Binding.Documents.Manifest,
+                    uiWorkspaceManifestSha256 = accepted?.Binding.WorkspaceManifestSha256
                 }, JsonSerializerOptions.Web));
-                Console.WriteLine(JsonSerializer.Serialize(new { status = "LostAckPersisted", invocation, attempt, claim, publicationGeneration = recovery.Proposal.Publication.Generation, readerAcceptedBeforeAckLoss = accepted is not null }));
+                Console.WriteLine(JsonSerializer.Serialize(new { status = "LostAckPersisted", invocation, attempt, claim, publicationGeneration = recovery.Proposal.Publication.Generation, casConfirmed = true, readerAcceptanceObservedDiagnostic = accepted is not null, uiCallbackDiagnosticUntrusted = uiCallbackDiagnostic, uiCallbackDiagnosticTrust = "UntrustedLocalRecoverySidecar" }));
                 return;
             }
             var receipt = CoreHlsCaptureEngineV1.ReconcileLocalPublication(authorityRoot, authorityKey, recovery,
@@ -1366,7 +1414,14 @@ public static class LiveLocalPublication
             {
                 status = deferredCommitRefused ? "DeferredCommitRefusedAndRecovered" : cancelAfterCas ? "CancelledAfterCasRecovered" : "LostAckRecovered", invocation, attempt, claim, receipt.Publication.AppliedRunManifestSha256,
                 receipt.Publication.WorkspaceManifestSha256, receipt.LedgerSha256, receipt.AuthorityGeneration, publicationGeneration = receipt.Publication.Generation,
-                casRepeats = 0, readerAcceptedBeforeAckLoss = accepted is not null
+                casRepeats = 0, casConfirmed = true, readerAcceptanceObservedDiagnostic = accepted is not null,
+                uiCallbackDiagnosticUntrusted = uiCallbackDiagnostic,
+                uiCallbackDiagnosticTrust = "InProcessObserved",
+                uiInvocationId = accepted?.Binding.InvocationId,
+                uiAttemptId = accepted?.Binding.AttemptId,
+                uiClaimId = accepted?.Binding.ClaimId,
+                uiAppliedRunManifestSha256 = accepted?.Binding.Documents.Manifest,
+                uiWorkspaceManifestSha256 = accepted?.Binding.WorkspaceManifestSha256
             }));
             return;
         }
