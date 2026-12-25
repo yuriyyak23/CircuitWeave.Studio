@@ -1,11 +1,27 @@
 #if STUDIO_BRIDGE_LOCAL_PUBLICATION_V2
 using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 public static partial class CSharpHlsProducerHost
 {
+    private sealed record LocalAdmissionBinding(string Sha256)
+    {
+        public static LocalAdmissionBinding From(LocalAdmissionContext admission)
+        {
+            byte[] snapshot = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = "circuitweave.studio.local-admission-binding/v1",
+                admission,
+                approvedScalarSelectionSha256 = admission.Compilation.ApprovedScalarSelectionSha256
+            }, JsonSerializerOptions.Web);
+            return new(Convert.ToHexStringLower(SHA256.HashData(snapshot)));
+        }
+    }
+
     public delegate Task LocalScalarResumeRetentionObserver(LocalAdmissionContext admission,
         LocalPublicationScope.PublicationDocument stage, LocalPublicationScope.PublicationDocument selection,
         CancellationToken token);
@@ -189,6 +205,7 @@ public static partial class CSharpHlsProducerHost
         StudioTrustedPublicationAdapter.TrustedPublicationDelivery? activeDelivery = null;
         Action? activeRevalidate = null;
         LocalPublicationScope.ExpectedPublicationContext? firstHostContext = null;
+        LocalAdmissionBinding? firstAdmissionBinding = null;
         Task<StudioTrustedPublicationAdapter.TrustedPublicationDelivery?> ReadDelivery(CancellationToken deliveryToken)
         {
             deliveryToken.ThrowIfCancellationRequested();
@@ -214,12 +231,33 @@ public static partial class CSharpHlsProducerHost
                     throw new StudioTrustedPublicationAdapter.RefusedException(
                         StudioTrustedPublicationAdapter.RefusalReason.PinMismatch,
                         "The confirmed Host claim differs from the claim bound to this adapter.");
-                if (firstHostContext is null)
-                    firstHostContext = expected;
-                else if (!SameBoundHostContext(firstHostContext, expected))
+                var admissionBinding = LocalAdmissionBinding.From(confirmed.Authorization.Admission);
+                var admission = confirmed.Authorization.Admission;
+                var execution = admission.HostExecution;
+                if (admission.InvocationId != expected.InvocationId || admission.AttemptId != expected.AttemptId ||
+                    admission.ClaimId != expected.ClaimId || admission.IntentSha256 != expected.RequestSha256 ||
+                    admission.DeadlineUtc != expected.DeadlineUtc ||
+                    admission.Compilation.SemanticSnapshotSha256 != expected.SnapshotSha256 ||
+                    admission.PredecessorManifestSha256 != expected.PredecessorManifestSha256 ||
+                    admission.PolicySha256 != expected.Documents.Policy || execution is null ||
+                    execution.CoreCliSha256 != expected.ProducerImageSha256 ||
+                    execution.ProducerSourceSnapshotSha256 != expected.ProducerSourceSnapshotSha256 ||
+                    execution.RuntimeInventorySha256 != expected.RuntimeInventorySha256 ||
+                    execution.CandidateResultSha256 != expected.CompilationSha256 ||
+                    execution.IsolationReceiptSha256 != expected.IsolationReceiptSha256 ||
+                    admission.Compilation.DesignIndexSha256 != expected.DesignSetSha256)
                     throw new StudioTrustedPublicationAdapter.RefusedException(
                         StudioTrustedPublicationAdapter.RefusalReason.PinMismatch,
-                        "The confirmed Host context changed within the claim-bound adapter lifetime.");
+                        "The applied-run context differs from the original Host admission.");
+                if (firstHostContext is null)
+                {
+                    firstHostContext = expected;
+                    firstAdmissionBinding = admissionBinding;
+                }
+                else if (!SameBoundHostContext(firstHostContext, expected) || firstAdmissionBinding != admissionBinding)
+                    throw new StudioTrustedPublicationAdapter.RefusedException(
+                        StudioTrustedPublicationAdapter.RefusalReason.PinMismatch,
+                        "The confirmed Host admission or publication context changed within the claim-bound adapter lifetime.");
 
                 var raw = confirmed.Authorization;
                 if (!Enum.TryParse(expected.Requested.Mode, ignoreCase: false, out StudioCSharpHlsValidationMode mode) ||

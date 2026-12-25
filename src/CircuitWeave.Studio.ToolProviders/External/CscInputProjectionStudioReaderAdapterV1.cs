@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
 using System.Threading;
+using System.Threading.Tasks;
 using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 
@@ -29,6 +30,20 @@ public static class CscInputProjectionStudioReaderAdapterV1
     {
         ArgumentNullException.ThrowIfNull(callerOwnedExpectedContextProvider);
         return new(callerOwnedExpectedContextProvider, ReadAndStage);
+    }
+
+    /// <summary>
+    /// Runs one Host reader-only capture using an independently supplied ExpectedContext provider.
+    /// The Host returns a typed outcome with compiler execution still NotRun.
+    /// </summary>
+    public static Task<int> RunReaderOnlyAsync(string project, string sdk, string graph, string core,
+        string outputParent, CancellationToken token,
+        LocalCompilerHost.CscInputProjectionExpectedContextProviderV1 callerOwnedExpectedContextProvider)
+    {
+        LocalCompilerHost.CscInputProjectionBridgeV1 bridge =
+            CreateReaderOnlyBridge(callerOwnedExpectedContextProvider);
+        return LocalProjectHost.RunCscInputProjectionReaderOnlyAsync(
+            project, sdk, graph, core, outputParent, token, bridge);
     }
 
     private static LocalCompilerHost.CscInputProjectionResultV1 ReadAndStage(
