@@ -287,4 +287,9 @@ Verified policy is null. Admission, publication and CAS remain NotRun. A trusted
 
 ### Host10 bounds and retained evidence
 
-CPU-05 remains partial. [Observed bounds](<C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/CW-S2/whole8080-20261225-host10-workspace-copy/cpu05-observed-bounds.json>) confirms 3406 nodes and zero instances against 4096. CFG counters were not emitted. No bounds changed; negative runtime cases remain NotRun. CPU-01/02/04 remain open for unobserved variants, wait/reset/enable/IRQ and wraparound.
+CPU-05 remains partial. [Observed bounds](<C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/CW-S2/whole8080-20261225-host10-workspace-copy/cpu05-observed-bounds.json>) confirms 3406 nodes and zero instances against 4096. CFG counters were not emitted. No bounds changed; negative runtime cases remain NotRun. CPU-01/02/04 remain open for unobserved variants and independent electrical timing. Selected wait/reset/enable/IRQ and wrap schedules have RTL/adapter evidence.
+
+
+### Retained bus evidence reconciliation
+
+The [rechecked bus inventory](<C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/CW-S2/whole8080-20261225-host10-workspace-copy/cpu02-retained-bus.json>) verifies 78 entries and identifies the same RTL SHA-256 as Host10. Its 15 historical RTL/adapter comparisons cover wait (including three-edge holds), disable, ready selection, reset, redirect, IRQ refusal/latch/backpressure/ACK hold/reset/call and stack wrap. All report 16 fields matched. These are retained pin-schedule comparisons, not new runs or independent electrical timing evidence. The reset case cancels the pending write; external transfer acceptance must be gated by reset and enable. Some individual older replay scripts point to older RTL; the linked host09-bus inventory binds the current bytes. CPU-02 remains partial. Discard these observations if RTL, adapter, or pins change.
