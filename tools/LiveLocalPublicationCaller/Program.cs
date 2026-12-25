@@ -1,9 +1,12 @@
 using System.Collections.Immutable;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Win32.SafeHandles;
 using CircuitWeave.Studio.Integration;
 using HybridCPU.Compiler.HardwareBridge.CSharpCapture;
 using HybridCPU.Compiler.HardwareBridge.SourceSnapshot;
@@ -1437,6 +1440,7 @@ public static class LiveLocalPublication
             FileName = actorPath,
             WorkingDirectory = Path.GetDirectoryName(actorPath)!,
             UseShellExecute = false,
+            StartSuspended = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -1448,12 +1452,22 @@ public static class LiveLocalPublication
                 startInfo.Environment[platformName] = platformValue;
 
         using var actor = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-        if (!actor.Start() || actor.Id == Environment.ProcessId)
-            throw new InvalidOperationException("The deployment approval actor did not start as a separate process.");
-        Task<byte[]> outputTask = ReadBoundedProcessStreamAsync(actor.StandardOutput.BaseStream, 8192, token);
-        Task<byte[]> errorTask = ReadBoundedProcessStreamAsync(actor.StandardError.BaseStream, 4096, token);
+        using SafeFileHandle actorJob = CreateKillOnCloseJob();
+        bool actorStarted = false;
+        bool actorAssigned = false;
         try
         {
+            if (!actor.Start())
+                throw new InvalidOperationException("The deployment approval actor did not start.");
+            actorStarted = true;
+            if (actor.Id == Environment.ProcessId)
+                throw new InvalidOperationException("The deployment approval actor did not start as a separate process.");
+            if (!AssignProcessToJobObject(actorJob, actor.Handle))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not contain the deployment approval actor.");
+            actorAssigned = true;
+            Task<byte[]> outputTask = ReadBoundedProcessStreamAsync(actor.StandardOutput.BaseStream, 8192, token);
+            Task<byte[]> errorTask = ReadBoundedProcessStreamAsync(actor.StandardError.BaseStream, 4096, token);
+            actor.SafeHandle.Resume();
             await actor.StandardInput.BaseStream.WriteAsync(requestBytes, token).ConfigureAwait(false);
             await actor.StandardInput.BaseStream.WriteAsync(new byte[] { (byte)'\n' }, token).ConfigureAwait(false);
             await actor.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
@@ -1464,8 +1478,10 @@ public static class LiveLocalPublication
             if (completed == outputTask) _ = await outputTask.ConfigureAwait(false);
             if (completed == errorTask) _ = await errorTask.ConfigureAwait(false);
             await exitTask.ConfigureAwait(false);
+            if (!EnsureActorJobDrained(actorJob))
+                throw new InvalidDataException("Deployment approval actor left descendants; the job was terminated and response refused.");
             byte[] responseBytes = await outputTask.ConfigureAwait(false);
-            _ = await errorTask.ConfigureAwait(false);
+            _ = await errorTask.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
             if (actor.ExitCode != 0 || responseBytes.Length == 0)
                 return null;
 
@@ -1522,15 +1538,118 @@ public static class LiveLocalPublication
         }
         catch
         {
-            if (!actor.HasExited)
+            if (actorAssigned)
+            {
+                try
+                {
+                    if (WaitForSingleObject(actorJob, 0) != 0)
+                    {
+                        _ = TerminateJobObject(actorJob, 0xC000013A);
+                        if (WaitForSingleObject(actorJob, 5000) != 0)
+                            throw new TimeoutException("Deployment approval job did not drain within five seconds after termination.");
+                    }
+                }
+                catch (Exception cleanupFailure)
+                {
+                    // The job handle remains kill-on-close and is disposed below.
+                    actorJob.Dispose();
+                    throw new IOException("Deployment approval actor cleanup could not be confirmed.", cleanupFailure);
+                }
+            }
+            else if (actorStarted)
             {
                 try { actor.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) { }
+                try { actor.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); }
+                catch (Exception cleanupFailure) when (cleanupFailure is TimeoutException or InvalidOperationException) { }
             }
-            try { await actor.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); }
-            catch (InvalidOperationException) { }
+            actorJob.Dispose();
             throw;
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInformation
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateJobObject(IntPtr attributes, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(SafeFileHandle job, int informationClass,
+        ref JobObjectExtendedLimitInformation information, uint informationLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(SafeFileHandle handle, uint milliseconds);
+
+    private static SafeFileHandle CreateKillOnCloseJob()
+    {
+        SafeFileHandle job = CreateJobObject(IntPtr.Zero, null);
+        if (job.IsInvalid)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the deployment actor job object.");
+        var limits = new JobObjectExtendedLimitInformation
+        {
+            BasicLimitInformation = new JobObjectBasicLimitInformation { LimitFlags = 0x00002000 }
+        };
+        if (SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>()))
+            return job;
+        int error = Marshal.GetLastWin32Error();
+        job.Dispose();
+        throw new Win32Exception(error, "Could not configure deployment actor cleanup.");
+    }
+
+    private static bool EnsureActorJobDrained(SafeFileHandle job)
+    {
+        uint wait = WaitForSingleObject(job, 5000);
+        if (wait == 0) return true;
+        if (wait != 258)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not observe deployment actor job completion.");
+        if (!TerminateJobObject(job, 0xC000013A))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not terminate deployment actor descendants.");
+        if (WaitForSingleObject(job, 5000) != 0)
+            throw new TimeoutException("Deployment actor descendants did not drain within five seconds after termination.");
+        return false;
     }
 
     private static async Task<byte[]> ReadBoundedFileAsync(string path, int maximumBytes, CancellationToken token)

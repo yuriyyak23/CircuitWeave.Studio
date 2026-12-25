@@ -11,7 +11,22 @@ public sealed record StudioExternalEditorConfigExpectedV1(
 
 public sealed record StudioExternalEditorConfigCaptureExpectedV1(
     string ResponseSha256, string WorkingDirectory,
-    IReadOnlyList<StudioExternalEditorConfigExpectedV1> OrderedConfigs);
+    IReadOnlyList<StudioExternalEditorConfigExpectedV1> OrderedConfigs)
+{
+    public StudioExternalEditorConfigScopePlanExpectedV1? ScopePlan { get; init; }
+}
+
+/// <summary>Independent ordered compiler-input pins for a no-I/O scope mapping plan.</summary>
+public sealed record StudioExternalEditorConfigScopeSourcePinV1(
+    int InputOrdinal, string Path, long ByteLength, string Sha256);
+
+public sealed record StudioExternalEditorConfigScopeConfigPinV1(
+    int InputOrdinal, string Path, long ByteLength, string Sha256, ImmutableArray<byte> Bytes);
+
+public sealed record StudioExternalEditorConfigScopePlanExpectedV1(
+    string StagingRoot,
+    IReadOnlyList<StudioExternalEditorConfigScopeSourcePinV1> OrderedSources,
+    IReadOnlyList<StudioExternalEditorConfigScopeConfigPinV1> OrderedAnalyzerConfigs);
 
 public sealed record StudioExternalEditorConfigV1(
     int InputOrdinal, string Path, string ScopeDirectory, string WorkingDirectoryRelativeToScope,
@@ -25,8 +40,28 @@ public sealed record StudioExternalEditorConfigCaptureV1(
     string WorkingDirectory, string ResponseSha256,
     ImmutableArray<StudioExternalEditorConfigV1> Configs, string CaptureBytesSha256)
 {
+    public StudioExternalEditorConfigScopePlanV1? ScopePlan { get; init; }
     public const string EvidenceBoundary =
         "Raw external EditorConfig capture only; scoped staging, compiler consumption, admission and publication are not established.";
+}
+
+public sealed record StudioExternalEditorConfigStagePathV1(
+    int InputOrdinal, string OriginalPath, string StagedPath, long ByteLength, string Sha256,
+    string? OriginalScopeDirectory = null, string? StagedScopeDirectory = null);
+
+/// <summary>
+/// Pure path projection for a future private staging operation. It proves only that the
+/// drive-relative path graph can be represented without collisions; it does not copy files,
+/// preserve every path-sensitive C# behavior, or authorize compiler execution.
+/// </summary>
+public sealed record StudioExternalEditorConfigScopePlanV1(
+    string StagingRoot,
+    ImmutableArray<StudioExternalEditorConfigStagePathV1> Sources,
+    ImmutableArray<StudioExternalEditorConfigStagePathV1> AnalyzerConfigs)
+{
+    public bool CanAuthorizeCompilerExecution => false;
+    public const string EvidenceBoundary =
+        "Drive-relative source/config path plan only; byte staging and path-sensitive compiler equivalence are not established.";
 }
 
 /// <summary>Strict reader for HardwareBridge hardwarebridge/external-editorconfig-capture/v1.</summary>
@@ -130,12 +165,118 @@ public static class ExternalEditorConfigCaptureV1Reader
                     ImmutableArray.CreateRange(bytes)));
             }
 
-            return new(workingDirectory, responseSha256, configs.MoveToImmutable(), captureSha256);
+            StudioExternalEditorConfigCaptureV1 capture = new(
+                workingDirectory, responseSha256, configs.MoveToImmutable(), captureSha256);
+            return expected.ScopePlan is null
+                ? capture
+                : capture with { ScopePlan = PlanScopePreservingStage(capture, expected.ScopePlan) };
         }
         catch (InvalidDataException) { throw; }
         catch (JsonException ex) { throw Refuse("External EditorConfig capture JSON is malformed.", ex); }
         catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException or NotSupportedException)
         { throw Refuse("External EditorConfig capture contains an invalid path, pin or value.", ex); }
+    }
+
+    /// <summary>
+    /// Validates independently pinned source/config inventories and produces their exact
+    /// drive-relative destinations beneath a fresh Host-owned stage root. This method has no
+    /// filesystem side effects and does not establish a semantics-preserving compiler run.
+    /// </summary>
+    public static StudioExternalEditorConfigScopePlanV1 PlanScopePreservingStage(
+        StudioExternalEditorConfigCaptureV1 capture, StudioExternalEditorConfigScopePlanExpectedV1 expected)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        ArgumentNullException.ThrowIfNull(expected);
+        string stagingRoot = AbsolutePath(expected.StagingRoot, "expected staging root");
+        if (stagingRoot.Length > 300 || !PathEquals(stagingRoot, expected.StagingRoot))
+            throw Refuse("Expected Host staging root is noncanonical or too long.");
+        ArgumentNullException.ThrowIfNull(expected.OrderedSources);
+        ArgumentNullException.ThrowIfNull(expected.OrderedAnalyzerConfigs);
+        if (expected.OrderedSources.Count is < 1 or > 512 ||
+            expected.OrderedAnalyzerConfigs.Count is < 1 or > MaximumConfigCount ||
+            expected.OrderedSources.Count + expected.OrderedAnalyzerConfigs.Count > 512)
+            throw Refuse("Source or analyzer-config planning inventory is outside its count bound.");
+
+        var allOrdinals = new HashSet<int>();
+        var sourcePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var configPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stagedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sourceRows = ImmutableArray.CreateBuilder<StudioExternalEditorConfigStagePathV1>(expected.OrderedSources.Count);
+        var configRows = ImmutableArray.CreateBuilder<StudioExternalEditorConfigStagePathV1>(expected.OrderedAnalyzerConfigs.Count);
+        long sourceBytes = 0;
+        long configBytes = 0;
+        int previousSourceOrdinal = -1;
+        foreach (StudioExternalEditorConfigScopeSourcePinV1 source in expected.OrderedSources)
+        {
+            if (source is null || source.InputOrdinal is < 0 or > MaximumInputOrdinal ||
+                source.InputOrdinal <= previousSourceOrdinal || !allOrdinals.Add(source.InputOrdinal) ||
+                source.ByteLength is < 0 or > 64L * 1024 * 1024 || !Digest(source.Sha256))
+                throw Refuse("Expected source input pin is invalid or unordered.");
+            previousSourceOrdinal = source.InputOrdinal;
+            sourceBytes += source.ByteLength;
+            if (sourceBytes > 256L * 1024 * 1024) throw Refuse("Expected source inputs exceed the aggregate byte bound.");
+            string original = AbsolutePath(source.Path, "expected source input path");
+            if (!PathEquals(original, source.Path) || !sourcePaths.Add(original))
+                throw Refuse("Expected source path is noncanonical or duplicated.");
+            RejectStageOverlap(stagingRoot, original);
+            string staged = MapDriveRelative(stagingRoot, original);
+            if (!stagedPaths.Add(staged)) throw Refuse("Source staging path collides with another input.");
+            sourceRows.Add(new(source.InputOrdinal, original, staged, source.ByteLength, source.Sha256));
+        }
+
+        var externalByOrdinal = capture.Configs.ToDictionary(config => config.InputOrdinal);
+        int previousConfigOrdinal = -1;
+        foreach (StudioExternalEditorConfigScopeConfigPinV1 config in expected.OrderedAnalyzerConfigs)
+        {
+            if (config is null || config.InputOrdinal is < 0 or > MaximumInputOrdinal ||
+                config.InputOrdinal <= previousConfigOrdinal || !allOrdinals.Add(config.InputOrdinal) ||
+                config.ByteLength is < 0 or > MaximumConfigBytes || !Digest(config.Sha256) || config.Bytes.IsDefault)
+                throw Refuse("Expected analyzer-config input pin is invalid or unordered.");
+            previousConfigOrdinal = config.InputOrdinal;
+            configBytes += config.ByteLength;
+            if (configBytes > MaximumAggregateConfigBytes)
+                throw Refuse("Expected analyzer-config inputs exceed the aggregate byte bound.");
+            string original = AbsolutePath(config.Path, "expected analyzer-config path");
+            if (!PathEquals(original, config.Path) || !configPaths.Add(original) ||
+                !FileName(original).Equals(".editorconfig", StringComparison.OrdinalIgnoreCase) ||
+                config.Bytes.Length != config.ByteLength || Sha(config.Bytes.AsSpan()) != config.Sha256)
+                throw Refuse("Expected analyzer-config path, bytes or digest is invalid.");
+            RejectStageOverlap(stagingRoot, original);
+
+            StudioExternalEditorConfigV1? capturedExternal = capture.Configs.FirstOrDefault(row =>
+                row.InputOrdinal == config.InputOrdinal);
+            bool isExternal = !IsWithin(capture.WorkingDirectory, original);
+            if (isExternal)
+            {
+                if (capturedExternal is null || !PathEquals(capturedExternal.Path, original) ||
+                    capturedExternal.ByteLength != config.ByteLength || capturedExternal.Sha256 != config.Sha256 ||
+                    !capturedExternal.Bytes.AsSpan().SequenceEqual(config.Bytes.AsSpan()))
+                    throw Refuse("External analyzer-config pin does not join the capture-only sidecar.");
+            }
+            else if (capturedExternal is not null)
+                throw Refuse("Capture sidecar marks a working-directory config as external.");
+
+            string originalScope = ParentDirectory(original);
+            string staged = MapDriveRelative(stagingRoot, original);
+            string stagedScope = MapDriveRelative(stagingRoot, originalScope);
+            if (!stagedPaths.Add(staged)) throw Refuse("Analyzer-config staging path collides with another input.");
+            configRows.Add(new(config.InputOrdinal, original, staged, config.ByteLength, config.Sha256,
+                originalScope, stagedScope));
+        }
+
+        if (capture.Configs.Length != expected.OrderedAnalyzerConfigs.Count(config =>
+                !IsWithin(capture.WorkingDirectory, config.Path)))
+            throw Refuse("Capture-only external config rows do not exactly cover the analyzer-config inventory.");
+        foreach (StudioExternalEditorConfigScopeConfigPinV1 config in expected.OrderedAnalyzerConfigs)
+        {
+            foreach (StudioExternalEditorConfigScopeSourcePinV1 source in expected.OrderedSources)
+            {
+                if (!string.Equals(source.Path[..2], config.Path[..2], StringComparison.OrdinalIgnoreCase))
+                    throw Refuse("Source and analyzer-config volumes differ; their scope relation cannot be proven by this plan.");
+            }
+        }
+
+        return new(stagingRoot, sourceRows.MoveToImmutable(), configRows.MoveToImmutable());
     }
 
     private static void ValidateExpected(StudioExternalEditorConfigCaptureExpectedV1 expected)
@@ -259,6 +400,23 @@ public static class ExternalEditorConfigCaptureV1Reader
         if (!descendant.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw Refuse("Working directory is not beneath the pinned EditorConfig scope.");
         return descendant[prefix.Length..];
+    }
+
+    private static string MapDriveRelative(string stagingRoot, string originalPath)
+    {
+        string suffix = originalPath[3..];
+        string separator = stagingRoot.EndsWith('\\') ? string.Empty : "\\";
+        string mapped = stagingRoot + separator + char.ToUpperInvariant(originalPath[0]) + "\\" + suffix;
+        if (mapped.Length > MaximumPathLength)
+            throw Refuse("Mapped source/config path exceeds the staging path bound.");
+        return mapped;
+    }
+
+    private static void RejectStageOverlap(string stagingRoot, string originalPath)
+    {
+        string originalDirectory = ParentDirectory(originalPath);
+        if (IsWithinOrEqual(stagingRoot, originalPath) || IsWithinOrEqual(originalDirectory, stagingRoot))
+            throw Refuse("Host staging root overlaps an original source/config tree.");
     }
 
     private static bool Digest(string? value) => value is { Length: 64 } &&
