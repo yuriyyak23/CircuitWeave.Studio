@@ -1,35 +1,16 @@
 # CircuitWeave Studio
 
-**Windows engineering workbench for C# hardware compilation, architecture exploration and evidence-aware design review.**
+**Windows engineering workbench for C# hardware compilation, architecture exploration and evidence-aware design review — WinUI 3 + experimental Reactor.**
 
 CircuitWeave Studio is the desktop companion to [CircuitWeave Core](https://github.com/yuriyyak23/CircuitWeave). UIv2 is the supported desktop entry point. It brings source/project preparation, explicitly approved compiler requests, saved architecture variants, HWIR, SystemVerilog, simulation, verification and physical design evidence into one workspace.
 
 Core owns semantic analysis, executable Behavioral IR (BIR), architecture synthesis, scheduling, HWIR, RTL and publication. [HardwareBridge](https://github.com/yuriyyak23/HybridCPU-Compilers/tree/master/Compilers/HybridCPU_Compiler/HardwareBridge) supplies compiler provenance and persistent capture/stage retention for applicable routes. [HybridCPU-v2](https://github.com/yuriyyak23/HybridCPU-v2) provides the Golden ISE reference for specific scenarios.
 
-> **Development status.** UIv2 supports bounded C# HLS, scheduled and RAM/FSM variants, structural v3 exploration and exact staged publication v2. The local Integration, ToolProviders and UIv2 x64 builds passed. Native end-to-end acceptance is pending. [Current status](docs/current/STATUS.md) · [Open gates](docs/current/BLOCKERS.md)
+> **Development status.** UIv2 exposes bounded C# HLS workflows, scheduled and RAM/FSM exploration, structural/ranked/temporal candidates and exact staged publication for supported routes. Ordinary Local Standard and ExtendedLocal have documented integrated attempts; packed CPU publication, resumed execution, independent verification and physical acceptance remain separate work. [Current status](docs/current/STATUS.md) · [Open gates](docs/current/BLOCKERS.md)
 
 UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot and Design Catalog supply the engineering views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Candidate results retain their original scope; independent verification, target qualification and physical signoff each require separate evidence.
 
-<img width="1426" height="746" alt="image" src="https://github.com/user-attachments/assets/9940c8d5-f4fb-4957-b516-8f86bd7cc3dc" />
-
-<table width="100%">     
-    
-  <tr>
-
-<td><img width="1426" height="746" alt="image" src="https://github.com/user-attachments/assets/419333c2-4109-49ee-99d4-c9b65e63c6a6" /></td>
-<td><img width="1426" height="795" alt="image" src="https://github.com/user-attachments/assets/bc851e26-4e8a-4a53-8e5c-9e10ba3d410d" /></td>
-<td><img width="1426" height="795" alt="image" src="https://github.com/user-attachments/assets/48a15152-c8d2-4724-b661-d67cbb240439" /></td>
-
- </tr>
-  
-  <tr>
-
-<td><img width="1426" height="856" alt="image" src="https://github.com/user-attachments/assets/138210ff-d0d4-420e-90dc-336c2d015d7c" /></td>
-<td><img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/5bfb2cc6-db20-4fda-a3d5-bb20cbaa6343" /></td>
-<td><img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/7ee82e61-3e1f-4a81-bed9-1394716001f7" /></td>
-  </tr>
-</table>
-
+<img width="1426" height="746" alt="CircuitWeave Studio workspace screenshot" src="https://github.com/user-attachments/assets/9940c8d5-f4fb-4957-b516-8f86bd7cc3dc" />
 
 ## Architecture 4.0 engineering workflow
 
@@ -44,13 +25,7 @@ Studio implements the consumer side of the [shared Architecture 4.0 strategy](ht
 | Persistent RAM workspace | Saved `.cw-ram` packages with request/receipt, publication and optional pinned BIR; reopening and comparison through normal workspace admission. |
 | Evidence handling | Candidate scope, artifact identities, request/policy binding, explicit external-tool approval and separately scoped verification. |
 
-The staged RAM route uses the selected HWIR checkpoint and separate publication approval. Saved variants bind the manifest, artifacts and the exact plan. Authoritative reopen requires a live HardwareBridge pin. Open integration work covers cross-profile comparison and evidence from end-to-end runs. [Roadmap](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md)
-
-## Purpose and project goals
-
-CircuitWeave Studio brings source inspection, hardware artifacts and engineering evidence into one desktop workspace. Its goal is to let an engineer move from a C# hardware design input to a reviewable Core publication, then inspect its structure, RTL, diagnostics and related results without losing the identity and provenance of the artifacts.
-
-The workbench supports both exploration of existing publications and explicitly requested production workflows. A local source draft helps prepare inputs; a Core publication carries producer-owned artifacts; and verification or physical implementation requires additional, separately scoped evidence. Current support and outstanding acceptance are recorded in [status](docs/current/STATUS.md) and [owner tasks](docs/current/BLOCKERS.md).
+The staged RAM route uses the selected HWIR checkpoint and separate publication approval. Saved variants bind the manifest, artifacts and the exact plan. Authoritative reopen requires a live HardwareBridge pin. Open integration work includes cross-profile comparison, retained-stage recovery, packed Host publication and independently accepted evidence. [Roadmap](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md)
 
 ### Project boundaries
 
@@ -59,7 +34,7 @@ flowchart TD
     Input["C# project or captured input"] --> Studio["Studio UIv2"]
     Studio -->|"Explicit capture and build request"| Core["Core: BIR, architecture, scheduling, HWIR, RTL"]
     HB["HardwareBridge provenance"] -.->|"Where required"| Core
-    Core -->|"Versioned publication"| Loader["Studio publication loader"]
+    Core -->|"Versioned candidate / publication"| Loader["Studio publication loader"]
     Loader --> Catalog["Design Catalog / saved variants"]
     Catalog --> Views["S01–S08 engineering views"]
     Studio -->|"Explicit approved action"| Tools["Pinned external tools"]
@@ -71,12 +46,13 @@ flowchart TD
 | **Studio** | Windows workbench, local draft preparation, explicit orchestration and approvals, publication admission, navigation and presentation. |
 | **CircuitWeave Core** | Supported capture and admission, executable BIR, physical architecture and schedule selection, HWIR/RTL production, compiler stages and publication. |
 | **HardwareBridge** | Compiler-input closure and provenance, content-addressed capture and stage retention for applicable routes; ordinary supported Core capture does not universally require HardwareBridge. |
+| **SDK / Host services** | Typed Core operations exposed by supported CLI/Host contracts; HardwareBridge capture and Studio Integration/ToolProviders adapters remain in their owning repositories. No standalone SDK distribution is implied. |
 | **External tools** | Separately configured capabilities such as diagnostics, simulation and physical experiments; availability depends on the specific provider and pins. |
 | **Golden ISE / independent verification** | Reference or verification for explicitly defined scenarios; neither is inferred from visual similarity or a successful tool exit. |
 
 The arrows describe ownership and data flow, not a claim that every input supports every stage. See [interface and dependency rules](docs/architecture/INTERFACES.md) and the [compatibility and evidence matrix](docs/architecture/FORMATS_AND_EVIDENCE.md).
 
-## From source to an inspectable result
+### From source to an inspectable result
 
 ```mermaid
 flowchart TD
@@ -105,7 +81,33 @@ A draft is a bounded local source selection, not evidence that hardware was admi
 | S07 — Verification | Published provenance, validated mappings and scoped evidence. | Verification requires independent evidence bound to exact inputs and claims. |
 | S08 — Physical Design | Report previews and explicit bounded WSL synthesis, place-and-route or timing experiments for supported profiles. | Sample results may be `CompletedUnqualified` / `Unmapped`; target qualification and signoff are separate. |
 
-For the precise list of enabled commands, identity checks and prerequisites, use the [provider matrix](docs/architecture/PROVIDERS.md). Views can have partial or absent content depending on the loaded publication.
+For the precise list of enabled commands, identity checks and prerequisites, use the [provider matrix](docs/architecture/PROVIDERS.md). Views can have partial or absent content depending on the loaded publication. Immutable optimization pass journals, simulation receipts, canonical whole-CPU Source→RTL lineage and physical evidence require producer-bound artifacts; preview mappings or similar names cannot fill missing lineage.
+
+<table width="100%">
+
+  <tr>
+
+<td><img width="1426" height="746" alt="image" src="https://github.com/user-attachments/assets/419333c2-4109-49ee-99d4-c9b65e63c6a6" /></td>
+<td><img width="1426" height="795" alt="image" src="https://github.com/user-attachments/assets/bc851e26-4e8a-4a53-8e5c-9e10ba3d410d" /></td>
+<td><img width="1426" height="795" alt="image" src="https://github.com/user-attachments/assets/48a15152-c8d2-4724-b661-d67cbb240439" /></td>
+
+ </tr>
+
+  <tr>
+
+<td><img width="1426" height="856" alt="image" src="https://github.com/user-attachments/assets/138210ff-d0d4-420e-90dc-336c2d015d7c" /></td>
+<td><img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/5bfb2cc6-db20-4fda-a3d5-bb20cbaa6343" /></td>
+<td><img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/7ee82e61-3e1f-4a81-bed9-1394716001f7" /></td>
+  </tr>
+</table>
+
+Screenshots illustrate the workspace; they are not acceptance evidence.
+
+## Run modes, acceptance and evidence
+
+[ADR-0031](https://github.com/yuriyyak23/CircuitWeave/blob/master/docs/adr/ADR-0031-optional-qualification.md) separates requested mode (Prototype, Engineering or Qualification) from evidence profile (Standard, ExtendedLocal or StrictIndependent). Ordinary Local Standard and ExtendedLocal have historical live applied-run/v2 acceptance with exact pins. StrictIndependent requires its own approved providers and evidence; unavailable mandatory providers refuse without silent downgrade. UI settings or capability discovery alone do not authorize a run.
+
+The Host, not Studio, controls compiler-input capture, execution scope and store admission. Studio validates independently pinned request/result context, manifest and artifact identities before accepting a new workspace state. Cancellation, stale/conflicting results and reader refusal preserve the last accepted session; uncertain acknowledgement uses reconciliation rather than an automatic second commit. The broader retained-stage and post-restart recovery paths remain open. CandidateOnly/reader acceptance is not independent equivalence or qualification.
 
 ## Getting started and installation
 
@@ -122,7 +124,7 @@ Installing a tool does not register or authorize it in Studio. Review the [local
 
 ## Build and launch
 
-Install the exact stable .NET SDK **11.0.101** from [global.json](global.json). The SDK pin disables roll-forward and prerelease. For IDE builds targeting `net11.0`, use Visual Studio 2026 **18.12 or later**; `dotnet` CLI uses MSBuild bundled with the pinned SDK. Visual Studio 2022's MSBuild 17.14 cannot resolve this SDK and reports `NETSDK1141`. UIv2 targets `net11.0-windows10.0.22621.0` with a declared minimum platform version of `10.0.19041.0`. It uses Microsoft.UI.Reactor **0.1.0-preview.18** and Windows App SDK **2.7.2** in an unpackaged `win-x64` configuration with the Windows App SDK self-contained.
+Install the exact stable .NET SDK **11.0.101** from [global.json](global.json). The SDK pin disables roll-forward and prerelease. For IDE builds targeting `net11.0`, use Visual Studio 2026 **18.12 or later**; `dotnet` CLI uses MSBuild bundled with the pinned SDK. Visual Studio 2022's MSBuild 17.14 cannot resolve this SDK and reports `NETSDK1141`. UIv2 targets `net11.0-windows10.0.22621.0` with a declared minimum platform version of `10.0.19041.0`. It uses Microsoft.UI.Reactor **0.1.0-preview.19** and Windows App SDK **2.7.2** in an unpackaged `win-x64` configuration with the Windows App SDK self-contained.
 
 From the repository root, build and exercise the portable libraries with the [Core solution](CircuitWeave.Studio.Core.slnx):
 
@@ -161,9 +163,21 @@ The launcher uses Debug/x64 and forwards arguments to UIv2. With no project argu
 | Reopen a retained result | Open saved RAM packages or accepted scheduled publications with their trusted recovery context. Revalidation binds the selected manifest, design, artifacts and checkpoint before workspace commit; a Recent path alone is not evidence. |
 | Inspect RTL and prepare Physical Design | The read-only SystemVerilog workspace provides a lexical marker explorer and paged preview. An eligible module marker can send an editable top hint to Physical Design. The handoff checks the active session and exact RTL artifact identity. The hint is lexical, and synthesis remains a separate explicit action. |
 | Run a Physical Design experiment | Supported pinned WSL profiles expose bounded Yosys, boardless nextpnr, SKY130 HD mapping and OpenROAD/OpenSTA experiments. Active operations display indeterminate progress with artifact and top context and offer cancellation when available. Cleanup may continue after cancellation is requested. Sample output is `CompletedUnqualified` / `Unmapped`. A project-qualified physical result requires a publication-bound top and target, constraints and libraries, physical lineage and independent checks appropriate to the claim. |
+| Inspect a whole-CPU candidate | See [Actual8080](samples/Actual8080/README.md) for standalone SDK export, retained HWIR/RTL and bounded CPU comparisons. Check the exact source and workspace inventory before opening. |
 | Open a source-derived Golden subset | [Pinned Golden AddWord](docs/architecture/REAL_HYBRIDCPU_STARTUP.md) invokes Core through `Run-HybridCpu-AddWord.cmd` and opens its bounded HWIR candidate. The fixed Intel 8080 ADD action in the wizard is another HWIR-only candidate route with separate acceptance. |
 
 See the [C# HLS implementation and replay record](docs/implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md), the [artifact and evidence matrix](docs/architecture/FORMATS_AND_EVIDENCE.md) and the [provider matrix](docs/architecture/PROVIDERS.md) for exact scope and prerequisites.
+
+## Whole CPU Intel 8080 demonstration
+
+The [Actual8080 sample](samples/Actual8080/README.md) uses a C# CPU model with architectural registers and flags, memory/bus transactions and a clocked state transition. The managed `Cpu.Step` and clocked reference paths are separately runnable; the selected hardware root is `ClockedCpuExecute.Tick`.
+
+- [SDK export script](samples/Actual8080/Export-Actual8080-Sdk.ps1) drives the Core CLI with an ExplicitFilesOnly request, candidate HWIR/RTL and structural/reader checks. Use the documented prerequisites and pinned runtime inputs. Locally measured producer digests are not trusted deployment provenance.
+- [Retained SDK workspace](samples/Actual8080/candidate-projects/Actual8080WholeCpuSdkCurrent/README.md) documents a specific admitted-by-reader candidate. The [whole-CPU opener script](samples/Actual8080/Open-Actual8080-WholeCpuSdk.ps1) checks its selected workspace and source pins. If its expected candidate directory is absent from the checkout, obtain the reviewed bundle or regenerate and review the export; do not substitute a different snapshot.
+- [Opcode coverage](samples/Actual8080/cpu-opcode-coverage.md) and the [CPU bus contract](samples/Actual8080/cpu-bus-contract.md) distinguish managed, clocked, MAME and historical RTL comparisons. Covered retirement traces do not prove all opcodes, flag states, memory effects, wait states or interrupts. Fresh RTL and historical RTL must retain their own source pins.
+- The [sample handoff](samples/Actual8080/handoff-actual8080.md) records candidate Sky130 HD mapping and scoped local checks. The current Whole CPU publication does not have an admitted physical report, and existing sample OpenROAD floorplan/profile is not suitable for this packed CPU. Placement/routing, timing closure, full independent equivalence and packed Host admission/publication are not established by SDK reader acceptance.
+
+The demonstration is **structural / CandidateOnly**, not a qualified Intel 8080 implementation. Use the sample's detailed documentation for exact coverage and pinned artifacts rather than interpreting a screenshot or successful Yosys check as hardware proof.
 
 ## Repository guide
 
@@ -186,6 +200,7 @@ The portable smoke command in [Build and launch](#build-and-launch) exercises a 
 
 Large logs, proofs, captured inputs and tool outputs may be retained outside Git because of their size. The checked-in notes and retained fixtures record the applicable scope, revisions, input and artifact digests, commands and outcomes where available. A documented result with unavailable bytes is a recorded observation. Reproduce it or obtain the pinned artifacts before claiming independent replay. A candidate publication, a tool experiment, a Windows UI check and independent verification each cover different acceptance criteria.
 
+- [Core RepairPlan](https://github.com/yuriyyak23/CircuitWeave/tree/master/docs/roadmap/RepairPlan) and [separate QualificationTrustPlan](https://github.com/yuriyyak23/CircuitWeave/tree/master/docs/roadmap/QualificationTrustPlan)
 - [Current status and verification](docs/current/STATUS.md) and [open owner tasks](docs/current/BLOCKERS.md)
 - [Whitebook](docs/whitebook/README.md), [project interfaces](docs/architecture/INTERFACES.md) and [security model](docs/architecture/SECURITY_AND_UI.md)
 - [UIv2 modernization](src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md), [eight-stage strategy](src/CircuitWeave.Studio.UIv2/docs/strategy/README.md) and [architecture decisions](docs/adr/README.md)
