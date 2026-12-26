@@ -133,6 +133,13 @@ public static class StudioPackedTransitionCandidateV1Reader
 
     public static bool TryRead(StudioPackedTransitionCandidateV1Documents documents,
         StudioPackedTransitionCandidateV1ExpectedContext expected, CancellationToken token,
+        out StudioPackedTransitionCandidateV1? candidate, out string? refusalCode) => new Validator().TryRead(documents, expected, token, out candidate, out refusalCode);
+
+    private sealed class Validator
+    {
+        private readonly HashSet<JsonElement> oversizedTextTokens = new();
+    public bool TryRead(StudioPackedTransitionCandidateV1Documents documents,
+        StudioPackedTransitionCandidateV1ExpectedContext expected, CancellationToken token,
         out StudioPackedTransitionCandidateV1? candidate, out string? refusalCode)
     {
         ArgumentNullException.ThrowIfNull(documents);
@@ -290,7 +297,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
     }
 
-    private static void CheckHostIntent(JsonElement intent,
+    private void CheckHostIntent(JsonElement intent,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         Fields(intent, "id", "invocationId", "projectPin", "restorePin", "assetsPin", "selection", "build",
@@ -362,20 +369,20 @@ public static class StudioPackedTransitionCandidateV1Reader
         NullableHostPin(intent.GetProperty("producerProvenancePin"), expected.ProducerProvenanceSha256);
     }
 
-    private static void CheckHostPin(JsonElement pin)
+    private void CheckHostPin(JsonElement pin)
     {
         Fields(pin, "path", "sha256");
         _ = Text(pin, "path");
         _ = Pin(pin, "sha256");
     }
 
-    private static void CheckOptionalHostPin(JsonElement pin)
+    private void CheckOptionalHostPin(JsonElement pin)
     {
         if (pin.ValueKind == JsonValueKind.Null) return;
         CheckHostPin(pin);
     }
 
-    private static void NullableHostPin(JsonElement pin, string? expectedSha)
+    private void NullableHostPin(JsonElement pin, string? expectedSha)
     {
         if (expectedSha is null)
         {
@@ -386,7 +393,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         Require(Pin(pin, "sha256") == expectedSha && Text(pin, "path").Length <= 4096);
     }
 
-    private static void CheckCaptureEnvelope(JsonElement envelope,
+    private void CheckCaptureEnvelope(JsonElement envelope,
         StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement intent,
         byte[] raw, CancellationToken token)
     {
@@ -474,7 +481,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             }));
     }
 
-    private static void CheckOptionalDocuments(JsonElement? policy, JsonElement? producer,
+    private void CheckOptionalDocuments(JsonElement? policy, JsonElement? producer,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         Require((policy is null) == (expected.VerifiedPolicySha256 is null));
@@ -491,7 +498,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
     }
 
-    private static void CheckSnapshotRequest(byte[] raw,
+    private void CheckSnapshotRequest(byte[] raw,
         StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement capture,
         JsonElement hostIntent, CancellationToken token)
     {
@@ -703,7 +710,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Pin(requestGenerator, "receiptSha256") == Pin(captureGenerator, "receiptSha256"));
     }
 
-    private static Dictionary<(string Field, int Row), (int Start, int Length)> IndexBase64(
+    private Dictionary<(string Field, int Row), (int Start, int Length)> IndexBase64(
         byte[] raw, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         var result = new Dictionary<(string, int), (int, int)>();
@@ -740,7 +747,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         return result;
     }
 
-    private static byte[] DecodeRootBase64(byte[] raw, string property, int maximumBytes,
+    private byte[] DecodeRootBase64(byte[] raw, string property, int maximumBytes,
         CancellationToken token, DateTimeOffset deadlineUtc, bool requireTrimmed = false)
     {
         Utf8JsonReader reader = new(raw, new JsonReaderOptions { MaxDepth = MaximumDepth });
@@ -802,7 +809,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         throw new InvalidDataException("Missing Base64 property.");
     }
 
-    private static char ReadBase64Char(byte[] raw, ref int position)
+    private char ReadBase64Char(byte[] raw, ref int position)
     {
         byte ch = raw[position++];
         if (ch != '\\')
@@ -832,7 +839,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         };
     }
 
-    private static void CheckSemanticContext(byte[] raw,
+    private void CheckSemanticContext(byte[] raw,
         StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, CancellationToken token)
     {
         Require(Hash(raw, token, expected.DeadlineUtc) == expected.ContextSha256);
@@ -868,7 +875,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             context.GetProperty("sourceIdentity").ValueKind == JsonValueKind.Object);
     }
 
-    private static void CheckPrepared(JsonElement receipt,
+    private void CheckPrepared(JsonElement receipt,
         StudioPackedTransitionCandidateV1ExpectedContext expected, long bindingBytes)
     {
         Fields(receipt, "schema", "status", "invocationId", "attemptId", "captureSha256", "contextSha256",
@@ -890,7 +897,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Text(receipt, "compilation") == "NotRun" && Text(receipt, "publication") == "NotRun");
     }
 
-    private static void CheckBinding(JsonElement binding, JsonElement companion,
+    private void CheckBinding(JsonElement binding, JsonElement companion,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
@@ -1012,7 +1019,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Require(Identifier(Text(returnPort)));
     }
 
-    private static void CheckStage(JsonElement stage, StudioPackedTransitionCandidateV1ExpectedContext expected,
+    private void CheckStage(JsonElement stage, StudioPackedTransitionCandidateV1ExpectedContext expected,
         long hwirBytes, long rtlBytes)
     {
         Fields(stage, "schema", "status", "invocationId", "attemptId", "manifestSha256",
@@ -1046,7 +1053,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             expected.RtlSha256, rtlBytes, expected.RtlBytes);
     }
 
-    private static void Artifact(JsonElement artifact, string expectedName, string expectedSha,
+    private void Artifact(JsonElement artifact, string expectedName, string expectedSha,
         long actualBytes, long expectedBytes)
     {
         Fields(artifact, "path", "bytes", "sha256");
@@ -1054,7 +1061,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             actualBytes == expectedBytes && Pin(artifact, "sha256") == expectedSha);
     }
 
-    private static void CheckStringMap(JsonElement value)
+    private void CheckStringMap(JsonElement value)
     {
         Require(value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Count() is > 0 and <= MaximumPorts);
         foreach (JsonProperty property in value.EnumerateObject())
@@ -1064,14 +1071,14 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
     }
 
-    private static bool Identifier(string value) => value is { Length: > 0 and <= 128 } &&
+    private bool Identifier(string value) => value is { Length: > 0 and <= 128 } &&
         (char.IsAsciiLetter(value[0]) || value[0] == '_') && value.All(character =>
             char.IsAsciiLetterOrDigit(character) || character == '_');
 
-    private static StringComparison PathComparison => OperatingSystem.IsWindows()
+    private StringComparison PathComparison => OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private static bool ValidExpected(StudioPackedTransitionCandidateV1ExpectedContext value) =>
+    private bool ValidExpected(StudioPackedTransitionCandidateV1ExpectedContext value) =>
         Pin(value.RequestSha256) && Pin(value.HostIntentSha256) && value.RequestSha256 == value.HostIntentSha256 &&
         value.HostIntentBytes is > 1 and <= MaximumHostIntentBytes &&
         TextBound(value.AttemptRoot, 4096) && Path.IsPathFullyQualified(value.AttemptRoot) &&
@@ -1100,14 +1107,14 @@ public static class StudioPackedTransitionCandidateV1Reader
         value.RtlBytes is > 0 and <= MaximumRtlBytes && TextBound(value.ProfileId, 128) &&
         TextBound(value.SelectedMethodDocumentationId, 2048);
 
-    private static void CheckLive(CancellationToken token, DateTimeOffset deadlineUtc)
+    private void CheckLive(CancellationToken token, DateTimeOffset deadlineUtc)
     {
         token.ThrowIfCancellationRequested();
         if (deadlineUtc <= DateTimeOffset.UtcNow)
             throw new PackedCandidateRefusalException("expected_context_invalid_or_expired");
     }
 
-    private static JsonDocument Parse(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
+    private JsonDocument Parse(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         Require(bytes.Length >= 2 && bytes[0] == (byte)'{' && bytes[^1] == (byte)'}');
         CheckLive(token, deadlineUtc);
@@ -1127,6 +1134,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         try
         {
             CheckLive(token, deadlineUtc);
+            IndexStrings(document.RootElement, bytes, token, deadlineUtc);
             return document;
         }
         catch
@@ -1136,7 +1144,44 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
     }
 
-    private static byte[] CopyOwned(ReadOnlyMemory<byte> source, CancellationToken token, DateTimeOffset deadlineUtc)
+    private void IndexStrings(JsonElement root, byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        Utf8JsonReader reader = new(bytes, new JsonReaderOptions { MaxDepth = MaximumDepth });
+        Require(reader.Read());
+        IndexValue(root, ref reader, token, deadlineUtc);
+    }
+
+    private void IndexValue(JsonElement value, ref Utf8JsonReader reader, CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        CheckLive(token, deadlineUtc);
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            if (reader.ValueSpan.Length > 24576)
+                oversizedTextTokens.Add(value);
+            return;
+        }
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                Require(reader.Read() && reader.TokenType == JsonTokenType.PropertyName);
+                Require(reader.Read());
+                IndexValue(property.Value, ref reader, token, deadlineUtc);
+            }
+            Require(reader.Read() && reader.TokenType == JsonTokenType.EndObject);
+        }
+        else if (reader.TokenType == JsonTokenType.StartArray)
+        {
+            foreach (JsonElement item in value.EnumerateArray())
+            {
+                Require(reader.Read());
+                IndexValue(item, ref reader, token, deadlineUtc);
+            }
+            Require(reader.Read() && reader.TokenType == JsonTokenType.EndArray);
+        }
+    }
+
+    private byte[] CopyOwned(ReadOnlyMemory<byte> source, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         CheckLive(token, deadlineUtc);
         byte[] copy = new byte[source.Length];
@@ -1151,11 +1196,11 @@ public static class StudioPackedTransitionCandidateV1Reader
         return copy;
     }
 
-    private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-    private static string Hash(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
+    private string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private string Hash(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
         => HashRange(bytes, 0, bytes.Length, token, deadlineUtc);
 
-    private static string HashRange(byte[] bytes, int start, int length, CancellationToken token, DateTimeOffset deadlineUtc)
+    private string HashRange(byte[] bytes, int start, int length, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         const int chunkSize = 64 * 1024;
@@ -1170,7 +1215,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    private static string HashSymbol(byte[] raw, CancellationToken token, DateTimeOffset deadlineUtc)
+    private string HashSymbol(byte[] raw, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         Utf8JsonReader reader = new(raw, new JsonReaderOptions { MaxDepth = MaximumDepth });
         Require(reader.Read() && reader.TokenType == JsonTokenType.StartObject);
@@ -1187,44 +1232,45 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
         throw new InvalidDataException("Missing snapshot symbol.");
     }
-    private static bool Pin(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
-    private static string Pin(JsonElement value, string key)
+    private bool Pin(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+    private string Pin(JsonElement value, string key)
     {
         string pin = Text(value, key);
         Require(Pin(pin));
         return pin;
     }
 
-    private static string? NullablePin(JsonElement value, string key) =>
+    private string? NullablePin(JsonElement value, string key) =>
         value.GetProperty(key).ValueKind == JsonValueKind.Null ? null : Pin(value, key);
 
-    private static Guid Guid(JsonElement value, string key)
+    private Guid Guid(JsonElement value, string key)
     {
         string text = Text(value, key);
         Require(System.Guid.TryParseExact(text, "D", out System.Guid parsed) && parsed != System.Guid.Empty);
         return parsed;
     }
 
-    private static long Int64(JsonElement value, string key)
+    private long Int64(JsonElement value, string key)
     {
         Require(value.GetProperty(key).TryGetInt64(out long result));
         return result;
     }
 
-    private static string Text(JsonElement value, string key) => Text(value.GetProperty(key));
-    private static string Text(JsonElement value)
+    private string Text(JsonElement value, string key) => Text(value.GetProperty(key));
+    private string Text(JsonElement value)
     {
         Require(value.ValueKind == JsonValueKind.String);
+        Require(!oversizedTextTokens.Contains(value));
         string? text = value.GetString();
         Require(TextBound(text, 4096));
         return text!;
     }
 
-    private static void TextName(string name) => Require(TextBound(name, 256));
-    private static bool TextBound(string? value, int maximum) => value is { Length: > 0 } && value.Length <= maximum &&
+    private void TextName(string name) => Require(TextBound(name, 256));
+    private bool TextBound(string? value, int maximum) => value is { Length: > 0 } && value.Length <= maximum &&
         value.Trim() == value && !value.Any(char.IsControl);
 
-    private static void Fields(JsonElement element, params string[] names)
+    private void Fields(JsonElement element, params string[] names)
     {
         Require(element.ValueKind == JsonValueKind.Object);
         bool[] seen = new bool[names.Length];
@@ -1240,9 +1286,11 @@ public static class StudioPackedTransitionCandidateV1Reader
         Require(count == names.Length);
     }
 
-    private static void Require(bool condition)
+    private void Require(bool condition)
     {
         if (!condition) throw new InvalidDataException("Packed CandidateOnly receipt or Host pins do not match.");
+    }
+
     }
 
     private sealed class PackedCandidateRefusalException(string code) : Exception
