@@ -216,16 +216,15 @@ public static class StudioPackedTransitionCandidateV1Reader
             JsonElement stage = stageDocument.RootElement;
             JsonElement companion = companionDocument.RootElement;
 
-            JsonDocument? policyDocument = documents.Policy.HasValue ? Parse(owned[10]) : null;
+            using JsonDocument? policyDocument = documents.Policy.HasValue ? Parse(owned[10]) : null;
             JsonDocument? producerDocument = documents.ProducerProvenance.HasValue
                 ? Parse(owned[documents.Policy.HasValue ? 11 : 10]) : null;
-            using (policyDocument)
             using (producerDocument)
             {
                 validationStage = "host_intent";
                 CheckHostIntent(intentDocument.RootElement, expected);
                 validationStage = "capture_envelope";
-                CheckCaptureEnvelope(captureDocument.RootElement, expected, companion);
+                CheckCaptureEnvelope(captureDocument.RootElement, expected, companion, intentDocument.RootElement);
                 validationStage = "snapshot_request";
                 CheckSnapshotRequest(owned[2], expected, companion, captureDocument.RootElement,
                     intentDocument.RootElement);
@@ -372,7 +371,7 @@ public static class StudioPackedTransitionCandidateV1Reader
     }
 
     private static void CheckCaptureEnvelope(JsonElement envelope,
-        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion)
+        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement intent)
     {
         Fields(envelope, "schema", "generatorEvidence", "intentSha256", "projectPath", "projectSha256",
             "sdkVersion", "targetFramework", "configuration", "invocationId", "attemptId", "responseSha256",
@@ -429,8 +428,12 @@ public static class StudioPackedTransitionCandidateV1Reader
         JsonElement outputs = envelope.GetProperty("outputs");
         Require(outputs.ValueKind == JsonValueKind.Array && outputs.GetArrayLength() <= 4096);
         string receiptPath = Text(generator, "receiptPath");
-        if (outputs.GetArrayLength() > 0)
-            Require(Path.IsPathFullyQualified(receiptPath) && receiptPath.EndsWith(".receipt.json", StringComparison.Ordinal));
+        string captureDirectory = Text(intent.GetProperty("build"), "captureDirectory");
+        Require(Path.IsPathFullyQualified(receiptPath) &&
+            receiptPath.EndsWith(".receipt.json", StringComparison.Ordinal) &&
+            Path.IsPathFullyQualified(captureDirectory) &&
+            string.Equals(Path.GetDirectoryName(Path.GetFullPath(receiptPath)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(captureDirectory)), PathComparison));
         foreach (JsonElement row in outputs.EnumerateArray())
         {
             Fields(row, "path", "physicalPath", "sha256", "bytes");

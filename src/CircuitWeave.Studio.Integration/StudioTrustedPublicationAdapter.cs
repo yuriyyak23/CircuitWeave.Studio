@@ -120,9 +120,13 @@ public sealed class StudioTrustedPublicationAdapter
             if (_acceptedClaim == delivery.ExpectedContext.ClaimId)
                 throw new RefusedException(RefusalReason.DuplicateClaim, "The publication claim was already consumed.");
         }
-        if (!CSharpHlsRunPolicyCompatibility.TryReadAppliedRunV2(
+        bool readerAccepted = CSharpHlsRunPolicyCompatibility.TryReadAppliedRunV2(
                 delivery.Documents, delivery.WorkspaceManifestSha256,
-                delivery.ExpectedContext, token, out StudioAppliedRunV2? applied) || applied is null)
+                delivery.ExpectedContext, token, out StudioAppliedRunV2? applied);
+        token.ThrowIfCancellationRequested();
+        if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
+            throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
+        if (!readerAccepted || applied is null)
             throw new RefusedException(RefusalReason.ReaderRejected,
                 "Studio rejected the applied-run/v2 documents or ExpectedContext.");
 
