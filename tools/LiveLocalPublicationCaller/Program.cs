@@ -1390,19 +1390,28 @@ public static class LiveLocalPublication
             if (!cancelAfterCas && Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK_EXIT") == "1")
             {
                 string manifestPath = Path.Combine(outputParent, "lost-ack-recovery-manifest.json");
-                File.WriteAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"), authorityKey);
-                File.WriteAllBytes(manifestPath, recoveryWorkspaceManifest);
-                File.WriteAllText(Path.Combine(outputParent, "lost-ack-recovery.json"), JsonSerializer.Serialize(new
+                try
                 {
-                    authorityRoot, recoveredWorkspace, manifestPath, recovery,
-                    uiCallbackDiagnosticUntrusted = uiCallbackDiagnostic,
-                    readerAcceptanceObservedDiagnostic = accepted is not null,
-                    uiInvocationId = accepted?.Binding.InvocationId,
-                    uiAttemptId = accepted?.Binding.AttemptId,
-                    uiClaimId = accepted?.Binding.ClaimId,
-                    uiAppliedRunManifestSha256 = accepted?.Binding.Documents.Manifest,
-                    uiWorkspaceManifestSha256 = accepted?.Binding.WorkspaceManifestSha256
-                }, JsonSerializerOptions.Web));
+                    File.WriteAllBytes(Path.Combine(outputParent, "lost-ack-authority.key"), authorityKey);
+                    File.WriteAllBytes(manifestPath, recoveryWorkspaceManifest);
+                    File.WriteAllText(Path.Combine(outputParent, "lost-ack-recovery.json"), JsonSerializer.Serialize(new
+                    {
+                        authorityRoot, recoveredWorkspace, manifestPath, recovery,
+                        uiCallbackDiagnosticUntrusted = uiCallbackDiagnostic,
+                        readerAcceptanceObservedDiagnostic = accepted is not null,
+                        uiInvocationId = accepted?.Binding.InvocationId,
+                        uiAttemptId = accepted?.Binding.AttemptId,
+                        uiClaimId = accepted?.Binding.ClaimId,
+                        uiAppliedRunManifestSha256 = accepted?.Binding.Documents.Manifest,
+                        uiWorkspaceManifestSha256 = accepted?.Binding.WorkspaceManifestSha256
+                    }, JsonSerializerOptions.Web));
+                }
+                catch (Exception writeFailure) when (writeFailure is IOException or UnauthorizedAccessException)
+                {
+                    error.Data["CircuitWeave.HardwareBridge.LocalRecoveryWriteFailure"] = writeFailure;
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+                    throw;
+                }
                 Console.WriteLine(JsonSerializer.Serialize(new { status = "LostAckPersisted", invocation, attempt, claim, publicationGeneration = recovery.Proposal.Publication.Generation, casConfirmed = true, readerAcceptanceObservedDiagnostic = accepted is not null, uiCallbackDiagnosticUntrusted = uiCallbackDiagnostic, uiCallbackDiagnosticTrust = "UntrustedLocalRecoverySidecar" }));
                 return;
             }

@@ -180,45 +180,60 @@ public static class StudioPackedTransitionCandidateV1Reader
                 refusalCode = "raw_document_length_out_of_bounds";
                 return false;
             }
-        byte[][] owned = supplied.Select(row => row.Bytes.ToArray()).ToArray();
-        string hostIntentSha = Hash(owned[0]), captureSha = Hash(owned[1]);
-        int offset = 4;
-        string preparedReceiptSha = Hash(owned[offset++]);
-        string preparedBindingSha = Hash(owned[offset++]);
-        string stageReceiptSha = Hash(owned[offset++]);
-        string companionSha = Hash(owned[offset++]);
-        string hwirSha = Hash(owned[offset++]);
-        string rtlSha = Hash(owned[offset++]);
-        string? policySha = documents.Policy.HasValue ? Hash(owned[offset++]) : null;
-        string? producerSha = documents.ProducerProvenance.HasValue ? Hash(owned[offset]) : null;
-        if (hostIntentSha != expected.HostIntentSha256 || hostIntentSha != expected.RequestSha256 ||
-            captureSha != expected.CaptureManifestSha256 ||
-            preparedReceiptSha != expected.PreparedReceiptSha256 || preparedBindingSha != expected.PreparedBindingSha256 ||
-            stageReceiptSha != expected.StageReceiptSha256 || companionSha != expected.CompanionSha256 ||
-            hwirSha != expected.HwirSha256 || rtlSha != expected.RtlSha256 ||
-            policySha != expected.VerifiedPolicySha256 || producerSha != expected.ProducerProvenanceSha256)
+        byte[][] owned = new byte[supplied.Count][];
+        try
         {
-            refusalCode = "raw_document_sha_mismatch";
+            for (int i = 0; i < supplied.Count; i++)
+                owned[i] = CopyOwned(supplied[i].Bytes, token, expected.DeadlineUtc);
+        }
+        catch (PackedCandidateRefusalException error)
+        {
+            refusalCode = error.Code;
             return false;
         }
-
+        catch (ObjectDisposedException)
+        {
+            refusalCode = "raw_document_unavailable";
+            return false;
+        }
         string validationStage = "json_parse";
         try
         {
-            using JsonDocument intentDocument = Parse(owned[0]);
-            using JsonDocument captureDocument = Parse(owned[1]);
-            using JsonDocument preparedDocument = Parse(owned[4]);
-            using JsonDocument bindingDocument = Parse(owned[5]);
-            using JsonDocument stageDocument = Parse(owned[6]);
-            using JsonDocument companionDocument = Parse(owned[7]);
+            string hostIntentSha = Hash(owned[0], token, expected.DeadlineUtc);
+            string captureSha = Hash(owned[1], token, expected.DeadlineUtc);
+            int offset = 4;
+            string preparedReceiptSha = Hash(owned[offset++], token, expected.DeadlineUtc);
+            string preparedBindingSha = Hash(owned[offset++], token, expected.DeadlineUtc);
+            string stageReceiptSha = Hash(owned[offset++], token, expected.DeadlineUtc);
+            string companionSha = Hash(owned[offset++], token, expected.DeadlineUtc);
+            string hwirSha = Hash(owned[offset++], token, expected.DeadlineUtc);
+            string rtlSha = Hash(owned[offset++], token, expected.DeadlineUtc);
+            string? policySha = documents.Policy.HasValue ? Hash(owned[offset++], token, expected.DeadlineUtc) : null;
+            string? producerSha = documents.ProducerProvenance.HasValue ? Hash(owned[offset], token, expected.DeadlineUtc) : null;
+            if (hostIntentSha != expected.HostIntentSha256 || hostIntentSha != expected.RequestSha256 ||
+                captureSha != expected.CaptureManifestSha256 ||
+                preparedReceiptSha != expected.PreparedReceiptSha256 || preparedBindingSha != expected.PreparedBindingSha256 ||
+                stageReceiptSha != expected.StageReceiptSha256 || companionSha != expected.CompanionSha256 ||
+                hwirSha != expected.HwirSha256 || rtlSha != expected.RtlSha256 ||
+                policySha != expected.VerifiedPolicySha256 || producerSha != expected.ProducerProvenanceSha256)
+            {
+                refusalCode = "raw_document_sha_mismatch";
+                return false;
+            }
+            using JsonDocument intentDocument = Parse(owned[0], token, expected.DeadlineUtc);
+            using JsonDocument captureDocument = Parse(owned[1], token, expected.DeadlineUtc);
+            using JsonDocument preparedDocument = Parse(owned[4], token, expected.DeadlineUtc);
+            using JsonDocument bindingDocument = Parse(owned[5], token, expected.DeadlineUtc);
+            using JsonDocument stageDocument = Parse(owned[6], token, expected.DeadlineUtc);
+            using JsonDocument companionDocument = Parse(owned[7], token, expected.DeadlineUtc);
             JsonElement prepared = preparedDocument.RootElement;
             JsonElement binding = bindingDocument.RootElement;
             JsonElement stage = stageDocument.RootElement;
             JsonElement companion = companionDocument.RootElement;
 
-            using JsonDocument? policyDocument = documents.Policy.HasValue ? Parse(owned[10]) : null;
+            using JsonDocument? policyDocument = documents.Policy.HasValue ? Parse(owned[10], token, expected.DeadlineUtc) : null;
             JsonDocument? producerDocument = documents.ProducerProvenance.HasValue
-                ? Parse(owned[documents.Policy.HasValue ? 11 : 10]) : null;
+                ? Parse(owned[documents.Policy.HasValue ? 11 : 10], token, expected.DeadlineUtc) : null;
             using (producerDocument)
             {
                 validationStage = "host_intent";
@@ -227,9 +242,9 @@ public static class StudioPackedTransitionCandidateV1Reader
                 CheckCaptureEnvelope(captureDocument.RootElement, expected, companion, intentDocument.RootElement);
                 validationStage = "snapshot_request";
                 CheckSnapshotRequest(owned[2], expected, companion, captureDocument.RootElement,
-                    intentDocument.RootElement);
+                    intentDocument.RootElement, token);
                 validationStage = "semantic_context";
-                CheckSemanticContext(owned[3], expected, companion);
+                CheckSemanticContext(owned[3], expected, companion, token);
                 validationStage = "optional_documents";
                 CheckOptionalDocuments(policyDocument?.RootElement, producerDocument?.RootElement, expected);
                 validationStage = "prepared_receipt";
@@ -477,10 +492,56 @@ public static class StudioPackedTransitionCandidateV1Reader
 
     private static void CheckSnapshotRequest(byte[] raw,
         StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement capture,
-        JsonElement hostIntent)
+        JsonElement hostIntent, CancellationToken token)
     {
-        Require(Hash(raw) == expected.SnapshotRequestSha256);
-        using JsonDocument document = Parse(raw);
+        CheckLive(token, expected.DeadlineUtc);
+        var base64Slices = IndexBase64(raw, token, expected.DeadlineUtc);
+        byte[] DecodeContent(string field, int rowIndex, long length)
+        {
+            CheckLive(token, expected.DeadlineUtc);
+            // The producer emits unformatted Base64. Preserve the reader's acceptance
+            // of the ASCII whitespace supported by Convert while bounding decoded output.
+            Require(base64Slices.TryGetValue((field, rowIndex), out var slice));
+            long expectedChars = ((length + 2) / 3) * 4;
+            long significant = 0;
+            int nextCheck = slice.Start;
+            for (int position = slice.Start; position < slice.Start + slice.Length;)
+            {
+                if (position >= nextCheck) { CheckLive(token, expected.DeadlineUtc); nextCheck = position + 4096; }
+                if (ReadBase64Char(raw, ref position) is not (' ' or '\t' or '\r' or '\n'))
+                    Require(++significant <= expectedChars);
+            }
+            Require(significant == expectedChars);
+            byte[] content = new byte[checked((int)length)];
+            char[] chunk = new char[4096];
+            int buffered = 0;
+            int written = 0;
+            bool padded = false;
+            nextCheck = slice.Start;
+            for (int position = slice.Start; position < slice.Start + slice.Length;)
+            {
+                if (position >= nextCheck) { CheckLive(token, expected.DeadlineUtc); nextCheck = position + 4096; }
+                char ch = ReadBase64Char(raw, ref position);
+                if (ch is ' ' or '\t' or '\r' or '\n') continue;
+                Require(!padded);
+                chunk[buffered++] = ch;
+                if (buffered != chunk.Length) continue;
+                padded = chunk.AsSpan().Contains('=');
+                Require(Convert.TryFromBase64Chars(chunk, content.AsSpan(written), out int decoded));
+                written += decoded;
+                buffered = 0;
+            }
+            if (buffered != 0)
+            {
+                Require(Convert.TryFromBase64Chars(chunk.AsSpan(0, buffered), content.AsSpan(written), out int decoded));
+                written += decoded;
+            }
+            CheckLive(token, expected.DeadlineUtc);
+            Require(written == length);
+            return content;
+        }
+        Require(Hash(raw, token, expected.DeadlineUtc) == expected.SnapshotRequestSha256);
+        using JsonDocument document = Parse(raw, token, expected.DeadlineUtc);
         JsonElement request = document.RootElement;
         bool v3 = Text(request, "schema") == "circuitweave.local-snapshot-request/v3";
         string[] fields = ["schema", "invocationId", "attemptId", "projectPath", "projectSha256", "sdkVersion",
@@ -513,18 +574,21 @@ public static class StudioPackedTransitionCandidateV1Reader
         Fields(symbol, "repository", "commit", "assembly", "type", "member", "parameterTypes", "returnType",
             "sourcePath", "sourceSha256");
         Require(Text(symbol, "sourcePath") == Text(companion.GetProperty("selection"), "sourcePath") &&
-            Pin(symbol, "sourceSha256") == expected.SourceSha256 &&
-            Pin(request, "symbolSha256") == Hash(Encoding.UTF8.GetBytes(symbol.GetRawText())));
+            Pin(symbol, "sourceSha256") == expected.SourceSha256);
         _ = Text(symbol, "repository"); _ = Text(symbol, "commit"); _ = Text(symbol, "assembly");
         _ = Text(symbol, "type"); _ = Text(symbol, "member"); _ = Text(symbol, "returnType");
         JsonElement parameters = symbol.GetProperty("parameterTypes");
         Require(parameters.ValueKind == JsonValueKind.Array && parameters.GetArrayLength() <= 256);
         foreach (JsonElement parameter in parameters.EnumerateArray()) _ = Text(parameter);
+        Require(Pin(request, "symbolSha256") == HashSymbol(raw, token, expected.DeadlineUtc));
         Dictionary<string, (long Bytes, string Sha)> capturedInputs = new(StringComparer.Ordinal);
         JsonElement captureInputs = capture.GetProperty("inputs");
         foreach (JsonElement input in captureInputs.EnumerateArray())
+        {
+            CheckLive(token, expected.DeadlineUtc);
             Require(capturedInputs.TryAdd(Text(input, "kind") + "\0" + Text(input, "path"),
                 (Int64(input, "bytes"), Pin(input, "sha256"))));
+        }
         if (v3)
         {
             var sourcesByPhysical = new Dictionary<string, (long Bytes, string Sha)>(StringComparer.OrdinalIgnoreCase);
@@ -533,6 +597,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             string root = Path.GetDirectoryName(expected.ProjectPath) ?? throw new InvalidDataException("Project has no parent.");
             foreach (JsonElement input in captureInputs.EnumerateArray())
             {
+                CheckLive(token, expected.DeadlineUtc);
                 string kind = Text(input, "kind"), path = Text(input, "path"), physical = Text(input, "physicalPath");
                 if (kind is not ("source" or "embeddedFile" or "sourceLink")) continue;
                 Require(Path.IsPathFullyQualified(physical) && Path.GetFullPath(physical) == physical);
@@ -547,6 +612,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             }
             foreach (JsonElement input in captureInputs.EnumerateArray())
             {
+                CheckLive(token, expected.DeadlineUtc);
                 string kind = Text(input, "kind"), physical = Text(input, "physicalPath");
                 if (kind == "sourceLink") Require(!captureInputs.EnumerateArray().Any(other =>
                     Text(other, "kind") != "sourceLink" && string.Equals(Text(other, "physicalPath"), physical, StringComparison.OrdinalIgnoreCase)));
@@ -558,17 +624,20 @@ public static class StudioPackedTransitionCandidateV1Reader
             Fields(link, "path", "bytes", "sha256", "base64");
             long length = Int64(link, "bytes");
             Require(length is > 0 and <= 64 * 1024 * 1024);
-            byte[] content = link.GetProperty("base64").GetBytesFromBase64();
+            byte[] content = DecodeContent("sourceLink", 0, length);
             string digest = Pin(link, "sha256");
-            Require(content.LongLength == length && Hash(content) == digest &&
+            Require(content.LongLength == length && Hash(content, token, expected.DeadlineUtc) == digest &&
                 capturedInputs.TryGetValue("sourceLink\0" + Text(link, "path"), out var captured) &&
                 captured.Bytes == length && captured.Sha == digest);
         }
         JsonElement captureOutputs = capture.GetProperty("outputs");
         Dictionary<string, (long Bytes, string Sha)> capturedOutputs = new(StringComparer.Ordinal);
         foreach (JsonElement output in captureOutputs.EnumerateArray())
+        {
+            CheckLive(token, expected.DeadlineUtc);
             Require(capturedOutputs.TryAdd("generated/" + Text(output, "path").Replace('\\', '/'),
                 (Int64(output, "bytes"), Pin(output, "sha256"))));
+        }
 
         int selected = 0;
         var mappings = new (string Field, string Kind)[]
@@ -582,17 +651,17 @@ public static class StudioPackedTransitionCandidateV1Reader
             JsonElement rows = request.GetProperty(field);
             Require(rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() <= 4096);
             HashSet<string> unique = new(StringComparer.Ordinal);
+            int rowIndex = 0;
             foreach (JsonElement row in rows.EnumerateArray())
             {
+                CheckLive(token, expected.DeadlineUtc);
                 Fields(row, "path", "bytes", "sha256", "base64");
                 string path = Text(row, "path");
                 long bytes = Int64(row, "bytes");
                 string sha = Pin(row, "sha256");
                 Require(unique.Add(path) && bytes is >= 0 and <= 128 * 1024 * 1024);
-                byte[] content;
-                try { content = row.GetProperty("base64").GetBytesFromBase64(); }
-                catch (FormatException error) { throw new InvalidDataException("Invalid snapshot input encoding.", error); }
-                Require(content.LongLength == bytes && Hash(content) == sha);
+                byte[] content = DecodeContent(field, rowIndex++, bytes);
+                Require(content.LongLength == bytes && Hash(content, token, expected.DeadlineUtc) == sha);
                 if (field == "sources" && path == Text(symbol, "sourcePath"))
                 {
                     selected++;
@@ -633,11 +702,78 @@ public static class StudioPackedTransitionCandidateV1Reader
             Pin(requestGenerator, "receiptSha256") == Pin(captureGenerator, "receiptSha256"));
     }
 
-    private static void CheckSemanticContext(byte[] raw,
-        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion)
+    private static Dictionary<(string Field, int Row), (int Start, int Length)> IndexBase64(
+        byte[] raw, CancellationToken token, DateTimeOffset deadlineUtc)
     {
-        Require(Hash(raw) == expected.ContextSha256);
-        using JsonDocument document = Parse(raw);
+        var result = new Dictionary<(string, int), (int, int)>();
+        Utf8JsonReader reader = new(raw, new JsonReaderOptions { MaxDepth = MaximumDepth });
+        string? field = null;
+        int row = -1;
+        string[] fields = ["sources", "metadataReferences", "analyzers", "additionalFiles",
+            "analyzerConfigs", "embeddedFiles", "generatedFiles", "sourceLink"];
+        while (reader.Read())
+        {
+            CheckLive(token, deadlineUtc);
+            if (reader.TokenType == JsonTokenType.PropertyName && reader.CurrentDepth == 1)
+            {
+                field = null;
+                foreach (string name in fields)
+                    if (reader.ValueTextEquals(name)) { field = name; break; }
+                row = -1;
+            }
+            else if (field is not null && reader.TokenType == JsonTokenType.StartObject &&
+                (reader.CurrentDepth == 2 && field != "sourceLink" || reader.CurrentDepth == 1 && field == "sourceLink"))
+            {
+                row++;
+                Require(row < (field == "sourceLink" ? 1 : 4096));
+            }
+            else if (field is not null && row >= 0 && reader.TokenType == JsonTokenType.PropertyName &&
+                reader.CurrentDepth == (field == "sourceLink" ? 2 : 3) && reader.ValueTextEquals("base64"))
+            {
+                Require(reader.Read() && reader.TokenType == JsonTokenType.String);
+                int start = checked((int)reader.TokenStartIndex);
+                int end = checked((int)reader.BytesConsumed);
+                Require(result.TryAdd((field, row), (start + 1, end - start - 2)));
+            }
+        }
+        return result;
+    }
+
+    private static char ReadBase64Char(byte[] raw, ref int position)
+    {
+        byte ch = raw[position++];
+        if (ch != '\\')
+        {
+            Require(ch < 128);
+            return (char)ch;
+        }
+        byte escape = raw[position++];
+        if (escape == 'u')
+        {
+            int value = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                int digit = raw[position++];
+                value = (value << 4) | (digit <= '9' ? digit - '0' : (digit | 32) - 'a' + 10);
+            }
+            Require(value < 128);
+            return (char)value;
+        }
+        return escape switch
+        {
+            (byte)'/' => '/',
+            (byte)'t' => '\t',
+            (byte)'r' => '\r',
+            (byte)'n' => '\n',
+            _ => throw new InvalidDataException("Invalid snapshot input encoding.")
+        };
+    }
+
+    private static void CheckSemanticContext(byte[] raw,
+        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, CancellationToken token)
+    {
+        Require(Hash(raw, token, expected.DeadlineUtc) == expected.ContextSha256);
+        using JsonDocument document = Parse(raw, token, expected.DeadlineUtc);
         JsonElement context = document.RootElement;
         Fields(context, "schemaVersion", "profileId", "configuration", "root", "intent", "target",
             "toolchain", "sourceIdentity", "companionSha256", "companionBytes");
@@ -651,7 +787,8 @@ public static class StudioPackedTransitionCandidateV1Reader
         byte[] companionBytes;
         try { companionBytes = Convert.FromBase64String(encoded); }
         catch (FormatException error) { throw new InvalidDataException("Invalid semantic companion encoding.", error); }
-        using JsonDocument companionCopy = Parse(companionBytes);
+        CheckLive(token, expected.DeadlineUtc);
+        using JsonDocument companionCopy = Parse(companionBytes, token, expected.DeadlineUtc);
         Require(companionBytes.LongLength == expected.CompanionBytes && Hash(companionBytes) == expected.CompanionSha256 &&
             JsonElement.DeepEquals(companionCopy.RootElement, companion));
         JsonElement root = context.GetProperty("root");
@@ -904,14 +1041,93 @@ public static class StudioPackedTransitionCandidateV1Reader
         value.RtlBytes is > 0 and <= MaximumRtlBytes && TextBound(value.ProfileId, 128) &&
         TextBound(value.SelectedMethodDocumentationId, 2048);
 
-    private static JsonDocument Parse(byte[] bytes)
+    private static void CheckLive(CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        token.ThrowIfCancellationRequested();
+        if (deadlineUtc <= DateTimeOffset.UtcNow)
+            throw new PackedCandidateRefusalException("expected_context_invalid_or_expired");
+    }
+
+    private static JsonDocument Parse(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         Require(bytes.Length >= 2 && bytes[0] == (byte)'{' && bytes[^1] == (byte)'}');
-        _ = StrictUtf8.GetCharCount(bytes);
-        return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth, AllowDuplicateProperties = false });
+        CheckLive(token, deadlineUtc);
+        Decoder decoder = StrictUtf8.GetDecoder();
+        Span<char> scratch = stackalloc char[4096];
+        for (int offset = 0; offset < bytes.Length;)
+        {
+            CheckLive(token, deadlineUtc);
+            int count = Math.Min(16384, bytes.Length - offset);
+            decoder.Convert(bytes.AsSpan(offset, count), scratch, offset + count == bytes.Length,
+                out int consumed, out _, out _);
+            offset += consumed;
+        }
+        CheckLive(token, deadlineUtc);
+        JsonDocument document = JsonDocument.Parse(bytes,
+            new JsonDocumentOptions { MaxDepth = MaximumDepth, AllowDuplicateProperties = false });
+        try
+        {
+            CheckLive(token, deadlineUtc);
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
+    private static byte[] CopyOwned(ReadOnlyMemory<byte> source, CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        CheckLive(token, deadlineUtc);
+        byte[] copy = new byte[source.Length];
+        const int chunkSize = 64 * 1024;
+        for (int offset = 0; offset < source.Length;)
+        {
+            CheckLive(token, deadlineUtc);
+            int count = Math.Min(chunkSize, source.Length - offset);
+            source.Span.Slice(offset, count).CopyTo(copy.AsSpan(offset, count));
+            offset += count;
+        }
+        return copy;
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private static string Hash(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
+        => HashRange(bytes, 0, bytes.Length, token, deadlineUtc);
+
+    private static string HashRange(byte[] bytes, int start, int length, CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        const int chunkSize = 64 * 1024;
+        for (int offset = 0; offset < length;)
+        {
+            CheckLive(token, deadlineUtc);
+            int count = Math.Min(chunkSize, length - offset);
+            hash.AppendData(bytes, start + offset, count);
+            offset += count;
+        }
+        CheckLive(token, deadlineUtc);
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    private static string HashSymbol(byte[] raw, CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        Utf8JsonReader reader = new(raw, new JsonReaderOptions { MaxDepth = MaximumDepth });
+        Require(reader.Read() && reader.TokenType == JsonTokenType.StartObject);
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            CheckLive(token, deadlineUtc);
+            bool symbol = reader.ValueTextEquals("symbol"u8);
+            Require(reader.Read());
+            int start = checked((int)reader.TokenStartIndex);
+            if (symbol) Require(reader.TokenType == JsonTokenType.StartObject);
+            reader.Skip();
+            if (symbol)
+                return HashRange(raw, start, checked((int)reader.BytesConsumed) - start, token, deadlineUtc);
+        }
+        throw new InvalidDataException("Missing snapshot symbol.");
+    }
     private static bool Pin(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
     private static string Pin(JsonElement value, string key)
     {
@@ -952,9 +1168,17 @@ public static class StudioPackedTransitionCandidateV1Reader
     private static void Fields(JsonElement element, params string[] names)
     {
         Require(element.ValueKind == JsonValueKind.Object);
-        HashSet<string> remaining = new(names, StringComparer.Ordinal);
-        foreach (JsonProperty property in element.EnumerateObject()) Require(remaining.Remove(property.Name));
-        Require(remaining.Count == 0);
+        bool[] seen = new bool[names.Length];
+        int count = 0;
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            int index = 0;
+            while (index < names.Length && !property.NameEquals(names[index])) index++;
+            Require(index < names.Length && !seen[index]);
+            seen[index] = true;
+            count++;
+        }
+        Require(count == names.Length);
     }
 
     private static void Require(bool condition)
