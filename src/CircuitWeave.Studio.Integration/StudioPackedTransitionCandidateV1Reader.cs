@@ -260,7 +260,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             return true;
         }
         catch (Exception error) when (error is JsonException or DecoderFallbackException or
-            InvalidDataException or InvalidOperationException or FormatException or OverflowException or ArgumentException)
+            IOException or InvalidOperationException or FormatException or OverflowException or ArgumentException)
         {
             candidate = null;
             refusalCode = validationStage;

@@ -4331,6 +4331,35 @@ public static partial class CSharpHlsProducerHost
     internal static void ThrowIfCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview = null,
         bool commitUnknownOnly = false) => ReadCoreRefusal(bytes, preview, commitUnknownOnly, null);
 
+    private static CSharpHlsHostException ReadPolicyPreflightRefusal(JsonElement root)
+    {
+        string? Value(string name) => root.TryGetProperty(name, out var field) &&
+            field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        bool IsNull(string name) => root.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Null;
+
+        string? reason = Value("reasonCode");
+        string? mode = Value("requestedMode");
+        string? profile = Value("requestedProfile");
+        string? version = Value("requirementsVersion");
+        bool selectionValid = reason == "InvalidPolicyRequest"
+            ? IsNull("requestedMode") && IsNull("requestedProfile") && IsNull("requirementsVersion")
+            : mode is "Prototype" or "Engineering" or "Qualification" &&
+              profile is "Standard" or "ExtendedLocal" or "StrictIndependent" &&
+              version is { Length: > 0 and <= 256 };
+        if (root.EnumerateObject().Count() != 13 || Value("status") != "Refused" ||
+            Value("code") != "CWHLS2010" || Value("authority") != "None" ||
+            !IsNull("appliedMode") || !IsNull("appliedProfile") ||
+            Value("compilation") != "NotRun" || Value("publication") != "NotRun" ||
+            Value("verification") != "NotRun" || !selectionValid ||
+            reason is not ("InvalidPolicyRequest" or "UnsupportedPolicyRequirements" or
+                "PolicyProviderUnavailable" or "AppliedRunAuthorityUnavailable"))
+            return new(CSharpHlsHostFailure.PolicyRefused,
+                "CWHLS2010 · malformed policy preflight diagnostic · policy and execution unconfirmed.");
+
+        return new(CSharpHlsHostFailure.PolicyRefused,
+            $"CWHLS2010 · unbound preflight · requestedMode={mode ?? "unknown"} · {reason} · compilation, publication and verification reported NotRun.");
+    }
+
     private static void ReadCoreRefusal(byte[] bytes, CSharpHlsProducerRunPreview? preview,
         bool commitUnknownOnly, string? deliveryChallenge, Guid? expectedAttempt = null)
     {
@@ -4386,6 +4415,10 @@ public static partial class CSharpHlsProducerHost
                     };
             }
             if (commitUnknownOnly) return;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out var preflightSchema) &&
+                preflightSchema.ValueKind == JsonValueKind.String &&
+                preflightSchema.ValueEquals("circuitweave.csharp-hls-policy-preflight-refusal/v1"))
+                throw ReadPolicyPreflightRefusal(root);
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schema", out JsonElement reuseSchema) &&
                 reuseSchema.ValueKind == JsonValueKind.String && reuseSchema.ValueEquals("circuitweave.project-reuse-refusal/v1"))
             {

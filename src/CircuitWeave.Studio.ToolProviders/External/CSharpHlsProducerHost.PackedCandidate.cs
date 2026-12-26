@@ -21,12 +21,13 @@ public static partial class CSharpHlsProducerHost
         ArgumentNullException.ThrowIfNull(decide);
 
         CheckDeadline();
-        if (!StudioPackedTransitionCandidateV1Reader.TryRead(documents, expected, token,
-                out StudioPackedTransitionCandidateV1? candidate, out string? refusalCode) || candidate is null)
+        bool readerAccepted = StudioPackedTransitionCandidateV1Reader.TryRead(documents, expected, token,
+            out StudioPackedTransitionCandidateV1? candidate, out string? refusalCode);
+        CheckDeadline();
+        if (!readerAccepted || candidate is null)
             throw new CSharpHlsHostException(CSharpHlsHostFailure.Refused,
                 $"Studio rejected packed CandidateOnly material ({refusalCode ?? "reader_refused"}).");
 
-        CheckDeadline();
         revalidateHost();
         CheckDeadline();
         bool accepted = decide(candidate);
