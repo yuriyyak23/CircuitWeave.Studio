@@ -2,13 +2,13 @@ param([switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Actual8080PathSafety.ps1')
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$bundle = Get-ContainedFullPath -Path 'candidate-projects/Actual8080WholeCpuSdk7' -Root $PSScriptRoot -Description 'Whole CPU SDK workspace'
+$bundle = Get-ContainedFullPath -Path 'candidate-projects/Actual8080WholeCpuSdk20261225Current' -Root $PSScriptRoot -Description 'Whole CPU SDK workspace'
 $projectPath = Get-ContainedFullPath -Path 'studio.project.json' -Root $bundle -Description 'Whole CPU SDK manifest'
 # Reviewed SDK export, independent of the manifest being loaded. No Host authority.
-$expected = 'ad65365e4c754e8b77d09ce439af9f549a30131938c0b262e95d4b31b32c3285'
+$expected = 'af308191c1caa660631a6d53b3cefbeb8f58810307da8dc14c94174e005bd222'
 if ((Get-FileHash -LiteralPath $projectPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Whole CPU manifest pin mismatch.' }
 $project = Get-Content -LiteralPath $projectPath -Raw | ConvertFrom-Json
-if ($project.projectId -cne 'transition-2e014033160c2a2b553bd3df' -or $project.artifacts.Count -ne 11) { throw 'Unexpected whole CPU workspace identity/inventory.' }
+if ($project.projectId -cne 'transition-4a08f3fd2471a20957725e43' -or $project.artifacts.Count -ne 11) { throw 'Unexpected whole CPU workspace identity/inventory.' }
 $expectedRoot = 'packed-a461ace53535a09c002fb84ce6fd825d0826d57a13275ddf90fe5eca4b1505fe'
 foreach ($artifact in $project.artifacts) {
     $path = Get-ContainedFullPath -Path $artifact.relativePath -Root $bundle -Description "Whole CPU artifact $($artifact.id)"
@@ -44,7 +44,7 @@ foreach ($source in $inventory.capturedSourceFiles) {
 $solution = Get-ContainedFullPath -Path 'Actual8080-WholeCpu.cwsolution' -Root $PSScriptRoot -Description 'Whole CPU Studio solution'
 $container = Get-Content -LiteralPath $solution -Raw | ConvertFrom-Json
 if ($container.schema -cne 'cwstudio.solution/v1' -or
-    $container.publication -cne 'candidate-projects/Actual8080WholeCpuSdk7/studio.project.json' -or
+    $container.publication -cne 'candidate-projects/Actual8080WholeCpuSdk20261225Current/studio.project.json' -or
     $container.cSharpInputs.Count -ne 1 -or $container.cSharpInputs[0] -cne 'source/emu8080.Core/emu8080.Core.csproj') { throw 'Whole CPU solution points at a different workspace.' }
 if ($VerifyOnly) {
     Write-Output "Pinned bytes verified: 12 sources, 11 artifacts; ExplicitFilesOnly / CandidateOnly. UI replay and Host publication are separate gates. manifest=$expected"

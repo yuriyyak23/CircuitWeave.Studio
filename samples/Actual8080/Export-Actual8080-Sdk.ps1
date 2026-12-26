@@ -57,13 +57,13 @@ $request.snapshot.sources = @(foreach ($file in Get-ChildItem -LiteralPath $src 
     [ordered]@{path=$file.Name;base64=[Convert]::ToBase64String($bytes)
         sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()}
 })
-$selection = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($request.companion.base64)) | ConvertFrom-Json
-if ($selection.selection.sourceSha256 -ne (Get-Actual8080Sha "$src/ClockedCpuExecute.cs") -or
-    $selection.moduleName -cne 'actual8080_clocked_execute') { throw 'Tick or top changed. Update the SDK selection.' }
 # Use the sample-owned exact companion shape agreed for the current packed reader.
 $companionPath = Join-Path $PSScriptRoot 'actual8080-sdk-ui-companion.json'
 $companionPin = Get-Actual8080Sha $companionPath
-if ($companionPin -cne 'b5a5328c291c0fa8100cb6c91e84052ca0eb7861c3c21c6de3d9015b865d70be') { throw 'Current packed companion pin mismatch.' }
+if ($companionPin -cne 'c5b666309029b15ee4be48b3a514fb2ec23a3683a24fc6f974a20df6fd096fb2') { throw 'Current packed companion pin mismatch.' }
+$selection = Get-Content -LiteralPath $companionPath -Raw | ConvertFrom-Json
+if ($selection.selection.sourceSha256 -ne (Get-Actual8080Sha "$src/ClockedCpuExecute.cs") -or
+    $selection.moduleName -cne 'actual8080_clocked_execute') { throw 'Tick or top changed. Update the SDK selection.' }
 $request.companion.base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($companionPath))
 $request.companion.sha256 = $companionPin
 $request.target.name = 'Actual8080'

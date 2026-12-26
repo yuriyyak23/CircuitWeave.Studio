@@ -141,17 +141,22 @@ public static class ExternalEditorConfigCompilerProjectionV1
                     indexed && fullClosure[i].ArgumentIndex != expectedArgumentIndices[i])
                     throw Refuse("Full closure differs from the ordered input pins.");
         }
-        string[] args = Parse(response);
+        ParsedArgument[] args = Parse(response);
         var inputArgIndices = new int[pins.Length];
         int ordinal = 0;
         for (int i = 0; i < args.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            string arg = args[i];
+            string arg = args[i].Value;
             (string? kind, string? value) = Classify(arg);
             if (kind is null) continue;
-            if (ordinal >= pins.Length || pins[ordinal].Kind != kind || value is null ||
-                value.Length == 0 || value.IndexOfAny([';', ',', '*', '?', '"', '\0']) >= 0)
+            if (ordinal >= pins.Length || pins[ordinal].Kind != kind || value is null || value.Length == 0)
+                throw Refuse("Compiler input kind or operand is ambiguous.");
+            bool commaIsAllowed = args[i].IsQuoted && (kind is "source" or "embeddedFile");
+            bool forbiddenPathCharacter = value.IndexOfAny(commaIsAllowed
+                ? [';', '*', '?', '"', '\0']
+                : [';', ',', '*', '?', '"', '\0']) >= 0;
+            if (forbiddenPathCharacter)
                 throw Refuse("Compiler input kind or operand is ambiguous.");
             if (indexed && expectedArgumentIndices[ordinal] != i)
                 throw Refuse("Compiler input token index differs from its independently pinned ArgumentIndex.");
@@ -228,7 +233,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
                     throw Refuse("Stage plan does not join the ordered compiler input inventory.");
             }
 
-            string[] projected = (string[])args.Clone();
+            string[] projected = args.Select(argument => argument.Value).ToArray();
             for (int i = 0; i < pins.Length; i++)
             {
                 int index = inputArgIndices[i];
@@ -306,7 +311,9 @@ public static class ExternalEditorConfigCompilerProjectionV1
         throw Refuse("Unsupported compiler switch.");
     }
 
-    private static string[] Parse(byte[] response)
+    private readonly record struct ParsedArgument(string Value, bool IsQuoted);
+
+    private static ParsedArgument[] Parse(byte[] response)
     {
         string text;
         try { text = new UTF8Encoding(false, true).GetString(response); }
@@ -319,7 +326,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
             text.Any(c => char.IsWhiteSpace(c) && c is not (' ' or '\t' or '\r' or '\n')))
             throw Refuse("Ambiguous response grammar is outside the planning profile.");
         static bool Separator(char c) => c is ' ' or '\t' or '\r' or '\n';
-        var args = new List<string>();
+        var args = new List<ParsedArgument>();
         int position = 0;
         while (position < text.Length)
         {
@@ -328,6 +335,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
             int start = position;
             while (position < text.Length && !Separator(text[position]) && text[position] != '"') position++;
             string arg = text[start..position];
+            bool isQuoted = false;
             if (position < text.Length && text[position] == '"')
             {
                 string prefix = arg;
@@ -344,6 +352,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
                 if (position == text.Length || position == content || text[position - 1] == '\\')
                     throw Refuse("Unterminated, empty or escaped quoted operand.");
                 arg = prefix + text[content..position++];
+                isQuoted = true;
                 if (position < text.Length && !Separator(text[position]))
                     throw Refuse("Concatenated quoted response fragments are unsupported.");
                 var (kind, _) = Classify(arg);
@@ -352,7 +361,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
                     throw Refuse("Quotes are permitted only around a complete file operand.");
             }
             if (arg.Length == 0 || args.Count >= 8192) throw Refuse("Response argument count exceeds the bound.");
-            args.Add(arg);
+            args.Add(new(arg, isQuoted));
         }
         if (args.Count == 0) throw Refuse("Response has no arguments.");
         return args.ToArray();

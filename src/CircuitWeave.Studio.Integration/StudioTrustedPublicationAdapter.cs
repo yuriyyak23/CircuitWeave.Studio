@@ -171,11 +171,12 @@ public sealed class StudioTrustedPublicationAdapter
                         if (invoked)
                             throw new RefusedException(RefusalReason.DuplicateClaim, "The workspace claim was already consumed.");
                         token.ThrowIfCancellationRequested();
+                        // Monitor locks are reentrant. Consume the action before invoking Host code.
+                        invoked = true;
                         RequireLiveHost();
                         token.ThrowIfCancellationRequested();
                         if (delivery.ExpectedContext.DeadlineUtc <= DateTimeOffset.UtcNow)
                             throw new RefusedException(RefusalReason.Expired, "The Host lease deadline has elapsed.");
-                        invoked = true;
                         _accept(applied);
                         completed = true;
                     }

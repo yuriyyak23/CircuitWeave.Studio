@@ -97,7 +97,11 @@ internal static class CSharpHlsAppliedRunV2Reader
             StudioAppliedRunV2Selection resolved = Selection(policy);
             ImmutableArray<string> required = Identifiers(policy.GetProperty("requiredChecks"));
             ImmutableArray<string> observations = Identifiers(policy.GetProperty("declaredObservations"));
-            Require(resolved.Profile != "Standard" || observations.IsEmpty);
+            // Match the admitted Local draft 1 policy before assessing the claimed outcome.
+            Require(!required.IsEmpty && (resolved.Profile != "Standard" || observations.IsEmpty));
+            Require(resolved.ProviderIds.IsEmpty && expected.Requested.ProviderIds.IsDefaultOrEmpty &&
+                resolved.Mode == expected.Requested.Mode && resolved.Profile == expected.Requested.Profile &&
+                resolved.RequirementsVersion == expected.Requested.RequirementsVersion);
 
             CheckSession(sessionDocument.RootElement, expected);
             ImmutableArray<StudioAppliedRunV2Check> checks = ReadExecution(executionDocument.RootElement, expected);
@@ -203,12 +207,11 @@ internal static class CSharpHlsAppliedRunV2Reader
         Require(Pin(result, "executionSha256") == pins.Execution && Text(result, "authority") == "Local" &&
             Text(result, "compilation") == "CandidateOnly" && Text(result, "verification") == "Passed" &&
             Text(result, "publication") == "PendingCommit" && Text(result, "evidence") == evidence.ToString());
-        return Text(result, "qualification") switch
-        {
-            "NotRequested" => StudioAppliedRunV2Qualification.NotRequested,
-            "NotRun" => StudioAppliedRunV2Qualification.NotRun,
-            _ => throw new InvalidDataException()
-        };
+        var qualification = resolved.Mode == StudioCSharpHlsValidationMode.Qualification
+            ? StudioAppliedRunV2Qualification.NotRun
+            : StudioAppliedRunV2Qualification.NotRequested;
+        Require(Text(result, "qualification") == qualification.ToString());
+        return qualification;
     }
 
     private static void CheckManifest(JsonElement manifest, StudioAppliedRunV2ExpectedContext expected)
