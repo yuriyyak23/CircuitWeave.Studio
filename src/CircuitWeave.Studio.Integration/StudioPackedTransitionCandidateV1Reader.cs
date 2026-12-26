@@ -377,7 +377,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         Fields(envelope, "schema", "generatorEvidence", "intentSha256", "projectPath", "projectSha256",
             "sdkVersion", "targetFramework", "configuration", "invocationId", "attemptId", "responseSha256",
             "responseBase64", "projectionSha256", "executionSha256", "binlogSha256", "inputs", "outputs");
-        Require(Text(envelope, "schema") == "hardwarebridge/local-snapshot-input/v2" &&
+        Require(Text(envelope, "schema") is "hardwarebridge/local-snapshot-input/v2" or "hardwarebridge/local-snapshot-input/v3" &&
             Pin(envelope, "intentSha256") == expected.HostIntentSha256 &&
             Guid(envelope, "invocationId") == expected.InvocationId && Guid(envelope, "attemptId") == expected.AttemptId &&
             Text(envelope, "projectPath") == expected.ProjectPath &&
@@ -428,13 +428,20 @@ public static class StudioPackedTransitionCandidateV1Reader
 
         JsonElement outputs = envelope.GetProperty("outputs");
         Require(outputs.ValueKind == JsonValueKind.Array && outputs.GetArrayLength() <= 4096);
+        string receiptPath = Text(generator, "receiptPath");
+        if (outputs.GetArrayLength() > 0)
+            Require(Path.IsPathFullyQualified(receiptPath) && receiptPath.EndsWith(".receipt.json", StringComparison.Ordinal));
         foreach (JsonElement row in outputs.EnumerateArray())
         {
             Fields(row, "path", "physicalPath", "sha256", "bytes");
-            _ = Text(row, "path");
-            _ = Text(row, "physicalPath");
+            string path = Text(row, "path");
+            string physical = Text(row, "physicalPath");
+            string directory = receiptPath[..^".receipt.json".Length];
+            Require(!Path.IsPathRooted(path) && !path.Split('/', '\\').Contains("..") &&
+                Path.IsPathFullyQualified(physical) &&
+                string.Equals(Path.Combine(directory, path), physical, PathComparison));
             _ = Pin(row, "sha256");
-            Require(Int64(row, "bytes") >= 0);
+            Require(Int64(row, "bytes") is >= 0 and <= 16 * 1024 * 1024);
         }
         string generatorStatus = Text(generator, "status");
         int declaredAnalyzers = checked((int)Int64(generator, "analyzerCount"));
@@ -472,11 +479,14 @@ public static class StudioPackedTransitionCandidateV1Reader
         Require(Hash(raw) == expected.SnapshotRequestSha256);
         using JsonDocument document = Parse(raw);
         JsonElement request = document.RootElement;
-        Fields(request, "schema", "invocationId", "attemptId", "projectPath", "projectSha256", "sdkVersion",
+        bool v3 = Text(request, "schema") == "circuitweave.local-snapshot-request/v3";
+        string[] fields = ["schema", "invocationId", "attemptId", "projectPath", "projectSha256", "sdkVersion",
             "targetFramework", "configuration", "responseSha256", "intentSha256", "projectionSha256",
             "binlogSha256", "executionSha256", "snapshotSha256", "symbolSha256", "symbol", "sources",
             "metadataReferences", "analyzers", "additionalFiles", "analyzerConfigs", "embeddedFiles",
-            "generatedFiles", "generatorEvidence");
+            "generatedFiles", "generatorEvidence"];
+        if (v3) fields = [.. fields, "sourceLink"];
+        Fields(request, fields);
         Require(Guid(request, "invocationId") == expected.InvocationId &&
             Guid(request, "attemptId") == expected.AttemptId &&
             Text(request, "projectPath") == expected.ProjectPath &&
@@ -493,7 +503,9 @@ public static class StudioPackedTransitionCandidateV1Reader
             Text(request, "configuration") == Text(capture, "configuration") &&
             Text(request, "targetFramework") == Text(hostIntent.GetProperty("build"), "targetFramework") &&
             Text(request, "configuration") == Text(hostIntent.GetProperty("build"), "configuration") &&
-            Text(request, "schema") == "circuitweave.local-snapshot-request/v2");
+            (v3 ? Text(capture, "schema") == "hardwarebridge/local-snapshot-input/v3" :
+                Text(request, "schema") == "circuitweave.local-snapshot-request/v2" &&
+                Text(capture, "schema") == "hardwarebridge/local-snapshot-input/v2"));
         JsonElement symbol = request.GetProperty("symbol");
         Fields(symbol, "repository", "commit", "assembly", "type", "member", "parameterTypes", "returnType",
             "sourcePath", "sourceSha256");
@@ -510,10 +522,50 @@ public static class StudioPackedTransitionCandidateV1Reader
         foreach (JsonElement input in captureInputs.EnumerateArray())
             Require(capturedInputs.TryAdd(Text(input, "kind") + "\0" + Text(input, "path"),
                 (Int64(input, "bytes"), Pin(input, "sha256"))));
+        if (v3)
+        {
+            var sourcesByPhysical = new Dictionary<string, (long Bytes, string Sha)>(StringComparer.OrdinalIgnoreCase);
+            var embeddedByPhysical = new Dictionary<string, (long Bytes, string Sha)>(StringComparer.OrdinalIgnoreCase);
+            int links = 0;
+            string root = Path.GetDirectoryName(expected.ProjectPath) ?? throw new InvalidDataException("Project has no parent.");
+            foreach (JsonElement input in captureInputs.EnumerateArray())
+            {
+                string kind = Text(input, "kind"), path = Text(input, "path"), physical = Text(input, "physicalPath");
+                if (kind is not ("source" or "embeddedFile" or "sourceLink")) continue;
+                Require(Path.IsPathFullyQualified(physical) && Path.GetFullPath(physical) == physical);
+                string relative = Path.GetRelativePath(root, physical);
+                Require(!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+                string logical = kind == "source" ? relative.Replace('\\', '/') : kind + "/" + Path.GetFileName(physical);
+                Require(path == logical);
+                var pin = (Int64(input, "bytes"), Pin(input, "sha256"));
+                if (kind == "source") Require(sourcesByPhysical.TryAdd(physical, pin));
+                if (kind == "embeddedFile") Require(embeddedByPhysical.TryAdd(physical, pin));
+                if (kind == "sourceLink") links++;
+            }
+            foreach (JsonElement input in captureInputs.EnumerateArray())
+            {
+                string kind = Text(input, "kind"), physical = Text(input, "physicalPath");
+                if (kind == "sourceLink") Require(!captureInputs.EnumerateArray().Any(other =>
+                    Text(other, "kind") != "sourceLink" && string.Equals(Text(other, "physicalPath"), physical, StringComparison.OrdinalIgnoreCase)));
+            }
+            Require(links == 1);
+            foreach (var embedded in embeddedByPhysical)
+                Require(sourcesByPhysical.TryGetValue(embedded.Key, out var source) && source == embedded.Value);
+            JsonElement link = request.GetProperty("sourceLink");
+            Fields(link, "path", "bytes", "sha256", "base64");
+            long length = Int64(link, "bytes");
+            Require(length is > 0 and <= 64 * 1024 * 1024);
+            byte[] content = link.GetProperty("base64").GetBytesFromBase64();
+            string digest = Pin(link, "sha256");
+            Require(content.LongLength == length && Hash(content) == digest &&
+                capturedInputs.TryGetValue("sourceLink\0" + Text(link, "path"), out var captured) &&
+                captured.Bytes == length && captured.Sha == digest);
+        }
         JsonElement captureOutputs = capture.GetProperty("outputs");
         Dictionary<string, (long Bytes, string Sha)> capturedOutputs = new(StringComparer.Ordinal);
         foreach (JsonElement output in captureOutputs.EnumerateArray())
-            Require(capturedOutputs.TryAdd(Text(output, "path"), (Int64(output, "bytes"), Pin(output, "sha256"))));
+            Require(capturedOutputs.TryAdd("generated/" + Text(output, "path").Replace('\\', '/'),
+                (Int64(output, "bytes"), Pin(output, "sha256"))));
 
         int selected = 0;
         var mappings = new (string Field, string Kind)[]
@@ -543,16 +595,31 @@ public static class StudioPackedTransitionCandidateV1Reader
                     selected++;
                     Require(sha == expected.SourceSha256 && bytes == expected.SourceBytes);
                 }
-                if (kind == "generatedFile")
+                if (kind == "generatedFile" || kind == "source" && capturedOutputs.ContainsKey(path))
+                {
+                    if (kind == "source") Require(!capturedInputs.ContainsKey("source\0" + path));
                     Require(capturedOutputs.TryGetValue(path, out var outputPin) && outputPin.Bytes == bytes && outputPin.Sha == sha);
+                }
                 else
                     Require(capturedInputs.TryGetValue(kind + "\0" + path, out var inputPin) && inputPin.Bytes == bytes && inputPin.Sha == sha);
             }
             int capturedCount = kind == "generatedFile"
                 ? capturedOutputs.Count
-                : capturedInputs.Keys.Count(key => key.StartsWith(kind + "\0", StringComparison.Ordinal));
+                : capturedInputs.Keys.Count(key => key.StartsWith(kind + "\0", StringComparison.Ordinal)) +
+                    (kind == "source" ? capturedOutputs.Count : 0);
             Require(rows.GetArrayLength() == capturedCount);
         }
+        var expectedSourcePaths = captureInputs.EnumerateArray()
+            .Where(input => Text(input, "kind") == "source")
+            .Select(input => Text(input, "path"))
+            .Concat(captureOutputs.EnumerateArray()
+                .Select(output => "generated/" + Text(output, "path").Replace('\\', '/')));
+        var expectedGeneratedPaths = captureOutputs.EnumerateArray()
+            .Select(output => "generated/" + Text(output, "path").Replace('\\', '/'));
+        Require(request.GetProperty("sources").EnumerateArray().Select(row => Text(row, "path"))
+            .SequenceEqual(expectedSourcePaths, StringComparer.Ordinal) &&
+            request.GetProperty("generatedFiles").EnumerateArray().Select(row => Text(row, "path"))
+            .SequenceEqual(expectedGeneratedPaths, StringComparer.Ordinal));
         Require(selected == 1);
         JsonElement requestGenerator = request.GetProperty("generatorEvidence");
         JsonElement captureGenerator = capture.GetProperty("generatorEvidence");

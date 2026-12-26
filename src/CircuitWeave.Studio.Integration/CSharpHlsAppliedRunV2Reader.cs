@@ -51,6 +51,10 @@ internal static class CSharpHlsAppliedRunV2Reader
     private const int MaximumBytes = 65_536;
     private const int MaximumDepth = 16;
     private const int MaximumRows = 128;
+    private static readonly ImmutableArray<string> LocalRequiredChecks =
+        ["csharp-semantics", "cfg-ssa-bir", "types-widths", "effect-order", "alias",
+         "scheduling", "allocation", "interfaces", "identity", "integrity", "reuse",
+         "cancellation", "isolation", "freshness"];
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public static bool TryRead(StudioAppliedRunV2Documents documents, string admittedWorkspaceManifestSha256,
@@ -98,7 +102,8 @@ internal static class CSharpHlsAppliedRunV2Reader
             ImmutableArray<string> required = Identifiers(policy.GetProperty("requiredChecks"));
             ImmutableArray<string> observations = Identifiers(policy.GetProperty("declaredObservations"));
             // Match the admitted Local draft 1 policy before assessing the claimed outcome.
-            Require(!required.IsEmpty && (resolved.Profile != "Standard" || observations.IsEmpty));
+            Require(required.SequenceEqual(LocalRequiredChecks) &&
+                (resolved.Profile != "Standard" || observations.IsEmpty));
             Require(resolved.ProviderIds.IsEmpty && expected.Requested.ProviderIds.IsDefaultOrEmpty &&
                 resolved.Mode == expected.Requested.Mode && resolved.Profile == expected.Requested.Profile &&
                 resolved.RequirementsVersion == expected.Requested.RequirementsVersion);

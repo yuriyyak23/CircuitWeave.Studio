@@ -147,16 +147,14 @@ public static class ExternalEditorConfigCompilerProjectionV1
         for (int i = 0; i < args.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            string arg = args[i].Value;
+            ParsedArgument parsedArgument = args[i];
+            string arg = parsedArgument.Value;
             (string? kind, string? value) = Classify(arg);
             if (kind is null) continue;
-            if (ordinal >= pins.Length || pins[ordinal].Kind != kind || value is null || value.Length == 0)
-                throw Refuse("Compiler input kind or operand is ambiguous.");
-            bool commaIsAllowed = args[i].IsQuoted && (kind is "source" or "embeddedFile");
-            bool forbiddenPathCharacter = value.IndexOfAny(commaIsAllowed
-                ? [';', '*', '?', '"', '\0']
-                : [';', ',', '*', '?', '"', '\0']) >= 0;
-            if (forbiddenPathCharacter)
+            if (ordinal >= pins.Length || pins[ordinal].Kind != kind || value is null ||
+                value.Length == 0 || value.IndexOfAny([';', '*', '?', '"', '\0']) >= 0 ||
+                value.Contains(',') && kind is not ("source" or "sourceLink") &&
+                    !(kind == "embeddedFile" && parsedArgument.QuotedOperand))
                 throw Refuse("Compiler input kind or operand is ambiguous.");
             if (indexed && expectedArgumentIndices[ordinal] != i)
                 throw Refuse("Compiler input token index differs from its independently pinned ArgumentIndex.");
@@ -251,7 +249,9 @@ public static class ExternalEditorConfigCompilerProjectionV1
                     case "embeddedFile":
                         if (!sourcePaths.TryGetValue(pins[i].Path, out var embedded))
                             throw Refuse("Embedded input is not a staged source.");
-                        projected[index] = arg[..(arg.IndexOf(':') + 1)] + embedded.StagedPath;
+                        string embeddedPath = embedded.StagedPath;
+                        if (embeddedPath.IndexOfAny([',', ';']) >= 0) embeddedPath = "\"" + embeddedPath + "\"";
+                        projected[index] = arg[..(arg.IndexOf(':') + 1)] + embeddedPath;
                         break;
                     default:
                         if (allPaths is not null)
@@ -311,7 +311,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
         throw Refuse("Unsupported compiler switch.");
     }
 
-    private readonly record struct ParsedArgument(string Value, bool IsQuoted);
+    private readonly record struct ParsedArgument(string Value, bool QuotedOperand);
 
     private static ParsedArgument[] Parse(byte[] response)
     {
@@ -335,7 +335,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
             int start = position;
             while (position < text.Length && !Separator(text[position]) && text[position] != '"') position++;
             string arg = text[start..position];
-            bool isQuoted = false;
+            bool quotedOperand = false;
             if (position < text.Length && text[position] == '"')
             {
                 string prefix = arg;
@@ -352,7 +352,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
                 if (position == text.Length || position == content || text[position - 1] == '\\')
                     throw Refuse("Unterminated, empty or escaped quoted operand.");
                 arg = prefix + text[content..position++];
-                isQuoted = true;
+                quotedOperand = true;
                 if (position < text.Length && !Separator(text[position]))
                     throw Refuse("Concatenated quoted response fragments are unsupported.");
                 var (kind, _) = Classify(arg);
@@ -361,7 +361,7 @@ public static class ExternalEditorConfigCompilerProjectionV1
                     throw Refuse("Quotes are permitted only around a complete file operand.");
             }
             if (arg.Length == 0 || args.Count >= 8192) throw Refuse("Response argument count exceeds the bound.");
-            args.Add(new(arg, isQuoted));
+            args.Add(new ParsedArgument(arg, quotedOperand));
         }
         if (args.Count == 0) throw Refuse("Response has no arguments.");
         return args.ToArray();

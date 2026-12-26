@@ -431,7 +431,7 @@ public static class ExternalEditorConfigCaptureV1Reader
     internal static string AbsolutePath(string value, string label)
     {
         if (value.Length is < 3 or > MaximumPathLength || !char.IsAsciiLetter(value[0]) || value[1] != ':' ||
-            value[2] != '\\' || value.Contains('/') || value.IndexOfAny([';', ',', '*', '?', '\0']) >= 0 ||
+            value[2] != '\\' || value.Contains('/') || value.IndexOfAny([';', '*', '?', '\0']) >= 0 ||
             value.Any(char.IsControl) || value.AsSpan(2).Contains(':'))
             throw Refuse("Invalid absolute " + label + ".");
         string[] components = value[3..].Split('\\');
