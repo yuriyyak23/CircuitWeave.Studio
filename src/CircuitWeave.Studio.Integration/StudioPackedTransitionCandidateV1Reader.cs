@@ -239,7 +239,8 @@ public static class StudioPackedTransitionCandidateV1Reader
                 validationStage = "host_intent";
                 CheckHostIntent(intentDocument.RootElement, expected);
                 validationStage = "capture_envelope";
-                CheckCaptureEnvelope(captureDocument.RootElement, expected, companion, intentDocument.RootElement);
+                CheckCaptureEnvelope(captureDocument.RootElement, expected, companion, intentDocument.RootElement,
+                    owned[1], token);
                 validationStage = "snapshot_request";
                 CheckSnapshotRequest(owned[2], expected, companion, captureDocument.RootElement,
                     intentDocument.RootElement, token);
@@ -386,7 +387,8 @@ public static class StudioPackedTransitionCandidateV1Reader
     }
 
     private static void CheckCaptureEnvelope(JsonElement envelope,
-        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement intent)
+        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement intent,
+        byte[] raw, CancellationToken token)
     {
         Fields(envelope, "schema", "generatorEvidence", "intentSha256", "projectPath", "projectSha256",
             "sdkVersion", "targetFramework", "configuration", "invocationId", "attemptId", "responseSha256",
@@ -406,9 +408,8 @@ public static class StudioPackedTransitionCandidateV1Reader
         _ = Text(generator, "receiptPath");
         _ = Pin(generator, "receiptSha256");
 
-        byte[] response;
-        try { response = envelope.GetProperty("responseBase64").GetBytesFromBase64(); }
-        catch (FormatException error) { throw new InvalidDataException("Invalid captured response encoding.", error); }
+        byte[] response = DecodeRootBase64(raw, "responseBase64", MaximumCaptureEnvelopeBytes,
+            token, expected.DeadlineUtc);
         Require(response.Length is > 0 and <= MaximumCaptureEnvelopeBytes &&
             Hash(response) == Pin(envelope, "responseSha256"));
 
@@ -739,6 +740,68 @@ public static class StudioPackedTransitionCandidateV1Reader
         return result;
     }
 
+    private static byte[] DecodeRootBase64(byte[] raw, string property, int maximumBytes,
+        CancellationToken token, DateTimeOffset deadlineUtc, bool requireTrimmed = false)
+    {
+        Utf8JsonReader reader = new(raw, new JsonReaderOptions { MaxDepth = MaximumDepth });
+        Require(reader.Read() && reader.TokenType == JsonTokenType.StartObject);
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            CheckLive(token, deadlineUtc);
+            bool matches = reader.ValueTextEquals(property);
+            Require(reader.Read());
+            if (!matches) { reader.Skip(); continue; }
+            Require(reader.TokenType == JsonTokenType.String);
+            int start = checked((int)reader.TokenStartIndex) + 1;
+            int end = checked((int)reader.BytesConsumed) - 1;
+            long significant = 0;
+            long characters = 0;
+            bool lastWhitespace = false;
+            int nextCheck = start;
+            for (int position = start; position < end;)
+            {
+                if (position >= nextCheck) { CheckLive(token, deadlineUtc); nextCheck = position + 4096; }
+                char ch = ReadBase64Char(raw, ref position);
+                bool whitespace = ch is ' ' or '\t' or '\r' or '\n';
+                if (requireTrimmed)
+                {
+                    Require(!whitespace || characters != 0);
+                    Require(++characters <= (MaximumCompanionBytes * 4 / 3 + 8));
+                }
+                lastWhitespace = whitespace;
+                if (!whitespace) Require(++significant <= ((long)maximumBytes + 2) / 3 * 4);
+            }
+            Require(!requireTrimmed || !lastWhitespace);
+            Require(significant % 4 == 0);
+            byte[] output = new byte[maximumBytes];
+            char[] chunk = new char[4096];
+            int buffered = 0, written = 0;
+            bool padded = false;
+            nextCheck = start;
+            for (int position = start; position < end;)
+            {
+                if (position >= nextCheck) { CheckLive(token, deadlineUtc); nextCheck = position + 4096; }
+                char ch = ReadBase64Char(raw, ref position);
+                if (ch is ' ' or '\t' or '\r' or '\n') continue;
+                Require(!padded);
+                chunk[buffered++] = ch;
+                if (buffered != chunk.Length) continue;
+                padded = chunk.AsSpan().Contains('=');
+                Require(Convert.TryFromBase64Chars(chunk, output.AsSpan(written), out int decoded));
+                written += decoded;
+                buffered = 0;
+            }
+            if (buffered != 0)
+            {
+                Require(Convert.TryFromBase64Chars(chunk.AsSpan(0, buffered), output.AsSpan(written), out int decoded));
+                written += decoded;
+            }
+            CheckLive(token, deadlineUtc);
+            return output.AsSpan(0, written).ToArray();
+        }
+        throw new InvalidDataException("Missing Base64 property.");
+    }
+
     private static char ReadBase64Char(byte[] raw, ref int position)
     {
         byte ch = raw[position++];
@@ -781,12 +844,8 @@ public static class StudioPackedTransitionCandidateV1Reader
             Text(context, "profileId") == expected.ProfileId &&
             Pin(context, "companionSha256") == expected.CompanionSha256 &&
             context.GetProperty("companionBytes").ValueKind == JsonValueKind.String);
-        string? encodedValue = context.GetProperty("companionBytes").GetString();
-        Require(encodedValue is { Length: > 0 and <= (MaximumCompanionBytes * 4 / 3 + 8) } && encodedValue.Trim() == encodedValue);
-        string encoded = encodedValue!;
-        byte[] companionBytes;
-        try { companionBytes = Convert.FromBase64String(encoded); }
-        catch (FormatException error) { throw new InvalidDataException("Invalid semantic companion encoding.", error); }
+        byte[] companionBytes = DecodeRootBase64(raw, "companionBytes", MaximumCompanionBytes,
+            token, expected.DeadlineUtc, requireTrimmed: true);
         CheckLive(token, expected.DeadlineUtc);
         using JsonDocument companionCopy = Parse(companionBytes, token, expected.DeadlineUtc);
         Require(companionBytes.LongLength == expected.CompanionBytes && Hash(companionBytes) == expected.CompanionSha256 &&
@@ -838,7 +897,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             companion.TryGetProperty("selection", out JsonElement selectionProbe) &&
             selectionProbe.ValueKind == JsonValueKind.Object &&
             selectionProbe.TryGetProperty("stateRefKind", out JsonElement refKind) &&
-            refKind.ValueKind == JsonValueKind.String && refKind.GetString() == "Ref")
+            refKind.ValueKind == JsonValueKind.String && refKind.ValueEquals("Ref"))
             throw new PackedCandidateRefusalException("packed_binding_state_ref_kind");
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
             companion.TryGetProperty("registerControls", out JsonElement controlsProbe) &&
