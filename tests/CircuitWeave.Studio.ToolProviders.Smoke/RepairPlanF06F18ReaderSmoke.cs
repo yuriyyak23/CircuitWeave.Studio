@@ -84,6 +84,17 @@ internal static class RepairPlanF06F18ReaderSmoke
         ExpectInvocationFailure<InvalidDataException>(() => read.Invoke(null,
             [Frame(frame, Convert.ToBase64String([1, 2, 3, 4, 5])), frame, 0, 0, 4]),
             "oversized DEF frame must refuse");
+        byte[] boundary = new byte[512 * 1024];
+        string boundaryFrame = Frame(frame, Convert.ToBase64String(boundary));
+        byte[] boundaryDecoded = (byte[])(read.Invoke(null, [boundaryFrame, frame, 0, 0, 512 * 1024])
+            ?? throw new InvalidOperationException("boundary frame returned null"));
+        Require(boundaryDecoded.Length == boundary.Length, "524288-byte DEF boundary must be accepted");
+        ExpectInvocationFailure<InvalidDataException>(() => read.Invoke(null,
+            [Frame(frame, Convert.ToBase64String(new byte[512 * 1024 + 1])), frame, 0, 0, 512 * 1024]),
+            "524289-byte DEF must refuse");
+        ExpectInvocationFailure<InvalidDataException>(() => read.Invoke(null,
+            [Frame(frame, string.Empty), frame, 0, 0, 512 * 1024]),
+            "empty DEF frame must refuse");
     }
 
     private static string Frame(string frame, string encoded) =>
