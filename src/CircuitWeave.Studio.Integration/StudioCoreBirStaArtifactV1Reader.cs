@@ -94,6 +94,7 @@ public static class StudioCoreBirStaArtifactV1Reader
     {
         ArgumentNullException.ThrowIfNull(expected);
         token.ThrowIfCancellationRequested();
+        IReadOnlyList<StudioCoreBirStaSourceDiagnostic> diagnostics = [];
         try
         {
             if (artifact.IsEmpty)
@@ -103,18 +104,21 @@ public static class StudioCoreBirStaArtifactV1Reader
             if (!ValidExpected(expected))
                 return Refuse(StudioCoreBirStaRefusalCode.PinMismatch, "Expected Core BIR/STA pins are malformed.");
 
-            string actualSha = Convert.ToHexString(SHA256.HashData(artifact.Span));
+            // Hash and decode the same snapshot even when the Host reuses its buffer.
+            byte[] snapshot = artifact.ToArray();
+            string actualSha = Convert.ToHexString(SHA256.HashData(snapshot));
             if (!actualSha.Equals(expected.ArtifactSha256, StringComparison.OrdinalIgnoreCase))
                 return Refuse(StudioCoreBirStaRefusalCode.PinMismatch, "Core BIR/STA artifact SHA-256 differs from the expected pin.");
 
             string json;
-            try { json = StrictUtf8.GetString(artifact.Span); }
+            try { json = StrictUtf8.GetString(snapshot); }
             catch (DecoderFallbackException)
             { return Refuse(StudioCoreBirStaRefusalCode.InvalidUtf8, "Core BIR/STA artifact is not strict UTF-8."); }
 
             using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions
             {
                 MaxDepth = 16,
+                AllowDuplicateProperties = false,
                 CommentHandling = JsonCommentHandling.Disallow,
                 AllowTrailingCommas = false
             });
@@ -139,7 +143,7 @@ public static class StudioCoreBirStaArtifactV1Reader
                 Text(source, "selectedMethodDocumentationId") != expected.SelectedMethodDocumentationId)
                 return Refuse(StudioCoreBirStaRefusalCode.PinMismatch, "Core source or selected-symbol pin differs from the expected context.");
 
-            StudioCoreBirStaSourceDiagnostic[] diagnostics = ReadDiagnostics(root.GetProperty("diagnostics"), expected.SourcePath);
+            diagnostics = Array.AsReadOnly(ReadDiagnostics(root.GetProperty("diagnostics"), expected.SourcePath));
             if (diagnostics.Any(d => d.Severity.Equals("error", StringComparison.OrdinalIgnoreCase)))
                 return new(null, StudioCoreBirStaRefusalCode.SourceDiagnosticsPresent,
                     "Core source diagnostics contain an error.", diagnostics);
@@ -157,6 +161,13 @@ public static class StudioCoreBirStaArtifactV1Reader
                 return Refuse(StudioCoreBirStaRefusalCode.SemanticMismatch, "STA BIR must contain exactly two ordered memory reads.", diagnostics);
             (ushort Address, byte Value)[] readValues = reads.EnumerateArray().Select(ReadAccess).ToArray();
             (ushort Address, byte Value) write = ReadAccess(bir.GetProperty("write"));
+            // STA consumes a little-endian address. Its two operand reads exclude opcode fetch.
+            int operandAddress = readValues[0].Value | (readValues[1].Value << 8);
+            if (readValues[0].Address != unchecked((ushort)(pc + 1)) ||
+                readValues[1].Address != unchecked((ushort)(pc + 2)) ||
+                write.Address != operandAddress || nextPc != unchecked((ushort)(pc + 3)) || cycles != 13)
+                return Refuse(StudioCoreBirStaRefusalCode.SemanticMismatch,
+                    "STA operand reads, store address or retirement violate the STA profile.", diagnostics);
             if (pc != expected.ProgramCounter || accumulator != expected.Accumulator ||
                 nextPc != expected.NextProgramCounter || cycles != expected.Cycles ||
                 readValues[0].Address != expected.ImmediateLowAddress ||
@@ -167,12 +178,13 @@ public static class StudioCoreBirStaArtifactV1Reader
             return new(new(expected.InvocationId, expected.AttemptId, expected.SourcePath,
                 expected.SourceSha256, expected.SelectedMethodDocumentationId, expected.SemanticSnapshotSha256,
                 pc, accumulator, nextPc, cycles, Array.AsReadOnly(readValues), write,
-                Array.AsReadOnly(diagnostics)), null, null, Array.AsReadOnly(diagnostics));
+                diagnostics), null, null, diagnostics);
         }
-        catch (JsonException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact JSON is malformed."); }
-        catch (InvalidDataException error) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, error.Message); }
-        catch (FormatException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact contains an invalid scalar."); }
-        catch (OverflowException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact scalar exceeds its bound."); }
+        catch (JsonException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact JSON is malformed.", diagnostics); }
+        catch (InvalidOperationException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact contains an invalid JSON value.", diagnostics); }
+        catch (InvalidDataException error) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, error.Message, diagnostics); }
+        catch (FormatException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact contains an invalid scalar.", diagnostics); }
+        catch (OverflowException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact scalar exceeds its bound.", diagnostics); }
     }
 
     private static StudioCoreBirStaSourceDiagnostic[] ReadDiagnostics(JsonElement value, string sourcePath)
@@ -189,9 +201,9 @@ public static class StudioCoreBirStaArtifactV1Reader
             string path = Text(row, "sourcePath");
             int start = Int32(row, "start");
             int length = Int32(row, "length");
-            if (code.Length > 128 || message.Length > MaximumTextBytes ||
+            if (code.Length > 128 ||
                 (severity != "info" && severity != "warning" && severity != "error") ||
-                path != sourcePath || start < 0 || length < 0)
+                path != sourcePath || start < 0 || length < 0 || start > int.MaxValue - length)
                 throw new InvalidDataException("Core source diagnostic is outside the bounded source contract.");
             result.Add(new(code, severity, message, path, start, length));
         }
@@ -225,7 +237,8 @@ public static class StudioCoreBirStaArtifactV1Reader
     {
         JsonElement element = value.GetProperty(name);
         string? text = element.ValueKind == JsonValueKind.String ? element.GetString() : null;
-        if (string.IsNullOrEmpty(text) || text.Length > MaximumTextBytes) throw new InvalidDataException("Core BIR/STA text field is invalid.");
+        if (string.IsNullOrEmpty(text) || StrictUtf8.GetByteCount(text) > MaximumTextBytes)
+            throw new InvalidDataException("Core BIR/STA text field is invalid.");
         return text;
     }
 
@@ -241,5 +254,5 @@ public static class StudioCoreBirStaArtifactV1Reader
     private static int Int32(JsonElement value, string name) =>
         value.GetProperty(name).GetInt32();
 
-    private static bool Digest(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
+    private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 }

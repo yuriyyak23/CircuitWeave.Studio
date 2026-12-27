@@ -34,9 +34,9 @@ public sealed record StudioCoreBirStaDiagnosticProjection(
                 "Core BIR/STA candidate was read with publication and admission pending.",
                 result.Artifact.SourcePath, null, null));
 
-        string status = result.Artifact is not null ? StudioCoreBirStaArtifactV1.Status : "Unavailable";
+        string status = result.Accepted ? StudioCoreBirStaArtifactV1.Status : "Unavailable";
         return new(status, result.Refusal?.ToString(), result.Diagnostic ??
-            (result.Artifact is not null ? "Core BIR/STA candidate is available for inspection." :
+            (result.Accepted ? "Core BIR/STA candidate is available for inspection." :
                 "Core BIR/STA artifact is unavailable."), Array.AsReadOnly(rows.ToArray()));
     }
 }

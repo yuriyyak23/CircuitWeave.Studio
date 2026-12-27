@@ -291,3 +291,79 @@ The existing Core BIR/STA reader and diagnostic projection were recompiled after
 Core handoff now records source-bound `Cpu.Step` and `ProcessOp` admission for the normal `0x32 -> STA` branch, with Core Roslyn Release build confirmed at 0 errors. The Core slice still lacks an admitted same-attempt ProcessOp/Step BIR artifact carrying opcode fetch, the two immediate reads, the shared `Memory._bytes` write and retirement. Core also keeps runtime, equivalence and qualification NotRun, with memory latency, ready/valid and port limits still required before schedule activation.
 
 Studio Integration reader build remains 0 warnings and 0 errors. The draft reader and diagnostic projection continue to return CandidateOnly and CapabilityAvailable=false. No canonical schema or producer activation is inferred from the Core source readiness. Core Semantic/ProcessOp-Step owns the next artifact input, Host owns same-attempt pins, and Studio will review the canonical reader contract after those inputs arrive. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · ProcessOp/Step canonical artifact readiness · Proposed/BuildConfirmed
+
+Rechecked the Studio Integration reader and diagnostic projection after the Core ProcessOp/Step status reconciliation. Integration Release with `--no-restore` exited 0 with 0 warnings and 0 errors. Core source binding and schedule contract are BuildConfirmed, while the exact admitted same-attempt ProcessOp/Step BIR, operation identities, effect edges, shared-memory binding and target timing rows remain pending. The Studio draft reader therefore remains the readiness boundary for the future canonical artifact.
+
+The current artifact remains `v1-draft` and `CandidateOnly`, with `CapabilityAvailable=false`. No canonical wire identifier was introduced, and no producer, UIv2 route, publication or capability was activated. Core Semantic/ProcessOp-Step owns the artifact and scheduler inputs, Host owns same-attempt pins, and Studio Integration owns the next schema review. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · ProcessOp/Step status recheck · BuildConfirmed
+
+Studio Integration reader and diagnostic projection compile again with Release `--no-restore`, 0 warnings and 0 errors. Core remains `ReadyForReader / IntegrationPending` for Step+STA. The missing canonical input is still the admitted same-attempt ProcessOp/Step BIR with operation IDs, signatures, effect order, shared-memory identity, retirement selector and target timing rows.
+
+The reader remains draft-only with `CandidateOnly` and `CapabilityAvailable=false`. No canonical schema, producer, UIv2 route or publication capability was activated. Core Semantic/ProcessOp-Step and Host own the next artifact and pins. Runtime, certificate qualification, equivalence and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · latest Core semantic cross-check · BuildConfirmed
+
+Studio Integration compiled again with Release `--no-restore`, 0 warnings and 0 errors. The latest Core handoff keeps ProcessOp/Step compilation BuildConfirmed and integration Pending. The canonical artifact input remains an admitted same-attempt BIR with fetch, ordered STA reads, shared `Memory._bytes` region, write, operation IDs, effect edges, retirement selector and pinned latency, ready/valid and port constraints.
+
+The Studio reader and diagnostic projection remain draft-only. `CandidateOnly` and `CapabilityAvailable=false` are preserved. No canonical wire identifier, producer, UIv2 route or publication capability was activated. Core ProcessOp/Step semantic and scheduler owners provide the next artifact, Host provides same-attempt pins, and Studio performs the next schema review. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · ProcessOp/Step crosswalk recheck · BuildConfirmed
+
+The Studio Integration reader and diagnostic projection compile with Release `--no-restore`, 0 warnings and 0 errors. Core’s latest crosswalk keeps ProcessOp/Step compilation BuildConfirmed and integration Pending. The required artifact remains the same-attempt BIR that binds opcode fetch, two ordered STA reads, one `Memory._bytes` write, `PC+3`, cycle-13 retirement, operation IDs, effect order and target timing constraints.
+
+The reader remains `v1-draft` and `CandidateOnly`, with `CapabilityAvailable=false`. No canonical wire identifier or producer activation was introduced. Core Semantic and scheduler owners provide the artifact, Host provides attempt pins, and Studio owns the next reader review. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · next-pool handoff · Proposed/BuildConfirmed
+
+Reader readiness remains BuildConfirmed after another Integration Release `--no-restore` build with 0 warnings and 0 errors. The next open pool is the Core Semantic/ProcessOp-Step plus scheduler artifact handoff. Core owns the admitted same-attempt BIR, operation IDs, effect order, shared `Memory._bytes` identity, retirement selector and target timing rows. Host owns the matching invocation, attempt, source, semantic and artifact pins. Studio Integration owns the reader review when those inputs arrive.
+
+The current reader remains `v1-draft`, `CandidateOnly`, and `CapabilityAvailable=false`. No producer, canonical wire identifier, UIv2 route or publication capability was activated. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · next-pool confirmation · Proposed/BuildConfirmed
+
+The Studio Integration build remains successful with Release `--no-restore`, 0 warnings and 0 errors. Core still reports ProcessOp/Step compilation BuildConfirmed and integration Pending. The next pool remains Core Semantic/ProcessOp-Step plus scheduler, with Host as the pin provider. Required input is the admitted same-attempt BIR carrying operation IDs, signatures, effect order, shared `Memory._bytes` region, retirement selector and pinned memory latency, ready-valid and port limits.
+
+The Studio reader remains `v1-draft`, `CandidateOnly`, and `CapabilityAvailable=false`. No producer, canonical wire identifier or UIv2 route was activated. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · reader readiness hold · Proposed/BuildConfirmed
+
+The Studio Integration reader build remains successful with Release `--no-restore`, 0 warnings and 0 errors. Core ProcessOp/Step compilation remains BuildConfirmed while integration remains Pending. The open pool is Core Semantic/ProcessOp-Step plus scheduler, owned by Core, with Host supplying same-attempt invocation, attempt, source, semantic and artifact pins. The required artifact remains the admitted BIR with operation IDs, effect order, shared `Memory._bytes`, retirement selector and pinned timing constraints.
+
+Studio keeps the reader at `v1-draft` and `CandidateOnly`, with `CapabilityAvailable=false`. No producer, canonical wire identifier, UIv2 route or publication capability was activated. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · readiness checkpoint · Proposed/BuildConfirmed
+
+Studio Integration Release compilation with `--no-restore` remains successful with 0 warnings and 0 errors. Core handoff still marks ProcessOp/Step compilation `BuildConfirmed` and integration `Pending`. The next pool is Core Semantic/ProcessOp-Step plus scheduler, owned by Core. Host owns the same-attempt pins. The required input is the admitted ProcessOp/Step BIR with operation IDs, signatures, effect order, shared `Memory._bytes`, retirement selector and pinned memory latency, ready-valid and port inputs.
+
+The Studio reader remains `v1-draft`, `CandidateOnly`, and `CapabilityAvailable=false`. No producer, canonical wire identifier, UIv2 route or publication capability was activated. Runtime, equivalence, qualification and tests remain NotRun. WinUI remains excluded.
+
+## FG-S01…S08 · draft STA observation and typed refusal · Proposed / BuildConfirmed
+
+Editor Codex Studio Integration, ID `fg-s01-s08-sta-observation-20261227-02`. Studio `c9c5777534fb3bba6b8239f8d1759901ca399175`, Core `13e0c5bba6f329e556a93c82b736fa959342cd53`, HB `cc07c45de2233c8e9921f8175bf9ec234577f288`. Studio had concurrent handoff additions. Scope covers StudioCoreBirStaArtifactV1Reader.cs and StudioCoreBirStaDiagnosticProjection.cs in Integration.
+
+Direct entry StudioCoreBirStaArtifactV1Reader.Read(raw, expected, token) then StudioCoreBirStaDiagnosticProjection.From(result). The existing circuitweave.core-bir-sta/v1-draft profile fg02-sta-v1 checks SHA and decodes one frozen copy, refuses duplicate keys and wrong scalar kinds as MalformedArtifact, bounds UTF-8 text to 4096 bytes and checks diagnostic span arithmetic. Limits are 256 KiB and 128 diagnostics. STA now checks wrapped PC+1/+2 reads, low/high byte composition against the store address, PC+3 and 13 T-states in addition to Host pins. SemanticMismatch preserves source rows. Projection uses Accepted for CandidateOnly and reports Unavailable on refusal. CapabilityAvailable=false. Admission and publication are NotRun.
+
+SDK 11.0.101, net11.0, RID unset, Integration/Contracts/Model/Traces assets checked. Release build with --no-restore exited 0 with 0 warnings and 0 errors. Runtime, tests, equivalence and qualification are NotRun.
+
+Next pool P0-SEM1/SEM2-RETIREMENT-INTEGRATION belongs to Core Semantic/CPU. Core owes admitted ProcessOp/Step BIR and versioned receipt with source/image and BIR digests, symbols, ordered fetch 0x32, operand reads, store, memory version 0 → 1, PC and cycle result, producer revision and refusal semantics. Independent verifier supplies the retirement oracle. Host supplies immutable same-attempt pins, live lease and receipt. Studio reviews the Core-approved format and UI assignment ticket before connecting the projection.
+
+## FG-S01…S08 · source diagnostics on malformed BIR · Proposed / BuildConfirmed
+
+Editor Codex Studio Integration, ID fg-s01-s08-sta-diagnostics-20261227-03. Studio c9c5777534fb3bba6b8239f8d1759901ca399175, Core 13e0c5bba6f329e556a93c82b736fa959342cd53, HB cc07c45de2233c8e9921f8175bf9ec234577f288. Scoped edit to StudioCoreBirStaArtifactV1Reader.cs. Existing reader and projection worktree edits were preserved.
+
+Read now retains the fully validated source diagnostics when subsequent BIR validation returns MalformedArtifact. Diagnostics are assigned only after the complete diagnostic array passes validation and the invocation, attempt, source and semantic pins match. The existing diagnostic projection consumes these rows alongside the refusal. Scope is circuitweave.core-bir-sta/v1-draft, CandidateOnly for accepted observations, CapabilityAvailable=false.
+
+Integration Release --no-restore passed with 0 warnings and 0 errors after preflight of SDK 11.0.101, net11.0 assets, RID and transitive project references. Tests and runtime are NotRun.
+
+Next pool P0-SEM1/SEM2-RETIREMENT-INTEGRATION belongs to Core Semantic/CPU. Core FG-06 v14 describes a candidate memory calendar. Studio integration needs the agreed versioned output and admitted same-attempt ProcessOp/Step BIR with operation IDs, ordered effects and retirement result. CPU/sample supplies the independent oracle. Host supplies the immutable attempt pins and receipt.
+
+## FG-S01…S08 · Step memory projection review · Proposed / IntegrationPending
+
+Editor Codex Studio Integration, ID fg-s01-s08-step-memory-review-20261227-04. Studio c9c5777534fb3bba6b8239f8d1759901ca399175, Core 13e0c5bba6f329e556a93c82b736fa959342cd53, HB cc07c45de2233c8e9921f8175bf9ec234577f288. Reviewed local Core StepMemoryBirProjection.cs and Core/HB handoff line 3216. Studio reader and projection local edits preserved.
+
+InspectStepMemoryBir returns an in-process memory projection. Review criteria for future delivery include a 65536-byte image bound by SHA and PC, opcode 0x32, matching region and backing, and four unique IDs in increasing effect order. The order is step.fetch-opcode, sta.read-low, sta.read-high, sta.write-accumulator. Compute events can leave gaps. Each consumes mem_v0 and only the store defines mem_v1. Check block, index/data IDs and each source path, span and SHA against the pinned source inventory. The current STA draft expects two operand values and a store value plus PC and cycles. The Core projection supplies SSA IDs and spans. Core owns the export schema, bounds, raw digest domain and refusal semantics. Host owns original invocation, attempt, source inventory and image pins. Accepted draft observations remain CandidateOnly with CapabilityAvailable=false.
+
+Next pool P0-SEM1/SEM2-RETIREMENT-INTEGRATION, Core Semantic/CPU. Required inputs are the same-attempt admitted BIR, retirement selector and receipt, independent CPU/sample oracle and Host pins. Static review only. Build, tests and runtime NotRun for this review.
