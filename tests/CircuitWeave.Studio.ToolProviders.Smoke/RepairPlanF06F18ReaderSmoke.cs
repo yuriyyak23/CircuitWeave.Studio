@@ -15,7 +15,30 @@ internal static class RepairPlanF06F18ReaderSmoke
         CheckBoundPropertyCount();
         CheckDefFraming();
         CheckStudioCoreSourceTextDraft();
+        CheckStudioCoreEffectMapDraftParser();
         Console.WriteLine("RepairPlan F06/F18 and FG-S01 source decode checks passed.");
+    }
+
+    private static void CheckStudioCoreEffectMapDraftParser()
+    {
+        string Row(int i, string alias, string output = "null") =>
+            $"{{\"ordinal\":{i},\"alias\":\"{alias}\",\"sourceEffectId\":\"same\",\"blockId\":\"b0\",\"effectOrder\":{i + 1},\"indexValueId\":\"i{i}\",\"dataValueId\":\"d{i}\",\"inputVersion\":\"mem_v0\",\"outputVersion\":{output},\"sourcePath\":\"Cpu.cs\",\"sourceStart\":{i},\"sourceLength\":1,\"sourceSha256\":\"{new string('a',64)}\"}}";
+        string Json() => "{\"schema\":\"circuitweave.step-schedule-effect-map/v1-draft\",\"boundarySha256\":\"" + new string('a',64) + "\",\"imageSha256\":\"" + new string('b',64) + "\",\"sourceRegionId\":\"r\",\"backingRegionId\":\"r\",\"effects\":[" + string.Join(',', Row(0,"step.fetch-opcode"), Row(1,"sta.read-low"), Row(2,"sta.read-high"), Row(3,"sta.write-accumulator", "\"mem_v1\"")) + "]}";
+        byte[] valid = Encoding.UTF8.GetBytes(Json());
+        Require(StudioCoreEffectMapDraftParser.HasCanonicalSyntax(valid), "valid effect map refused");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(Encoding.UTF8.GetBytes(Json().Replace("\"sta.read-low\"", "\"sta.read-high\"", StringComparison.Ordinal))), "alias order accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(Encoding.UTF8.GetBytes(Json().Replace("\"boundarySha256\":\"" + new string('a',64), "\"boundarySha256\":\"" + new string('A',64), StringComparison.Ordinal))), "uppercase hash accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(new byte[] {0xef,0xbb,0xbf}.Concat(valid).ToArray()), "BOM accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(new byte[] {0xff,0xfe}), "invalid UTF-8 accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(Encoding.UTF8.GetBytes(Json().Replace("\"schema\":", "\"unknown\":1,\"schema\":", StringComparison.Ordinal))), "unknown field accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(Encoding.UTF8.GetBytes(Json().Replace("\"schema\":", "\"schema\":\"x\",\"schema\":", StringComparison.Ordinal))), "duplicate key accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(new byte[65537]), "length limit accepted");
+        string deep = "{" + string.Concat(Enumerable.Repeat("\"x\":{", 5)) + "0" + string.Concat(Enumerable.Repeat("}", 5)) + "}";
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(Encoding.UTF8.GetBytes(deep)), "depth limit accepted");
+        Require(!StudioCoreEffectMapDraftParser.HasCanonicalSyntax(Encoding.UTF8.GetBytes(Json().Replace("\"effects\":[", "\"effects\":[{" + "\"ordinal\":0},", StringComparison.Ordinal))), "duplicate occurrence accepted");
+        using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+        try { StudioCoreEffectMapDraftParser.HasCanonicalSyntax(valid, cancelled.Token); throw new InvalidOperationException("cancel accepted"); }
+        catch (OperationCanceledException) { }
     }
 
     private static void CheckStudioCoreSourceTextDraft()

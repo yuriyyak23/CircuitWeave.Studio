@@ -80,7 +80,7 @@ public static class StudioCoreEffectMapDraftParser
             i += 4;
         }
         string value = r.GetString() ?? throw new FormatException();
-        if (value.Length == 0 || Utf8.GetByteCount(value) > 4096) throw new FormatException();
+        if (Utf8.GetByteCount(value) > 4096) throw new FormatException();
         return value;
     }
     private static bool Hex(byte b) => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f');
