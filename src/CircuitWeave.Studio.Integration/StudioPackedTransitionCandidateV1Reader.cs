@@ -137,7 +137,6 @@ public static class StudioPackedTransitionCandidateV1Reader
 
     private sealed class Validator
     {
-        private readonly HashSet<JsonElement> oversizedTextTokens = new();
     public bool TryRead(StudioPackedTransitionCandidateV1Documents documents,
         StudioPackedTransitionCandidateV1ExpectedContext expected, CancellationToken token,
         out StudioPackedTransitionCandidateV1? candidate, out string? refusalCode)
@@ -227,19 +226,19 @@ public static class StudioPackedTransitionCandidateV1Reader
                 refusalCode = "raw_document_sha_mismatch";
                 return false;
             }
-            using JsonDocument intentDocument = Parse(owned[0], token, expected.DeadlineUtc);
-            using JsonDocument captureDocument = Parse(owned[1], token, expected.DeadlineUtc);
-            using JsonDocument preparedDocument = Parse(owned[4], token, expected.DeadlineUtc);
-            using JsonDocument bindingDocument = Parse(owned[5], token, expected.DeadlineUtc);
-            using JsonDocument stageDocument = Parse(owned[6], token, expected.DeadlineUtc);
-            using JsonDocument companionDocument = Parse(owned[7], token, expected.DeadlineUtc);
-            JsonElement prepared = preparedDocument.RootElement;
-            JsonElement binding = bindingDocument.RootElement;
-            JsonElement stage = stageDocument.RootElement;
-            JsonElement companion = companionDocument.RootElement;
+            using OwnedDocument intentDocument = Parse(owned[0], token, expected.DeadlineUtc);
+            using OwnedDocument captureDocument = Parse(owned[1], token, expected.DeadlineUtc);
+            using OwnedDocument preparedDocument = Parse(owned[4], token, expected.DeadlineUtc);
+            using OwnedDocument bindingDocument = Parse(owned[5], token, expected.DeadlineUtc);
+            using OwnedDocument stageDocument = Parse(owned[6], token, expected.DeadlineUtc);
+            using OwnedDocument companionDocument = Parse(owned[7], token, expected.DeadlineUtc);
+            BoundElement prepared = preparedDocument.RootElement;
+            BoundElement binding = bindingDocument.RootElement;
+            BoundElement stage = stageDocument.RootElement;
+            BoundElement companion = companionDocument.RootElement;
 
-            using JsonDocument? policyDocument = documents.Policy.HasValue ? Parse(owned[10], token, expected.DeadlineUtc) : null;
-            JsonDocument? producerDocument = documents.ProducerProvenance.HasValue
+            using OwnedDocument? policyDocument = documents.Policy.HasValue ? Parse(owned[10], token, expected.DeadlineUtc) : null;
+            OwnedDocument? producerDocument = documents.ProducerProvenance.HasValue
                 ? Parse(owned[documents.Policy.HasValue ? 11 : 10], token, expected.DeadlineUtc) : null;
             using (producerDocument)
             {
@@ -297,37 +296,37 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
     }
 
-    private void CheckHostIntent(JsonElement intent,
+    private void CheckHostIntent(BoundElement intent,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         Fields(intent, "id", "invocationId", "projectPin", "restorePin", "assetsPin", "selection", "build",
             "tools", "semanticContext", "policyPin", "producerProvenancePin", "appContainerSid",
             "packedTransitionCompanionPin", "root", "generation", "timeoutTicks", "stagedWorkspace", "retention");
-        JsonElement project = intent.GetProperty("projectPin");
+        BoundElement project = intent.GetProperty("projectPin");
         Fields(project, "path", "sha256");
-        JsonElement build = intent.GetProperty("build");
+        BoundElement build = intent.GetProperty("build");
         Fields(build, "project", "msBuild", "probeFiles", "responseRoot", "generatedRoot", "captureDirectory",
             "targetFramework", "configuration", "runtimeIdentifier", "capturePrivateImportLog", "assetsFile", "lockFile");
-        JsonElement buildProject = build.GetProperty("project");
+        BoundElement buildProject = build.GetProperty("project");
         Fields(buildProject, "path", "sha256");
         Require(Text(buildProject, "path") == Text(project, "path") &&
             Pin(buildProject, "sha256") == Pin(project, "sha256"));
-        JsonElement semantic = intent.GetProperty("semanticContext");
+        BoundElement semantic = intent.GetProperty("semanticContext");
         Fields(semantic, "path", "sha256");
-        JsonElement companion = intent.GetProperty("packedTransitionCompanionPin");
+        BoundElement companion = intent.GetProperty("packedTransitionCompanionPin");
         Fields(companion, "path", "sha256");
-        JsonElement tools = intent.GetProperty("tools");
+        BoundElement tools = intent.GetProperty("tools");
         Fields(tools, "graphTool", "coreCli", "dependencies");
-        JsonElement core = tools.GetProperty("coreCli");
+        BoundElement core = tools.GetProperty("coreCli");
         Fields(core, "path", "sha256");
         CheckOptionalHostPin(intent.GetProperty("restorePin"));
         CheckOptionalHostPin(intent.GetProperty("assetsPin"));
         CheckHostPin(tools.GetProperty("graphTool"));
-        JsonElement dependencies = tools.GetProperty("dependencies");
+        BoundElement dependencies = tools.GetProperty("dependencies");
         Require(dependencies.ValueKind == JsonValueKind.Array && dependencies.GetArrayLength() <= 4096);
-        foreach (JsonElement dependency in dependencies.EnumerateArray()) CheckHostPin(dependency);
+        foreach (BoundElement dependency in dependencies.EnumerateArray()) CheckHostPin(dependency);
 
-        JsonElement selection = intent.GetProperty("selection");
+        BoundElement selection = intent.GetProperty("selection");
         Fields(selection, "dotnet", "compiler", "workingDirectory", "tempDirectory", "runtimeFiles", "arguments");
         CheckHostPin(selection.GetProperty("dotnet"));
         CheckHostPin(selection.GetProperty("compiler"));
@@ -335,8 +334,8 @@ public static class StudioPackedTransitionCandidateV1Reader
             selection.GetProperty("runtimeFiles").GetArrayLength() <= 4096 &&
             selection.GetProperty("arguments").ValueKind == JsonValueKind.Array &&
             selection.GetProperty("arguments").GetArrayLength() <= 4096);
-        foreach (JsonElement runtimeFile in selection.GetProperty("runtimeFiles").EnumerateArray()) CheckHostPin(runtimeFile);
-        foreach (JsonElement argument in selection.GetProperty("arguments").EnumerateArray()) _ = Text(argument);
+        foreach (BoundElement runtimeFile in selection.GetProperty("runtimeFiles").EnumerateArray()) CheckHostPin(runtimeFile);
+        foreach (BoundElement argument in selection.GetProperty("arguments").EnumerateArray()) _ = Text(argument);
 
         CheckHostPin(build.GetProperty("project"));
         CheckHostPin(build.GetProperty("msBuild"));
@@ -347,7 +346,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         _ = build.GetProperty("capturePrivateImportLog").GetBoolean();
         Require(build.GetProperty("probeFiles").ValueKind == JsonValueKind.Array &&
             build.GetProperty("probeFiles").GetArrayLength() <= 4096);
-        foreach (JsonElement probe in build.GetProperty("probeFiles").EnumerateArray()) CheckHostPin(probe);
+        foreach (BoundElement probe in build.GetProperty("probeFiles").EnumerateArray()) CheckHostPin(probe);
         if (build.GetProperty("runtimeIdentifier").ValueKind != JsonValueKind.Null) _ = Text(build, "runtimeIdentifier");
 
         string intentRoot = Text(intent, "root");
@@ -369,20 +368,20 @@ public static class StudioPackedTransitionCandidateV1Reader
         NullableHostPin(intent.GetProperty("producerProvenancePin"), expected.ProducerProvenanceSha256);
     }
 
-    private void CheckHostPin(JsonElement pin)
+    private void CheckHostPin(BoundElement pin)
     {
         Fields(pin, "path", "sha256");
         _ = Text(pin, "path");
         _ = Pin(pin, "sha256");
     }
 
-    private void CheckOptionalHostPin(JsonElement pin)
+    private void CheckOptionalHostPin(BoundElement pin)
     {
         if (pin.ValueKind == JsonValueKind.Null) return;
         CheckHostPin(pin);
     }
 
-    private void NullableHostPin(JsonElement pin, string? expectedSha)
+    private void NullableHostPin(BoundElement pin, string? expectedSha)
     {
         if (expectedSha is null)
         {
@@ -393,8 +392,8 @@ public static class StudioPackedTransitionCandidateV1Reader
         Require(Pin(pin, "sha256") == expectedSha && Text(pin, "path").Length <= 4096);
     }
 
-    private void CheckCaptureEnvelope(JsonElement envelope,
-        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement intent,
+    private void CheckCaptureEnvelope(BoundElement envelope,
+        StudioPackedTransitionCandidateV1ExpectedContext expected, BoundElement companion, BoundElement intent,
         byte[] raw, CancellationToken token)
     {
         Fields(envelope, "schema", "generatorEvidence", "intentSha256", "projectPath", "projectSha256",
@@ -408,7 +407,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         foreach (string field in new[] { "responseSha256", "projectionSha256", "executionSha256", "binlogSha256" })
             _ = Pin(envelope, field);
 
-        JsonElement generator = envelope.GetProperty("generatorEvidence");
+        BoundElement generator = envelope.GetProperty("generatorEvidence");
         Fields(generator, "status", "analyzerCount", "receiptPath", "receiptSha256");
         Require(Text(generator, "status") is "NoAnalyzerInputs" or "ObservedEmpty" or "ObservedOutputs" &&
             Int64(generator, "analyzerCount") is >= 0 and <= 512);
@@ -420,15 +419,15 @@ public static class StudioPackedTransitionCandidateV1Reader
         Require(response.Length is > 0 and <= MaximumCaptureEnvelopeBytes &&
             Hash(response) == Pin(envelope, "responseSha256"));
 
-        JsonElement transition = companion.GetProperty("selection");
+        BoundElement transition = companion.GetProperty("selection");
         string sourcePath = Text(transition, "sourcePath");
         Require(sourcePath == expected.SourcePath);
-        JsonElement inputs = envelope.GetProperty("inputs");
+        BoundElement inputs = envelope.GetProperty("inputs");
         Require(inputs.ValueKind == JsonValueKind.Array && inputs.GetArrayLength() is > 0 and <= 512);
         int selectedSourceRows = 0;
         int analyzerRows = 0;
         HashSet<string> rows = new(StringComparer.Ordinal);
-        foreach (JsonElement row in inputs.EnumerateArray())
+        foreach (BoundElement row in inputs.EnumerateArray())
         {
             Fields(row, "kind", "path", "physicalPath", "sha256", "bytes");
             string kind = Text(row, "kind");
@@ -448,7 +447,7 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
         Require(selectedSourceRows == 1);
 
-        JsonElement outputs = envelope.GetProperty("outputs");
+        BoundElement outputs = envelope.GetProperty("outputs");
         Require(outputs.ValueKind == JsonValueKind.Array && outputs.GetArrayLength() <= 4096);
         string receiptPath = Text(generator, "receiptPath");
         string captureDirectory = Text(intent.GetProperty("build"), "captureDirectory");
@@ -457,7 +456,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Path.IsPathFullyQualified(captureDirectory) &&
             string.Equals(Path.GetDirectoryName(Path.GetFullPath(receiptPath)),
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(captureDirectory)), PathComparison));
-        foreach (JsonElement row in outputs.EnumerateArray())
+        foreach (BoundElement row in outputs.EnumerateArray())
         {
             Fields(row, "path", "physicalPath", "sha256", "bytes");
             string path = Text(row, "path");
@@ -481,7 +480,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             }));
     }
 
-    private void CheckOptionalDocuments(JsonElement? policy, JsonElement? producer,
+    private void CheckOptionalDocuments(BoundElement? policy, BoundElement? producer,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         Require((policy is null) == (expected.VerifiedPolicySha256 is null));
@@ -499,8 +498,8 @@ public static class StudioPackedTransitionCandidateV1Reader
     }
 
     private void CheckSnapshotRequest(byte[] raw,
-        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, JsonElement capture,
-        JsonElement hostIntent, CancellationToken token)
+        StudioPackedTransitionCandidateV1ExpectedContext expected, BoundElement companion, BoundElement capture,
+        BoundElement hostIntent, CancellationToken token)
     {
         CheckLive(token, expected.DeadlineUtc);
         var base64Slices = IndexBase64(raw, token, expected.DeadlineUtc);
@@ -549,8 +548,8 @@ public static class StudioPackedTransitionCandidateV1Reader
             return content;
         }
         Require(Hash(raw, token, expected.DeadlineUtc) == expected.SnapshotRequestSha256);
-        using JsonDocument document = Parse(raw, token, expected.DeadlineUtc);
-        JsonElement request = document.RootElement;
+        using OwnedDocument document = Parse(raw, token, expected.DeadlineUtc);
+        BoundElement request = document.RootElement;
         bool v3 = Text(request, "schema") == "circuitweave.local-snapshot-request/v3";
         string[] fields = ["schema", "invocationId", "attemptId", "projectPath", "projectSha256", "sdkVersion",
             "targetFramework", "configuration", "responseSha256", "intentSha256", "projectionSha256",
@@ -578,20 +577,20 @@ public static class StudioPackedTransitionCandidateV1Reader
             (v3 ? Text(capture, "schema") == "hardwarebridge/local-snapshot-input/v3" :
                 Text(request, "schema") == "circuitweave.local-snapshot-request/v2" &&
                 Text(capture, "schema") == "hardwarebridge/local-snapshot-input/v2"));
-        JsonElement symbol = request.GetProperty("symbol");
+        BoundElement symbol = request.GetProperty("symbol");
         Fields(symbol, "repository", "commit", "assembly", "type", "member", "parameterTypes", "returnType",
             "sourcePath", "sourceSha256");
         Require(Text(symbol, "sourcePath") == Text(companion.GetProperty("selection"), "sourcePath") &&
             Pin(symbol, "sourceSha256") == expected.SourceSha256);
         _ = Text(symbol, "repository"); _ = Text(symbol, "commit"); _ = Text(symbol, "assembly");
         _ = Text(symbol, "type"); _ = Text(symbol, "member"); _ = Text(symbol, "returnType");
-        JsonElement parameters = symbol.GetProperty("parameterTypes");
+        BoundElement parameters = symbol.GetProperty("parameterTypes");
         Require(parameters.ValueKind == JsonValueKind.Array && parameters.GetArrayLength() <= 256);
-        foreach (JsonElement parameter in parameters.EnumerateArray()) _ = Text(parameter);
+        foreach (BoundElement parameter in parameters.EnumerateArray()) _ = Text(parameter);
         Require(Pin(request, "symbolSha256") == HashSymbol(raw, token, expected.DeadlineUtc));
         Dictionary<string, (long Bytes, string Sha)> capturedInputs = new(StringComparer.Ordinal);
-        JsonElement captureInputs = capture.GetProperty("inputs");
-        foreach (JsonElement input in captureInputs.EnumerateArray())
+        BoundElement captureInputs = capture.GetProperty("inputs");
+        foreach (BoundElement input in captureInputs.EnumerateArray())
         {
             CheckLive(token, expected.DeadlineUtc);
             Require(capturedInputs.TryAdd(Text(input, "kind") + "\0" + Text(input, "path"),
@@ -603,7 +602,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             var embeddedByPhysical = new Dictionary<string, (long Bytes, string Sha)>(StringComparer.OrdinalIgnoreCase);
             int links = 0;
             string root = Path.GetDirectoryName(expected.ProjectPath) ?? throw new InvalidDataException("Project has no parent.");
-            foreach (JsonElement input in captureInputs.EnumerateArray())
+            foreach (BoundElement input in captureInputs.EnumerateArray())
             {
                 CheckLive(token, expected.DeadlineUtc);
                 string kind = Text(input, "kind"), path = Text(input, "path"), physical = Text(input, "physicalPath");
@@ -618,7 +617,7 @@ public static class StudioPackedTransitionCandidateV1Reader
                 if (kind == "embeddedFile") Require(embeddedByPhysical.TryAdd(physical, pin));
                 if (kind == "sourceLink") links++;
             }
-            foreach (JsonElement input in captureInputs.EnumerateArray())
+            foreach (BoundElement input in captureInputs.EnumerateArray())
             {
                 CheckLive(token, expected.DeadlineUtc);
                 string kind = Text(input, "kind"), physical = Text(input, "physicalPath");
@@ -628,7 +627,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Require(links == 1);
             foreach (var embedded in embeddedByPhysical)
                 Require(sourcesByPhysical.TryGetValue(embedded.Key, out var source) && source == embedded.Value);
-            JsonElement link = request.GetProperty("sourceLink");
+            BoundElement link = request.GetProperty("sourceLink");
             Fields(link, "path", "bytes", "sha256", "base64");
             long length = Int64(link, "bytes");
             Require(length is > 0 and <= 64 * 1024 * 1024);
@@ -638,9 +637,9 @@ public static class StudioPackedTransitionCandidateV1Reader
                 capturedInputs.TryGetValue("sourceLink\0" + Text(link, "path"), out var captured) &&
                 captured.Bytes == length && captured.Sha == digest);
         }
-        JsonElement captureOutputs = capture.GetProperty("outputs");
+        BoundElement captureOutputs = capture.GetProperty("outputs");
         Dictionary<string, (long Bytes, string Sha)> capturedOutputs = new(StringComparer.Ordinal);
-        foreach (JsonElement output in captureOutputs.EnumerateArray())
+        foreach (BoundElement output in captureOutputs.EnumerateArray())
         {
             CheckLive(token, expected.DeadlineUtc);
             Require(capturedOutputs.TryAdd("generated/" + Text(output, "path").Replace('\\', '/'),
@@ -656,11 +655,11 @@ public static class StudioPackedTransitionCandidateV1Reader
         };
         foreach ((string field, string kind) in mappings)
         {
-            JsonElement rows = request.GetProperty(field);
+            BoundElement rows = request.GetProperty(field);
             Require(rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() <= 4096);
             HashSet<string> unique = new(StringComparer.Ordinal);
             int rowIndex = 0;
-            foreach (JsonElement row in rows.EnumerateArray())
+            foreach (BoundElement row in rows.EnumerateArray())
             {
                 CheckLive(token, expected.DeadlineUtc);
                 Fields(row, "path", "bytes", "sha256", "base64");
@@ -701,8 +700,8 @@ public static class StudioPackedTransitionCandidateV1Reader
             request.GetProperty("generatedFiles").EnumerateArray().Select(row => Text(row, "path"))
             .SequenceEqual(expectedGeneratedPaths, StringComparer.Ordinal));
         Require(selected == 1);
-        JsonElement requestGenerator = request.GetProperty("generatorEvidence");
-        JsonElement captureGenerator = capture.GetProperty("generatorEvidence");
+        BoundElement requestGenerator = request.GetProperty("generatorEvidence");
+        BoundElement captureGenerator = capture.GetProperty("generatorEvidence");
         Fields(requestGenerator, "status", "analyzerCount", "receiptPath", "receiptSha256");
         Require(Text(requestGenerator, "status") == Text(captureGenerator, "status") &&
             Int64(requestGenerator, "analyzerCount") == Int64(captureGenerator, "analyzerCount") &&
@@ -840,11 +839,11 @@ public static class StudioPackedTransitionCandidateV1Reader
     }
 
     private void CheckSemanticContext(byte[] raw,
-        StudioPackedTransitionCandidateV1ExpectedContext expected, JsonElement companion, CancellationToken token)
+        StudioPackedTransitionCandidateV1ExpectedContext expected, BoundElement companion, CancellationToken token)
     {
         Require(Hash(raw, token, expected.DeadlineUtc) == expected.ContextSha256);
-        using JsonDocument document = Parse(raw, token, expected.DeadlineUtc);
-        JsonElement context = document.RootElement;
+        using OwnedDocument document = Parse(raw, token, expected.DeadlineUtc);
+        BoundElement context = document.RootElement;
         Fields(context, "schemaVersion", "profileId", "configuration", "root", "intent", "target",
             "toolchain", "sourceIdentity", "companionSha256", "companionBytes");
         Require(Text(context, "schemaVersion") == "circuitweave.csharp-hls-semantic-context/v1" &&
@@ -854,16 +853,16 @@ public static class StudioPackedTransitionCandidateV1Reader
         byte[] companionBytes = DecodeRootBase64(raw, "companionBytes", MaximumCompanionBytes,
             token, expected.DeadlineUtc, requireTrimmed: true);
         CheckLive(token, expected.DeadlineUtc);
-        using JsonDocument companionCopy = Parse(companionBytes, token, expected.DeadlineUtc);
+        using OwnedDocument companionCopy = Parse(companionBytes, token, expected.DeadlineUtc);
         Require(companionBytes.LongLength == expected.CompanionBytes && Hash(companionBytes) == expected.CompanionSha256 &&
-            JsonElement.DeepEquals(companionCopy.RootElement, companion));
-        JsonElement root = context.GetProperty("root");
+            BoundElement.DeepEquals(companionCopy.RootElement, companion));
+        BoundElement root = context.GetProperty("root");
         Fields(root, "returnType", "genericArity", "parameterTypes", "metadataType", "member");
         _ = Text(root, "returnType"); _ = Int64(root, "genericArity"); _ = Text(root, "metadataType"); _ = Text(root, "member");
-        JsonElement parameters = root.GetProperty("parameterTypes");
+        BoundElement parameters = root.GetProperty("parameterTypes");
         Require(parameters.ValueKind == JsonValueKind.Array && parameters.GetArrayLength() <= 256);
-        foreach (JsonElement parameter in parameters.EnumerateArray()) _ = Text(parameter);
-        JsonElement intent = context.GetProperty("intent");
+        foreach (BoundElement parameter in parameters.EnumerateArray()) _ = Text(parameter);
+        BoundElement intent = context.GetProperty("intent");
         Fields(intent, "resultWidth", "overflow", "latencyCycles", "signedness", "semanticId", "moduleName", "initiationInterval");
         Require(Text(intent, "semanticId") == Text(companion, "semanticId") &&
             Text(intent, "moduleName") == Text(companion, "moduleName") &&
@@ -875,7 +874,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             context.GetProperty("sourceIdentity").ValueKind == JsonValueKind.Object);
     }
 
-    private void CheckPrepared(JsonElement receipt,
+    private void CheckPrepared(BoundElement receipt,
         StudioPackedTransitionCandidateV1ExpectedContext expected, long bindingBytes)
     {
         Fields(receipt, "schema", "status", "invocationId", "attemptId", "captureSha256", "contextSha256",
@@ -897,17 +896,17 @@ public static class StudioPackedTransitionCandidateV1Reader
             Text(receipt, "compilation") == "NotRun" && Text(receipt, "publication") == "NotRun");
     }
 
-    private void CheckBinding(JsonElement binding, JsonElement companion,
+    private void CheckBinding(BoundElement binding, BoundElement companion,
         StudioPackedTransitionCandidateV1ExpectedContext expected)
     {
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
-            companion.TryGetProperty("selection", out JsonElement selectionProbe) &&
+            companion.TryGetProperty("selection", out BoundElement selectionProbe) &&
             selectionProbe.ValueKind == JsonValueKind.Object &&
-            selectionProbe.TryGetProperty("stateRefKind", out JsonElement refKind) &&
+            selectionProbe.TryGetProperty("stateRefKind", out BoundElement refKind) &&
             refKind.ValueKind == JsonValueKind.String && refKind.ValueEquals("Ref"))
             throw new PackedCandidateRefusalException("packed_binding_state_ref_kind");
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
-            companion.TryGetProperty("registerControls", out JsonElement controlsProbe) &&
+            companion.TryGetProperty("registerControls", out BoundElement controlsProbe) &&
             controlsProbe.ValueKind == JsonValueKind.Object && controlsProbe.EnumerateObject().Any(property =>
                 property.Value.ValueKind == JsonValueKind.Object && !property.Value.TryGetProperty("enablePort", out _)))
             throw new PackedCandidateRefusalException("packed_binding_register_enable_port_missing");
@@ -927,7 +926,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Pin(binding, "semanticSnapshotSha256") == expected.SemanticSnapshotSha256 &&
             Text(binding, "profileId") == expected.ProfileId &&
             Text(binding, "selectedMethodDocumentationId") == expected.SelectedMethodDocumentationId &&
-            JsonElement.DeepEquals(binding.GetProperty("transition"), companion));
+            BoundElement.DeepEquals(binding.GetProperty("transition"), companion));
 
         string companionSchema = Text(companion, "schema");
         bool controlsSchema = companionSchema is "circuitweave.packed-transition/v2" or "circuitweave.packed-transition/v3";
@@ -954,7 +953,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Require(resetBits.Length is > 0 and <= 64 && resetBits.All(bit => bit is '0' or '1'));
         }
         else Require(companion.GetProperty("resetBits").ValueKind == JsonValueKind.Null);
-        JsonElement selection = companion.GetProperty("selection");
+        BoundElement selection = companion.GetProperty("selection");
         if (objectState)
             Fields(selection, "assemblyName", "sourcePath", "sourceSha256", "methodDocumentationId",
                 "stateOrdinal", "stateRefKind", "packedWidth", "fields", "receiverDomain");
@@ -970,11 +969,11 @@ public static class StudioPackedTransitionCandidateV1Reader
             Int64(selection, "packedWidth") is > 0 and <= 4096);
         if (objectState)
             Require(Text(selection, "receiverDomain") == "NonNullSelectedPaths");
-        JsonElement fields = selection.GetProperty("fields");
+        BoundElement fields = selection.GetProperty("fields");
         Require(fields.ValueKind == JsonValueKind.Array && fields.GetArrayLength() is > 0 and <= MaximumPorts);
         HashSet<string> fieldNames = new(StringComparer.Ordinal);
         long previousEnd = 0;
-        foreach (JsonElement row in fields.EnumerateArray())
+        foreach (BoundElement row in fields.EnumerateArray())
         {
             Fields(row, "fieldName", "leastSignificantBit", "width");
             string name = Text(row, "fieldName");
@@ -983,14 +982,14 @@ public static class StudioPackedTransitionCandidateV1Reader
                 lsb <= Int64(selection, "packedWidth") - width);
             previousEnd = lsb + width;
         }
-        JsonElement outputPorts = companion.GetProperty("outputPorts");
+        BoundElement outputPorts = companion.GetProperty("outputPorts");
         CheckStringMap(outputPorts);
         Require(outputPorts.EnumerateObject().Count() == fieldNames.Count);
         HashSet<string> outputNames = new(StringComparer.Ordinal);
-        foreach (JsonElement row in fields.EnumerateArray())
+        foreach (BoundElement row in fields.EnumerateArray())
         {
             string fieldName = Text(row, "fieldName");
-            Require(outputPorts.TryGetProperty(fieldName, out JsonElement port) &&
+            Require(outputPorts.TryGetProperty(fieldName, out BoundElement port) &&
                 Identifier(Text(port)) && outputNames.Add(Text(port)));
         }
         if (legacySchema)
@@ -1000,10 +999,10 @@ public static class StudioPackedTransitionCandidateV1Reader
         }
         else
         {
-            JsonElement controls = companion.GetProperty("registerControls");
+            BoundElement controls = companion.GetProperty("registerControls");
             Require(controls.ValueKind == JsonValueKind.Object && controls.EnumerateObject().Count() == fieldNames.Count);
             HashSet<string> enables = new(StringComparer.Ordinal) { Text(companion, "enablePort") };
-            foreach (JsonProperty property in controls.EnumerateObject())
+            foreach (BoundProperty property in controls.EnumerateObject())
             {
                 Require(fieldNames.Contains(property.Name));
                 Fields(property.Value, "resetBits", "enablePort");
@@ -1015,11 +1014,11 @@ public static class StudioPackedTransitionCandidateV1Reader
                     Require(Identifier(Text(property.Value, "enablePort")) && enables.Add(Text(property.Value, "enablePort")));
             }
         }
-        if (objectState && companion.TryGetProperty("returnPort", out JsonElement returnPort))
+        if (objectState && companion.TryGetProperty("returnPort", out BoundElement returnPort))
             Require(Identifier(Text(returnPort)));
     }
 
-    private void CheckStage(JsonElement stage, StudioPackedTransitionCandidateV1ExpectedContext expected,
+    private void CheckStage(BoundElement stage, StudioPackedTransitionCandidateV1ExpectedContext expected,
         long hwirBytes, long rtlBytes)
     {
         Fields(stage, "schema", "status", "invocationId", "attemptId", "manifestSha256",
@@ -1045,7 +1044,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             Text(stage, "outcome") == "CandidateOnly" && Text(stage, "compilation") == "CandidateOnly" &&
             Text(stage, "admission") == "NotRun" && Text(stage, "publication") == "NotRun" &&
             Pin(stage, "hwirSha256") == expected.HwirSha256 && Pin(stage, "rtlSha256") == expected.RtlSha256);
-        JsonElement artifacts = stage.GetProperty("artifacts");
+        BoundElement artifacts = stage.GetProperty("artifacts");
         Fields(artifacts, "hwir", "rtl");
         Artifact(artifacts.GetProperty("hwir"), "packed-transition-stage.json.hwir.json",
             expected.HwirSha256, hwirBytes, expected.HwirBytes);
@@ -1053,7 +1052,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             expected.RtlSha256, rtlBytes, expected.RtlBytes);
     }
 
-    private void Artifact(JsonElement artifact, string expectedName, string expectedSha,
+    private void Artifact(BoundElement artifact, string expectedName, string expectedSha,
         long actualBytes, long expectedBytes)
     {
         Fields(artifact, "path", "bytes", "sha256");
@@ -1061,10 +1060,10 @@ public static class StudioPackedTransitionCandidateV1Reader
             actualBytes == expectedBytes && Pin(artifact, "sha256") == expectedSha);
     }
 
-    private void CheckStringMap(JsonElement value)
+    private void CheckStringMap(BoundElement value)
     {
         Require(value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Count() is > 0 and <= MaximumPorts);
-        foreach (JsonProperty property in value.EnumerateObject())
+        foreach (BoundProperty property in value.EnumerateObject())
         {
             TextName(property.Name);
             _ = Text(value, property.Name);
@@ -1114,7 +1113,79 @@ public static class StudioPackedTransitionCandidateV1Reader
             throw new PackedCandidateRefusalException("expected_context_invalid_or_expired");
     }
 
-    private JsonDocument Parse(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
+    // Navigation preserves the document owner. Only oversized string tokens need index entries.
+    // A default or foreign element cannot be passed to Text without its registered owner.
+    private sealed class OwnedDocument(JsonDocument document) : IDisposable
+    {
+        private readonly HashSet<JsonElement> oversized = new();
+        private bool disposed;
+
+        public BoundElement RootElement => new(this, document.RootElement);
+        public void MarkOversized(JsonElement value) => oversized.Add(value);
+        public bool AllowsText(JsonElement value)
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(OwnedDocument));
+            return !oversized.Contains(value);
+        }
+        public void Dispose()
+        {
+            disposed = true;
+            oversized.Clear();
+            document.Dispose();
+        }
+    }
+
+    private readonly struct BoundElement
+    {
+        private readonly OwnedDocument? owner;
+        private readonly JsonElement value;
+        public BoundElement(OwnedDocument owner, JsonElement value)
+        {
+            this.owner = owner;
+            this.value = value;
+        }
+        private OwnedDocument Owner => owner ?? throw new InvalidDataException("Unbound JSON element.");
+        public JsonValueKind ValueKind => value.ValueKind;
+        public BoundElement GetProperty(string name) => new(Owner, value.GetProperty(name));
+        public bool TryGetProperty(string name, out BoundElement result)
+        {
+            if (value.TryGetProperty(name, out JsonElement child))
+            {
+                result = new(Owner, child);
+                return true;
+            }
+            result = default;
+            return false;
+        }
+        public bool GetBoolean() => value.GetBoolean();
+        public bool ValueEquals(string text) => value.ValueEquals(text);
+        public int GetArrayLength() => value.GetArrayLength();
+        public bool TryGetInt64(out long result) => value.TryGetInt64(out result);
+        public string? GetCheckedString()
+        {
+            if (!Owner.AllowsText(value)) throw new InvalidDataException("Oversized JSON string.");
+            return value.GetString();
+        }
+        public IEnumerable<BoundElement> EnumerateArray()
+        {
+            foreach (JsonElement child in value.EnumerateArray()) yield return new(Owner, child);
+        }
+        public IEnumerable<BoundProperty> EnumerateObject()
+        {
+            foreach (JsonProperty property in value.EnumerateObject()) yield return new(Owner, property);
+        }
+        public static bool DeepEquals(BoundElement left, BoundElement right) =>
+            JsonElement.DeepEquals(left.value, right.value);
+    }
+
+    private readonly struct BoundProperty(OwnedDocument owner, JsonProperty property)
+    {
+        public string Name => property.Name;
+        public bool NameEquals(string name) => property.NameEquals(name);
+        public BoundElement Value => new(owner, property.Value);
+    }
+
+    private OwnedDocument Parse(byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
     {
         Require(bytes.Length >= 2 && bytes[0] == (byte)'{' && bytes[^1] == (byte)'}');
         CheckLive(token, deadlineUtc);
@@ -1131,33 +1202,29 @@ public static class StudioPackedTransitionCandidateV1Reader
         CheckLive(token, deadlineUtc);
         JsonDocument document = JsonDocument.Parse(bytes,
             new JsonDocumentOptions { MaxDepth = MaximumDepth, AllowDuplicateProperties = false });
+        OwnedDocument owned = new(document);
         try
         {
             CheckLive(token, deadlineUtc);
-            IndexStrings(document.RootElement, bytes, token, deadlineUtc);
-            return document;
+            Utf8JsonReader reader = new(bytes, new JsonReaderOptions { MaxDepth = MaximumDepth });
+            Require(reader.Read());
+            IndexValue(document.RootElement, owned, ref reader, token, deadlineUtc);
+            return owned;
         }
         catch
         {
-            document.Dispose();
+            owned.Dispose();
             throw;
         }
     }
 
-    private void IndexStrings(JsonElement root, byte[] bytes, CancellationToken token, DateTimeOffset deadlineUtc)
-    {
-        Utf8JsonReader reader = new(bytes, new JsonReaderOptions { MaxDepth = MaximumDepth });
-        Require(reader.Read());
-        IndexValue(root, ref reader, token, deadlineUtc);
-    }
-
-    private void IndexValue(JsonElement value, ref Utf8JsonReader reader, CancellationToken token, DateTimeOffset deadlineUtc)
+    private void IndexValue(JsonElement value, OwnedDocument owner, ref Utf8JsonReader reader,
+        CancellationToken token, DateTimeOffset deadlineUtc)
     {
         CheckLive(token, deadlineUtc);
         if (reader.TokenType == JsonTokenType.String)
         {
-            if (reader.ValueSpan.Length > 24576)
-                oversizedTextTokens.Add(value);
+            if (reader.ValueSpan.Length > 24576) owner.MarkOversized(value);
             return;
         }
         if (reader.TokenType == JsonTokenType.StartObject)
@@ -1166,7 +1233,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             {
                 Require(reader.Read() && reader.TokenType == JsonTokenType.PropertyName);
                 Require(reader.Read());
-                IndexValue(property.Value, ref reader, token, deadlineUtc);
+                IndexValue(property.Value, owner, ref reader, token, deadlineUtc);
             }
             Require(reader.Read() && reader.TokenType == JsonTokenType.EndObject);
         }
@@ -1175,7 +1242,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             foreach (JsonElement item in value.EnumerateArray())
             {
                 Require(reader.Read());
-                IndexValue(item, ref reader, token, deadlineUtc);
+                IndexValue(item, owner, ref reader, token, deadlineUtc);
             }
             Require(reader.Read() && reader.TokenType == JsonTokenType.EndArray);
         }
@@ -1233,35 +1300,34 @@ public static class StudioPackedTransitionCandidateV1Reader
         throw new InvalidDataException("Missing snapshot symbol.");
     }
     private bool Pin(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
-    private string Pin(JsonElement value, string key)
+    private string Pin(BoundElement value, string key)
     {
         string pin = Text(value, key);
         Require(Pin(pin));
         return pin;
     }
 
-    private string? NullablePin(JsonElement value, string key) =>
+    private string? NullablePin(BoundElement value, string key) =>
         value.GetProperty(key).ValueKind == JsonValueKind.Null ? null : Pin(value, key);
 
-    private Guid Guid(JsonElement value, string key)
+    private Guid Guid(BoundElement value, string key)
     {
         string text = Text(value, key);
         Require(System.Guid.TryParseExact(text, "D", out System.Guid parsed) && parsed != System.Guid.Empty);
         return parsed;
     }
 
-    private long Int64(JsonElement value, string key)
+    private long Int64(BoundElement value, string key)
     {
         Require(value.GetProperty(key).TryGetInt64(out long result));
         return result;
     }
 
-    private string Text(JsonElement value, string key) => Text(value.GetProperty(key));
-    private string Text(JsonElement value)
+    private string Text(BoundElement value, string key) => Text(value.GetProperty(key));
+    private string Text(BoundElement value)
     {
         Require(value.ValueKind == JsonValueKind.String);
-        Require(!oversizedTextTokens.Contains(value));
-        string? text = value.GetString();
+        string? text = value.GetCheckedString();
         Require(TextBound(text, 4096));
         return text!;
     }
@@ -1270,12 +1336,12 @@ public static class StudioPackedTransitionCandidateV1Reader
     private bool TextBound(string? value, int maximum) => value is { Length: > 0 } && value.Length <= maximum &&
         value.Trim() == value && !value.Any(char.IsControl);
 
-    private void Fields(JsonElement element, params string[] names)
+    private void Fields(BoundElement element, params string[] names)
     {
         Require(element.ValueKind == JsonValueKind.Object);
         bool[] seen = new bool[names.Length];
         int count = 0;
-        foreach (JsonProperty property in element.EnumerateObject())
+        foreach (BoundProperty property in element.EnumerateObject())
         {
             int index = 0;
             while (index < names.Length && !property.NameEquals(names[index])) index++;

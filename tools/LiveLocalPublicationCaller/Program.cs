@@ -1386,6 +1386,11 @@ public static class LiveLocalPublication
                 ?? throw new InvalidDataException("Lost ACK did not retain a publication recovery pin.", error);
             if (attempt is not { } recoveredAttempt || recoveryWorkspaceManifest is null)
                 throw new InvalidDataException("Lost ACK recovery lacks the original attempt or workspace manifest.", error);
+            if (invocation is not { } recoveredInvocation ||
+                recovery.Proposal.Publication.InvocationId != recoveredInvocation ||
+                recovery.Proposal.Publication.AttemptId != recoveredAttempt ||
+                recovery.Proposal.Publication.ClaimId != claim)
+                throw new InvalidDataException("Lost ACK recovery differs from the original invocation, attempt or claim.", error);
             string recoveredWorkspace = Path.Combine(outputParent, recoveredAttempt.ToString("N"), "capture", "scalar-stage.json.design-workspace");
             if (!cancelAfterCas && Environment.GetEnvironmentVariable("CW_LIVE_LOST_ACK_EXIT") == "1")
             {
