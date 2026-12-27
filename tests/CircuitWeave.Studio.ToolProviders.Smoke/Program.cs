@@ -11,6 +11,12 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
+if (args is ["--repairplan-f06-f18-reader-smoke"])
+{
+    RepairPlanF06F18ReaderSmoke.Run();
+    return;
+}
+
 if (args is ["--producer-runtime-lock-v2-smoke"])
 {
     await ProducerRuntimeLockV2Smoke.RunAsync();

@@ -181,6 +181,7 @@ public static class StudioCoreBirStaArtifactV1Reader
                 diagnostics), null, null, diagnostics);
         }
         catch (JsonException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact JSON is malformed.", diagnostics); }
+        catch (EncoderFallbackException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact contains invalid Unicode text.", diagnostics); }
         catch (InvalidOperationException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact contains an invalid JSON value.", diagnostics); }
         catch (InvalidDataException error) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, error.Message, diagnostics); }
         catch (FormatException) { return Refuse(StudioCoreBirStaRefusalCode.MalformedArtifact, "Core BIR/STA artifact contains an invalid scalar.", diagnostics); }

@@ -699,7 +699,7 @@ public sealed class OpenRoadWslPhysicalRun
         "  return $bytes\n}\n" +
         "proc cw_emit_artifact {frame bytes} {\n" +
         "  set file [open /output/${frame}.b64 wb]\n" +
-        "  chan puts $file [binary encode base64 $bytes]\n" +
+        "  chan puts $file [binary encode base64 -maxlen 0 $bytes]\n" +
         "  close $file\n}\n" +
         // The first process closes the metrics file at exit. The second runs
         // only this byte transfer inside the same guest and pinned runtime.
