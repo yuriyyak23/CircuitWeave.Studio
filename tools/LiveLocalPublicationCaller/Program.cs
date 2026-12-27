@@ -695,7 +695,6 @@ public static class LiveLocalPublication
                      pairedAdmission.LeaseId != a.LeaseId || pairedAdmission.CaptureSha256 != a.CaptureSha256 ||
                      pairedAdmission.AdmittedRevision != a.AdmittedRevision ||
                      pairedAdmission.Compilation.ApprovedScalarSelectionSha256 != pairedResumeSelectionSha256 ||
-                     pairedResumeSelectionSha256 != approvalSha ||
                      pairedResumeStage.Sha256 != a.HostExecution?.CandidateResultSha256))
                     throw new InvalidDataException("Paired X2 evidence differs from the current retained Host admission.");
                 if (expireBeforeCas)

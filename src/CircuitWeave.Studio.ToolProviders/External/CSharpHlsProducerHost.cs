@@ -249,8 +249,11 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
             16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 1 or > MaximumBytes)
             throw new InvalidDataException("Local C# HLS host profile exceeds its 64 KiB bound.");
-        byte[] bytes = new byte[checked((int)stream.Length)];
+        long expectedLength = stream.Length;
+        byte[] bytes = new byte[checked((int)expectedLength)];
         await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+        if (stream.Length != expectedLength || stream.ReadByte() != -1)
+            throw new InvalidDataException("Local C# HLS host profile changed length while it was read.");
         using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
         JsonElement root = document.RootElement;
         string[] names = ["schema", "distribution", "runtimeDirectory", "lockFilePath", "lockFileSha256",

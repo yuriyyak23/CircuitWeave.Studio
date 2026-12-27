@@ -82,13 +82,15 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
                 r.CscLogSha256, r.CompilerSha256, r.ResponseSha256, r.TargetInputReceiptSha256, r.ProjectSha256,
                 r.Configuration, r.TargetFramework, r.SdkVersion, r.BuildRunId, r.NodeKey
             }));
-            if (r.ReceiptSha256 != contentSha)
+            if (!SameDigest(r.ReceiptSha256, contentSha))
                 throw new InvalidDataException("Capture binding receipt content digest mismatch.");
-            if (r.RunId != expected.RunId || r.CaptureSha256 != expected.CaptureSha256 ||
-                r.SnapshotSha256 != expected.SnapshotSha256 || r.RequestSha256 != expected.RequestSha256 ||
-                r.ScalarRequestSha256 != expected.ScalarRequestSha256 || r.CscLogSha256 != expected.CscLogSha256 ||
-                r.CompilerSha256 != expected.CompilerSha256 || r.ResponseSha256 != expected.ResponseSha256 ||
-                r.TargetInputReceiptSha256 != expected.TargetInputReceiptSha256 || r.ProjectSha256 != expected.ProjectSha256 ||
+            if (r.RunId != expected.RunId || !SameDigest(r.CaptureSha256, expected.CaptureSha256) ||
+                !SameDigest(r.SnapshotSha256, expected.SnapshotSha256) || !SameDigest(r.RequestSha256, expected.RequestSha256) ||
+                !NullableSameDigest(r.ScalarRequestSha256, expected.ScalarRequestSha256) ||
+                !SameDigest(r.CscLogSha256, expected.CscLogSha256) || !SameDigest(r.CompilerSha256, expected.CompilerSha256) ||
+                !SameDigest(r.ResponseSha256, expected.ResponseSha256) ||
+                !SameDigest(r.TargetInputReceiptSha256, expected.TargetInputReceiptSha256) ||
+                !SameDigest(r.ProjectSha256, expected.ProjectSha256) ||
                 r.Configuration != expected.Configuration || r.TargetFramework != expected.TargetFramework ||
                 r.SdkVersion != expected.SdkVersion || r.BuildRunId != expected.BuildRunId || r.NodeKey != expected.NodeKey)
                 throw new InvalidDataException("Capture binding receipt differs from the independently pinned run context.");
@@ -106,7 +108,7 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
         if (bytes.Length is < 1 or > StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes)
             throw new InvalidDataException("Frozen request byte pin mismatch.");
         bytes = bytes.ToArray();
-        if (Sha(bytes.Span) != expected.RequestSha256)
+        if (!SameDigest(Sha(bytes.Span), expected.RequestSha256))
             throw new InvalidDataException("Frozen request byte pin mismatch.");
         if (!Enum.IsDefined(expected.RequestForm))
             throw new InvalidDataException("Unknown capture binding request form.");
@@ -125,8 +127,8 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
                 ? "hwp-packed-transition-v1" : "hwp-scalar-v1"))
             throw new InvalidDataException("Capture binding request schema/profile mismatch.");
         JsonElement snapshot = root.GetProperty("snapshot");
-        if (Text(root, "captureSha256") != expected.CaptureSha256 || Text(root, "configuration") != expected.Configuration ||
-            Text(snapshot, "projectSha256") != expected.ProjectSha256 || Text(snapshot, "targetFramework") != expected.TargetFramework)
+        if (!SameDigest(Text(root, "captureSha256"), expected.CaptureSha256) || Text(root, "configuration") != expected.Configuration ||
+            !SameDigest(Text(snapshot, "projectSha256"), expected.ProjectSha256) || Text(snapshot, "targetFramework") != expected.TargetFramework)
             throw new InvalidDataException("Capture binding request project/configuration/TFM mismatch.");
         Toolchain toolchain = root.GetProperty("toolchain").Deserialize<Toolchain>(Wire)
             ?? throw new InvalidDataException("Capture binding request toolchain is missing.");
@@ -151,14 +153,14 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
             snapshot, toolchain, sourceIdentity
         });
         sink.FlushFinalBlock();
-        if (Convert.ToHexStringLower(sha.Hash!) != expected.SnapshotSha256)
+        if (!SameDigest(Convert.ToHexStringLower(sha.Hash!), expected.SnapshotSha256))
             throw new InvalidDataException("Capture binding HB snapshot digest mismatch.");
     }
 
     private static ReadOnlyMemory<byte> ExtractScalar(ReadOnlyMemory<byte> bytes, string pin)
     {
         (ReadOnlyMemory<byte> Scalar, ReadOnlyMemory<byte> Contract, string ScalarSha256) parts = CSharpHlsTransitionEnvelopeBytes.Read(bytes);
-        if (parts.ScalarSha256 != pin)
+        if (!SameDigest(parts.ScalarSha256, pin))
             throw new InvalidDataException("Explicit transition scalar pin differs from capture receipt.");
         return parts.Scalar;
     }
@@ -168,6 +170,10 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
     private static bool Identity(string? value, int max) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+    private static bool SameDigest(string actual, string expected) =>
+        string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+    private static bool NullableSameDigest(string? actual, string? expected) =>
+        actual is null || expected is null ? actual is null && expected is null : SameDigest(actual, expected);
     private static string Sha(ReadOnlySpan<byte> value) => Convert.ToHexStringLower(SHA256.HashData(value));
 
     // Exact upstream declaration order; optional toolchain members are serialized

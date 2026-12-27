@@ -1232,6 +1232,10 @@ public static class StudioPackedTransitionCandidateV1Reader
             foreach (JsonProperty property in value.EnumerateObject())
             {
                 Require(reader.Read() && reader.TokenType == JsonTokenType.PropertyName);
+                // BoundProperty.Name materializes the decoded name. Reject oversized
+                // raw property tokens before that allocation. The schema's 256 UTF-16
+                // name bound permits up to 1536 bytes including JSON escapes.
+                Require(reader.ValueSpan.Length <= 1536);
                 Require(reader.Read());
                 IndexValue(property.Value, owner, ref reader, token, deadlineUtc);
             }

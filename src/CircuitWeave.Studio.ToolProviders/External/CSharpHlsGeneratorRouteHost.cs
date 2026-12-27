@@ -1021,8 +1021,11 @@ public static class CSharpHlsGeneratorRouteHost
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 1 || stream.Length > maximumBytes)
             throw new InvalidDataException("Pinned generator route input exceeds its byte bound.");
-        byte[] bytes = new byte[checked((int)stream.Length)];
+        long expectedLength = stream.Length;
+        byte[] bytes = new byte[checked((int)expectedLength)];
         await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (stream.Length != expectedLength || await stream.ReadAsync(new byte[1], token).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("Pinned generator route input changed length while it was read.");
         if (!EqualDigest(Sha(bytes), expectedSha)) throw new InvalidDataException("STALE: generator route file differs from its external SHA pin.");
         return bytes;
     }
