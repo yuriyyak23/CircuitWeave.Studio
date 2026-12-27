@@ -116,7 +116,7 @@ A Core C# project capture and build additionally needs the appropriate producer,
 ## 7. First-use checks and troubleshooting
 
 1. Confirm `dotnet --version` in the checkout and build the UIv2 solution on Windows x64. Read restore/build errors before launching.
-2. Launch without arguments, then open the synthetic sample. A usable workbench verifies neither an EDA tool nor C#-to-RTL production.
+2. Launch without arguments, then follow the [Whole Intel 8080 CPU guide](../../samples/Actual8080/README.md) to inspect a retained workspace or obtain the exact current bundle. The default CPU opener requires the matching reviewed workspace and source pins; a clean checkout does not contain its newest expected directory. A usable workbench verifies neither an EDA tool nor C#-to-RTL production.
 3. For tool setup, inspect the installer report, profile selection and Tool Center diagnostics. Probe only when intentionally requested. Consult the provider matrix for whether an action is currently supported.
 4. For WSL actions, check the selected distribution, WSL version, free disk, tool/runtime and collateral pins, and the specific boundary requirements. Do not assume the Windows profile supplies them.
 5. If a C# HLS request is blocked, inspect its missing capture, route, producer or budget prerequisites; use the current status and blockers rather than treating a local draft as generated RTL.

@@ -14,7 +14,7 @@ Problems / Output / Evidence / Tool Log, внизу узкая status bar.
 
     File Edit View Project Stages Tools Window Help
     [Open] [Refresh] [Search]              [Project ▾] [Snapshot ▾]
-    [Overview] [AddWord.cs] [AddWord.hwir] [core.sv] [trace.vcd]
+    [Overview] [ClockedCpuExecute.cs] [transition.hwir] [transition.sv] [trace.vcd]
     +Explorer---------+Active editor / graph / timeline-------+Inspector-----+
     |sources/modules  | main engineering content              | selection     |
     |artifacts/reports|                                      | provenance    |

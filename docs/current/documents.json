@@ -332,7 +332,8 @@
       "action": "UPDATE",
       "reason": "Current implementation or authority reference.",
       "canonical": [
-        "Run-HybridCpu-AddWord.cmd",
+        "samples/Actual8080/README.md",
+        "whole8080-sky130-rtl.zip",
         "docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md"
       ],
       "supersedes": [],

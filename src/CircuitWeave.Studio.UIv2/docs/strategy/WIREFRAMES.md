@@ -19,7 +19,7 @@ Never render a single aggregate green PASS.
 
 ## S01 — Sources
 
-    Source Explorer | AddWord.cs [read-only]              | Symbol Inspector
+    Source Explorer | ClockedCpuExecute.cs [read-only]              | Symbol Inspector
     assembly/type   |  1 using ...                       | exact source
     methods         | 18 public static ...              | Roslyn facts
     diagnostics     | 19 ...                            | HWIR link

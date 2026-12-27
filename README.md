@@ -8,6 +8,8 @@ Core owns semantic analysis, executable Behavioral IR (BIR), architecture synthe
 
 > **Development status.** UIv2 exposes bounded C# HLS workflows, scheduled and RAM/FSM exploration, structural/ranked/temporal candidates and exact staged publication for supported routes. Ordinary Local Standard and ExtendedLocal have documented integrated attempts; packed CPU publication, resumed execution, independent verification and physical acceptance remain separate work. [Current status](docs/current/STATUS.md) · [Open gates](docs/current/BLOCKERS.md)
 
+> **Whole Intel 8080 CPU:** C# → HWIR → SystemVerilog → SKY130 HD mapped netlist → externally routed layout. [Download the RTL and physical artifact](whole8080-sky130-rtl.zip) or [read the demonstration](#whole-cpu-intel-8080-demonstration). Candidate only, not qualified silicon.
+
 UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot and Design Catalog supply the engineering views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Candidate results retain their original scope; independent verification, target qualification and physical signoff each require separate evidence.
 
 <img width="1426" height="746" alt="CircuitWeave Studio workspace screenshot" src="https://github.com/user-attachments/assets/9940c8d5-f4fb-4957-b516-8f86bd7cc3dc" />
@@ -155,7 +157,7 @@ The launcher uses Debug/x64 and forwards arguments to UIv2. With no project argu
 
 | Workflow | Entry and scope |
 |---|---|
-| Inspect a sample | Open [HybridCPU.cwsolution](samples/HybridCPU/HybridCPU.cwsolution) to restore the sample tabs and C# input reference, or open its [publication manifest](samples/HybridCPU/studio.project.json) directly. This is a synthetic example with a structural graph, handwritten RTL, a demonstration VCD and report fixtures. |
+| Inspect the Whole Intel 8080 CPU | Use the [Actual8080 guide](samples/Actual8080/README.md) to inspect a pinned CPU workspace or download the [RTL and routed-layout archive](whole8080-sky130-rtl.zip). |
 | Browse C# Sources | The read-only source workspace provides project and symbol views, a resizable outline, document tabs, literal search and line navigation. Published source identity and mappings stay attached to their admitted snapshot. Local inputs and draft files carry the corresponding local scope. |
 | Export a local C# draft | Use **File → Import C# Solution / Project (draft)** or **Project → Export Hardware Sources (draft)** to select local inputs and export a bounded source set to a separate directory. The draft has `ExplicitFilesOnly` scope. It carries advisory dependency observations and its own manifest. |
 | Request Core C# HLS | In the same wizard, **Build from Core request** accepts a versioned request and **Capture project and build Core C# HLS** evaluates a supported selected `.csproj` with configured pinned runtimes. Project capture, a required generator route and producer execution use scoped one-use approvals. The versioned context supplies semantic roots, hardware intent and companions. On successful production, UIv2 admits the publication through the ordinary loader. Prepared-capture inspection and a fresh wizard replay have separate acceptance records. |
@@ -163,21 +165,29 @@ The launcher uses Debug/x64 and forwards arguments to UIv2. With no project argu
 | Reopen a retained result | Open saved RAM packages or accepted scheduled publications with their trusted recovery context. Revalidation binds the selected manifest, design, artifacts and checkpoint before workspace commit; a Recent path alone is not evidence. |
 | Inspect RTL and prepare Physical Design | The read-only SystemVerilog workspace provides a lexical marker explorer and paged preview. An eligible module marker can send an editable top hint to Physical Design. The handoff checks the active session and exact RTL artifact identity. The hint is lexical, and synthesis remains a separate explicit action. |
 | Run a Physical Design experiment | Supported pinned WSL profiles expose bounded Yosys, boardless nextpnr, SKY130 HD mapping and OpenROAD/OpenSTA experiments. Active operations display indeterminate progress with artifact and top context and offer cancellation when available. Cleanup may continue after cancellation is requested. Sample output is `CompletedUnqualified` / `Unmapped`. A project-qualified physical result requires a publication-bound top and target, constraints and libraries, physical lineage and independent checks appropriate to the claim. |
-| Inspect a whole-CPU candidate | See [Actual8080](samples/Actual8080/README.md) for standalone SDK export, retained HWIR/RTL and bounded CPU comparisons. Check the exact source and workspace inventory before opening. |
-| Open a source-derived Golden subset | [Pinned Golden AddWord](docs/architecture/REAL_HYBRIDCPU_STARTUP.md) invokes Core through `Run-HybridCpu-AddWord.cmd` and opens its bounded HWIR candidate. The fixed Intel 8080 ADD action in the wizard is another HWIR-only candidate route with separate acceptance. |
 
 See the [C# HLS implementation and replay record](docs/implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md), the [artifact and evidence matrix](docs/architecture/FORMATS_AND_EVIDENCE.md) and the [provider matrix](docs/architecture/PROVIDERS.md) for exact scope and prerequisites.
 
 ## Whole CPU Intel 8080 demonstration
 
-The [Actual8080 sample](samples/Actual8080/README.md) uses a C# CPU model with architectural registers and flags, memory/bus transactions and a clocked state transition. The managed `Cpu.Step` and clocked reference paths are separately runnable; the selected hardware root is `ClockedCpuExecute.Tick`.
+[**Download the Whole 8080 SKY130 RTL and routed-layout archive**](whole8080-sky130-rtl.zip) · [CPU sample and reproduction guide](samples/Actual8080/README.md)
 
-- [SDK export script](samples/Actual8080/Export-Actual8080-Sdk.ps1) drives the Core CLI with an ExplicitFilesOnly request, candidate HWIR/RTL and structural/reader checks. Use the documented prerequisites and pinned runtime inputs. Locally measured producer digests are not trusted deployment provenance.
-- [Retained SDK workspace](samples/Actual8080/candidate-projects/Actual8080WholeCpuSdkCurrent/README.md) documents a specific admitted-by-reader candidate. The [whole-CPU opener script](samples/Actual8080/Open-Actual8080-WholeCpuSdk.ps1) checks its selected workspace and source pins. If its expected candidate directory is absent from the checkout, obtain the reviewed bundle or regenerate and review the export; do not substitute a different snapshot.
-- [Opcode coverage](samples/Actual8080/cpu-opcode-coverage.md) and the [CPU bus contract](samples/Actual8080/cpu-bus-contract.md) distinguish managed, clocked, MAME and historical RTL comparisons. Covered retirement traces do not prove all opcodes, flag states, memory effects, wait states or interrupts. Fresh RTL and historical RTL must retain their own source pins.
-- The [sample handoff](samples/Actual8080/handoff-actual8080.md) records candidate Sky130 HD mapping and scoped local checks. The current Whole CPU publication does not have an admitted physical report, and existing sample OpenROAD floorplan/profile is not suitable for this packed CPU. Placement/routing, timing closure, full independent equivalence and packed Host admission/publication are not established by SDK reader acceptance.
+The demonstration compiles the complete **clocked CPU transition** from C# into synthesizable SystemVerilog, not a single arithmetic operation. The hardware root is [`ClockedCpuExecute.Tick`](samples/Actual8080/source/emu8080.Core/ClockedCpuExecute.cs); the managed `Cpu.Step` and clocked software runner are separate reference paths. Memory, I/O and interrupt inputs are modeled at the CPU boundary; the result is a CPU core, not a complete computer/SoC or a pin-compatible reproduction of the original chip.
 
-The demonstration is **structural / CandidateOnly**, not a qualified Intel 8080 implementation. Use the sample's detailed documentation for exact coverage and pinned artifacts rather than interpreting a screenshot or successful Yosys check as hardware proof.
+| Result | Recorded evidence |
+|---|---|
+| C# input | 12 captured source files; SDK `ExplicitFilesOnly` export on 2026-12-25 |
+| HWIR / SystemVerilog | One selected top, `actual8080_clocked_execute`; 329,275-byte RTL in the archive; structural Yosys check and SDK reader acceptance recorded |
+| SKY130 HD mapping | 3,374 initial mapped instances; 21,705.818 µm² cell area |
+| External OpenROAD experiment, 2026-12-26 | 330 × 330 µm die; detailed routing completed, 0 reported final routing violations; routed DEF and layout PNG included |
+| Timing observation | 20 ns target clock (50 MHz); reported worst slack +5.13 ns, critical path 14.75 ns; estimated global-routing parasitics, ideal clock, pre-CTS |
+| Semantic checks | 256 opcode bytes in source dispatch; historical four-way evidence covers 81/256 distinct bytes and 3,110 retirement observations; not a fresh equivalence verdict for the archived RTL |
+
+The downloadable archive contains the exact generated `rtl/transition.sv`, SKY130-mapped Verilog, physical flow scripts, inventory and log, routed DEF and rendered layout. Its RTL SHA-256 is `cf706eef82cb7c150c68c455f5890290eccfbdc64f3f301a3211077745fe5336`, matching the latest recorded SDK export. See the [archive inventory and limitations](samples/Actual8080/README.md#sky130-hd-physical-artifact).
+
+The [SDK export](samples/Actual8080/Export-Actual8080-Sdk.ps1) drives the Core CLI with captured C# bytes and separate structural and reader checks. The [whole-CPU opener](samples/Actual8080/Open-Actual8080-WholeCpuSdk.ps1) checks its selected workspace and source pins. The reviewed 2026-12-25 workspace referenced by that opener is not included in this Git checkout; obtain the reviewed bundle or regenerate and review the export before using the default launch command. Earlier [retained SDK workspaces](samples/Actual8080/candidate-projects/Actual8080WholeCpuSdkCurrent/README.md) are independently inspectable historical snapshots, not replacements for the latest workspace.
+
+**Evidence boundary:** `CandidateOnly / StructuralOnly`. The external routed artifact is real recorded physical-design output, but it is not an admitted S08 report, independent CPU equivalence, trusted Host publication or ASIC signoff. The current built-in Studio OpenROAD experiment has a packed-root gate and an undersized fixed floorplan for this design. CTS, extracted-parasitic timing, foundry DRC/LVS and target qualification have not been established. [Opcode coverage](samples/Actual8080/cpu-opcode-coverage.md) · [Bus contract](samples/Actual8080/cpu-bus-contract.md) · [Development handoff](samples/Actual8080/handoff-actual8080.md).
 
 ## Repository guide
 
@@ -185,7 +195,8 @@ The demonstration is **structural / CandidateOnly**, not a qualified Intel 8080 
 |---|---|
 | [src](src) | UIv2 and portable Studio projects for contracts, loading, presentation, source navigation, traces and tool providers. |
 | [tests](tests) | Portable smoke, contract and integration checks, plus Windows UIv2 test projects. |
-| [samples](samples) | Example publications and inputs, including the synthetic HybridCPU workspace. |
+| [samples](samples) | Whole Intel 8080 CPU sources, export scripts and retained candidate workspaces; other fixtures are retained for engineering regression. |
+| [whole8080-sky130-rtl.zip](whole8080-sky130-rtl.zip) | Generated Whole CPU RTL, mapped Verilog and external SKY130 routed artifact. |
 | [schemas](schemas) | Versioned project and artifact schema definitions. |
 | [config](config) | Example local configuration; machine-specific tool profiles are separate. |
 | [eng](eng) | Engineering scripts, including external-tool profile generation and checks. |
