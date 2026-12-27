@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CircuitWeave.Studio.Integration;
@@ -13,7 +14,38 @@ internal static class RepairPlanF06F18ReaderSmoke
     {
         CheckBoundPropertyCount();
         CheckDefFraming();
-        Console.WriteLine("RepairPlan F06/F18 reader checks passed: bounded property count/cancellation and binary DEF framing.");
+        CheckStudioCoreSourceTextDraft();
+        Console.WriteLine("RepairPlan F06/F18 and FG-S01 source decode checks passed.");
+    }
+
+    private static void CheckStudioCoreSourceTextDraft()
+    {
+        static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+        byte[] raw = Encoding.UTF8.GetBytes("alpha😀omega");
+        string semantic = Encoding.UTF8.GetString(raw);
+        string rawHash = Hash(raw);
+        string semanticHash = Hash(Encoding.UTF8.GetBytes(semantic));
+        Require(StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length, 64, rawHash, semanticHash, 5, 2),
+            "valid supplementary scalar span refused");
+        Require(!StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length, 64, rawHash, semanticHash, 6, 1),
+            "split surrogate span accepted");
+        byte[] bom = [0xef, 0xbb, 0xbf, .. raw];
+        Require(StudioCoreSourceTextDraft.CheckSpan(bom, bom.Length, 64, Hash(bom), semanticHash, 5, 2),
+            "single UTF-8 BOM refused");
+        byte[] invalid = [0xc3, 0x28];
+        Require(!StudioCoreSourceTextDraft.CheckSpan(invalid, invalid.Length, 64, Hash(invalid), semanticHash, 0, 1),
+            "invalid UTF-8 accepted");
+        Require(!StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length, raw.Length - 1, rawHash, semanticHash, 0, 1),
+            "byte cap overflow accepted");
+        Require(!StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length + 1, 64, rawHash, semanticHash, 0, 1),
+            "raw length mismatch accepted");
+        Require(!StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length, 64, new string('0', 64), semanticHash, 0, 1),
+            "raw digest mismatch accepted");
+        Require(!StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length, 64, rawHash, new string('0', 64), 0, 1),
+            "semantic digest mismatch accepted");
+        Require(!StudioCoreSourceTextDraft.CheckSpan(raw, raw.Length, 64, rawHash, semanticHash, int.MaxValue, 1),
+            "overflowing span accepted");
+        Require(!StudioCoreSourceTextDraft.CapabilityAvailable, "draft unexpectedly enabled capability");
     }
 
     private static void CheckBoundPropertyCount()
