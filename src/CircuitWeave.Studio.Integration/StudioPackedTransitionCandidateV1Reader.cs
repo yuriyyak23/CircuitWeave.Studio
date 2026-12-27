@@ -257,7 +257,7 @@ public static class StudioPackedTransitionCandidateV1Reader
                 validationStage = "prepared_receipt";
                 CheckPrepared(prepared, expected, owned[5].LongLength);
                 validationStage = "prepared_binding";
-                CheckBinding(binding, companion, expected);
+                CheckBinding(binding, companion, expected, token);
                 validationStage = "stage_receipt";
                 CheckStage(stage, expected, owned[8].LongLength, owned[9].LongLength);
             }
@@ -897,7 +897,7 @@ public static class StudioPackedTransitionCandidateV1Reader
     }
 
     private void CheckBinding(BoundElement binding, BoundElement companion,
-        StudioPackedTransitionCandidateV1ExpectedContext expected)
+        StudioPackedTransitionCandidateV1ExpectedContext expected, CancellationToken token)
     {
         if (Text(companion, "schema") == "circuitweave.packed-transition/v2" &&
             companion.TryGetProperty("selection", out BoundElement selectionProbe) &&
@@ -983,8 +983,7 @@ public static class StudioPackedTransitionCandidateV1Reader
             previousEnd = lsb + width;
         }
         BoundElement outputPorts = companion.GetProperty("outputPorts");
-        CheckStringMap(outputPorts);
-        Require(outputPorts.EnumerateObject().Count() == fieldNames.Count);
+        CheckStringMap(outputPorts, token, expected.DeadlineUtc);
         HashSet<string> outputNames = new(StringComparer.Ordinal);
         foreach (BoundElement row in fields.EnumerateArray())
         {
@@ -1000,7 +999,8 @@ public static class StudioPackedTransitionCandidateV1Reader
         else
         {
             BoundElement controls = companion.GetProperty("registerControls");
-            Require(controls.ValueKind == JsonValueKind.Object && controls.EnumerateObject().Count() == fieldNames.Count);
+            Require(controls.ValueKind == JsonValueKind.Object &&
+                CountPropertiesAtMost(controls, fieldNames.Count, token, expected.DeadlineUtc) == fieldNames.Count);
             HashSet<string> enables = new(StringComparer.Ordinal) { Text(companion, "enablePort") };
             foreach (BoundProperty property in controls.EnumerateObject())
             {
@@ -1060,14 +1060,28 @@ public static class StudioPackedTransitionCandidateV1Reader
             actualBytes == expectedBytes && Pin(artifact, "sha256") == expectedSha);
     }
 
-    private void CheckStringMap(BoundElement value)
+    private void CheckStringMap(BoundElement value, CancellationToken token, DateTimeOffset deadlineUtc)
     {
-        Require(value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Count() is > 0 and <= MaximumPorts);
+        Require(value.ValueKind == JsonValueKind.Object &&
+            CountPropertiesAtMost(value, MaximumPorts, token, deadlineUtc) is > 0);
         foreach (BoundProperty property in value.EnumerateObject())
         {
+            CheckLive(token, deadlineUtc);
             TextName(property.Name);
             _ = Text(value, property.Name);
         }
+    }
+
+    private int CountPropertiesAtMost(BoundElement value, int maximum,
+        CancellationToken token, DateTimeOffset deadlineUtc)
+    {
+        int count = 0;
+        foreach (BoundProperty _ in value.EnumerateObject())
+        {
+            CheckLive(token, deadlineUtc);
+            Require(++count <= maximum);
+        }
+        return count;
     }
 
     private bool Identifier(string value) => value is { Length: > 0 and <= 128 } &&

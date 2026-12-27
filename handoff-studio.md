@@ -253,3 +253,41 @@ Editor Studio P/ST. Core `CSharpHlsPolicyRefusal` has `InvalidPolicyRequest`, `U
 ST07 source review confirms DEF is embedded in stdout, limited to 1 MiB capture and 512 KiB DEF. Existing 256 KiB output artifacts and pinned input staging do not establish an independently pinned same-attempt DEF stream or aggregate budget. Studio physical/ST07 and Host owners must agree on per-artifact/aggregate budgets, lifecycle, integrity and attempt binding; physical and Release owners provide target/constraints and qualification evidence. No transport or limit changed.
 
 Studio HEAD 6327f4a07e8da16723dea60a3523bf2a98a9b579. Existing local changes in StudioTrustedPublicationAdapter.cs and StudioPackedTransitionCandidateV1Reader.cs belong to parallel work and were preserved. Independent read-only refusal review identified no additional confirmed defect. No new build, runtime, tests, smoke or restore.
+
+## 2026-12-27 · FG-S01…S08 · Core BIR/STA reader readiness · Proposed/BuildConfirmed
+
+Editor: Studio Integration. ID `fg-s01-s08-core-bir-sta-reader-20261227-01`. Studio HEAD at start `76ffca4459ac417b072cc06288601538a0dad062`; existing local edits in `StudioPackedTransitionCandidateV1Reader.cs`, `Studio.ToolProviders/External/OpenRoadWslPhysicalRun.cs` and `docs/TEST_TODO.md` were preserved. WinUI was excluded.
+
+Added only `src/CircuitWeave.Studio.Integration/StudioCoreBirStaArtifactV1Reader.cs` (raw length 13,247 bytes, SHA-256 `CA87D7E61E2781AABBBB27DEE3B771ADFA884C651C997557DDF1D328D78A9440`). The draft reader schema is `circuitweave.core-bir-sta/v1-draft`, kind `core-bir-sta`, and remains authority-free. It checks bounded strict-UTF8 JSON, exact artifact/source/semantic pins, invocation and attempt identity, selected method documentation ID, CandidateOnly status, the ordered two immediate reads, one accumulator store, next PC and 13-cycle tuple, and up to 128 bounded source diagnostics. Error-level source diagnostics and all malformed, stale, unsupported or semantically mismatched artifacts return typed refusal codes. The returned object is always `CandidateOnly`, `Admission=NotRun`, `Publication=NotRun`, with `CapabilityAvailable=false`; no producer, applied-run, publication or UI capability was activated.
+
+Build confirmation: `dotnet build src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false --nologo -clp:ErrorsOnly` with SDK 11.0.101 and net11.0 exited 0 with 0 warnings and 0 errors. Result DLL `src/CircuitWeave.Studio.Integration/bin/Release/net11.0/CircuitWeave.Studio.Integration.dll`, 2,769,408 bytes, SHA-256 `6FA2F0106A373D34ECB9088C8414BFD929316A4410AA88D5F04D4D1CA75E75A9`.
+
+No tests, runtime, smoke or restore were run. This is reader readiness only, not ReaderReady/WriterReady/Integrated. Core owns the future versioned producer and canonical artifact bytes. Host must supply one same-attempt expected context and exact artifact/source/semantic pins. Core must first publish the agreed non-draft schema and raw BIR/STA artifact. Studio can then re-review the reader against that schema before any producer activation.
+
+## 2026-12-27 · FG-S01…S08 · diagnostic projection follow-up · Proposed/BuildConfirmed
+
+Editor: Studio Integration. ID `fg-s01-s08-core-bir-sta-diagnostic-projection-20261227-02`. Added `src/CircuitWeave.Studio.Integration/StudioCoreBirStaDiagnosticProjection.cs` only. The projection converts `StudioCoreBirStaReadResult` into a bounded UI-neutral status and rows while preserving the typed `StudioCoreBirStaRefusalCode`, source path/span and source diagnostic severity. Refusals receive a stable `CW-STA-<code>` row, accepted candidates receive `CW-STA-CANDIDATE`, and `CapabilityAvailable` remains false. No UIv2 wiring, producer activation, applied-run change or capability publication was made.
+
+The new source is 2,173 bytes with SHA-256 `C4EAAE36492166A090C39C0F9FA3ADCC56361E69DCA593FE4D50C5E43557DDCE`. Integration Release build repeated with `dotnet build src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false --nologo -clp:ErrorsOnly`, SDK 11.0.101, net11.0, exit 0, 0 warnings and 0 errors. Result DLL is 2,775,552 bytes, SHA-256 `F69FCCDF45722724D8F1F29C3BE5F813D09BDA9968EFC3C213C7FA2CD00C033C`.
+
+Tests, runtime, smoke and restore remain NotRun. Status remains Proposed and draft-only. Core owns the future non-draft artifact schema and producer. Host owns same-attempt context and pins. Studio Integration can review the projection against the agreed schema before UIv2 consumption or producer activation.
+
+## 2026-12-27 · FG-S01…S08 · reader recheck · BuildConfirmed
+
+Rechecked the existing Studio Integration reader and diagnostic projection at Studio HEAD `76ffca4459ac417b072cc06288601538a0dad062` with all pre-existing local changes preserved. `dotnet build src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false --nologo -clp:ErrorsOnly` exited 0 with 0 warnings and 0 errors. Reader SHA remains `CA87D7E61E2781AABBBB27DEE3B771ADFA884C651C997557DDF1D328D78A9440`, projection SHA remains `C4EAAE36492166A090C39C0F9FA3ADCC56361E69DCA593FE4D50C5E43557DDCE`. The handoff was updated with this recheck entry. The artifact remains `v1-draft` and `CandidateOnly`, with `CapabilityAvailable=false`. No tests, runtime, smoke or restore were run. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · canonical artifact readiness checkpoint · Proposed/BuildConfirmed
+
+The Studio Integration reader and diagnostic projection were rechecked after Core build success. Integration Release compilation with `--no-restore` exited 0 with 0 warnings and 0 errors. Readiness is limited to the existing draft contract. The reader keeps rejecting unknown schema identifiers, so a future canonical artifact cannot be consumed until Core publishes the agreed schema identifier, field set, raw-byte digest domain, source diagnostic bounds and same-attempt context. No wire identifier was invented in this checkpoint.
+
+The current reader continues to return `CandidateOnly` and the projection continues to report `CapabilityAvailable=false`. Core owns canonical artifact production and schema approval. Host owns invocation, attempt, source, semantic and artifact pins. Studio Integration owns the next reader review after those inputs arrive. No tests, runtime, smoke or restore were run. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · canonical reader recheck · BuildConfirmed
+
+The existing Core BIR/STA reader and diagnostic projection were recompiled after the latest Core build. Integration Release with `--no-restore` exited 0 with 0 warnings and 0 errors. The reader remains draft-only and rejects unknown schema identifiers until Core supplies the canonical schema, digest domain, diagnostic bounds and same-attempt pins. `CandidateOnly` and `CapabilityAvailable=false` remain unchanged. No producer, UIv2 route, publication or capability was activated. Tests, runtime and smoke remain NotRun. WinUI remains excluded.
+
+## 2026-12-27 · FG-S01…S08 · ProcessOp/Step readiness cross-check · Proposed/BuildConfirmed
+
+Core handoff now records source-bound `Cpu.Step` and `ProcessOp` admission for the normal `0x32 -> STA` branch, with Core Roslyn Release build confirmed at 0 errors. The Core slice still lacks an admitted same-attempt ProcessOp/Step BIR artifact carrying opcode fetch, the two immediate reads, the shared `Memory._bytes` write and retirement. Core also keeps runtime, equivalence and qualification NotRun, with memory latency, ready/valid and port limits still required before schedule activation.
+
+Studio Integration reader build remains 0 warnings and 0 errors. The draft reader and diagnostic projection continue to return CandidateOnly and CapabilityAvailable=false. No canonical schema or producer activation is inferred from the Core source readiness. Core Semantic/ProcessOp-Step owns the next artifact input, Host owns same-attempt pins, and Studio will review the canonical reader contract after those inputs arrive. WinUI remains excluded.
