@@ -281,7 +281,7 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
             await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
         }
         await output.FlushAsync(token).ConfigureAwait(false);
-        if (copied != entry.Bytes ||
+        if (copied != entry.Bytes || input.Length != entry.Bytes ||
             !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(entry.Sha256)))
             throw new InvalidDataException("STALE: capture runtime file changed while it was staged: " + entry.RelativePath);
     }
@@ -293,7 +293,8 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length != expectedBytes) return false;
         byte[] digest = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
-        return CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(expectedSha));
+        return stream.Length == expectedBytes &&
+            CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(expectedSha));
     }
 
     private static void ValidateReferencePacks(JsonElement packs)

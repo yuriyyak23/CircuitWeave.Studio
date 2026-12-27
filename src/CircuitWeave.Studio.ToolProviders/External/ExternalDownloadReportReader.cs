@@ -27,9 +27,11 @@ public static class ExternalDownloadReportReader
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 1 or > MaximumBytes)
             throw new InvalidDataException("Downloader report exceeds the allowed size.");
-        byte[] bytes = new byte[(int)stream.Length];
+        long expectedLength = stream.Length;
+        byte[] bytes = new byte[checked((int)expectedLength)];
         await stream.ReadExactlyAsync(bytes, token);
-        if (stream.ReadByte() != -1) throw new InvalidDataException("Downloader report changed during reading.");
+        if (stream.Length != expectedLength || stream.ReadByte() != -1)
+            throw new InvalidDataException("Downloader report changed during reading.");
 
         using JsonDocument json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
         JsonElement root = json.RootElement;

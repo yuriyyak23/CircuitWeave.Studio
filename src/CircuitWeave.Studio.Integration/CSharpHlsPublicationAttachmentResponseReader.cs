@@ -159,7 +159,12 @@ public static class CSharpHlsPublicationAttachmentResponseReader
     {
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 1 || stream.Length > max) throw new InvalidDataException("Pinned artifact exceeds its read bound.");
-        byte[] bytes = new byte[checked((int)stream.Length)]; stream.ReadExactly(bytes); return bytes;
+        long expectedLength = stream.Length;
+        byte[] bytes = new byte[checked((int)expectedLength)];
+        stream.ReadExactly(bytes);
+        if (stream.Length != expectedLength || stream.ReadByte() != -1)
+            throw new InvalidDataException("Pinned artifact changed length while being read.");
+        return bytes;
     }
 
     private static string ReadPin(JsonElement pin, string schema, string id)

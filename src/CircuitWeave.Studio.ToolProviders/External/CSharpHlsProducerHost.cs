@@ -4204,7 +4204,7 @@ public static partial class CSharpHlsProducerHost
         if (stream.Length is < 1 or > 64 * 1024 || stream.Length != inspected[0].Bytes)
             throw new InvalidDataException("Core atomic receipt artifact is outside its fixed byte bound.");
         string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
-        if (!EqualDigest(actual, expectedSha256))
+        if (stream.Length != inspected[0].Bytes || !EqualDigest(actual, expectedSha256))
             throw new InvalidDataException("Core atomic receipt artifact SHA differs from the producer response pointer.");
     }
 
@@ -5063,7 +5063,7 @@ public static partial class CSharpHlsProducerHost
         if (stream.Length is < 1 or > 1024 * 1024 || files[0].Bytes != stream.Length)
             throw new InvalidDataException("Published constraints artifact exceeds its byte bound.");
         string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
-        if (!EqualDigest(actual, constraintsSha))
+        if (stream.Length != files[0].Bytes || !EqualDigest(actual, constraintsSha))
             throw new InvalidDataException("Published constraints artifact digest changed after inspection.");
     }
 
@@ -5929,8 +5929,11 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (stream.Length != length || !EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(stream,
-                    cancellationToken).ConfigureAwait(false)), sha))
+            if (stream.Length != length)
+                throw new InvalidDataException("STALE: Core producer runtime file differs from its lock: " + relative);
+            string actualSha = Convert.ToHexString(await SHA256.HashDataAsync(stream,
+                cancellationToken).ConfigureAwait(false));
+            if (stream.Length != length || !EqualDigest(actualSha, sha))
                 throw new InvalidDataException("STALE: Core producer runtime file differs from its lock: " + relative);
         }
         if (total != declaredTotal || !files.ContainsKey(CSharpHlsProducerHost.Entrypoint))
@@ -6063,8 +6066,10 @@ public sealed class CSharpHlsFirtoolRuntimeSnapshot
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (stream.Length != length || !EqualDigest(
-                    Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false)), sha))
+            if (stream.Length != length)
+                throw new InvalidDataException("STALE: firtool runtime file differs from its lock: " + relative);
+            string actualSha = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
+            if (stream.Length != length || !EqualDigest(actualSha, sha))
                 throw new InvalidDataException("STALE: firtool runtime file differs from its lock: " + relative);
         }
         string configuredExecutable = profile.FirtoolWslPath.TrimStart('/');

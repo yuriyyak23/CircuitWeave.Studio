@@ -455,8 +455,10 @@ public static partial class CSharpHlsProducerHost
         string path = Path.Combine(root, expected.RelativePath.Replace('/', Path.DirectorySeparatorChar));
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = PinnedRuntimeLease.OpenPinnedInput(path);
-        if (stream.Length != expected.Bytes || !EqualDigest(
-                Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)), expected.Sha256))
+        if (stream.Length != expected.Bytes)
+            throw new InvalidDataException("STALE: staged project input changed after capture approval: " + expected.RelativePath);
+        string actualSha = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
+        if (stream.Length != expected.Bytes || !EqualDigest(actualSha, expected.Sha256))
             throw new InvalidDataException("STALE: staged project input changed after capture approval: " + expected.RelativePath);
     }
 

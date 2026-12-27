@@ -27,9 +27,11 @@ public sealed record Intel8080BridgeRuntimeLock(IReadOnlyDictionary<string, stri
         await using (FileStream stream = new(manifest, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous))
         {
             if (stream.Length is < 1 or > 1024 * 1024) throw new InvalidDataException("Bridge runtime lock exceeds its bound.");
-            json = new byte[(int)stream.Length];
+            long expectedLength = stream.Length;
+            json = new byte[checked((int)expectedLength)];
             await stream.ReadExactlyAsync(json, token);
-            if (stream.ReadByte() != -1) throw new IOException("Bridge runtime lock changed while reading.");
+            if (stream.Length != expectedLength || stream.ReadByte() != -1)
+                throw new IOException("Bridge runtime lock changed while reading.");
         }
         string lockSha = Convert.ToHexString(SHA256.HashData(json));
         if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(lockSha), Convert.FromHexString(expectedLockSha256)))
@@ -62,7 +64,10 @@ public sealed record Intel8080BridgeRuntimeLock(IReadOnlyDictionary<string, stri
             string file = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
             SafeToolPaths.CheckComponentsNoLinks(file, directory: false);
             await using FileStream input = new(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (input.Length != length || !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(input, token), Convert.FromHexString(sha)))
+            if (input.Length != length)
+                throw new InvalidDataException("STALE: Bridge runtime file differs from its pin: " + relative);
+            byte[] digest = await SHA256.HashDataAsync(input, token);
+            if (input.Length != length || !CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(sha)))
                 throw new InvalidDataException("STALE: Bridge runtime file differs from its pin: " + relative);
         }
         if (!pins.ContainsKey(Executable)) throw new InvalidDataException("Bridge entrypoint is missing.");
