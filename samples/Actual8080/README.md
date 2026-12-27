@@ -1,205 +1,126 @@
-# Actual8080
+# Whole Intel 8080 CPU — C# to SystemVerilog and SKY130
 
-## Launch catalog
+This is the principal CircuitWeave Studio CPU demonstration. It uses a C# model of the Intel 8080 architecture, including registers and flags, instruction decode and sequencing, memory and I/O transactions, halt and interrupt state. Core compiles the selected clocked transition into HWIR and synthesizable SystemVerilog. The separate managed emulator and clocked software runner support bounded comparison. Studio consumes the resulting publication; it is not the hardware compiler.
 
-Run `Open-Actual8080.cmd` to open the indexed GetLow b107 candidate in UIv2 with Overview and all eight stage tabs. The initial tab is HWIR. Use `Open-Actual8080.cmd -VerifyOnly` to check the artifact pins and print the selected path.
+[**Download the generated RTL and routed physical artifact**](../../whole8080-sky130-rtl.zip)
 
-| File or command | Purpose |
+## Hardware entry and data flow
+
+| Item | Scope |
 |---|---|
-| `Open-Actual8080-Candidate.ps1` / `.cmd` | Validates the evidence, candidate index, containers and artifacts, then opens the candidate. `-Container cwsolution` or `-Container cwproject` chooses the compact b107 container. |
-| `Open-Actual8080.cmd GetHigh` / `GetValue` | Opens a pinned historical method candidate. |
-| `Actual8080-AllStages.cwsolution` | Default container. Its optional C# project link resolves in the sibling `8080-emulator-net-master` checkout. |
-| `candidate-projects/index-b107.json` | Candidate launch inventory, including the AllStages container pin. |
-| `current.json` / `manifest.json` | Historical b45 evidence pointer and byte inventory. |
-| `Open-Actual8080-UIv2.ps1` / `.cmd` | Validates the historical evidence and opens UIv2 without importing it. |
-| `Open-Actual8080-Publication.ps1` / `.cmd` | Reserved for an admitted publication. The current evidence pointer blocks this route. |
-| `Update-Actual8080.ps1` / `.cmd` | Checks the evidence refresh input against the pinned run. |
-| `external-tools.local.json` | Local tool profile for separate tool operations. |
+| C# input | [emu8080.Core](source/emu8080.Core/emu8080.Core.csproj), 12 captured C# source files |
+| Hardware root | [ClockedCpuExecute.Tick](source/emu8080.Core/ClockedCpuExecute.cs) |
+| Managed reference | [Cpu.Step](source/emu8080.Core/Cpu.cs) |
+| Clocked reference | [ClockedCpuExecution](source/emu8080.Core/ClockedCpuExecution.cs) and [bus adapter](source/emu8080.Core/ClockedCpuBusAdapter.cs) |
+| RTL top | `actual8080_clocked_execute` |
+| State/interface | Retained whole-CPU canonical graph records 16 registers / 175 declared state bits, including a 16-bit PC; the packed CPU uses 30 logical ports (historical Host10 inventory). |
+| Scope | Whole CPU transition, with external memory/I/O and a defined clock/reset/enable handshake; not a complete machine or electrical clone. |
 
-The default GetLow run is `20261210T221615475Z-5692af86d0554ea5a906c0834368103f`. It remains `CandidateOnly / StructuralOnly`, with canonical HWIR `NotRun:Refused(HWI0301)` and Source→RTL `Unmapped`.
-
-## Artifact currency recheck · 2026-12-15
-
-The root evidence-only snapshot passed its pinned manifest check and matches the upstream current evidence index at run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd`; `Update-Actual8080.ps1 -VerifyOnly` returned “Already current”. The default `Actual8080.cwsolution` and `.cwproject` now point to the separately verified b107 GetLow candidate (`20261210T221615475Z-5692af86d0554ea5a906c0834368103f`); both exact container pins are updated in `candidate-projects/index.json`. GetHigh/GetValue remain historical. This one-method candidate does not replace the complete root evidence snapshot. Core R107 and HardwareBridge R43 produced no new Actual8080 capture; `CscInputConsumption=NotEstablished`, actual ADC `NotEstablished`, RTL `NotRun`, Source→RTL `Unmapped`. Exact measured pins and check results are in the [currency recheck record](artifact-currency-recheck-2026-12-15.json). The container loader was not launched; project trust remains `CandidateOnly/StructuralOnly`.
-
-## Separate synthetic ALU experiment · 2026-12-13
-
-The six-output 8080-style ALU experiment is documented in [samples/ALU8080](../ALU8080/README.md). It is a separate `SyntheticOnly` / `CandidateOnly` experiment; Source→RTL remains `Unmapped`. It does not represent an `emu8080` capture and does not refresh or replace any actual 8080 evidence or status in this directory.
-
-## Actual ADC/ACI runtime diagnostic · 2026-12-14
-
-A separate diagnostic compiled the nine-file pinned `emu8080.Core` fixture project and checked 917,504 vectors across `ADC_B/C/E/H/L`, `ACI`, and `ADC_M`, including result/flags/PC/cycles and preserved register, PSW, and operand-memory state. The supplied source directory matched the manifest before the harness built its frozen copy; a copied-source pin mutation was refused before restore/build. See the [Core receipt](../../../CircuitWeave-main/artifacts/csharp-hls/contract-verifications/20261214-emu8080-adc-source-fixture-r1/receipt.json), 3,104 B / SHA-256 `18549488df97b81aa7da7b13cef5baf7201448fd9e55fb92b3b757df27268936`, and [run log](../../../CircuitWeave-main/artifacts/csharp-hls/contract-verifications/20261214-emu8080-adc-source-fixture-r1/run.log), 1,695 B / `1e0ca8659547a9c9228127cd6dba7073e0ec7521ae7f80f7d53e9b1d1b123693`.
-
-A later integrity audit found that `receipt.runnerInputs.testProgram` declared 6,030 bytes while the matching SHA-256 source is 8,776 bytes. The original receipt is unchanged; the [correction addendum](../../../CircuitWeave-main/artifacts/csharp-hls/contract-verifications/20261214-emu8080-adc-source-fixture-r1/receipt-integrity-correction-r1.json) preserves the corrected length and archived exact source bytes. This metadata correction does not change the diagnostic result or its admission status.
-
-This remains `DiagnosticOnly/NotAdmitted`. The source-order check is syntax-only; accepted compiler-input binding and source-to-binary lineage are `NotEstablished`, actual `Ops.ADC` equivalence/effects are `NotEstablished`, U2 and Studio import are `NotRun`, Source→RTL is `Unmapped`, and qualification is unchanged. This diagnostic is not an actual RTL artifact or a Studio project publication.
-
-## Latest actual ADC effect-intent diagnostic · 2026-12-14
-
-The latest Core package follows the exact ADC helper closure and records state-write targets, ordered helper arguments/conversions, CFG block-local order, and branch-specific helper paths. It explicitly stops at `NotLowered`; the two ordering mutations are refused. See the immutable [r5 receipt](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-ordered-effects-intent-r5/receipt.json) and its [report](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-ordered-effects-intent-r5/outputs/actual-adc-roslyn-cfg-diagnostic.json). The earlier r4 package is retained as historical because it introduced the effect fields without bumping the report schema.
-
-This diagnostic does not establish target Csc input consumption, source-to-binary lineage, typed-effect lowering, actual ADC equivalence, canonical HWIR, RTL, or an importable Actual8080 project. U2/BIR/RTL/Studio import remain `NotRun`; ordered-effect proof and actual ADC equivalence remain `NotEstablished`; Source→RTL remains `Unmapped`. The separate [ALU8080 sample](../ALU8080/README.md) is synthetic and does not change those statuses.
-
-## Pinned-source Roslyn CFG diagnostic · 2026-12-14
-
-A follow-up parsed the same nine-file pinned source snapshot, created a diagnostic Roslyn compilation with local runtime metadata references, bound the exact private `emu8080.Core.Ops.ADC(Memory,Cpu,byte,byte): byte` symbol, and serialized its CFG blocks, successors, ordered operations, and invocation symbols. An alpha-renamed method was refused by the exact-symbol lookup. The focused run exited `0` on SDK `11.0.101`; the independent wrapper/state oracle still passed 917,504 vectors. The immutable [receipt](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-roslyn-cfg-r1/receipt.json) is 4,738 B / SHA-256 `6bda66e04aea1ad55d916d1f7b31bb0a231c93132f1e0508b42c74b55f793e7b`; it binds the [2,105 B run log](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-roslyn-cfg-r1/run.log), SHA-256 `acee22d07318444f193745839e1c4618f2fafbac7ddb9aedeb479e7b14186dd1`, and the [11,934 B CFG report](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-roslyn-cfg-r1/actual-adc-roslyn-cfg-diagnostic.json), SHA-256 `58b1a2718b0d8c0930091d4a6549cad6f497bb42ebfdecf1ba7fa61007dae47c`.
-
-This establishes an exact symbol and CFG only inside the pinned fixture compilation. Metadata references come from local TPA/already-loaded assemblies and have incomplete closure; actual Csc was not observed, so compiler-input binding and source-to-binary lineage remain `NotEstablished`, U2/BIR/RTL/Studio import remain `NotRun`, and actual ADC equivalence and ordered-effect proof remain `NotEstablished`. No qualification status is promoted.
-
-## Helper-closure CFG diagnostic r2 · 2026-12-14
-
-The diagnostic now follows the exact ADC call closure through both `CalcAuxCarryFlag` overloads, `CalcSZPC(ushort)`, its exact Zero/Sign/Parity/Carry helpers, and `Utils.GetParity(byte)`. It records bounded CFG blocks and ordered invocation edges, refuses renaming `CalcSZPC`, and stops at the mutable `ParityTable` with `NotLowered`. SDK `11.0.101`; frozen-fixture runner exit `0`; 917,504 wrapper/state vectors passed. The retained Core [CFG report](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-helper-closure-r2/actual-adc-roslyn-cfg-diagnostic.json) is 58,660 B / SHA-256 `56e8179b50b51a5084acf8f507b9b99c5ab083712684840177878a54b4519c3e`.
-
-This remains a diagnostic fixture compilation with incomplete metadata-reference closure; actual Csc/source-to-binary, U2/BIR/RTL and Studio import are `NotRun`, actual ADC equivalence and ordered effects are `NotEstablished`, Source→RTL is `Unmapped`, and qualification is unchanged. The report is available for inspection but is not an importable hardware design or publication.
-
-## Typed arithmetic and conversion observations r3 · 2026-12-14
-
-The newest bounded report includes the exact helper CFG closure and typed Roslyn operation/conversion facts for the pinned fixture: byte operands promoted to `int32`, explicit `int32` to `ushort`, carry increment of a `ushort`, and mask-then-narrow to byte. `ProgramCounter` overflow remains `NotEstablished` because this diagnostic compilation does not bind actual Csc options. The Core [receipt](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-typed-conversions-r3/receipt.json) is 1,921 B / SHA-256 `fa747247217b203d52ddbf1877a86b8dfabdfce7f966cde3b2470325d48acee6`; it retains the [2,014 B run log](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-typed-conversions-r3/run.log), SHA-256 `6616f418a786089dfca447fe4a407125ba04b89e471a836bde023f434deefad6`, and [130,448 B report](../../../CircuitWeave-main/artifacts/csharp-hls/semantic-slices/20261214-actual8080-adc-typed-conversions-r3/actual-adc-roslyn-cfg-diagnostic.json), SHA-256 `53863baeddbdd8f9e31b5e07c677c18d0f8a72befb20f96ba32ce679b30ecfcf`.
-
-This remains a fixture compilation, not a fresh same-run target Csc capture. Actual ADC effects/equivalence are `NotEstablished`; U2/BIR/RTL/Studio import remain `NotRun`; parity ROM remains `NotLowered`; Source→RTL remains `Unmapped`; qualification remains unchanged.
-
-## Current GetValue route status · 2026-12-13
-
-Latest exact GetValue U2 capture is run [`20261212T192618280Z-fc4bc077095a48f2818212634620153d`](../../../CircuitWeave-main/artifacts/csharp-hls/capture-verifications/20261212T192618280Z-fc4bc077095a48f2818212634620153d-generator-capture-r1/run/run-manifest.json), and remains `CandidateOnly`. The r4 `/analyzerconfig:` paths do not have exact retained bytes/lengths/SHA in that package; `sourceRevision` is `NotEstablished`, caller pin disposition is unapproved, and `sdkClosureComplete=false`. Generated output is 0 files, callback/accepted-zero-output evidence is `NotEstablished`, and no exact-run strict request/companions were produced. Canonical HWIR, RTL, Core publication and Studio loader/GUI are `NotRun`; Source→RTL is `Unmapped`. See [Core STATUS](../../../CircuitWeave-main/docs/current/STATUS.md#fresh-getvalue-r4-exact-run-u2-capture-20261212t192618280z-fc4bc077095a48f2818212634620153d--2026-12-12--candidateonly).
-
-The separate earlier GetValue r5 run has its own CandidateOnly S0/RTL and ordinary non-WinUI `StudioWorkspaceLoader` smoke (`StructuralOnly`); those results do not establish a loader result for r4. See [Core's r5 record](../../../CircuitWeave-main/docs/roadmap/unified-refactoring/04_STUDIO.md) and its [run-scoped STATUS](../../../CircuitWeave-main/docs/current/STATUS.md#fresh-getvalue-r5-prototype-rtl-emission-and-bounded-verification--2026-12-12--candidateonly).
-
-This directory's three-method evidence snapshot is historical run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd` (GetLow, GetHigh, GetValue). It is an **evidence-only CandidateOnly snapshot**, not an imported/qualified Studio project. The newer 2026-12-11 GetLow run and Studio loader result are recorded in [current Studio STATUS](../../docs/current/STATUS.md); the immutable project is under [`artifacts/csharp-hls/actual8080/20261211T013142016Z-906f243406f241928666f7b71c2d6182`](../../artifacts/csharp-hls/actual8080/20261211T013142016Z-906f243406f241928666f7b71c2d6182/prototype-candidate-r2/studio.project.json). That newer single-method result does not refresh or replace this three-method snapshot.
-
-The prior GetValue r2 S0 replay is run [`20261211T111527788Z-0aa8cb9922e94031a85f389f96d05df3`](../../../CircuitWeave-main/artifacts/csharp-hls/runs/20261211T111527788Z-0aa8cb9922e94031a85f389f96d05df3/run-manifest.json), captured/rebuilt on Core HEAD `7f20307526277c5b54236ef70d57ca4325e6b751`. Its caller-pinned source tree SHA-256 is `66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805` (build receipt records the same before/after); source revision remains `NotEstablished`. Exact `emu8080.Core.Utils.GetValue(System.Byte,System.Byte):System.UInt16` S0 passed: candidate, independent oracle and isolated DLL agreed across all 65,536 byte pairs. The run is `CandidateOnly`. Strict HWIR validation refused `HWI0301`, so canonical HWIR is `NotRun`; RTL, fresh Studio publication and loader are `NotRun`; Source→RTL is `Unmapped`. This r2 S0 proof remains tied to its run and does not refresh the older three-method project, its manifests or pins. The earlier GetValue run r1 remains separately recorded in Studio STATUS.
-
-An earlier GetValue r3 U2/S0 run is [`20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f`](../../../CircuitWeave-main/artifacts/csharp-hls/runs/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/run-manifest.json), with actual same-build Csc inputs and a CandidateOnly Roslyn result for `emu8080.Core.Utils.GetValue(System.Byte,System.Byte):System.UInt16`. Restore and Release `net11.0` AppContainer build exited 0; 9 source rows match, with 176 references and 10 analyzer roots. The r3 S0 replay exited 0 and matched the independent oracle and isolated build assembly across all 65,536 byte pairs; request/capture binding checks and byte-SHA refusal, shape/mutation/CS0266, CandidatePayloadV1 reproduction and Prototype revalidation passed. [S0 log](../../../CircuitWeave-main/artifacts/csharp-hls/capture-verifications/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/getvalue-verification-r3/s0-semantic-replay.log) is 1,296 B / SHA-256 `4e6a0df16d8b6be04c6ba2193ed013c69b7186521eaead074d0583cdd61398a8`. The verifier's `Refused(HWI0301)` applies to CandidateOnly candidate encoding; canonical HWIR remains `NotRun`. The caller-pinned tree SHA is `66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805` (CandidateOnly; source revision `NotEstablished`). Analyzer-root matching and 10 managed load observations are diagnostic only; analyzer crosswalk refused incomplete coverage and dependency closure was not evaluated (`sdkClosureComplete=false`). The generated-output capture is `DiagnosticOnly/NotAdmitted` with 0 files; callback and accepted-zero-output are `NotEstablished`. Strict typed-intent/companions are not established; RTL, publication and Studio loader are `NotRun`; Source→RTL `Unmapped`. Full run pins and status boundaries are in the [general import plan](../../docs/roadmap/general-csharp-hls-import/README.md#fresh-8080-u2-csc-capture--2026-12-11--candidateonly). This does not refresh the older three-method project, its manifests or pins.
-
-Core subsequently performed same-run GetHigh S0 verification against fresh run `20261211T025937615Z-8becdbf641654bb79180ffa9bec26827`, capture SHA-256 `2af3c424c92a4ede991338d09734cd5f9f805529b042764fee31c194003f850c`, including its fresh source snapshot; see [Core current STATUS](../../../CircuitWeave-main/docs/current/STATUS.md). The isolated verifier clone uses the existing S0 verifier/toolchain and selects the exact GetHigh symbol. Its S0 receipt says `materialized=NotRequested`; a separate later step materialized the CandidateOnly GetHigh graph and sidecar. The ordinary UIv2 ConsumerE2E Smoke then restored and ran on SDK `11.0.101`, exit 0 with 18/18 checks, and loaded the separate graph-only [Studio project](../../artifacts/csharp-hls/actual8080/20261211T025937615Z-8becdbf641654bb79180ffa9bec26827/candidateonly-gethigh-graph-only-r1/studio.project.json) (989 B / SHA-256 `233c42fd734f7412676d99e14cc67ee0b1f69397a8d7c507f6eceee8b6907c65`) as `StructuralOnly`; [loader verification](../../artifacts/csharp-hls/actual8080/20261211T025937615Z-8becdbf641654bb79180ffa9bec26827/loader-verifications/gethigh-graph-only-r1-consumer-e2e.json) is 2,547 B / `3bb54b75a27a46b27a9b6f5e71cac3b7e6ae9bd992a7177d3cf72525d7d6e8d6`. The Studio manifest contains only the 7,599 B candidate graph and the 2,383 B Core candidate-materialization receipt; RTL count is zero. This is a positive read-only consumer smoke only, not a Core producer publication or evidence of a Studio-owned workspace transaction. Core owns atomic publication of sources/inventory, HWIR, RTL candidate, manifest and bounded producer receipt; Studio's workspace transaction is a separate consumer-session boundary. A separate targeted non-WinUI UIv2 workspace-state smoke then passed 19/19 checks: a mutated graph copy was refused and cancellation at the binding barrier preserved the exact accepted session, documents, bindings, revision, and freshness. This proves in-memory consumer state retention only; Studio disk/pointer transaction and native UI remain `NotRun`. See [Studio STATUS](../../docs/current/STATUS.md#fresh-gethigh-r3-workspace-refusalcancellation-retention--2026-12-11--diagnosticonly) for the exact log pin. The route remains `CandidateOnly`; canonical HWIR is `NotRun`, strict validation `Refused(HWI0301)`, and Source→RTL `Unmapped`. Fresh `request-from-capture` and `bind-companion` probes returned `CWHLS1017` on same-run ProjectEvaluated SDK capture schema v7 before binding the separate actual Csc capture and before Core-normalized companion snapshot checking; no request was created and companion binding is `NotEstablished`. These steps do not update the method-specific manifests or byte pins below. The GetLow RTL and Studio project remain separate evidence for their own GetLow request/run.
-
-## Separate current GetLow project
-
-The latest [Studio-owned GetLow project](../../artifacts/csharp-hls/actual8080/20261210T235016015Z-741b85c47a574195bf773a40a6e57e14/studio.project.json) was assembled from Core run `20261210T235016015Z-741b85c47a574195bf773a40a6e57e14`. The ordinary StudioWorkspaceLoader accepted it as `CandidateOnly / StructuralOnly` with selected top `get_low_u16`. The [loader recheck](../../artifacts/csharp-hls/actual8080/20261210T235016015Z-741b85c47a574195bf773a40a6e57e14-loader-recheck.json) pins the manifest and all 30 artifacts and records refusal, cancellation and last-good replay. The project is addressed by its own manifest. The default sample opener still resolves the separately pinned b107 project below.
-
-## State
-
-- Fresh source tree SHA-256: `66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805`; captured `Utils.cs`: 2,501 bytes, SHA-256 `1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6`.
-- GetLow RTL: 263 bytes, SHA-256 `04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e`.
-- GetHigh RTL: 266 bytes, SHA-256 `633f62deb04373bcde707de7929debf83157fef080fa39a66f87783660c934a8`.
-- GetValue RTL: 349 bytes, SHA-256 `75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de`.
-- All three are CandidateOnly. Canonical HWIR is `NotRun:Refused(HWI0301)`, producer effective mode `NotEstablished`, source revision `NotEstablished`, Source→RTL `Unmapped`, and `sdkClosureComplete=false`.
-- `manifest.json` records size and SHA-256 for every copied byte. `current.json` is atomically replaced last and pins that manifest. Snapshot data is immutable under `snapshots/<runId>`.
-- No loader-native `cwstudio.project/v1` publication is provided from these inputs. The existing GetLow StructuralOnly projection lives separately under `samples/HybridCPU/Intel8080-current-r2-candidate`; this evidence snapshot does not claim that projection loaded these three methods.
-
-## Scripts
-
-- `Open-Actual8080-UIv2.ps1` / `.cmd` verify current pointer, manifest hash, every file size/hash, run ID and evidence-only state, then start the normal non-WinUI UIv2 workspace without importing this evidence.
-- `Open-Actual8080-Publication.ps1` / `.cmd` is a separate hash-pinned publication path. It currently fails closed because this snapshot has no loader-native publication. It will only pass a future explicit `cwstudio.project/v1` manifest pin after rechecking the current pointer and bytes.
-
-## Refresh procedure
-
-For a later fresh run, copy exact run-bound evidence into a new `snapshots/<runId>` directory, generate a new manifest with measured byte lengths and SHA-256 values, verify it, then replace `current.json` via a temp file and same-volume rename. Never overwrite an old snapshot or infer freshness from the folder name. Keep the two open paths distinct until an ordinary loader accepts a compatible publication and that result is recorded against exact bytes.
-
-- Update-Actual8080.ps1 / .cmd compare the evidence index samples/HybridCPU/Intel8080-current-evidence-v1.json against current.json; they verify-and-no-op for this run and refuse a different run until the complete exact evidence inventory is ingested. This is deliberate: no automatic evidence copier is yet authorized to infer candidate bytes or qualification.
-
-## Candidate Studio projects and default launch
-
-UIv2 already supports `.cwsolution` and `.cwproject` with the versioned `cwstudio.solution/v1` reader. `Actual8080.cwsolution` is the default no-argument entrypoint; it uses relative links to the GetLow CandidateOnly publication and the 8080 Core `.csproj`. `Actual8080.cwproject` is the same pinned GetLow view without a C# input list. These are standard UIv2 containers, not replacement project formats.
-
-`samples/Actual8080/Open-Actual8080.cmd` and `Open-Actual8080-Candidate.cmd` with no arguments validate the index and all pins, then call the ordinary non-WinUI UIv2 launcher with an absolute path to `Actual8080.cwsolution`. The default is GetLow, explicitly `CandidateOnly / StructuralOnly`; canonical HWIR remains `NotRun:Refused(HWI0301)`. To choose another method, pass `GetHigh` or `GetValue`; that route opens the selected pinned `studio.project.json` directly. `-Container cwproject` selects the standard `.cwproject` container for the GetLow default. Add `-VerifyOnly` to validate pins without launching UI.
-
-The three separate manifests are under `candidate-projects/GetLow`, `GetHigh`, and `GetValue`. Each graph artifact is the exact raw candidate graph payload; GetHigh/GetValue wrappers are pinned separately as `payload-envelope.bin`, their base64 was decoded, and the inner SHA-256 was compared to `payloadSha256` before the graph pin was made. Their decoded graph schema is `hwir/v0.1`. These graph bytes are candidate evidence and are not represented as canonical HWIR. Each project pins its exact RTL, MLIR, source inventory/snapshot, run manifest/capture/handoff, ToolBridge receipt and method verifier receipt. All three pass through the normal `StudioWorkspaceLoader` as `StructuralOnly`.
-
-Candidate index `candidate-projects/index.json` pins each project manifest by exact size/SHA and records the graph hash and status. No root `current.json` or evidence snapshot pointer is changed by these loader-native projections.
-
-## Path validation
-
-Both Actual8080 openers use separator-aware canonical path containment checks and refuse any existing reparse-point component (including the allowed root and final path). Run `pwsh -NoProfile -File tests/Actual8080PathSafety.Tests.ps1` to exercise relative, absolute, UNC, sibling-prefix, traversal, and injected reparse-point cases.
-
-## Physical design runtime status · 2026-12-11
-
-The refreshed audit and repair preflight both exited 2. Windows-pinned tools are exact; WSL runtime pins remain blocked, and no repair was applied (`EvidenceUnavailable`). Reports preserve the full per-file and archive inventory: [audit](../../artifacts/runtime-tools-audit/20261211-8080-rerun/u0-20261211-audit.json) and [repair preflight](../../artifacts/runtime-tools-audit/20261211-8080-rerun/u0-20261211-repair-preflight.json). Their SHA-256 values are `A243E3E51AD5653F68A7956292FB29E96657F118FDF160B36B4D7617FA83DAEC` (145,666 bytes) and `9E255D7DFF8273DCB9048A8D964EBC6649BC8A1EBD9CA12F3CE520825FC0922C` (145,790 bytes).
-
-Repair requires an exact pinned package/archive and complete per-file length/SHA-256 map. Retry after the external-toolchain custodian supplies these and the missing OpenROAD/OpenSTA runtime trees. Actual8080 physical design remains `Blocked`; synthesis and implementation are `NotRun`.
-
-## Runtime audit recheck · 2026-12-11 · EvidenceUnavailable
-
-A later invocation of the default `pwsh -NoProfile -File samples/HybridCPU/Verify-And-RepairRuntimeTools.ps1` completed with exit 1 and applied no repairs. This is separate from the earlier audit/repair-preflight receipts above (both exit 2); their evidence is retained and not rewritten. In this invocation, Windows-pinned tools matched. The nextpnr Python tree had 1 SHA mismatch among 10,535 files; the WSL Yosys tree had 15 missing files and 259 SHA mismatches; bubblewrap was missing; OpenROAD/OpenSTA runtime trees remained `EvidenceUnavailable`; and the nextpnr WSL installation did not match its lock pin. No lock/config pins were changed. Physical design remains `Blocked`; synthesis and implementation are `NotRun`. Retry only after the external-toolchain custodian provides exact verified package/archive inputs and complete per-file pins, then rerun the full audit before repair or execution.
-
-## Fresh GetLow default and historical method candidates · 2026-12-11
-
-No-argument `Open-Actual8080.cmd` now opens the fresh GetLow project through `Actual8080-b107.cwsolution`; passing `-Container cwproject` selects `Actual8080-b107.cwproject`, which points to the same project. These new ordinary UIv2 containers resolve to `candidate-projects/GetLowPostB107/studio.project.json`, whose manifest pins the full fresh candidate bundle. Its RTL is 263 B / SHA-256 `04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e`; independent verification passed all 65,536 `UInt16` inputs and refused a width mutation while preserving the previous candidate and receipt. The original `Actual8080.cwsolution`, `Actual8080.cwproject`, and v1 `candidate-projects/index.json` remain byte-for-byte unchanged because the root historical evidence manifest pins them.
-
-The additive `candidate-projects/index-b107.json` v2 index records a run ID and evidence scope per method. GetLow is the fresh Core run `20261210T221615475Z-5692af86d0554ea5a906c0834368103f`. Explicit `GetHigh` and `GetValue` selections still open their unchanged immutable project folders and are identified as historical run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd`.
-
-The opener checks the exact v2 index pin and all indexed project, artifact, run-manifest and container pins. The index includes both compact b107 containers and the default AllStages solution.
-
-All three projects remain `CandidateOnly` / `StructuralOnly`. The fresh GetLow canonical HWIR route is `NotRun:Refused(HWI0301)`, source revision is `NotEstablished`, and Source→RTL is `Unmapped`. These states are not promoted by the new default route. The root `current.json`, evidence `manifest.json`, and the two original container files remain on their historical `EvidenceOnly` snapshot with `studioLoadable=false`; they are not refreshed by the candidate index.
-
-## Fresh GetValue r3 non-WinUI loader project · 2026-12-11
-
-An immutable, consumer-side project was assembled from Core candidate root `20261211-getvalue-r3-prototype-r1` for run `20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f`: [studio.project.json](candidate-projects/GetValue-r3-20261211/studio.project.json), 6,325 bytes / SHA-256 `5d44ecfd3724f1f95c29bb6293581c1c5a82a2e8114281ad1dad0fcaf9c97697`, with 20 exact size/SHA-pinned artifacts. The graph JSON was decoded from the fresh `CandidatePayloadV1` envelope only after verifying the outer payload SHA (`5943fa056dcea5bd0ac43a7f7d23351e4db71b45a2312a1c0b446cb04f85264a`) and embedded graph SHA (`ca47b260f833480e20ea7ce2864aaa8a301feb911910793a33e564ce4081a317`). Selected top is `candidate_8080_getvalue`; the adjacent consumer-side `design-set.json` is a grouping note, not a Core design-set/publisher artifact. RTL is 349 bytes / SHA-256 `75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de`. Sources, source inventory, request, handoff, MLIR, run receipt and ToolBridge/emitter receipts are included as pinned artifacts.
-
-On SDK `11.0.101`, the non-WinUI UIv2 loader smoke command `dotnet run --project tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke.csproj -c Release --no-restore -- --publication samples/Actual8080/candidate-projects/GetValue-r3-20261211/studio.project.json actual8080-getvalue-r3-candidateonly-20261211` exited 0 (18/18). It admitted the exact manifest inventory, reported HWIR `StructuralOnly`, and kept candidate RTL distinct from execution/evidence/signoff. A copied fixture under `TempEnv/GetValue-r3-loader-refusal-20261211` had one graph byte mutated (SHA-256 `39631897957d8feb39edfa53a4df6d4a3e85b60504479b925a540ad1adb9f2c5`); `dotnet run --project tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke.csproj -c Release --no-restore -- --reject-publication TempEnv/GetValue-r3-loader-refusal-20261211/studio.project.json` exited 0 with 3/3 expected refusal checks and no session returned. The refusal probe left the immutable project untouched.
-
-This is a non-WinUI file-loader smoke for a Studio-assembled `cwstudio.project/v1` candidate fixture. It is not Core atomic publication, canonical HWIR validation, or Studio disk/pointer last-good transaction evidence. Status remains `CandidateOnly`, loader graph `StructuralOnly`, strict canonical validation `Refused(HWI0301)`, canonical HWIR `NotRun`, Source→RTL `Unmapped`; native GUI remains `NotRun`.
-
-The exact rerun logs and bounded receipt are retained under [loader evidence](../../TempEnv/GetValue-r3-loader-evidence-20261211-r1/receipt.json): receipt 18,455 B / SHA-256 86483d07bf1e95bd9e2cd43101756e61b81c31005850da4ea8ed5600d12a15bd; it pins the 18/18 positive load, 3/3 expected refusal, SDK 11.0.101, both manifests, all 20 artifact entries per fixture, the one intentionally mutated graph byte, and stdout/stderr sizes and hashes. The rehashed mutated graph SHA is 39631897957d8feb39edfa53a4df6d4a3e85b60504479b925a540ad1adb9f2c5. This receipt records only file-loader behavior.
-
-## Fresh GetValue r3 workspace-state retention · 2026-12-11 · DiagnosticOnly
-
-The separate non-WinUI UIv2 Smoke path `--fresh-getvalue-r3-workspace-retention` requires three positional arguments: the exact project manifest, its loader evidence receipt, and a fresh isolation root. The current-tree invocation was:
-
-```powershell
-dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release --no-restore -- --fresh-getvalue-r3-workspace-retention samples/Actual8080/candidate-projects/GetValue-r3-20261211/studio.project.json TempEnv/GetValue-r3-loader-evidence-20261211-r1/receipt.json TempEnv/getvalue-r3-loader-rerun-20261211-r1/workspace-retention-isolation
+```mermaid
+flowchart LR
+    A["C# CPU sources"] --> B["Core SDK: packed Tick root"]
+    B --> C["Candidate HWIR"]
+    C --> D["SystemVerilog"]
+    C --> E["Studio UIv2 reader"]
+    D --> E
+    D --> F["Yosys SKY130 HD mapping"]
+    F --> G["External OpenROAD experiment"]
+    G --> H["Routed DEF / layout PNG"]
 ```
 
-On SDK `11.0.101`, the positive loader check and copied-manifest mutation refusal both exited 0; workspace retention exited 0 with 48 checks. Cancellation at the binding barrier preserved the exact accepted session/documents/bindings/revision/freshness. The current-tree [verification receipt](../../TempEnv/getvalue-r3-loader-rerun-20261211-r1/verification-receipt.json) is 3,268 B / SHA-256 `FF007468286C87E6E47983E68A8F6E26E9AF92BBEC32BF5AF23E30ADCC61F614`; it pins the current source hashes, exact 6,325 B project manifest and 18,455 B loader evidence receipt. Its logs are [positive](../../TempEnv/getvalue-r3-loader-rerun-20261211-r1/positive.log), 1,426 B / SHA-256 `86FCFBB1F0D2697A9550FCB14A4C01D0268693BFBC5F4B6CB8DF7649D379443E`; [mutation refusal](../../TempEnv/getvalue-r3-loader-rerun-20261211-r1/mutation-refusal.log), 370 B / SHA-256 `679D1AC52BCA2D9AB86C330E361D3F8ACB476F17710D942EC5F39BE0C70A6214`; and [workspace retention](../../TempEnv/getvalue-r3-loader-rerun-20261211-r1/workspace-retention-correct-invocation.log), 9,339 B / SHA-256 `48C07385B742B56C04E31A715FFF4C3B502649B93EB458F43084724AA0A5666C`. The earlier bare-flag invocation lacked required arguments and is discarded; it has no behavioral result. The earlier bounded [workspace-retention receipt](../../TempEnv/GetValue-r3-workspace-retention-20261211-r1/receipt.json) remains separately scoped to its own recorded run.
+See the [CPU bus contract](cpu-bus-contract.md) for transfer acceptance, waits, reset and interrupt behavior. Capturing all source files does not establish hardware lowering of every managed method; the selected transition root is the actual synthesized entry.
 
-This is in-memory consumer-state evidence for this exact CandidateOnly project. It does not test Core atomic publication, Studio disk/pointer last-good transaction, or the native GUI; those gates remain `NotRun`. Status remains `CandidateOnly` / `StructuralOnly`, strict canonical validation `Refused(HWI0301)`, canonical HWIR `NotRun`, and Source→RTL `Unmapped`. Core route status is summarized in [Core STATUS](</C:/Users/Yuriy/Desktop/CircuitWeave-main/docs/current/STATUS.md>).
+## Latest recorded SDK export (2026-12-25)
 
+The run `ui-current-export-20261225-03` used `ExplicitFilesOnly` and `CandidateOnly`. It recorded one canonical selected root, 12 captured sources, 11 workspace artifacts, producer/structural Yosys and workspace reader exit 0. Release UIv2 displayed the CPU as **STRUCTURAL ONLY — NOT VERIFIED**. Exact recorded pins:
 
-### Current-tree repeat · 2026-12-11T18:09:56Z · StructuralOnly
+| Identity | SHA-256 |
+|---|---|
+| Request | `4a08f3fd2471a20957725e434ca1e49981b59bf5937be5b05bc03c65133a2085` |
+| Studio manifest | `af308191c1caa660631a6d53b3cefbeb8f58810307da8dc14c94174e005bd222` |
+| Canonical HWIR | `12f09c3b6a4abfb0e01280d3af07d2defe857a9d046d43bc7c51a5d51bffddbb` |
+| SystemVerilog | `cf706eef82cb7c150c68c455f5890290eccfbdc64f3f301a3211077745fe5336` |
 
-The non-WinUI UIv2 workspace-retention mode was rerun on SDK `11.0.101` against the same immutable r3 CandidateOnly manifest and positive loader receipt. The final command from the Studio repository root was:
+The RTL pin matches the downloadable archive. The SDK's locally measured producer hashes and reader acceptance are not trusted deployed-producer provenance, Host/Local store admission, applied-run publication or independent verification. Source-to-HWIR/RTL navigation requires admitted producer mappings; missing mappings remain `Unmapped`.
 
-```powershell
-dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj --configuration Release --no-restore -- --fresh-getvalue-r3-workspace-retention samples/Actual8080/candidate-projects/GetValue-r3-20261211/studio.project.json TempEnv/GetValue-r3-loader-evidence-20261211-r1/receipt.json TempEnv/getvalue-r3-workspace-retention-20261211T180956Z-r1/workspace-retention-isolation
+## Sky130 HD physical artifact
+
+The root [whole8080-sky130-rtl.zip](../../whole8080-sky130-rtl.zip) is a 2026-12-26 **external** physical-design experiment for the generated CPU RTL, not a Studio workspace or a qualified ASIC package. Extract to a new directory and inspect its `manifest.json`, `physical/inventory.json` and log before any replay. It contains nine files:
+
+| Archive path | Bytes | Contents |
+|---|---:|---|
+| `rtl/transition.sv` | 329,275 | Generated CPU SystemVerilog |
+| `synthesis/mapped.v` | 610,003 | SKY130 HD gate-level Verilog |
+| `physical/inventory.json` | 4,322 | Physical experiment metadata and observations |
+| `physical/flow.tcl` | 3,818 | Floorplan, placement, routing and timing commands |
+| `physical/run-openroad.sh` | 457 | External launch script |
+| `physical/openroad.log` | 34,844 | OpenROAD run log |
+| `physical/routed.def` | 5,120,232 | Routed design exchange format |
+| `physical/routed-layout.png` | 843,262 | Rendered routed layout |
+| `manifest.json` | 1,436 | Archive manifest |
+
+Key SHA-256 pins: RTL as above; mapped netlist `4430041c9b693942faad6a0691fb9a9dfdd0593ac60901d3028c7f0a1b0aff1f`; routed DEF `02b41407641bc071aeec6446f692d5aead26f5d13b3f98d93038f6e64c1f293c`.
+
+| Metric | Recorded result |
+|---|---|
+| Physical tool | OpenROAD `26Q2-1164-g08f67ee5ec`, Ubuntu 24.04; exit 0 |
+| Target / die | SKY130 HD; 330 × 330 µm die, nominal 320 × 320 µm core; density target 0.35 |
+| Initial mapped instances / area | 3,374 / 21,705.818 µm² |
+| Physical components | 16,455 including 1,368 taps and 11,713 fillers |
+| Detailed routing | `DetailedRouteComplete`; 0 final reported routing violations |
+| Target clock | 20 ns (50 MHz) |
+| Timing | Worst slack +5.13 ns; critical path 14.75 ns; global-routing estimated parasitics, ideal clock (pre-CTS) |
+
+These are archive-reported observations, not a certified maximum clock frequency or foundry DRC pass. Clock-tree synthesis, extracted RC/post-CTS timing, GDSII, foundry DRC/LVS, power and IR/EM signoff, trusted EDA provenance and independent qualification are not established by this archive. Replay requires the flow's actual matching Liberty/LEF, tool runtime and approved collateral; the archive alone is not a self-contained PDK or tool distribution.
+
+**Studio S08 boundary:** the external result does not supply an admitted physical report for the current workspace. The built-in OpenROAD experiment rejects a non-null packed producer root and uses a 100 × 100 µm die / 90 × 90 µm core, smaller than the CPU's mapped cell area. A compatible production route, CPU-specific constraints/floorplan, exact artifact bindings and independent evidence remain required. Do not equate external routing with Studio provider acceptance.
+
+## Open in Studio
+
+1. Follow the [installation and Windows UIv2 build guide](../../docs/manuals/INSTALLATION.md).
+2. The normal launcher `Open-Actual8080.cmd` forwards to [Open-Actual8080-WholeCpuSdk.ps1](Open-Actual8080-WholeCpuSdk.ps1), which expects `candidate-projects/Actual8080WholeCpuSdk20261225Current/studio.project.json`. This reviewed 2026-12-25 bundle was recorded locally but is **not present in the checked-in tree at the documentation baseline**. Obtain the exact reviewed bundle or produce and review a new export; do not bypass the pins or substitute a different snapshot.
+3. With the reviewed bundle and matching source bytes in place, run from the repository root:
+
+```cmd
+samples\Actual8080\Open-Actual8080.cmd -VerifyOnly
+samples\Actual8080\Open-Actual8080.cmd
 ```
 
-It exited 0 with 48 checks: the ordinary loader accepted the exact 20-artifact manifest; a copied graph mutation was refused without replacing the accepted object; cancellation at the binding barrier preserved the accepted session, documents, bindings, revision and freshness. The input copy is isolated under `TempEnv`; this command used the project’s default build output paths. An earlier invocation with a malformed `BaseOutputPath` argument stopped at MSB5029 before the smoke ran; it has no behavioral result and is retained as a separate diagnostic log in `TempEnv`.
+The check binds the manifest, 11 artifacts, 12 source files and selected packed root; successful byte verification does not prove UI execution or qualification. The opener requires Release UIv2.
 
-The immutable [verification receipt](../../artifacts/csharp-hls/actual8080/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/loader-verifications/workspace-retention-20261211T180956Z-r1/verification-receipt.json) is 3,814 B / SHA-256 `d9627d11a2583be4abd55fc50c23480c84fd73a0c755ff26b7906cbd4ea81be2`; its [run log](../../artifacts/csharp-hls/actual8080/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/loader-verifications/workspace-retention-20261211T180956Z-r1/run.log) is 9,346 B / `f71a20c0c93f03b9bb850e51f71cf3f9729110139e0ecf1cb3986a6e077822aa`. The receipt pins the 6,325 B manifest (`5d44ecfd...97697`), the 18,455 B positive-loader receipt (`86483d07...15bd`) and exact current smoke/loader/state sources. The result remains consumer-side `StructuralOnly` evidence for that candidate project. It does not establish a fresh producer capture, Core atomic publication, canonical HWIR, RTL provenance, signed Source→RTL lineage, durable Studio disk/pointer transaction or native GUI; those gates remain `NotRun`/`Unmapped` as applicable.
+To inspect a **historical** checked-in CPU workspace, open [Actual8080WholeCpuSdkCurrent/studio.project.json](candidate-projects/Actual8080WholeCpuSdkCurrent/studio.project.json) through Studio's ordinary publication picker. Select the canonical root in Overview if needed. Its [README](candidate-projects/Actual8080WholeCpuSdkCurrent/README.md) records its own older RTL/HWIR pins. It does not represent the latest archive or current-source replay. The external ZIP is not a `studio.project.json`; opening the PNG/DEF or Verilog is independent of publication admission.
 
+## Produce a new candidate
 
-### Studio HEAD cfaf378 rerun; inputs unchanged at HEAD 745b351 · 2026-12-11T18:29:08Z · StructuralOnly
-
-Reran the non-WinUI UIv2 workspace-retention check on Studio HEAD `cfaf378a9caf2f40f6af87596021311c7ff8f8cd`; the tree was clean before and after. The receipt pins the current harness, `StudioWorkspaceLoader`, accepted-state sources, project file, SDK pin, exact project manifest and positive loader receipt. On SDK `11.0.101`, `dotnet run` exited 0 with 48 checks: ordinary loader acceptance of all 20 exact manifest artifacts, refusal of a copied graph mutation without replacing accepted state, and binding-barrier cancellation preserving session/documents/bindings/revision/freshness. Build output was directed to a fresh `TempEnv` path; the command used `--no-restore` and the repository's existing `Directory.Build.props`.
-
-The exact command from the Studio repository root was:
+[Export-Actual8080-Sdk.ps1](Export-Actual8080-Sdk.ps1) is the standalone SDK path, separate from the [Host capture script](Build-Actual8080-WholeCpu.ps1). Use Windows PowerShell 7.4+, the pinned .NET SDK, Git, a compatible built Core CLI, the exact reader binaries and Yosys runtime/profile expected by the script, and available pinned SDK metadata references. The sample-specific companion selects the exact Tick source and top. Machine-local paths and hashes must be reviewed on the intended machine; the checked-in template and profile do not install the runtimes.
 
 ```powershell
-dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release --no-restore -p:BaseOutputPath=C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/getvalue-r3-workspace-retention-20261211T182908Z-r1/bin/ -- --fresh-getvalue-r3-workspace-retention C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/Actual8080/candidate-projects/GetValue-r3-20261211/studio.project.json C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/GetValue-r3-loader-evidence-20261211-r1/receipt.json C:/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/getvalue-r3-workspace-retention-20261211T182908Z-r1/workspace-retention-isolation
+pwsh -NoProfile -File samples/Actual8080/Export-Actual8080-Sdk.ps1 `
+  -CoreCheckout 'C:\work\CircuitWeave' `
+  -OutputParent 'C:\work\actual8080-new-export'
 ```
 
-The receipt was run at HEAD `cfaf378a9caf2f40f6af87596021311c7ff8f8cd`. On current Studio HEAD `745b3516043d91f356538a64096cbe29d31e375b`, all eight receipt input files and the run log still match their pinned hashes; a commit diff over those inputs is empty. The receipt therefore remains valid for those exact consumer inputs, but it is not a fresh run at HEAD 745b and is not an end-to-end loader run for the newer GetValue r4 producer route.
+Use a new absolute output directory. The script constructs the captured-source request, invokes Core `csharp-hls produce` with `--clocked-rtl CandidateOnly --result-format compilation-v1`, checks Yosys and reader acceptance, and records commands and output. Any new source, companion, runtime or producer requires new artifact review and pins. The original workspace and archive remain immutable. The separate evaluated-project Host route last recorded a fresh-capture refusal on the file-bearing `/sourcelink` option before Core compilation; SDK success does not resolve that refusal or establish Local publication.
 
-The [verification receipt from HEAD cfaf, with inputs unchanged at 745b](../../artifacts/csharp-hls/actual8080/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/loader-verifications/workspace-retention-current-head-20261211T182908Z-r1/verification-receipt.json) is 5,122 B / SHA-256 `075d8ba76c91fc3a02e3714740ad7b1d8c2aee8efcf9f13d611a8f0ac4b10ccf`; its [run log](../../artifacts/csharp-hls/actual8080/20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f/loader-verifications/workspace-retention-current-head-20261211T182908Z-r1/run.log) is 9,354 B / `8262f0c9f600e837be72b0dc316f89ee0748d31bd8d33008b2dcf6e032e178a2`. The current manifest remains 6,325 B / `5d44ecfd...97697`, and the positive loader receipt remains 18,455 B / `86483d07...15bd`. A separate isolated restore attempt failed with `NU1201` before the smoke ran because a temporary `DirectoryBuildPropsPath` override replaced the repository props; it was discarded as non-behavioral and its [log](../../TempEnv/getvalue-r3-workspace-retention-20261211T182753Z-r1/restore.log) is 5,009 B / SHA-256 `381a89f3ea61aca85f96f12c5a8d4834e6cc587ab3813b4af09b517a58c7db74`. The successful check did not use that override. This remains consumer `StructuralOnly` evidence for the existing upstream `CandidateOnly` r3 project; it does not establish a fresh producer run, Core atomic publication, canonical HWIR, RTL provenance, signed Source→RTL lineage, durable Studio pointer transaction or native GUI.
+## CPU execution and verification
 
-### ToolBridge r3 receipt prose discrepancy
+[Run-Actual8080-Clocked.ps1](Run-Actual8080-Clocked.ps1) supports pinned ROM input, bounded edges/steps, optional pinned port-read replay, and separate `Clocked` / `Managed` execution modes. This runs the software model, not the generated RTL. See [opcode coverage](cpu-opcode-coverage.md), [bus contract](cpu-bus-contract.md) and [whole CPU backlog](whole-cpu-studio-backlog.md).
 
-The immutable [ToolBridge candidate receipt](../../../CircuitWeave-main/artifacts/csharp-hls/candidate-outputs/20261211-getvalue-r3-prototype-r1/rtl-emission/toolbridge-candidate-receipt.json) is 2,527 B / SHA-256 `b9887d73897238a229b74f46e28a7430190a0e5cce0c31fcdd36e3d92e3e2769`. Its provenance-gap prose says “r2 current run and selected source remain CandidateOnly,” but the receipt's exact identity fields point to r3: `runId=20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f`, request SHA-256 `84fcf10fe1191b2bd8ae4ba39ef8a23710cbb48923b7a53f5b852c8b220a9e35`, and emitted RTL SHA-256 `75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de` (349 B). The paired [r3 run receipt](../../../CircuitWeave-main/artifacts/csharp-hls/candidate-outputs/20261211-getvalue-r3-prototype-r1/r3-run-receipt.json) pins run-manifest SHA-256 `1d1ca9b9c9bb03e40e9012c9c4bcbbdf1b6969b755a6a43a661137f0c3fb16ac` and agrees on run ID, request and RTL hashes. The Studio project manifest is SHA-256 `5d44ecfd3724f1f95c29bb6293581c1c5a82a2e8114281ad1dad0fcaf9c97697` and is bound to the same r3 project. Treat the quoted sentence as stale prose only; it does not change run identity or promote any status. Qualification remains `CandidateOnly`, emitter profile status `Proposed`, and Source→RTL remains `Unmapped`. The receipt is retained unchanged; this note records the discrepancy without repairing its immutable bytes.
+| Check | Evidence boundary |
+|---|---|
+| Static decode inventory | 256 opcode bytes in managed and clocked source (244 documented encodings + 12 aliases); not proof of behavior. |
+| Historical four-way comparison | MAME 0.285, managed C#, clocked C# and exact older RTL: 81/256 distinct bytes, 3,110 retirement observations. |
+| Historical bus schedules | 15 retained comparisons, 16 fields matched; not an independent electrical timing oracle. |
+| Current source | Separate bounded managed/clocked MAME comparisons are recorded; earlier RTL evidence stays bound to its own bytes. |
+| Archived RTL | Structural and external physical results available; fresh same-source four-way semantic replay, complete flag/opcode/interrupt/wait coverage and independent equivalence remain open. |
 
-An independent [artifact crosscheck receipt](../../../CircuitWeave-main/TempEnv/getvalue-r3-artifact-crosscheck-20261211-r1/receipt.json), 18,730 B / SHA-256 `CDE9BD41D7F744EF9E687571F0AED63C29A61C6979CF58C5368762C146771965`, rehashed 28 Core rows and 20 Studio rows with zero mismatches. It confirms the request SHA joins the emitter and ToolBridge receipts, the RTL SHA joins both receipts, and requested/effective ToolBridge modes are both `Prototype`; it records `toolBridgeStaleGapText=true` and `sourceToRtl=Unmapped`. This bounded crosscheck validates byte joins for those rows only and does not change the receipt's run identity or status.
+The historical observations do not automatically apply to the latest RTL SHA. A successful synthesis or route is not a functional verification verdict. The [external simulation receipt proposal](../../docs/contracts/actual8080-external-simulation-request.md) describes the separate missing receipt boundary.
 
-The exercised `StudioWorkspaceLoader.OpenAsync` path [creates a `cwstudio-readonly-*` temporary root](../../src/CircuitWeave.Studio.Integration/WorkspaceReload/StudioWorkspaceLoader.cs#L57) and [deletes it on completion](../../src/CircuitWeave.Studio.Integration/WorkspaceReload/StudioWorkspaceLoader.cs#L1503); `AcceptedWorkspaceState` exposes [in-memory `TryAccept`](../../src/CircuitWeave.Studio.UIv2/State/AcceptedWorkspaceState.cs#L32) and [`TryRetainAfterUnprepared`](../../src/CircuitWeave.Studio.UIv2/State/AcceptedWorkspaceState.cs#L90). The tested r3 consumer path has no connected durable pointer/commit operation. This is a missing API on this route, not a failed durable-transaction test. Owner: Studio UIv2 workspace-persistence owner. Retry after a durable pointer/commit API and ordinary-loader contract are available, then run an isolated r3 failure/cancel check and compare the prior pointer and exact published bytes. This does not change the separate Core atomic-publication/provenance blocker.
+## Further engineering records
 
-## Runtime audit recheck · 2026-12-11 · BlockedOrEvidenceUnavailable
+- [Development handoff](handoff-actual8080.md) — dated runs, exact source/artifact identities, refusals and local evidence paths.
+- [Whole-CPU Studio audit](../../docs/whole-cpu-studio-audit-20261224.md) — dated baseline, not a replacement for the later archive.
+- [Current project status](../../docs/current/STATUS.md) and [open owner tasks](../../docs/current/BLOCKERS.md).
+- [Source model and hardware root](source/emu8080.Core/README.md).
 
-A later read-only invocation of `Verify-And-RepairRuntimeTools.ps1` (without `-Repair`) exited 2 with `BlockedOrEvidenceUnavailable`; `repairApplied=false`. The hash-pinned [audit report](../../TempEnv/runtime-tools-audit-20261211-r1/report.json) is 145,666 B / SHA-256 `e6a8d6958e41fa90524eacba77a64a95de51c9702da5f17dc3f3b4025d7cc5b9`; the [combined log](../../TempEnv/runtime-tools-audit-20261211-r1/combined-output.txt) is 5,042 B / SHA-256 `499cabb2ca36ddc9f59c0a6d5a1b73c281ca938380c24adf143288dc1111de03`.
-
-Windows runtime/tool pins matched. The nextpnr Python tree had 1 SHA mismatch among 10,535 files. WSL Yosys had 26/300 exact files, 15 missing and 259 SHA mismatches; its lock had 27/304 exact, 18 missing and 259 length-and-SHA mismatches. WSL bubblewrap was missing; OpenROAD/OpenSTA remained `EvidenceUnavailable`; nextpnr WSL was `LockPinMismatch`. No repair, download, system-binary substitution or lock change occurred. Keep affected runtime availability `EvidenceUnavailable`/`Blocked`; retry only after the external-toolchain custodian supplies exact verified archives and complete per-file length/SHA maps, then rerun the audit before any repair.
-
-## Launcher evidence paths · 2026-12-15
-
-The root containers and candidate index were refreshed after the b45 evidence manifest was recorded. The three historical byte sequences are preserved under `snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/root-refresh-preimage/`; their sizes and hashes match the unchanged b45 manifest. The Candidate and UIv2 launchers resolve those three evidence entries there and continue checking every manifest pin. Candidate separately validates the b107 index and containers. Both PowerShell `-VerifyOnly` checks exited 0. A subsequent Candidate launch reached the UIv2 host command, but Windows refused to start it with insufficient memory resources; native GUI acceptance remains `NotRun`. The Publication launcher still requires an admitted compatible publication and does not promote the evidence-only snapshot.
-
-
-## Open all stages in UIv2
-
-[Actual8080-AllStages.cwsolution](Actual8080-AllStages.cwsolution) opens the verified GetLow b107 candidate with Overview and all eight stage tabs. HWIR is initially selected. Stage visibility is independent of evidence availability. The candidate graph remains StructuralOnly, canonical HWIR is NotRun (HWI0301), and Source→RTL is Unmapped.
+Earlier method-level experiments and historical manifests remain in repository history and retained evidence. They are not the current CPU demonstration.

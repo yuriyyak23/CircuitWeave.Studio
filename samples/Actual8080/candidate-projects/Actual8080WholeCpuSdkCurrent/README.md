@@ -1,4 +1,4 @@
-# Current whole-CPU workspace
+# Retained historical Whole CPU SDK workspace
 
 Production SDK export performed at `2026-12-24T23:21:51+03:00`, after concurrent sample-owner changes to the software adapter/runner. All 12 source files were captured as immutable bytes under `ExplicitFilesOnly`. The selected hardware compilation entry remains `ClockedCpuExecute.Tick`; this does not assert hardware lowering of every managed method.
 
@@ -9,8 +9,8 @@ Production SDK export performed at `2026-12-24T23:21:51+03:00`, after concurrent
 
 The 11 manifest-member artifacts are exact producer bytes. Production compile, structural HWIR validation, Yosys synthesis/check and pinned workspace loader returned success. The source/HWIR and source/RTL mapping remains `Unmapped`, with omitted mapping counts recorded by the producer. No mapping is invented from names.
 
-Open with `samples/Actual8080/Open-Actual8080.cmd` or `Actual8080-WholeCpu.cwsolution`. The launcher verifies pinned artifacts and current source closure, then passes the independently reviewed manifest SHA to Release UIv2. If the working sources change again, refresh the export and review new pins; do not silently reuse the old workspace as current.
+Open this retained snapshot by selecting its [studio.project.json](studio.project.json) in the normal Studio publication picker. It is not the current default opener target. See the [current Whole CPU guide](../../README.md) for the latest reviewed export and archive.
 
-This is CandidateOnly structural evidence. Producer image/source SHA measurements are diagnostic, not trusted provenance. Host capture/callback delivery uses a separate attempt and cannot borrow this SDK lineage. Optimization execution, simulation, independent semantic verification, physical qualification, Local admission and applied-run publication remain `NotRun` until their own pinned evidence exists. Original SDK and GetLow snapshots are retained separately.
+This is CandidateOnly structural evidence. Producer image/source SHA measurements are diagnostic, not trusted provenance. Host capture/callback delivery uses a separate attempt and cannot borrow this SDK lineage. Optimization execution, simulation, independent semantic verification, physical qualification, Local admission and applied-run publication remain `NotRun` until their own pinned evidence exists. Earlier snapshots are retained separately.
 
 Exact commands, raw outputs and inventory: `artifacts/whole-cpu-studio-20261224-2317/sdk-fresh` from the Studio root.

@@ -4,7 +4,7 @@
 
 **No source was compiled to RTL to produce these files.** These assets are intentionally synthetic and illustrate only file contracts, graph structure, a synthetic VCD waveform, and panel data. They are not a Golden oracle trace, output of CIRCT, a CPU placement or a verification report.
 
-The importer recognizes `hwir/v0.1` camelCase JSON; it returns `StructuralOnly`, never `VerifiedEvidence`. The WinUI app no longer opens synthetic data by default: use Browse/Open to load this intentionally conceptual sample, or run `Run-HybridCpu-AddWord.cmd` to publish and open a **real source-derived** Golden AddWord HWIR candidate. The sample files remain synthetic and are never treated as compiled hardware.
+The importer recognizes `hwir/v0.1` camelCase JSON; it returns `StructuralOnly`, never `VerifiedEvidence`. This workspace is retained as a synthetic regression fixture, not the public C#-to-hardware demonstration. For generated whole-CPU RTL and the external physical experiment, see [Whole Intel 8080 CPU](../Actual8080/README.md).
 
 Source-of-truth architecture: [CircuitWeave](https://github.com/yuriyyak23/CircuitWeave). Golden model: [HybridCPU-v2](https://github.com/yuriyyak23/HybridCPU-v2/tree/6946ccab9d888f7dae0a4d8e18480f436138acd9/HybridCPU_ISE/CloseToHSL).
 
@@ -12,7 +12,7 @@ Source-of-truth architecture: [CircuitWeave](https://github.com/yuriyyak23/Circu
 
 Choose **File → Open Studio solution…** and select [HybridCPU.cwsolution](HybridCPU.cwsolution). This JSON file restores the publication, the sample C# project in Solution Explorer and the Sources tab. You can also open `studio.project.json` directly to inspect the publication.
 
-The publication contains a synthetic C# excerpt with verified capture bytes. `<local directory>\AddWordSample.cs` is its embedded Windows capture identity. The source viewer reads the captured bytes and the local project browser lists [the adjacent sample project](CSharpSample/HybridCpu.Sample.csproj). Neither implies a mapping to the sample HWIR.
+The publication contains a synthetic C# excerpt with verified capture bytes. Its embedded Windows capture identity is specific to the fixture. The source viewer reads the captured bytes and the local project browser lists [the adjacent sample project](CSharpSample/HybridCpu.Sample.csproj). Neither implies a mapping to the sample HWIR.
 
 Use **File → Save Studio solution as…** to save your solution. Keep the referenced publication and C# inputs alongside the solution or at the saved locations. Moving a folder together preserves paths saved relative to the solution file.
 
@@ -80,12 +80,6 @@ On the current tree, the native `Open-HybridCPU-UIv2.cmd` replay again passed pa
 **Fresh OpenROAD result-bundle replay · 2026-11-27:** The current UI Save picker exported a bounded ZIP, cancellation left it byte-identical, and the exact ZIP was consumed by the independent sandboxed Magic/KLayout/Netgen replay. The ZIP and receipts are preserved under [the current replay folder](physical-experiment/asic/results/ui-route-bundle-independent-replay-20261127-current-tree/); source mismatch was refused before output creation. Findings remain unqualified diagnostics, not signoff. Details and hashes: [bundle replay record](physical-experiment/asic/bundle-replay/README.md#fresh-current-tree-ui-bundle-replay--2026-11-27).
 ## General Core C# HLS producer in the wizard
 
-The wizard exposes **Build from Core request…** as an explicit action separate from passive draft export. It needs the machine-local `csharp-hls-producer.local.json` next to `external-tools.local.json` and a frozen Core request JSON; it does not yet create that request from a `.csproj`. Runtime pins, the exact verified route, and the current capture boundary are documented in [the integration record](../../docs/implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md).
+The wizard exposes **Build from Core request…** as an explicit action separate from passive draft export. It needs the machine-local `csharp-hls-producer.local.json` next to `external-tools.local.json` and a frozen Core request JSON; the newer evaluated project route and its separate prerequisites are described in [publication and launch](../../docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md#c-project-to-core-publication). Runtime pins, the exact verified route, and the current capture boundary are documented in [the integration record](../../docs/implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md).
 
-# Intel 8080 ADD wizard run (candidate only)
-
-The local, ignored `intel8080-bridge-profile.local.json` opts this checkout into the explicit UI action **Export and run Intel 8080 ADD candidate** in the C# source import wizard. It points to a self-contained, SHA-locked Bridge runtime in the local Core artifacts checkout, the local WSL distribution and a pinned ADD behavior projection. `external-tools.local.json` supplies the separately pinned WSL bubblewrap/cgroup helper. These machine-local paths are intentionally not portable; a clean checkout needs an independently reviewed runtime/profile setup before the action becomes available.
-
-The wizard first writes a normal read-only draft publication. Only the separate explicit Bridge action runs the fixed `Ops.ADD` sum9 candidate. The host requires a fresh one-use action, pins and leases Bridge/runtime/native inputs in a private read-only stage, applies WSL namespace and cgroup limits, supports cancellation, validates the producer receipt, and opens the resulting publication through Studio's normal loader. Existing output folders are never overwritten.
-
-This candidate is not a complete 8080 CPU: it models the widened ADD sum only, has no flags or RTL, and carries no equivalence proof. Studio displays it as StructuralOnly / NOT VERIFIED. The real `emu8080.Core.csproj` wizard path and opening both the candidate HWIR publication and draft C# Sources publication passed UIv2 on 2026-11-27. See [the implementation and current evidence](../../docs/implementation/INTEL8080_BRIDGE_ADD_2026-11-27.md).
+For the current processor workflow, follow the [Whole Intel 8080 CPU guide](../Actual8080/README.md). The dated fixed-operation wizard experiments remain historical implementation evidence.

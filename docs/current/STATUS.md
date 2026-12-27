@@ -1,12 +1,12 @@
 # CircuitWeave Studio · текущее состояние
 
-Сверка RepairPlan на 22.12.2026. Studio `df2f4ad608ede18ab05af00178b98a48b091f9d5`, Core `7e6dabf62605fd62a606d517ed08d7077ec08c4f`, HardwareBridge `23507614c5ead05ee21667b907690d5034db3792`. Точка входа — UIv2. [Изменения потребителя и условия подключения](UIV2_CONSUMER_20261219.md).
+Сверка RepairPlan на 22.12.2026 (базовый срез); ниже дополнения от 23–26.12.2026. Studio `df2f4ad608ede18ab05af00178b98a48b091f9d5`, Core `7e6dabf62605fd62a606d517ed08d7077ec08c4f`, HardwareBridge `23507614c5ead05ee21667b907690d5034db3792`. Точка входа — UIv2. [Изменения потребителя и условия подключения](UIV2_CONSUMER_20261219.md).
 
 | Область | Подключённый путь |
 |---|---|
-| C# HLS | UIv2 передаёт закреплённый запрос через существующий Host. Scalar проверяет receipt. Managed packed, RAM, explicit clocked и scheduled сверяют manifest, inventory и provenance. |
+| C# HLS | UIv2 передаёт закреплённый запрос через существующий Host. Managed packed, RAM, explicit clocked и scheduled сверяют manifest, inventory и provenance; отдельные профили проверяют соответствующий receipt. |
 | Structural и ranked RAM | Studio согласует `ram-structural-v3` и `ram-ranked-v1` с закреплённым producer. Читает Pareto, решение Core и checkpoint pins, учитывает reservations и структурные bounds в enabled edges. |
-| Temporal | `temporal-structural-v1` работает с одним scalar root и interface schedule. Предел запроса 4–18 enabled edges. Выбранный вариант доступен для сравнения. Producer сообщает `Unsupported` для checkpoint replay. |
+| Temporal | `temporal-structural-v1` работает с одним корнем и interface schedule. Предел запроса 4–18 enabled edges. Выбранный вариант доступен для сравнения. Producer сообщает `Unsupported` для checkpoint replay. |
 | Staged publication | Явное согласие запускает exact HWIR replay через штатный `ram-compilation-v2`. Host сверяет request, snapshot, producer и lineage, включая RTL. `BackendFailed` и partial HWIR сохраняются как исход попытки. |
 | Workspace | Пакет с BridgePin требует authoritative closure. Loader удерживает и проверяет manifest и артефакты до смены состояния. Отказ и отмена сохраняют последнюю принятую сессию. |
 | Policy | Explicit Prototype, Engineering и Qualification блокируются по ADR-0023. Принятый в Studio RTL-кандидат сохраняет статус CandidateOnly. |
@@ -37,3 +37,19 @@ Mandatory execution assessment provenance is missing. Historical Standard and Ex
 ### 2026-12-23 — fresh Windows Local capability restored
 
 Standard and ExtendedLocal completed live CAS and Studio reader acceptance with assessed mandatory checks. ExtendedLocal native observations remain NotRun. Resumed and independently qualified routes remain open.
+
+## Whole Intel 8080 CPU · 2026-12-26
+
+[Актуальный демонстрационный проект](../../samples/Actual8080/README.md) · [RTL и физический артефакт SKY130 HD](../../whole8080-sky130-rtl.zip).
+
+| Область | Свидетельство / граница |
+|---|---|
+| C# → HWIR → SystemVerilog | SDK export 25.12: 12 источников, выбранный `ClockedCpuExecute.Tick`, один top `actual8080_clocked_execute`; `ExplicitFilesOnly / CandidateOnly`. Yosys check и reader acceptance зафиксированы. |
+| UIv2 | Зафиксирован локальный запуск Release с manifest `af308191c1caa660631a6d53b3cefbeb8f58810307da8dc14c94174e005bd222`. Целевой каталог opener отсутствует в Git на срезе `bb201a5664b85577d22f480aef53e046fdf8ba58`; нужен проверенный комплект или новый export. |
+| RTL | ZIP содержит `rtl/transition.sv` (329 275 B), SHA-256 `cf706eef82cb7c150c68c455f5890290eccfbdc64f3f301a3211077745fe5336`, совпадающий с SDK export. |
+| External physical experiment | SKY130 HD / OpenROAD: 3 374 mapped instances, 21 705.818 µm² cell area, die 330 × 330 µm, `DetailedRouteComplete`, 0 reported final routing violations; DEF и PNG в ZIP. |
+| Timing | 20 ns target, worst slack +5.13 ns, critical path 14.75 ns; estimated global-routing parasitics, ideal clock, pre-CTS. Не signoff. |
+| Simulation / verification | Исторические четырёхсторонние сравнения: 81/256 opcode bytes, 3 110 retire observations; не новая проверка RTL из ZIP. Полная equivalence и qualification не установлены. |
+| Host / S08 | Свежий Host capture отказал на `/sourcelink` до Core; SDK не предоставляет Local authority. Встроенный OpenROAD provider блокирует packed root и использует недостаточный floorplan; внешний результат не является admitted S08 report. |
+
+Точные pins, состав архива, условия запуска и границы доказательств — в [руководстве Whole CPU](../../samples/Actual8080/README.md). Эта запись уточняет датированный handoff: отдельный внешний route завершён, но Studio admission физического отчёта, полный semantic replay, trusted producer provenance и ASIC signoff остаются открытыми. Сборка или повторный EDA run при обновлении документации не выполнялись.

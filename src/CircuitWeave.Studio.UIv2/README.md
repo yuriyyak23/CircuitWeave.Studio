@@ -6,4 +6,6 @@ The workbench includes Project Overview, read-only stage views, exact artifact t
 
 Visual Studio uses the tracked `CircuitWeave.Studio.UIv2` launch profile for a blank workspace. Select `HybridCPU Studio examples` to open the tracked sample; its absolute path is expanded from `$(ProjectDir)`, including checkout paths with spaces. For producer publications, use the root `Run-CircuitWeave-Studio.cmd --project "<absolute path>"` launcher.
 
+The [Whole Intel 8080 CPU demonstration](../../samples/Actual8080/README.md) records the current SDK CandidateOnly CPU export and external SKY130 RTL/routed artifact. The archived OpenROAD run is external, not an admitted Stage 8 report; the newest opener needs its exact reviewed workspace bundle, which is not present in the checked-in tree. Earlier CPU snapshots retain their own source and RTL identities.
+
 See the [documentation index](docs/README.md) for architecture, roadmap, current status and Windows acceptance.

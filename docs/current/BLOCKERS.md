@@ -6,7 +6,7 @@
 |---|---|
 | Studio, Core, HB | На согласованных pins выполнить structural v3 → exact staged publication → accepted workspace → authoritative reopen. Зафиксировать отказ при stale pins, отмене и недоступной authority. |
 | Core и Studio · ADR-0023 / F06 / RF6-F03 | Закрепить execution isolation, requested/applied mode, session/result, run и manifest в атомарном producer contract. Для Qualification требуется независимое решение. |
-| HB и Core · Actual8080 ADC | Замкнуть SDK, imports, packages и generator inputs. Получить доверенную execution-bound attestation на свежем захвате. |
+| HB и Core · Whole Actual8080 CPU | Устранить отказ свежего Host capture на file-bearing option `/sourcelink`, замкнуть SDK/imports/packages/generator inputs и получить execution-bound attestation для exact packed request. SDK export CandidateOnly успешен отдельно; Host admission/publication не доказаны. |
 | Studio + Core · ранжирование RAM | Подтвердить на закреплённом образе opt-in ram-ranked-publication-v1, повторное открытие и exact replay с исходным ranked-report.json. Проверить отказ при несовпадении report, invocation, lineage и manifest. |
 | Core · temporal exploration | Определить отдельный checkpoint contract для точного replay выбранного temporal варианта. Текущий discovery сообщает Unsupported. |
 | Studio + HB · scalar resume и restart | Подключить discovery scalar-resume-v1, передавать Semantic/Bir stage keys и закреплённый schedule в общий HB workspace. Для отдельной команды reopen владелец deployment должен передать в AttachCatalog approved reuse pins, deployment pins и acquireCurrent. Сборка с SDK и reacquire после restart не подтверждены. |
@@ -22,6 +22,20 @@
 [Действующий план Studio](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/README.md) · [RepairPlan handoff Studio](../../../CircuitWeave-main/docs/roadmap/RepairPlan/handoff-studio.md) · [Очередь Core, HB и Studio](../../../CircuitWeave-main/docs/TODO.md)
 
 G3 handoff/v1 и transport/v1 имеют ReaderReady для StudioG3AppliedPinSession и StudioG3TlsReceiver. Core Host/HB deployment должен предоставить approved Linux parent/caller, interpreter/dependency closure, authority callbacks и защищённый provisioning свежего key/ExpectedContext. Отзыв завершает Studio sessionLifetime и Linux lease. Pre-move bundle 57bfd939311e405eccef81106d299bc966bfa2a1714be7e8d8fcb37a4e9943d7 сверён по всем 335 файлам, но live authority отсутствует. P2 и live X2/U3/COST1 остаются зависимыми.
+## Whole CPU physical and semantic gates · 2026-12-26
+
+The [checked-in Whole 8080 archive](../../whole8080-sky130-rtl.zip) contains generated SystemVerilog, mapped SKY130 HD Verilog and a completed external OpenROAD detailed-route experiment. It does not close the following gates:
+
+| Owner | Remaining acceptance condition |
+|---|---|
+| Sample / Studio publication owner | Supply the exact reviewed SDK workspace selected by the opener (or a new reviewed export), including the matching source closure, manifest and artifact pins. The newer manifest is recorded, but its directory is absent from the checked-in tree. |
+| Core/HB + Host | Fresh evaluated capture with authorized inputs, exact packed candidate admission, publication and trusted deployment provenance. |
+| Simulation / verification owner | Fresh current-source RTL comparison with exact ROM, input responses and tool pins; complete opcode, flag, memory, bus and interrupt coverage; independently approved evidence. Historical coverage is not promoted. |
+| Studio S08 / EDA owner | Compatible packed-root provider, CPU-specific clock and floorplan, approved runtime/PDK, manifest-bound physical report and lineage. The existing fixed 90 × 90 µm core cannot contain the mapped CPU. |
+| Independent qualification | CTS, extracted-parasitic timing, applicable foundry DRC/LVS, power and other target/signoff evidence; preserve CandidateOnly until the appropriate acceptance decision. |
+
+See the [CPU artifact guide](../../samples/Actual8080/README.md) for archive metrics and exact pins.
+
 ## Updated P2 status · 2026-12-23
 
 The prior Core Host / protected parent P2 blocker is closed for ordinary Local Standard by the live caller and capability artifact recorded in the RepairPlan handoffs. Remaining blockers are resumed/recovery and fault/concurrency evidence, protected G3 deployment, independent qualification, channel intent and EDA supplier inputs. LegacyStrict and typed refusal remain the rollback path for those scopes.

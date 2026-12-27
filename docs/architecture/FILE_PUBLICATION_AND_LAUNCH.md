@@ -14,7 +14,7 @@ The profile override takes precedence over the saved profile hint. When neither 
 | `.cwsolution` and `.cwproject` | UIv2 `StudioSolutionFile` reads/writes `cwstudio.solution/v1` JSON. It carries a `publication` reference, up to 32 C# solution/project input paths, up to 32 distinct supported `tabs` and an `activeTab` among them. Paths resolve relative to the settings file or from absolute local drive paths. The solution reader has a 256 KiB cap and refuses linked solution paths and unknown JSON members. The publication still goes through the same loader. C# inputs are references, with no build or execution implied. |
 | C# input through Import / Export Hardware Sources | A passive solution or project inventory supports an `ExplicitFilesOnly` draft. The live producer route takes a selected supported SDK `.csproj`, TFM, configuration and typed semantic context. The wizard also accepts supported prepared Core captures or requests. |
 
-The checked-in [HybridCPU workspace](../../samples/HybridCPU/HybridCPU.cwsolution) demonstrates the wrapper format. [AddWord startup](REAL_HYBRIDCPU_STARTUP.md) invokes Core only through the explicitly requested producer launcher.
+The [Whole Intel 8080 CPU demonstration](../../samples/Actual8080/README.md) describes the clocked-transition SDK export, selected root, exact publication pins and separate Host boundaries. The normal CPU opener expects a reviewed workspace not present in the current Git tree; retained older CPU manifests can be inspected with their own identities. The downloadable RTL/physical archive is not a Studio publication.
 
 ## C# project to Core publication
 

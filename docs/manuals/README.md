@@ -5,3 +5,4 @@
 - [External-tools setup](../architecture/EXTERNAL_TOOL_SETUP.md): local profile discovery, runtime pins and action approvals.
 - [Provider matrix](../architecture/PROVIDERS.md): supported actions and their precise boundaries.
 - [Publication and launch](../architecture/FILE_PUBLICATION_AND_LAUNCH.md): startup options and C# project-to-Core route.
+- [Whole Intel 8080 CPU demonstration](../../samples/Actual8080/README.md): generated SystemVerilog, SDK workspace prerequisites, verification scope and SKY130 routed artifact.
