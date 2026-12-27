@@ -823,8 +823,11 @@ public static class CSharpHlsDesignIndexReader
         using FileStream stream = new(inspection.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 1 || stream.Length > maxBytes || stream.Length != inspection.ActualSize)
             throw new InvalidDataException(role + " artifact changed or exceeds its byte bound.");
-        byte[] bytes = new byte[checked((int)stream.Length)];
+        long expectedLength = stream.Length;
+        byte[] bytes = new byte[checked((int)expectedLength)];
         stream.ReadExactly(bytes);
+        if (stream.Length != expectedLength || stream.ReadByte() != -1)
+            throw new InvalidDataException(role + " artifact changed length while being read.");
         if (!EqualDigest(Sha(bytes), inspection.ActualSha256))
             throw new InvalidDataException(role + " artifact bytes differ from the loaded manifest inspection.");
         return bytes;
