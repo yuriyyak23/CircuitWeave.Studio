@@ -16,7 +16,26 @@ internal static class RepairPlanF06F18ReaderSmoke
         CheckDefFraming();
         CheckStudioCoreSourceTextDraft();
         CheckStudioCoreEffectMapDraftParser();
+        CheckTypedEffectMapResult();
         Console.WriteLine("RepairPlan F06/F18 and FG-S01 source decode checks passed.");
+    }
+
+    private static void CheckTypedEffectMapResult()
+    {
+        byte[] valid = Encoding.UTF8.GetBytes("{\"schema\":\"circuitweave.step-schedule-effect-map/v1-draft\",\"boundarySha256\":\"" + new string('a',64) + "\",\"imageSha256\":\"" + new string('b',64) + "\",\"sourceRegionId\":\"r\",\"backingRegionId\":\"r\",\"effects\":[{" +
+            "\"ordinal\":0,\"alias\":\"step.fetch-opcode\",\"sourceEffectId\":\"x\",\"blockId\":\"b\",\"effectOrder\":1,\"indexValueId\":\"i\",\"dataValueId\":\"d\",\"inputVersion\":\"mem_v0\",\"outputVersion\":null,\"sourcePath\":\"p\",\"sourceStart\":0,\"sourceLength\":1,\"sourceSha256\":\"" + new string('c',64) + "\"},{" +
+            "\"ordinal\":1,\"alias\":\"sta.read-low\",\"sourceEffectId\":\"x\",\"blockId\":\"b\",\"effectOrder\":2,\"indexValueId\":\"i\",\"dataValueId\":\"d\",\"inputVersion\":\"mem_v0\",\"outputVersion\":null,\"sourcePath\":\"p\",\"sourceStart\":0,\"sourceLength\":1,\"sourceSha256\":\"" + new string('c',64) + "\"},{" +
+            "\"ordinal\":2,\"alias\":\"sta.read-high\",\"sourceEffectId\":\"x\",\"blockId\":\"b\",\"effectOrder\":3,\"indexValueId\":\"i\",\"dataValueId\":\"d\",\"inputVersion\":\"mem_v0\",\"outputVersion\":null,\"sourcePath\":\"p\",\"sourceStart\":0,\"sourceLength\":1,\"sourceSha256\":\"" + new string('c',64) + "\"},{" +
+            "\"ordinal\":3,\"alias\":\"sta.write-accumulator\",\"sourceEffectId\":\"x\",\"blockId\":\"b\",\"effectOrder\":4,\"indexValueId\":\"i\",\"dataValueId\":\"d\",\"inputVersion\":\"mem_v0\",\"outputVersion\":\"mem_v1\",\"sourcePath\":\"p\",\"sourceStart\":0,\"sourceLength\":1,\"sourceSha256\":\"" + new string('c',64) + "\"}]}" );
+        var accepted = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(valid);
+        Require(accepted.Accepted && accepted.CandidateOnly && accepted.CapabilityAvailable == false && accepted.Refusal is null, "typed accepted result mismatch");
+        var missing = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(ReadOnlyMemory<byte>.Empty);
+        Require(missing.Refusal == StudioCoreEffectMapDraftRefusalCode.MissingArtifact && !missing.Accepted, "missing result mismatch");
+        var invalid = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(new byte[] { 1, 2, 3 });
+        Require(invalid.Refusal == StudioCoreEffectMapDraftRefusalCode.InvalidOrNonCanonicalSyntax, "invalid result mismatch");
+        using var cts = new CancellationTokenSource(); cts.Cancel();
+        var cancelled = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(valid, cts.Token);
+        Require(cancelled.Refusal == StudioCoreEffectMapDraftRefusalCode.Cancelled, "cancelled result mismatch");
     }
 
     private static void CheckStudioCoreEffectMapDraftParser()

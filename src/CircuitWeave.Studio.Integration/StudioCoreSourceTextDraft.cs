@@ -34,6 +34,28 @@ public static class StudioCoreSourceTextDraft
         catch (DecoderFallbackException) { return false; }
     }
 
+    /// <summary>Capture-aligned source pin check. SourceSha256 covers the exact captured bytes.</summary>
+    public static bool CheckCapturedSpan(ReadOnlySpan<byte> bytes, int maximumBytes,
+        string sourceSha256, string sourceText, int start, int length)
+    {
+        if (maximumBytes <= 0 || bytes.Length > maximumBytes || !ValidHash(sourceSha256) ||
+            sourceText is null || start < 0 || length <= 0 || start > sourceText.Length ||
+            length > sourceText.Length - start)
+            return false;
+        byte[] snapshot = bytes.ToArray();
+        if (!Convert.ToHexString(SHA256.HashData(snapshot)).Equals(sourceSha256, StringComparison.OrdinalIgnoreCase))
+            return false;
+        int offset = snapshot.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? 3 : 0;
+        try
+        {
+            string decoded = StrictUtf8.GetString(snapshot, offset, snapshot.Length - offset);
+            int end = start + length;
+            return decoded.Equals(sourceText, StringComparison.Ordinal) &&
+                !SplitsSurrogate(decoded, start) && !SplitsSurrogate(decoded, end);
+        }
+        catch (DecoderFallbackException) { return false; }
+    }
+
     private static bool SplitsSurrogate(string text, int position) =>
         position > 0 && position < text.Length && char.IsHighSurrogate(text[position - 1]) && char.IsLowSurrogate(text[position]);
 
