@@ -29,13 +29,20 @@ internal static class RepairPlanF06F18ReaderSmoke
             "\"ordinal\":3,\"alias\":\"sta.write-accumulator\",\"sourceEffectId\":\"x\",\"blockId\":\"b\",\"effectOrder\":4,\"indexValueId\":\"i\",\"dataValueId\":\"d\",\"inputVersion\":\"mem_v0\",\"outputVersion\":\"mem_v1\",\"sourcePath\":\"p\",\"sourceStart\":0,\"sourceLength\":1,\"sourceSha256\":\"" + new string('c',64) + "\"}]}" );
         var accepted = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(valid);
         Require(accepted.Accepted && accepted.CandidateOnly && accepted.CapabilityAvailable == false && accepted.Refusal is null, "typed accepted result mismatch");
+        var semanticUnavailable = accepted.RequireSemanticAdmission();
+        Require(!semanticUnavailable.Accepted && !semanticUnavailable.CandidateOnly &&
+            semanticUnavailable.Refusal == StudioCoreEffectMapDraftRefusalCode.SemanticAdmissionUnavailable &&
+            semanticUnavailable.CapabilityAvailable == false, "semantic admission was not refused as unavailable");
         var missing = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(ReadOnlyMemory<byte>.Empty);
         Require(missing.Refusal == StudioCoreEffectMapDraftRefusalCode.MissingArtifact && !missing.Accepted, "missing result mismatch");
+        Require(ReferenceEquals(missing, missing.RequireSemanticAdmission()), "missing refusal was not preserved");
         var invalid = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(new byte[] { 1, 2, 3 });
         Require(invalid.Refusal == StudioCoreEffectMapDraftRefusalCode.InvalidOrNonCanonicalSyntax, "invalid result mismatch");
+        Require(ReferenceEquals(invalid, invalid.RequireSemanticAdmission()), "syntax refusal was not preserved");
         using var cts = new CancellationTokenSource(); cts.Cancel();
         var cancelled = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(valid, cts.Token);
         Require(cancelled.Refusal == StudioCoreEffectMapDraftRefusalCode.Cancelled, "cancelled result mismatch");
+        Require(ReferenceEquals(cancelled, cancelled.RequireSemanticAdmission()), "cancelled refusal was not preserved");
     }
 
     private static void CheckStudioCoreEffectMapDraftParser()
@@ -62,7 +69,7 @@ internal static class RepairPlanF06F18ReaderSmoke
 
     private static void CheckStudioCoreSourceTextDraft()
     {
-        static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+        static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         byte[] raw = Encoding.UTF8.GetBytes("alpha😀omega");
         string semantic = Encoding.UTF8.GetString(raw);
         string rawHash = Hash(raw);
