@@ -40,7 +40,10 @@ public sealed class YosysWslStructuralRun
     private readonly bool _enforceGuestCgroup;
     private readonly long _guestMemoryLimitBytes;
     private readonly TimeSpan _wallBudget;
-    private static readonly TimeSpan DefaultWallBudget = TimeSpan.FromSeconds(20);
+    // Whole-CPU RTL can exceed the former smoke-test budget during generic
+    // structural analysis. Keep the bounded runner, but allow the requested
+    // ten-minute production window.
+    private static readonly TimeSpan DefaultWallBudget = TimeSpan.FromMinutes(10);
     private const int MaximumCapturedBytes = 1024 * 1024;
     private const int MaximumJsonBytes = 1024 * 1024;
     private const string WslExecutionUser = "nobody";
@@ -67,7 +70,7 @@ public sealed class YosysWslStructuralRun
         _enforceGuestCgroup = enforceGuestCgroup;
         _guestMemoryLimitBytes = guestMemoryLimitBytes;
         _wallBudget = wallBudget ?? DefaultWallBudget;
-        if (_wallBudget <= TimeSpan.Zero || _wallBudget > TimeSpan.FromMinutes(2))
+        if (_wallBudget <= TimeSpan.Zero || _wallBudget > TimeSpan.FromMinutes(10))
             throw new ArgumentOutOfRangeException(nameof(wallBudget));
     }
 

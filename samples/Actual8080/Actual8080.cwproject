@@ -1,14 +1,29 @@
 {
   "schema": "cwstudio.solution/v1",
-  "publication": "candidate-projects/GetLowPostB107/studio.project.json",
+  "publication": "candidate-projects/Actual8080WholeCpuSdk20261225Current/studio.project.json",
   "cSharpInputs": [
     "source/emu8080.Core/emu8080.Core.csproj"
   ],
+  "sdkInputs": [
+    "source/Actual8080ReaderAdmission/Actual8080ReaderAdmission.csproj"
+  ],
   "tabs": [
     "Overview",
+    "Sources",
     "Hwir",
     "Rtl",
-    "Verification"
+    "Verification",
+    "Physical"
   ],
-  "activeTab": "Hwir"
+  "activeTab": "Overview",
+  "pipeline": {
+    "source": "CSharp",
+    "capture": "PackedTransition",
+    "hwir": "transition.hwir.json",
+    "rtl": "transition.sv",
+    "structural": "Yosys",
+    "semantic": "CandidateOnly",
+    "physical": "Sky130",
+    "status": "CandidateOnly"
+  }
 }
