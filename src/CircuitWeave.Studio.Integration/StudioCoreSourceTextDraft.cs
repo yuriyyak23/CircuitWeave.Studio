@@ -39,7 +39,7 @@ public static class StudioCoreSourceTextDraft
         string sourceSha256, string sourceText, int start, int length)
     {
         if (maximumBytes <= 0 || bytes.Length > maximumBytes || !ValidHash(sourceSha256) ||
-            sourceText is null || start < 0 || length <= 0 || start > sourceText.Length ||
+            sourceText is null || sourceText.Length == 0 || start < 0 || length <= 0 || start > sourceText.Length ||
             length > sourceText.Length - start)
             return false;
         byte[] snapshot = bytes.ToArray();
@@ -59,5 +59,6 @@ public static class StudioCoreSourceTextDraft
     private static bool SplitsSurrogate(string text, int position) =>
         position > 0 && position < text.Length && char.IsHighSurrogate(text[position - 1]) && char.IsLowSurrogate(text[position]);
 
-    private static bool ValidHash(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+    private static bool ValidHash(string? value) => value is { Length: 64 } && value.All(c =>
+        c is >= '0' and <= '9' or >= 'a' and <= 'f');
 }
