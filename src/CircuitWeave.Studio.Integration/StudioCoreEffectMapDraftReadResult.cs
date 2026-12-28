@@ -24,10 +24,11 @@ public sealed record StudioCoreEffectMapDraftReadResult(
     public static StudioCoreEffectMapDraftReadResult ReadSyntaxOnly(
         ReadOnlyMemory<byte> bytes, CancellationToken token = default)
     {
-        if (bytes.IsEmpty)
-            return new(false, StudioCoreEffectMapDraftRefusalCode.MissingArtifact, "Effect map is absent.");
         try
         {
+            token.ThrowIfCancellationRequested();
+            if (bytes.IsEmpty)
+                return new(false, StudioCoreEffectMapDraftRefusalCode.MissingArtifact, "Effect map is absent.");
             return StudioCoreEffectMapDraftParser.HasCanonicalSyntax(bytes, token)
                 ? new(true, null, "Effect map syntax is readable; semantic admission remains unavailable.")
                 : new(false, StudioCoreEffectMapDraftRefusalCode.InvalidOrNonCanonicalSyntax, "Effect map syntax is invalid or non-canonical.");

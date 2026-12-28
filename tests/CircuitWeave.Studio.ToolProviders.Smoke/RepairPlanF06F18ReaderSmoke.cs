@@ -36,6 +36,12 @@ internal static class RepairPlanF06F18ReaderSmoke
         var missing = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(ReadOnlyMemory<byte>.Empty);
         Require(missing.Refusal == StudioCoreEffectMapDraftRefusalCode.MissingArtifact && !missing.Accepted, "missing result mismatch");
         Require(ReferenceEquals(missing, missing.RequireSemanticAdmission()), "missing refusal was not preserved");
+        using var cancelledEmptyCts = new CancellationTokenSource(); cancelledEmptyCts.Cancel();
+        var cancelledEmpty = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(ReadOnlyMemory<byte>.Empty,
+            cancelledEmptyCts.Token);
+        Require(cancelledEmpty.Refusal == StudioCoreEffectMapDraftRefusalCode.Cancelled &&
+            ReferenceEquals(cancelledEmpty, cancelledEmpty.RequireSemanticAdmission()),
+            "pre-cancelled empty input did not preserve cancellation priority");
         var invalid = StudioCoreEffectMapDraftReadResult.ReadSyntaxOnly(new byte[] { 1, 2, 3 });
         Require(invalid.Refusal == StudioCoreEffectMapDraftRefusalCode.InvalidOrNonCanonicalSyntax, "invalid result mismatch");
         Require(ReferenceEquals(invalid, invalid.RequireSemanticAdmission()), "syntax refusal was not preserved");
