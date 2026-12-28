@@ -18,7 +18,7 @@ public sealed record StudioCoreEffectMapDraftReadResult(
     public bool Accepted => CandidateOnly && Refusal is null;
 
     public StudioCoreEffectMapDraftReadResult RequireSemanticAdmission() =>
-        new(false, StudioCoreEffectMapDraftRefusalCode.SemanticAdmissionUnavailable,
+        Refusal is not null ? this : new(false, StudioCoreEffectMapDraftRefusalCode.SemanticAdmissionUnavailable,
             "Semantic admission requires the approved Core facade and independently held Host context.");
 
     public static StudioCoreEffectMapDraftReadResult ReadSyntaxOnly(
