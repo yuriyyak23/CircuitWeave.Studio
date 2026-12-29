@@ -40,23 +40,26 @@ public static class StudioNopReaderReadyExportBoundaryV1
             Guid attempt = root.GetProperty("attemptId").GetGuid();
             string owner = root.GetProperty("ownerId").GetString() ?? string.Empty;
             string custody = root.GetProperty("custodyId").GetString() ?? string.Empty;
-            if (attempt != expected.AttemptId || owner != expected.OwnerId || custody != expected.CustodyId)
+            if (attempt == Guid.Empty || string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(custody) ||
+                attempt != expected.AttemptId || owner != expected.OwnerId || custody != expected.CustodyId)
             { refusal = "F00-CONTEXT-MISMATCH"; return false; }
             if (root.GetProperty("canScheduleSta").GetBoolean() || root.GetProperty("canMaterializeHwir").GetBoolean())
             { refusal = "F00-CAPABILITY-FLAG"; return false; }
             byte[] canonical = root.GetProperty("canonicalBytes").Deserialize<byte[]>() ?? [];
             string canonicalSha = root.GetProperty("canonicalSha256").GetString() ?? string.Empty;
-            if (!Matches(canonical, canonicalSha)) { refusal = "F00-CANONICAL-PIN"; return false; }
+            if (canonical.Length == 0 || !Matches(canonical, canonicalSha))
+            { refusal = "F00-CANONICAL-PIN"; return false; }
             List<StudioNopReaderReadySourcePinV1> pins = [];
             foreach (JsonElement pin in root.GetProperty("sourcePins").EnumerateArray())
             {
                 byte[] source = pin.GetProperty("bytes").Deserialize<byte[]>() ?? [];
                 string path = pin.GetProperty("path").GetString() ?? string.Empty;
                 string sha = pin.GetProperty("sha256").GetString() ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(path) || !Matches(source, sha))
+                if (string.IsNullOrWhiteSpace(path) || source.Length == 0 || !Matches(source, sha))
                 { refusal = "F00-SOURCE-PIN"; return false; }
                 pins.Add(new(path, source, sha));
             }
+            if (pins.Count == 0) { refusal = "F00-SOURCE-PIN"; return false; }
             string? refusalCode = root.TryGetProperty("refusalCode", out JsonElement code) ? code.GetString() : null;
             string? refusalReason = root.TryGetProperty("refusalReason", out JsonElement reason) ? reason.GetString() : null;
             if ((refusalCode is null) != (refusalReason is null)) { refusal = "F00-REFUSAL-METADATA"; return false; }

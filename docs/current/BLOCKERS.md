@@ -1,4 +1,4 @@
-# Открытые границы Studio
+> **CURRENT STATUS (2026-12-30).** Current Studio status is governed by RepairPlan handoffs and CWFunctionalGapPlan. Studio Integration `0376e142a9f7635104bd4014ded0eb942082192e` remains CandidateOnly pending Host custody and approved same-attempt inputs. Historical hashes and statuses do not establish current WriterReady, Integrated, runtime or qualification.`n`n# Открытые границы Studio
 
 Сверено 22.12.2026 по текущим production-путям и обоим handoff-журналам RepairPlan. Runtime acceptance и Native/Race имеют статус NotRun.
 

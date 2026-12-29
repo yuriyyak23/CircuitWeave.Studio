@@ -1,4 +1,4 @@
-# CircuitWeave Studio · текущее состояние
+> **CURRENT STATUS (2026-12-30).** Current Studio status is governed by RepairPlan handoffs and CWFunctionalGapPlan. Studio Integration `0376e142a9f7635104bd4014ded0eb942082192e` remains CandidateOnly pending Host custody and approved same-attempt inputs. Historical hashes and statuses do not establish current WriterReady, Integrated, runtime or qualification.`n`n# CircuitWeave Studio · текущее состояние
 
 Сверка RepairPlan на 22.12.2026 (базовый срез); ниже дополнения от 23–26.12.2026. Studio `df2f4ad608ede18ab05af00178b98a48b091f9d5`, Core `7e6dabf62605fd62a606d517ed08d7077ec08c4f`, HardwareBridge `23507614c5ead05ee21667b907690d5034db3792`. Точка входа — UIv2. [Изменения потребителя и условия подключения](UIV2_CONSUMER_20261219.md).
 

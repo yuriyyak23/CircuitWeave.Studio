@@ -1,0 +1,1 @@
+# Studio evidence index`n`nCurrent evidence is recorded in RepairPlan handoffs and CWFunctionalGapPlan. Historical snapshots do not establish runtime or Integrated status.`n

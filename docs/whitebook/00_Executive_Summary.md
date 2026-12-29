@@ -11,4 +11,4 @@ CircuitWeave Studio — Windows-native workbench для аппаратных п�
 
 Core отвечает за аппаратные семантики и выпуск публикации. HardwareBridge отвечает за compiler provenance на своём маршруте. Golden ISE предоставляет внешний эталон. Верификатор и поставщик physical signoff выдают самостоятельные evidence. TraceWeave-Studio отвечает за live debugger; Studio показывает сохранённые наблюдения.
 
-См. [рабочие маршруты](04_Project_Workspaces.md), [границы инструментов](13_Tool_Providers.md) и [область приёмки](18_Release_and_Test.md).
+Текущая граница consumer admission ведётся в RepairPlan Studio handoff. См. [рабочие маршруты](04_Project_Workspaces.md), [границы инструментов](13_Tool_Providers.md) и [область приёмки](18_Release_and_Test.md).

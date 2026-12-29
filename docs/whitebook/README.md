@@ -1,4 +1,4 @@
-# CircuitWeave Studio — Whitebook
+> **CURRENT STATUS (2026-12-30).** Whitebook chapters describe Studio architecture and intended contracts. Current consumer status is governed by the RepairPlan Studio handoff and CWFunctionalGapPlan. Studio Integration `0376e142` remains CandidateOnly pending same-attempt Host inputs. Historical hashes and chapter claims require current handoff verification.`n`n# CircuitWeave Studio — Whitebook
 
 Whitebook описывает поддерживаемый UIv2, архитектуру продукта и границы доказательств. Срез для этой редакции — Studio `150dc2bb6bb83fb06805f20acbbf91db1b264ba0` и Core `db75bd383d49b40db9400fb2c1dbf12271893929`, проверенные 29 ноября 2026 года.
 
