@@ -120,7 +120,7 @@
       "maximumArtifactBytes": 1048576
     },
     "yosys": {
-      "maximumDurationMilliseconds": 600000,
+      "maximumDurationMilliseconds": 300000,
       "maximumOutputBytesPerStream": 1048576,
       "maximumInputBytes": 1048576,
       "maximumArtifactBytes": 67108864

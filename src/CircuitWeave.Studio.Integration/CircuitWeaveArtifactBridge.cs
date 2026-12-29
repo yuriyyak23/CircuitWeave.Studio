@@ -30,6 +30,16 @@ public sealed class CircuitWeaveReadOnlyBridge : ICircuitWeaveArtifactBridge
     public Task<StudioLoadResult<StudioGraphSnapshot>> ImportHwirAsync(
         string artifactPath, CancellationToken cancellationToken = default) =>
         _reader.ReadAsync(artifactPath, cancellationToken);
+
+    /// <summary>Reads the versioned NOP export as a candidate while preserving refusal metadata.</summary>
+    public StudioNopReaderReadyCandidateV1? ReadNopReaderReadyCandidate(
+        ReadOnlyMemory<byte> exportBytes, StudioNopReaderReadyExpectationV1 expected,
+        out string? refusal)
+    {
+        if (StudioNopReaderReadyExportBoundaryV1.TryRead(exportBytes, expected, out var candidate, out refusal))
+            return candidate;
+        return null;
+    }
 }
 
 /// <summary>
