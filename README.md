@@ -13,6 +13,7 @@ Core owns semantic analysis, executable Behavioral IR (BIR), architecture synthe
 UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot and Design Catalog supply the engineering views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Candidate results retain their original scope; independent verification, target qualification and physical signoff each require separate evidence.
 
 <img width="1426" height="746" alt="CircuitWeave Studio workspace screenshot" src="https://github.com/user-attachments/assets/9940c8d5-f4fb-4957-b516-8f86bd7cc3dc" />
+<img width="400" height="400" alt="image" src="https://github.com/user-attachments/assets/5d70ecc0-81f5-4664-b195-a19a3e9e2294" />
 
 ## Architecture 4.0 engineering workflow
 
