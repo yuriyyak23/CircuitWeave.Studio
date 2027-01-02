@@ -72,12 +72,15 @@ internal static class CSharpHlsScalarMappingV3
         Require(module.GetProperty("id").ValueEquals(top!) && module.GetProperty("instances").GetArrayLength() == 0);
         Dictionary<string, JsonElement> nodes = module.GetProperty("nodes").EnumerateArray().ToDictionary(
             n => n.GetProperty("id").GetString()!, StringComparer.Ordinal);
-        foreach (FixedMappingRow row in observed!.Rows)
-            Require(row.PhysicalNodeId is { } id && nodes.TryGetValue(id, out JsonElement node) &&
+        foreach (JsonElement operation in composition.GetProperty("bindings").GetProperty("operations").EnumerateArray())
+        {
+            string? physicalNode = operation.GetProperty("physicalNode").GetString();
+            Require(!string.IsNullOrWhiteSpace(physicalNode) && nodes.TryGetValue(physicalNode, out JsonElement node) &&
                 node.GetProperty("kind").GetString() is "op" or "mux" or "romRead");
+        }
         Dictionary<string, JsonElement> ports = module.GetProperty("ports").EnumerateArray().ToDictionary(
             p => p.GetProperty("name").GetString()!, StringComparer.Ordinal);
-        foreach (FixedMappingRootOutput output in observed.RootOutputs)
+        foreach (FixedMappingRootOutput output in observed!.RootOutputs)
             Require(ports.TryGetValue(output.Port, out JsonElement port) && port.GetProperty("direction").ValueEquals("Output") &&
                 nodes.TryGetValue(output.Driver, out JsonElement driver) && driver.GetProperty("kind").ValueEquals("drive") &&
                 driver.GetProperty("outputPort").ValueEquals(output.Port) && driver.GetProperty("value").ValueEquals(output.Signal) &&
@@ -172,6 +175,10 @@ internal static class CSharpHlsScalarMappingV3
         Dictionary<string, JsonElement> assignments = certificate.GetProperty("assignments").EnumerateArray()
             .ToDictionary(a => Text(a, "operationId"), StringComparer.Ordinal);
         Require(assignments.Count == operations.Count);
+        Dictionary<string, JsonElement> operationsByLogicalValue = v4
+            ? operations.Values.ToDictionary(op => Text(op, "logicalValue"), StringComparer.Ordinal)
+            : new(StringComparer.Ordinal);
+        JsonElement dependencies = bindings.GetProperty("dependencies");
         JsonElement roots = composition.GetProperty("roots");
         JsonElement mappings = composition.GetProperty("mappings");
         Require(roots.GetArrayLength() is >= 1 and <= 16 &&
@@ -189,11 +196,64 @@ internal static class CSharpHlsScalarMappingV3
         HashSet<(string, string)> seenNodes = new HashSet<(string, string)>();
         HashSet<string> seenOperations = new HashSet<string>(StringComparer.Ordinal);
         Dictionary<string, (string Selector, bool Side, string Result)> arms = new Dictionary<string, (string Selector, bool Side, string Result)>(StringComparer.Ordinal);
+        HashSet<string> derivedRouteOperations = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement unit in composition.GetProperty("conditionalUnits").EnumerateArray())
         {
             string selector = Text(unit, "selectorValue"), result = Text(unit, "resultValue");
             Require(arms.TryAdd(Text(unit, "trueValue"), (selector, true, result)) &&
                 arms.TryAdd(Text(unit, "falseValue"), (selector, false, result)));
+            if (v4)
+            {
+                Fields(unit, "resourceId", "opcode", "trueValue", "falseValue", "selectorValue", "operands",
+                    "resultValue", "delayPicoseconds", "resultLatencyCycles", "occupancyCycles", "issueIntervalCycles", "capacity");
+                int latency = unit.GetProperty("resultLatencyCycles").GetInt32();
+                JsonElement operands = unit.GetProperty("operands");
+                Require(operands.ValueKind == JsonValueKind.Array && latency >= 0);
+                HashSet<int> slots = new HashSet<int>();
+                foreach (JsonElement operand in operands.EnumerateArray())
+                {
+                    Fields(operand, "slot", "inputMux", "trueInput", "falseInput");
+                    int slot = operand.GetProperty("slot").GetInt32();
+                    string inputMux = Text(operand, "inputMux");
+                    Text(operand, "trueInput");
+                    Text(operand, "falseInput");
+                    Require(slot is >= 0 and <= 1 && slots.Add(slot) &&
+                        operationsByLogicalValue.TryGetValue(inputMux, out _) &&
+                        operationsByLogicalValue.TryGetValue(result, out _));
+                    JsonElement route = operationsByLogicalValue[inputMux];
+                    JsonElement combined = operationsByLogicalValue[result];
+                    string signature = Text(route, "signature");
+                    int open = signature.IndexOf('('), close = signature.LastIndexOf(')');
+                    string routeType = open > 7 && close == signature.Length - 1 ? signature[7..open] : "";
+                    string[] types = open > 7 && close == signature.Length - 1
+                        ? signature[(open + 1)..close].Split(',') : [];
+                    string routeId = Text(route, "operationId"), combinedId = Text(combined, "operationId");
+                    JsonElement routeAssignment = assignments[routeId];
+                    JsonElement routeIssue = route.GetProperty("issue");
+                    JsonElement routeUnit = route.GetProperty("unit");
+                    int routeStart = routeIssue.GetProperty("startCycle").GetInt32();
+                    int routeLatency = routeUnit.GetProperty("resultLatency").GetInt32();
+                    int combinedStart = combined.GetProperty("issue").GetProperty("startCycle").GetInt32();
+                    Require(signature.StartsWith("Select:", StringComparison.Ordinal) &&
+                        routeId != combinedId &&
+                        types.Length == 3 && types[0] == "bool" && types[1] == types[2] &&
+                        routeType == types[1] && Text(route, "logicalValue") == inputMux &&
+                        Text(combined.GetProperty("unit"), "resourceId") == Text(unit, "resourceId") &&
+                        combined.GetProperty("unit").GetProperty("resultLatency").GetInt32() == latency &&
+                        Text(route, "physicalNode").Length > 0 &&
+                        routeStart >= 0 && routeLatency >= 0 && combinedStart >= 0 &&
+                        (long)routeStart + routeLatency <= combinedStart &&
+                        Text(routeIssue, "operationId") == routeId && JsonElement.DeepEquals(routeIssue, routeAssignment) &&
+                        Text(routeAssignment, "resourceId") == Text(routeUnit, "resourceId") &&
+                        route.GetProperty("readyCycle").GetInt64() == (long)routeStart + routeLatency &&
+                        dependencies.EnumerateArray().Count(dependency => Text(dependency, "producerId") == routeId &&
+                            Text(dependency, "consumerId") == combinedId &&
+                            dependency.GetProperty("kind").GetInt32() == 0 &&
+                            dependency.GetProperty("minimumSeparationCycles").GetInt32() == routeLatency &&
+                            dependency.GetProperty("iterationDistance").GetInt32() == 0) == 1 &&
+                        derivedRouteOperations.Add(routeId));
+                }
+            }
         }
         List<FixedMappingRow> rows = new List<FixedMappingRow>();
         List<FixedMappingRootOutput> rootOutputs = new List<FixedMappingRootOutput>();
@@ -279,7 +339,12 @@ internal static class CSharpHlsScalarMappingV3
                         CertifiedResourceInstance = certifiedLane });
             }
         }
-        Require(arms.Count == 0 && rows.Count == mappings.GetArrayLength() && seenOperations.SetEquals(operations.Keys));
+        Require(arms.Count == 0 && rows.Count == mappings.GetArrayLength() &&
+            (v4 ? seenOperations.Concat(derivedRouteOperations).ToHashSet(StringComparer.Ordinal).SetEquals(operations.Keys) &&
+                !seenOperations.Overlaps(derivedRouteOperations) &&
+                derivedRouteOperations.Count == composition.GetProperty("conditionalUnits").EnumerateArray()
+                    .Sum(unit => unit.GetProperty("operands").GetArrayLength())
+                : seenOperations.SetEquals(operations.Keys)));
         if (v4)
         {
             // A shared physical node must have one direct, independently issued representative.
@@ -296,9 +361,14 @@ internal static class CSharpHlsScalarMappingV3
                 JsonElement repIssue = rep.GetProperty("issue");
                 JsonElement repUnit = rep.GetProperty("unit");
                 JsonElement assignment = assignments[Text(op, "operationId")];
+                Require(Text(assignment, "resourceId") == Text(unit, "resourceId"));
                 JsonElement repAssignment = assignments[Text(rep, "operationId")];
                 int certifiedInstance = assignment.GetProperty("resourceInstance").GetInt32();
-                Require(JsonElement.DeepEquals(unit, repUnit) &&
+                int issueStart = issue.GetProperty("startCycle").GetInt32();
+                Require(Text(assignment, "resourceId") == Text(unit, "resourceId") && issueStart >= 0 &&
+                    Text(issue, "operationId") == Text(op, "operationId") && JsonElement.DeepEquals(issue, assignment) &&
+                    op.GetProperty("readyCycle").GetInt64() == (long)issueStart + unit.GetProperty("resultLatency").GetInt32() &&
+                    JsonElement.DeepEquals(unit, repUnit) &&
                     issue.GetProperty("startCycle").GetInt32() == repIssue.GetProperty("startCycle").GetInt32() &&
                     op.GetProperty("readyCycle").GetInt64() == rep.GetProperty("readyCycle").GetInt64() &&
                     Text(assignment, "resourceId") == Text(repAssignment, "resourceId") &&
@@ -308,6 +378,8 @@ internal static class CSharpHlsScalarMappingV3
                 {
                     Require(certifiedInstance == unit.GetProperty("instance").GetInt32());
                 }
+                if (derivedRouteOperations.Contains(Text(op, "operationId")))
+                    Require(logical != physical || Text(op, "signature").StartsWith("Select:", StringComparison.Ordinal));
             }
         }
         return new(sha256, request, snapshot, bir, certificatePin, rows.AsReadOnly())
